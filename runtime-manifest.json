@@ -1,0 +1,54 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/plugin-manifest.v13.schema.json",
+  "schemaVersion": 13,
+  "id": "conversations",
+  "name": "Conversations",
+  "services": [],
+  "capabilities": [
+    {
+      "name": "models.read",
+      "required": false,
+      "scope": {}
+    },
+    {
+      "name": "tasks.catalog.read",
+      "required": false,
+      "scope": {}
+    },
+    {
+      "name": "tasks.content.read",
+      "required": false,
+      "scope": {
+        "runtime": "exact-request"
+      }
+    },
+    {
+      "name": "tasks.create",
+      "required": false,
+      "scope": {
+        "runtime": "exact-request"
+      }
+    },
+    {
+      "name": "tasks.control",
+      "required": false,
+      "scope": {
+        "runtime": "exact-request"
+      }
+    },
+    {
+      "name": "turns.submit",
+      "required": false,
+      "scope": {
+        "runtime": "exact-request"
+      }
+    },
+    {
+      "name": "turns.control",
+      "required": false,
+      "scope": {
+        "runtime": "exact-request"
+      }
+    }
+  ]
+}

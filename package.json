@@ -1,0 +1,58 @@
+{
+  "name": "@cordisx/conversations",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "description": "Multi-runtime conversations for CordisX",
+  "type": "module",
+  "files": [
+    "dist",
+    "README.md",
+    "README.zh-Hans.md",
+    "runtime-manifest.json",
+    "cordisx-package.json"
+  ],
+  "main": "./dist/runtime/module.js",
+  "types": "./dist/types/plugin-conversations.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/plugin-conversations.d.ts",
+      "import": "./dist/runtime/module.js",
+      "default": "./dist/runtime/module.js"
+    }
+  },
+  "scripts": {
+    "build": "vite build && tsc -p tsconfig.json --emitDeclarationOnly",
+    "check": "npm run lint:css && npm run typecheck && npm run build && npm test",
+    "dev": "cordisx dev --config ./cordisx.config.json",
+    "dev:dry-run": "cordisx dev --config ./cordisx.config.json --dry-run",
+    "test": "node --test test/*.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint:css": "stylelint src/**/*.css",
+    "format:check": "dprint check",
+    "lint:source": "eslint .",
+    "lint": "eslint .",
+    "lint:staged": "lint-staged --config .lintstagedrc.mjs",
+    "format": "dprint fmt"
+  },
+  "devDependencies": {
+    "@cordisx/eslint-config": "github:cordisx/cordisxmono#c63c2e8c2ba7e11502934a52ad2ce3734e804cdc",
+    "@cordisx/protocol": "github:cordisx/cordisx-protocol#521a0351a55e14d45e81aed9411a2812bf00b021",
+    "@deepseek-ai/cordis": "4.0.1",
+    "@projectwallace/stylelint-plugin": "0.7.0",
+    "@typescript-eslint/parser": "8.69.0",
+    "cordisx": "0.1.0-beta.99",
+    "dprint": "0.57.1",
+    "eslint": "9.39.4",
+    "lint-staged": "16.2.7",
+    "mdast-util-from-markdown": "2.1.0",
+    "mdast-util-gfm": "3.1.0",
+    "micromark-extension-gfm": "3.0.0",
+    "stylelint": "17.15.0",
+    "typescript": "^5.9.2",
+    "vite": "8.2.2"
+  },
+  "engines": {
+    "node": ">=22.19"
+  }
+}
