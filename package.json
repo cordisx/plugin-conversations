@@ -1,5 +1,5 @@
 {
-  "name": "@cordisx/conversations",
+  "name": "@cordisx/plugin-conversations",
   "version": "0.1.0",
   "private": true,
   "license": "UNLICENSED",
