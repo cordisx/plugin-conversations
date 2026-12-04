@@ -5,6 +5,7 @@
   "version": "0.1.0",
   "entry": "./dist/runtime/module.js",
   "readme": "./README.md",
+  "canonicalSource": "https://github.com/cordisx/plugin-conversations",
   "distribution": {
     "mode": "explicit-local-v1",
     "signature": "unsupported"
