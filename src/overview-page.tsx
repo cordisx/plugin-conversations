@@ -70,6 +70,7 @@ import { useOverviewSessionLifecycle } from './overview-session-lifecycle.js'
 import './conversation.css'
 import './conversation-list.css'
 import './composer.css'
+import './composer-settings.css'
 import './message-history.css'
 
 type Props = {

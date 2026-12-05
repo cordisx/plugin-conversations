@@ -48,6 +48,8 @@
 
 完整功能需要同时具备 [Protocol 会话扩展](https://github.com/cordisx/cordisx-protocol/pull/206) 和支持对应操作的 Host 适配器。beta.99 是构建 SDK，已发布的 beta.99 Host 仅能使用其实际提供的能力。对话插件 0.1.0 在启用本地 Provider Fleet 的 CordisX Host 0.1.0-beta.100 隔离预览中通过验收。会话设置、输入回执、原生问题回复和消息来源契约均已纳入 Protocol 0.1.0-beta.24。使用共享后端的服务连接可能只提供目录、历史和基本轮次操作。选择工具不会安装服务或授予额外权限。
 
+交互预览还依赖实现了 本次协议提案中的运行时目录、经确认的上下文接续、附件输入、历史事件与会话设置的 Host。已发布的插件 0.1.0 与 Host beta.100 均尚未包含这一完整预览。在更改设置或跨服务接续前，请核对目标模型与会话实际提供的能力。 [协议审查](https://github.com/cordisx/cordisx-protocol/pull/211)
+
 首行格式和生产者、读取器使用的公共实现见 [Message origin v1](https://github.com/cordisx/cordisx-protocol/blob/521a0351a55e14d45e81aed9411a2812bf00b021/.agents/docs/message-origin-v1.md)。聊天支持 Markdown 和围栏代码块。含原始 HTML、嵌入媒体或格式错误前缀的消息以文本呈现。界面显示公开投影提供的工具活动、轮次结果和待答问题。已发布的 0.1.0 输入区支持文本及批注。使用该版本时，附件需在原生界面发送。详细的原生工具审批和运行时未投影的内容仍需在原生界面处理。
 
 ## 开发验证
