@@ -1,3 +1,4 @@
+import type { PlatformTurnFilesV1 } from '@cordisx/protocol/platform-turn-files/v1'
 import type {
   CordisXModelDescriptor,
   CordisXPlatform,
@@ -42,20 +43,9 @@ export function isDefiniteTurnFilesRejection(code: string | undefined): boolean 
   return typeof code === 'string' && DEFINITE_REJECT_CODES.has(code)
 }
 
-export type TurnFileMediaType = 'text/plain' | 'image/png' | 'image/jpeg'
-
-export type TurnFileItemV1 = {
-  readonly name: string
-  readonly mediaType: TurnFileMediaType
-  readonly data: string
-}
-
-export type TurnFilesPayloadV1 = {
-  readonly contract: typeof TURN_FILES_CONTRACT_V1
-  readonly schemaVersion: typeof TURN_FILES_SCHEMA_VERSION_V1
-  readonly expectedModelId: string
-  readonly items: readonly TurnFileItemV1[]
-}
+export type TurnFilesPayloadV1 = PlatformTurnFilesV1
+export type TurnFileItemV1 = PlatformTurnFilesV1['items'][number]
+export type TurnFileMediaType = TurnFileItemV1['mediaType']
 
 export type SubmitWithFilesInput = {
   readonly session: CordisXPlatformSessionRef

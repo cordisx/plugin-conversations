@@ -1,26 +1,15 @@
+import type { PlatformExecutionPolicyV1 } from '@cordisx/protocol/platform-execution-policy/v1'
 import type { RefObject } from 'cordisx/react'
 import { Icon, type IconProps } from 'cordisx/ui'
 import { SelectedCheck, TriggerCaret } from './brand-icons.js'
 import { ComposerPopover } from './host-popover.js'
 import type { Copy, CopyKey } from './locales.js'
 
-export type ObservedExecutionScope = 'read-only' | 'workspace-write' | 'full-access' | 'custom'
-export type ObservedApprovalPolicy = 'untrusted' | 'on-request' | 'on-failure' | 'never' | 'custom'
-export type ObservedApprovalReviewer = 'user' | 'auto-review' | 'guardian'
-export type ObservedProfileKind = 'built-in' | 'custom'
-
-export type ObservedExecutionPolicy = {
-  readonly contract: 'cordisx.platform-execution-policy/v1'
-  readonly schemaVersion: 1
-  readonly access: 'observed'
-  readonly review?: { readonly observationId: string }
-  readonly scope: ObservedExecutionScope
-  readonly approval: ObservedApprovalPolicy
-  readonly reviewer?: ObservedApprovalReviewer
-  readonly networkAccess?: boolean
-  readonly namedProfile?: true
-  readonly profileKind?: ObservedProfileKind
-}
+export type ObservedExecutionPolicy = PlatformExecutionPolicyV1
+export type ObservedExecutionScope = PlatformExecutionPolicyV1['scope']
+export type ObservedApprovalPolicy = PlatformExecutionPolicyV1['approval']
+export type ObservedApprovalReviewer = NonNullable<PlatformExecutionPolicyV1['reviewer']>
+export type ObservedProfileKind = NonNullable<PlatformExecutionPolicyV1['profileKind']>
 
 export type ExecutionPermissionPreset = 'ask' | 'approve-for-me' | 'full-access' | 'custom' | 'unobserved'
 

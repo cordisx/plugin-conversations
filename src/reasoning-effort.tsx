@@ -1,3 +1,4 @@
+import type { PlatformFastModeChangeV1 } from '@cordisx/protocol/platform-fast-mode/v1'
 import type { CordisXModelDescriptor, CordisXSessionProjection } from 'cordisx/contracts'
 import { Icon } from 'cordisx/ui'
 import { ComposerReasoningSlider, type HostReasoningSliderOption } from './host-reasoning-slider.js'
@@ -49,12 +50,9 @@ export type FastToggleControl = {
 
 export type FastModeControlPlatform = {
   readonly tasks: {
-    control(req: {
-      readonly action: 'configure-fast-mode-v1'
-      readonly session: CordisXSessionProjection['ref']
-      readonly expectedModelId: string
-      readonly fastMode: boolean
-    }): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: { readonly code: string } }>
+    control(
+      req: PlatformFastModeChangeV1,
+    ): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: { readonly code: string } }>
   }
 }
 

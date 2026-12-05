@@ -1,24 +1,16 @@
+import type {
+  PlatformHistoryActivityV1,
+  PlatformImageAttachmentSummaryV1,
+} from '@cordisx/protocol/platform-history-activity/v1'
 import type { CordisXTaskContentItem, CordisXTurnProjection } from 'cordisx/contracts'
 
 export const HISTORY_ACTIVITY_CONTRACT_V1 = 'cordisx.platform-history-activity/v1' as const
 export const HISTORY_ACTIVITY_SCHEMA_VERSION_V1 = 1 as const
 
-export type HistoryActivityKind = 'tool' | 'compaction' | 'error'
-export type HistoryActivityState = 'in-progress' | 'completed' | 'failed' | 'declined' | 'unknown'
-
-export type ParsedHistoryActivityV1 = {
-  readonly contract: typeof HISTORY_ACTIVITY_CONTRACT_V1
-  readonly schemaVersion: typeof HISTORY_ACTIVITY_SCHEMA_VERSION_V1
-  readonly kind: HistoryActivityKind
-  readonly state: HistoryActivityState
-  readonly name?: string
-  readonly exitCode?: number
-}
-
-/** Count-only summary of inline or local images on an already-authorized native user message. */
-export type UserAttachmentSummary = {
-  readonly images: number
-}
+export type ParsedHistoryActivityV1 = PlatformHistoryActivityV1
+export type HistoryActivityKind = PlatformHistoryActivityV1['kind']
+export type HistoryActivityState = PlatformHistoryActivityV1['state']
+export type UserAttachmentSummary = PlatformImageAttachmentSummaryV1
 
 export type ResolvedActivityDisplayKind = 'tool' | 'compaction' | 'error' | 'reasoning' | 'unknown'
 export type ResolvedActivityDisplayState =

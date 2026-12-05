@@ -1,3 +1,4 @@
+import type { PlatformContinuationEventsV1 } from '@cordisx/protocol/platform-conversation-continuation/v1'
 import type { CordisXPlatform, CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/contracts'
 import { buildSessionTimeline, type SessionTimelineEntry } from './message-interactions.js'
 import { findTargetForModel, type RuntimeTarget } from './runtime-targets.js'
@@ -21,24 +22,10 @@ const MAX_HOST_EVENTS = 64
 const MAX_NOTEBOOK_LINKS = 64
 const ISO_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/u
 
-export type ContinuationEventDirection = 'outgoing' | 'incoming'
-export type ContinuationEventMode = 'linked' | 'fork'
-
-export type HostContinuationEventV1 = {
-  readonly operationId: string
-  readonly occurredAt: string
-  readonly direction: ContinuationEventDirection
-  readonly mode: ContinuationEventMode
-  readonly peer?: PersistedSessionRef
-  readonly targetModel?: { readonly providerId: string; readonly modelId: string }
-}
-
-export type ParsedHostContinuationEventsV1 = {
-  readonly contract: typeof CONTINUATION_EVENTS_CONTRACT_V1
-  readonly schemaVersion: typeof CONTINUATION_EVENTS_SCHEMA_VERSION_V1
-  readonly events: readonly HostContinuationEventV1[]
-  readonly truncated: boolean
-}
+export type ParsedHostContinuationEventsV1 = PlatformContinuationEventsV1
+export type HostContinuationEventV1 = PlatformContinuationEventsV1['events'][number]
+export type ContinuationEventDirection = HostContinuationEventV1['direction']
+export type ContinuationEventMode = HostContinuationEventV1['mode']
 
 export type ResolvedEndpointDisplay = {
   readonly ref?: PersistedSessionRef

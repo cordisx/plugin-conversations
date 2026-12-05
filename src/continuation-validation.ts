@@ -1,8 +1,13 @@
-import type { PlatformCreationSettingsV1 } from '@cordisx/protocol/platform-creation-settings/v1'
+import type {
+  PlatformContinuationDisclosureV1,
+  PlatformContinuationResultV1,
+  PlatformContinuationSettingsV1,
+  PlatformConversationContinuationV1 as ProtocolContinuationService,
+} from '@cordisx/protocol/platform-conversation-continuation/v1'
 import type {
   CordisXModelDescriptor,
   CordisXPlatform,
-  CordisXPlatformResult,
+  CordisXPlatformDiagnostic,
   CordisXPlatformSessionRef,
   CordisXSessionProjection,
 } from 'cordisx/contracts'
@@ -10,7 +15,7 @@ import { findTargetForModel, isAbsoluteCwd, pairedSshWorkspace, type RuntimeTarg
 import { type ContinuationHistoryCategory, type ContinuationRecord, same } from './session.js'
 
 /**
- * Candidate Platform conversation continuation v1 consumer contract.
+ * Platform conversation continuation v1 consumer contract.
  * Older Hosts omit `platform.tasks.continuation`; consumers must feature-detect it
  * and preserve drafts without copying history into a fresh task.
  */
@@ -34,92 +39,22 @@ const ALLOWED_OMISSIONS = new Set([
 ])
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/u
 
-export type PlatformContinuationPreviewRequestV1 = {
-  readonly contract: typeof CONTINUATION_PREVIEW_REQUEST_CONTRACT_V1
-  readonly source: CordisXPlatformSessionRef
-  readonly target: { readonly providerId: string; readonly modelId: string }
-  readonly mode: 'linked' | 'fork'
-  readonly settings?: PlatformCreationSettingsV1
-}
+export type {
+  PlatformContinuationDisclosureV1,
+  PlatformContinuationPreviewRequestV1,
+  PlatformContinuationRequestV1,
+  PlatformContinuationResultV1,
+} from '@cordisx/protocol/platform-conversation-continuation/v1'
 
-export type PlatformContinuationDisclosureV1 =
-  & {
-    readonly contract: typeof CONTINUATION_DISCLOSURE_CONTRACT_V1
-    readonly source: CordisXPlatformSessionRef
-    readonly target: { readonly providerId: string; readonly modelId: string }
-    readonly destination: {
-      readonly runtimeId: string
-      readonly runtimeLabel: string
-      readonly serviceId: string
-      readonly serviceLabel: string
-    }
-    readonly logicalConversationId: string
-    readonly expectedRevision: number
-    readonly omitted: readonly string[]
-    readonly handoff: 'none'
-    readonly targetProviderMayReceive: true
-    readonly disclosureDigest: string
-    readonly settings?: PlatformCreationSettingsV1
-  }
-  & (
-    | {
-      readonly mode: 'linked'
-      readonly historyCategories: readonly string[]
-    }
-    | {
-      readonly mode: 'fork'
-      readonly inheritsHistory: true
-    }
+export type PlatformConversationContinuationV1 = ProtocolContinuationService<CordisXPlatformDiagnostic>
+
+// Preserve the preview reader’s handling of an explicitly unconfirmed handoff.
+type ParsedContinuationResult =
+  | PlatformContinuationResultV1
+  | (
+    & Omit<Extract<PlatformContinuationResultV1, { state: 'applied' }>, 'settingsStatus'>
+    & { readonly settingsStatus: 'unconfirmed' }
   )
-
-export type PlatformContinuationRequestV1 = {
-  readonly contract: typeof CONTINUATION_REQUEST_CONTRACT_V1
-  readonly operationId: string
-  readonly source: CordisXPlatformSessionRef
-  readonly target: { readonly providerId: string; readonly modelId: string }
-  readonly mode: 'linked'
-  readonly historyCategories: readonly [ContinuationHistoryCategory, ...ContinuationHistoryCategory[]]
-  readonly disclosureDigest: string
-  readonly settings?: PlatformCreationSettingsV1
-}
-
-export type PlatformContinuationResultV1 =
-  | {
-    readonly contract: typeof CONTINUATION_RESULT_CONTRACT_V1
-    readonly state: 'pending'
-    readonly operationId: string
-  }
-  | {
-    readonly contract: typeof CONTINUATION_RESULT_CONTRACT_V1
-    readonly state: 'applied'
-    readonly operationId: string
-    readonly destination: CordisXPlatformSessionRef
-    readonly settingsStatus?: 'applied' | 'unconfirmed'
-  }
-  | {
-    readonly contract: typeof CONTINUATION_RESULT_CONTRACT_V1
-    readonly state: 'rejected'
-    readonly operationId: string
-    readonly code: string
-  }
-  | {
-    readonly contract: typeof CONTINUATION_RESULT_CONTRACT_V1
-    readonly state: 'unknown'
-    readonly operationId: string
-    readonly destination?: CordisXPlatformSessionRef
-  }
-
-export type PlatformConversationContinuationV1 = {
-  preview(
-    input: PlatformContinuationPreviewRequestV1,
-  ): Promise<CordisXPlatformResult<PlatformContinuationDisclosureV1>>
-  start(
-    input: PlatformContinuationRequestV1,
-  ): Promise<CordisXPlatformResult<PlatformContinuationResultV1>>
-  reconcile(
-    input: { readonly operationId: string },
-  ): Promise<CordisXPlatformResult<PlatformContinuationResultV1>>
-}
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
@@ -149,7 +84,7 @@ function validModelRef(value: unknown): value is { readonly providerId: string; 
     && nonEmpty(value.modelId, 512)
 }
 
-function validCreationSettingsEffort(value: unknown, expectedEffort: string): value is PlatformCreationSettingsV1 {
+function validCreationSettingsEffort(value: unknown, expectedEffort: string): value is PlatformContinuationSettingsV1 {
   return isPlainRecord(value)
     && hasOnlyKeys(value, ['contract', 'schemaVersion', 'reasoningEffort'])
     && value.contract === 'cordisx.platform-creation-settings/v1'
@@ -338,14 +273,14 @@ export function validateContinuationDisclosure(input: {
 export function validateContinuationResult(
   value: unknown,
   expectedOperationId: string,
-): PlatformContinuationResultV1 | undefined {
+): ParsedContinuationResult | undefined {
   if (!isPlainRecord(value)) return undefined
   if (value.contract !== CONTINUATION_RESULT_CONTRACT_V1) return undefined
   if (value.operationId !== expectedOperationId) return undefined
   switch (value.state) {
     case 'pending':
       return hasOnlyKeys(value, ['contract', 'state', 'operationId'])
-        ? (value as PlatformContinuationResultV1)
+        ? (value as ParsedContinuationResult)
         : undefined
     case 'applied':
       return hasOnlyKeys(value, ['contract', 'state', 'operationId', 'destination', 'settingsStatus'])
@@ -353,17 +288,17 @@ export function validateContinuationResult(
           && (value.settingsStatus === undefined
             || value.settingsStatus === 'applied'
             || value.settingsStatus === 'unconfirmed')
-        ? (value as PlatformContinuationResultV1)
+        ? (value as ParsedContinuationResult)
         : undefined
     case 'rejected':
       return hasOnlyKeys(value, ['contract', 'state', 'operationId', 'code'])
           && nonEmpty(value.code, 128)
-        ? (value as PlatformContinuationResultV1)
+        ? (value as ParsedContinuationResult)
         : undefined
     case 'unknown':
       return hasOnlyKeys(value, ['contract', 'state', 'operationId', 'destination'])
           && (value.destination === undefined || validSessionRef(value.destination))
-        ? (value as PlatformContinuationResultV1)
+        ? (value as ParsedContinuationResult)
         : undefined
     default:
       return undefined

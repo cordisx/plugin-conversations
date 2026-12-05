@@ -1,18 +1,8 @@
+import type { PlatformRuntimeModelsV1, PlatformRuntimeTargetV1 } from '@cordisx/protocol/platform-runtime-catalog/v1'
 import type { CordisXModelDescriptor, CordisXPlatform } from 'cordisx/contracts'
 
-export type PairedSshWorkspace = {
-  readonly kind: 'ssh'
-  readonly cwd: string
-}
-
-export type RuntimeTarget = {
-  readonly runtimeId: string
-  readonly runtimeLabel: string
-  readonly serviceId: string
-  readonly serviceLabel: string
-  readonly workspace?: PairedSshWorkspace
-  readonly model: CordisXModelDescriptor
-}
+export type RuntimeTarget = PlatformRuntimeTargetV1<CordisXModelDescriptor>
+export type PairedSshWorkspace = NonNullable<RuntimeTarget['workspace']>
 
 export type ResolvedCreateWorkspace =
   | {
@@ -262,25 +252,14 @@ export function pickTargetForLocalWorkspace(
   return pickDefaultTarget(localPool)
 }
 
-type RuntimeCatalogResponse =
-  | {
-    readonly ok: true
-    readonly value: {
-      readonly contract: 'cordisx.platform-runtime-catalog/v1'
-      readonly schemaVersion: 1
-      readonly targets: readonly RuntimeTarget[]
-    }
-  }
-  | { readonly ok: false; readonly error: unknown }
-
-type ModelsWithRuntimeTargets = CordisXPlatform['models'] & {
-  listRuntimeTargets?: () => Promise<RuntimeCatalogResponse>
-}
+type ModelsWithRuntimeTargets =
+  & CordisXPlatform['models']
+  & Partial<PlatformRuntimeModelsV1<CordisXModelDescriptor, unknown>>
 
 export async function fetchRuntimeTargets(
   platform: CordisXPlatform,
 ): Promise<readonly RuntimeTarget[] | undefined> {
-  const modelsApi = platform.models as ModelsWithRuntimeTargets
+  const modelsApi: ModelsWithRuntimeTargets = platform.models
   if (typeof modelsApi.listRuntimeTargets !== 'function') return undefined
   try {
     const result = await modelsApi.listRuntimeTargets()

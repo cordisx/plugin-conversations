@@ -1,14 +1,9 @@
+import type { PlatformCreationSettingsV2 } from '@cordisx/protocol/platform-fast-mode/v1'
 import type { PlatformCreationSettingsV1 } from '@cordisx/protocol/platform-creation-settings/v1'
 import type { CordisXModelDescriptor } from 'cordisx/contracts'
 import type { Copy } from './locales.js'
 
-export type PlatformCreationSettingsV2 =
-  & Omit<PlatformCreationSettingsV1, 'contract' | 'schemaVersion'>
-  & {
-    readonly contract: 'cordisx.platform-creation-settings/v2'
-    readonly schemaVersion: 2
-    readonly fastMode: boolean
-  }
+export type { PlatformCreationSettingsV2 } from '@cordisx/protocol/platform-fast-mode/v1'
 
 export type CreateSettingsPayload = PlatformCreationSettingsV1 | PlatformCreationSettingsV2
 
