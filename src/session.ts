@@ -8,7 +8,7 @@ export const same = (a: Ref, b: Ref) => key(a) === key(b)
 export const active = (chat: CordisXSessionProjection) => chat.turns.findLast(t => t.state === 'in-progress')
 export type Draft = { text: string; note: string; noteLabel?: string }
 type Entry = { id: string; draft: Draft; after: string; paused?: boolean }
-type Receipt = {
+export type Receipt = {
   id: string
   draft: Draft
   state: 'dispatching' | 'accepted'
@@ -18,6 +18,9 @@ type Receipt = {
   creationStatus?: 'confirmed' | 'unconfirmed'
   previousItems?: string[]
   matchingInputSeen?: boolean
+  withFiles?: true
+  session?: PersistedSessionRef
+  fileCount?: number
 }
 type AcceptedInput = {
   id: string
@@ -48,12 +51,76 @@ function inputEvidence(
     ...(typeof r.expectedItemId === 'string' ? { expectedItemId: r.expectedItemId } : {}),
   }
 }
+export type PersistedSessionRef = { providerId: string; remoteSessionId: string }
+export type ViewMode = 'create' | 'session'
+export type ContinuationPhase = 'starting' | 'unknown' | 'transferring' | 'destination-ready' | 'send-failed'
+export type ContinuationHistoryCategory = 'user-text' | 'assistant-text'
+export type ContinuationLinkScope = 'cross-runtime' | 'same-runtime-service' | 'same-runtime-model' | 'general'
+export type ContinuationEndpointInfo = {
+  readonly ref: PersistedSessionRef
+  readonly runtimeId: string
+  readonly runtimeLabel: string
+  readonly serviceId: string
+  readonly serviceLabel: string
+  readonly modelId: string
+  readonly modelLabel?: string
+}
+export type ContinuationLinkRecord = {
+  readonly operationId: string
+  readonly mode: 'linked' | 'fork'
+  readonly scope: ContinuationLinkScope
+  readonly source: ContinuationEndpointInfo
+  readonly destination: ContinuationEndpointInfo
+  readonly historyCategories: readonly ContinuationHistoryCategory[]
+  readonly occurredAt?: string
+}
+export type ContinuationRecord = {
+  operationId: string
+  phase: ContinuationPhase
+  source: PersistedSessionRef
+  sourceCwd: string
+  sourceModelId?: string
+  sourceModelLabel?: string
+  sourceRuntimeId?: string
+  sourceRuntimeLabel?: string
+  sourceServiceId?: string
+  sourceServiceLabel?: string
+  target: { providerId: string; modelId: string }
+  targetModelLabel?: string
+  targetHostId: string
+  destinationRuntimeId: string
+  destinationServiceId: string
+  destinationRuntimeLabel: string
+  destinationServiceLabel: string
+  mode: 'linked'
+  historyCategories: ContinuationHistoryCategory[]
+  disclosureDigest: string
+  requestedEffort?: string
+  draft: Draft
+  draftOwner: 'source' | 'destination'
+  destination?: PersistedSessionRef
+  errorCode?: string
+}
+
+export type PersistedTargetSelection = {
+  providerId: string
+  modelId: string
+  hostId?: string
+  effort?: string
+}
+
 export type RecordData = {
   draft: Draft
   queue: Entry[]
   receipt: Receipt | null
+  selectedSession?: PersistedSessionRef | null
+  activeView?: ViewMode | null
   creationUnverified?: boolean
   modelChange?: { modelId: string; effort?: string }
+  pendingTarget?: PersistedTargetSelection
+  targetEfforts?: Record<string, string>
+  continuation?: ContinuationRecord
+  continuationLinks?: ContinuationLinkRecord[]
   acceptedSteers?: AcceptedInput[]
   order: Field[]
 }
@@ -67,11 +134,164 @@ const draftIs = (v: unknown): v is Draft =>
   !!v && typeof v === 'object' && 'text' in v && typeof v.text === 'string' && 'note' in v && typeof v.note === 'string'
   && (!('noteLabel' in v) || v.noteLabel === undefined
     || typeof v.noteLabel === 'string' && v.noteLabel.length <= 64 && !/[\p{Cc}\p{Cf}]/u.test(v.noteLabel))
+const refIs = (v: unknown): v is PersistedSessionRef =>
+  !!v && typeof v === 'object'
+  && 'providerId' in v && typeof v.providerId === 'string' && v.providerId.length > 0 && v.providerId.length <= 256
+  && 'remoteSessionId' in v && typeof v.remoteSessionId === 'string' && v.remoteSessionId.length > 0
+  && v.remoteSessionId.length <= 512
+
+export function normalizeSessionRef(
+  ref: Pick<PersistedSessionRef, 'providerId' | 'remoteSessionId'>,
+): PersistedSessionRef {
+  return {
+    providerId: ref.providerId,
+    remoteSessionId: ref.remoteSessionId,
+  }
+}
+
+export function sameDraft(a: Draft, b: Draft): boolean {
+  return a.text === b.text && a.note === b.note && a.noteLabel === b.noteLabel
+}
+
+function normalizeDraft(draft: Draft): Draft {
+  return draft.noteLabel === undefined
+    ? { text: draft.text, note: draft.note }
+    : { text: draft.text, note: draft.note, noteLabel: draft.noteLabel }
+}
+
+export type BackgroundReadOutcome =
+  | { readonly status: 'unsupported' | 'unauthorized' | 'read' }
+  | { readonly status: 'error'; readonly code: string }
+
+export async function resolveRestoredSelection(input: {
+  readonly persisted: PersistedSessionRef | Ref | null | undefined
+  readonly activeView?: ViewMode | null | undefined
+  readonly capabilities: readonly string[]
+  readonly sessions: readonly { readonly ref: Ref }[]
+  readonly listOk: boolean
+  readonly hasMore: boolean
+  readonly readInBackground: (ref: Ref) => Promise<BackgroundReadOutcome>
+}): Promise<{ readonly view?: ViewMode; readonly session?: Ref; readonly clearPersisted: boolean }> {
+  const { persisted, activeView, capabilities, sessions, listOk, hasMore, readInBackground } = input
+  if (activeView === 'create') {
+    return { view: 'create', clearPersisted: false }
+  }
+  if (!persisted) return { clearPersisted: false }
+  if (!capabilities.includes('tasks.catalog.read') || !capabilities.includes('tasks.content.read')) {
+    return { clearPersisted: false }
+  }
+  if (!listOk) return { clearPersisted: false }
+  const normalized = normalizeSessionRef(persisted)
+  const inCatalog = sessions.some(item => same(item.ref, normalized))
+  if (!inCatalog && !hasMore) {
+    return { clearPersisted: true }
+  }
+  try {
+    const check = await readInBackground(normalized)
+    if (check.status === 'read') {
+      return { view: 'session', session: normalized, clearPersisted: false }
+    }
+    if (check.status === 'error' && check.code === 'task-not-found') {
+      return { clearPersisted: true }
+    }
+    return { clearPersisted: false }
+  } catch {
+    return { clearPersisted: false }
+  }
+}
+
+const continuationPhases = new Set(['starting', 'unknown', 'transferring', 'destination-ready', 'send-failed'])
+const continuationCategories = new Set(['user-text', 'assistant-text'])
+const continuationScopes = new Set(['cross-runtime', 'same-runtime-service', 'same-runtime-model', 'general'])
+const sha256Hex = /^[0-9a-f]{64}$/u
+const nonEmptyText = (v: unknown, max: number): v is string =>
+  typeof v === 'string' && v.trim().length > 0 && v.length <= max
+
+const continuationEndpointIs = (v: unknown): v is ContinuationEndpointInfo => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const e = v as Partial<ContinuationEndpointInfo>
+  return refIs(e.ref)
+    && nonEmptyText(e.runtimeId, 256)
+    && nonEmptyText(e.runtimeLabel, 256)
+    && nonEmptyText(e.serviceId, 256)
+    && nonEmptyText(e.serviceLabel, 256)
+    && nonEmptyText(e.modelId, 512)
+    && (e.modelLabel === undefined || nonEmptyText(e.modelLabel, 512))
+}
+
+export const continuationLinkIs = (v: unknown): v is ContinuationLinkRecord => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const link = v as Partial<ContinuationLinkRecord>
+  return nonEmptyText(link.operationId, 128)
+    && (link.mode === 'linked' || link.mode === 'fork')
+    && typeof link.scope === 'string' && continuationScopes.has(link.scope)
+    && continuationEndpointIs(link.source)
+    && continuationEndpointIs(link.destination)
+    && !same(link.source.ref, link.destination.ref)
+    && Array.isArray(link.historyCategories) && link.historyCategories.length > 0 && link.historyCategories.length <= 2
+    && link.historyCategories.every(cat => typeof cat === 'string' && continuationCategories.has(cat))
+    && (link.occurredAt === undefined || nonEmptyText(link.occurredAt, 64))
+}
+
+const continuationIs = (v: unknown): v is ContinuationRecord => {
+  if (!v || typeof v !== 'object') return false
+  const c = v as Partial<ContinuationRecord>
+  return nonEmptyText(c.operationId, 128)
+    && typeof c.phase === 'string' && continuationPhases.has(c.phase)
+    && refIs(c.source)
+    && typeof c.sourceCwd === 'string' && c.sourceCwd.length > 0 && c.sourceCwd.length <= 4096
+    && (c.sourceModelId === undefined || nonEmptyText(c.sourceModelId, 512))
+    && (c.sourceModelLabel === undefined || nonEmptyText(c.sourceModelLabel, 512))
+    && (c.sourceRuntimeId === undefined || nonEmptyText(c.sourceRuntimeId, 256))
+    && (c.sourceRuntimeLabel === undefined || nonEmptyText(c.sourceRuntimeLabel, 256))
+    && (c.sourceServiceId === undefined || nonEmptyText(c.sourceServiceId, 256))
+    && (c.sourceServiceLabel === undefined || nonEmptyText(c.sourceServiceLabel, 256))
+    && !!c.target && typeof c.target === 'object'
+    && nonEmptyText(c.target.providerId, 256) && nonEmptyText(c.target.modelId, 512)
+    && (c.targetModelLabel === undefined || nonEmptyText(c.targetModelLabel, 512))
+    && nonEmptyText(c.targetHostId, 512)
+    && nonEmptyText(c.destinationRuntimeId, 256) && nonEmptyText(c.destinationServiceId, 256)
+    && nonEmptyText(c.destinationRuntimeLabel, 256) && nonEmptyText(c.destinationServiceLabel, 256)
+    && c.mode === 'linked'
+    && Array.isArray(c.historyCategories) && c.historyCategories.length > 0 && c.historyCategories.length <= 2
+    && c.historyCategories.every(cat => typeof cat === 'string' && continuationCategories.has(cat))
+    && typeof c.disclosureDigest === 'string' && sha256Hex.test(c.disclosureDigest)
+    && (c.requestedEffort === undefined || nonEmptyText(c.requestedEffort, 64))
+    && draftIs(c.draft)
+    && (c.draftOwner === 'source' || c.draftOwner === 'destination')
+    && (c.destination === undefined || refIs(c.destination))
+    && (c.errorCode === undefined || nonEmptyText(c.errorCode, 128))
+}
+
+const pendingTargetIs = (v: unknown): v is PersistedTargetSelection => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const t = v as Partial<PersistedTargetSelection>
+  return nonEmptyText(t.providerId, 256)
+    && nonEmptyText(t.modelId, 512)
+    && (t.hostId === undefined || nonEmptyText(t.hostId, 512))
+    && (t.effort === undefined || nonEmptyText(t.effort, 64))
+}
+
+const targetEffortsIs = (v: unknown): v is Record<string, string> => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const entries = Object.entries(v as Record<string, unknown>)
+  return entries.length <= 64
+    && entries.every(([k, val]) => nonEmptyText(k, 1024) && nonEmptyText(val, 64))
+}
+
 const valid = (v: unknown): v is RecordData => {
   if (!v || typeof v !== 'object') return false
   const d = v as RecordData
   return draftIs(d.draft) && Array.isArray(d.queue)
     && d.queue.every(q => q && typeof q.id === 'string' && typeof q.after === 'string' && draftIs(q.draft))
+    && (d.selectedSession === undefined || d.selectedSession === null || refIs(d.selectedSession))
+    && (d.activeView === undefined || d.activeView === null || d.activeView === 'create' || d.activeView === 'session')
+    && (d.pendingTarget === undefined || pendingTargetIs(d.pendingTarget))
+    && (d.targetEfforts === undefined || targetEffortsIs(d.targetEfforts))
+    && (d.continuation === undefined || continuationIs(d.continuation))
+    && (d.continuationLinks === undefined
+      || (Array.isArray(d.continuationLinks) && d.continuationLinks.length <= 64
+        && d.continuationLinks.every(continuationLinkIs)))
     && (d.acceptedSteers === undefined || Array.isArray(d.acceptedSteers) && d.acceptedSteers.length <= 32
         && d.acceptedSteers.every(it =>
           it && typeof it.id === 'string' && typeof it.turn === 'string'
@@ -82,7 +302,12 @@ const valid = (v: unknown): v is RecordData => {
     && (d.receipt === null
       || !!d.receipt && typeof d.receipt.id === 'string' && ['dispatching', 'accepted'].includes(d.receipt.state)
         && ['send', 'steer'].includes(d.receipt.action) && typeof d.receipt.turn === 'string'
-        && draftIs(d.receipt.draft))
+        && draftIs(d.receipt.draft)
+        && (d.receipt.withFiles === undefined || d.receipt.withFiles === true)
+        && (d.receipt.session === undefined || refIs(d.receipt.session))
+        && (d.receipt.fileCount === undefined
+          || (typeof d.receipt.fileCount === 'number' && Number.isInteger(d.receipt.fileCount)
+            && d.receipt.fileCount >= 1 && d.receipt.fileCount <= 2)))
 }
 export function outgoing(draft: Draft) {
   if (!draft.text.trim() || draft.text.length > 24000 || draft.note.length > 4000) throw Error('invalid.text')
@@ -135,7 +360,7 @@ export class Notebook {
     return book
   }
   saveDraft(draft: Draft): Promise<void> {
-    this.latestDraft = { ...draft }
+    this.latestDraft = normalizeDraft(draft)
     if (this.draftWrite) return this.draftWrite
     let byId = activeDrafts.get(this.docs)
     if (!byId) {
@@ -148,7 +373,7 @@ export class Notebook {
         while (this.latestDraft) {
           const snapshot = this.latestDraft
           this.latestDraft = undefined
-          if (snapshot.text === this.data.draft.text && snapshot.note === this.data.draft.note) continue
+          if (sameDraft(snapshot, this.data.draft)) continue
           try {
             await this.change(d => {
               d.draft = snapshot
@@ -217,7 +442,7 @@ export async function dispatch(
   const id = queued?.id ?? crypto.randomUUID()
   await book.change(d => {
     if (d.creationUnverified) throw Error('unverified.session')
-    if (d.receipt || d.modelChange || (queued && d.queue[0]?.id !== id)) throw Error('outstanding')
+    if (d.receipt || d.modelChange || d.continuation || (queued && d.queue[0]?.id !== id)) throw Error('outstanding')
     d.receipt = {
       id,
       draft,
@@ -264,7 +489,7 @@ export async function dispatch(
     if (queued) {
       d.queue = d.queue.filter(q => q.id !== id)
       if (d.queue[0]) d.queue[0].after = turn
-    } else if (d.draft.text === draft.text && d.draft.note === draft.note) d.draft = { text: '', note: '' }
+    } else if (sameDraft(d.draft, draft)) d.draft = { text: '', note: '' }
   })
 }
 export async function observe(book: Notebook, chat: CordisXSessionProjection) {
@@ -282,11 +507,12 @@ export async function observe(book: Notebook, chat: CordisXSessionProjection) {
     })
   }
   const receipt = book.data.receipt
-  if (receipt?.state !== 'accepted') return
+  if (receipt?.state !== 'accepted' || !receipt.turn) return
+  if (receipt.session && !same(chat.ref, receipt.session)) return
   const turn = chat.turns.find(t => t.id === receipt.turn)
   if (!turn) return
   const observed = receipt.action === 'send'
-    || (receipt.previousItems
+    || (!receipt.withFiles && receipt.previousItems
       && turn.items.some(i =>
         i.kind === 'user-message' && !receipt.previousItems!.includes(i.id) && i.text === outgoing(receipt.draft)
       ))
@@ -315,7 +541,7 @@ export function releaseReviewedReceipt(book: Notebook, receiptId: string) {
 
 export function removeQueued(book: Notebook, id: string) {
   return book.change(d => {
-    if (d.receipt) throw Error('outstanding')
+    if (d.receipt || d.continuation) throw Error('outstanding')
     const pausedHead = d.queue[0]?.id === id && d.queue[0].paused
     d.queue = d.queue.filter(entry => entry.id !== id)
     if (pausedHead && d.queue[0]) d.queue[0].paused = true
@@ -325,8 +551,8 @@ export function removeQueued(book: Notebook, id: string) {
 export function nextQueued(book: Notebook, chat: CordisXSessionProjection) {
   const first = book.data.queue[0]
   if (
-    !first || book.data.creationUnverified || first.paused || book.data.modelChange || book.data.receipt || active(chat)
-    || chat.state !== 'active'
+    !first || book.data.creationUnverified || first.paused || book.data.modelChange || book.data.continuation
+    || book.data.receipt || active(chat) || chat.state !== 'active'
   ) {
     return
   }

@@ -1,0 +1,332 @@
+import type { Context } from '@deepseek-ai/cordis'
+import type { CordisXPlatform, CordisXSessionProjection } from 'cordisx/contracts'
+import { useEffect, useRef } from 'cordisx/react'
+import { Button } from 'cordisx/ui'
+import { ContinuationBanner } from './continuation-banner.js'
+import type { EditAsDraftResolutionAction, PendingEditAsDraftConflict } from './edit-as-draft.js'
+import type { Copy } from './locales.js'
+import { PendingTargetBar, type PendingTargetInfo } from './pending-target-bar.js'
+import type { RuntimeTarget } from './runtime-targets.js'
+import { dispatch, type Draft, type Notebook, outgoing, releaseReviewedReceipt, removeQueued } from './session.js'
+
+type Props = {
+  readonly t: Copy
+  readonly platform: CordisXPlatform
+  readonly documents: Context['documents']
+  readonly book: Notebook
+  readonly runtimeTargets: readonly RuntimeTarget[]
+  readonly pendingTargetInfo?: PendingTargetInfo
+  readonly running: boolean
+  readonly busy: boolean
+  readonly restoredDraft: boolean
+  readonly canRestoreStashedDraft: boolean
+  readonly editDraftConflict?: PendingEditAsDraftConflict
+  readonly canUndoEditDraft?: boolean
+  readonly omittedImageCount?: number
+  readonly hasMemoryFiles?: boolean
+  readonly work: (run: () => Promise<void>) => Promise<void>
+  readonly read: () => Promise<CordisXSessionProjection>
+  readonly live: () => boolean
+  readonly onResetPendingSelection: () => void
+  readonly onDraftSync: (draft: Draft) => void
+  readonly onRestoreStashedDraft: () => void
+  readonly onResolveEditDraftConflict?: (action: EditAsDraftResolutionAction) => void
+  readonly onUndoEditDraft?: () => void
+  readonly onDismissOmittedImageNotice?: () => void
+  readonly onReleasedFileReceipt?: () => void
+  readonly onError: (message: string) => void
+  readonly onContinuedSession?: (destination: CordisXSessionProjection, notice?: string) => void
+}
+
+export function ChatStatusTray({
+  t,
+  platform,
+  documents,
+  book,
+  runtimeTargets,
+  pendingTargetInfo,
+  running,
+  busy,
+  restoredDraft,
+  canRestoreStashedDraft,
+  editDraftConflict,
+  canUndoEditDraft = false,
+  omittedImageCount,
+  hasMemoryFiles = false,
+  work,
+  read,
+  live,
+  onResetPendingSelection,
+  onDraftSync,
+  onRestoreStashedDraft,
+  onResolveEditDraftConflict,
+  onUndoEditDraft,
+  onDismissOmittedImageNotice,
+  onReleasedFileReceipt,
+  onError,
+  onContinuedSession,
+}: Props) {
+  const conflictFocusRef = useRef<HTMLButtonElement>(null)
+  const conflictKey = editDraftConflict
+    ? `${editDraftConflict.candidate.turnId}:${editDraftConflict.candidate.itemId}`
+    : undefined
+  useEffect(() => {
+    if (!conflictKey) return
+    const frame = requestAnimationFrame(() => conflictFocusRef.current?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [conflictKey])
+
+  const receipt = book.data.receipt
+  const uncertain = receipt?.state === 'dispatching'
+  const isFileReceipt = receipt?.withFiles === true
+  const steerPending = receipt?.action === 'steer' && receipt.state === 'accepted'
+  const continuation = book.data.continuation
+  const showStatusStack = !!(
+    book.data.acceptedSteers?.length
+    || receipt
+    || continuation
+    || pendingTargetInfo
+    || editDraftConflict
+    || omittedImageCount
+    || busy
+    || restoredDraft
+    || canRestoreStashedDraft
+    || canUndoEditDraft
+  )
+  const conflictPreview = editDraftConflict
+    ? (editDraftConflict.candidate.text.replace(/\s+/gu, ' ').trim().slice(0, 88)
+      + (editDraftConflict.candidate.text.replace(/\s+/gu, ' ').trim().length > 88 ? '…' : ''))
+    : undefined
+
+  return (
+    <>
+      {showStatusStack && (
+        <div className='cx-status-stack'>
+          {pendingTargetInfo && !continuation && (
+            <PendingTargetBar
+              t={t}
+              info={pendingTargetInfo}
+              busy={busy}
+              onReset={onResetPendingSelection}
+            />
+          )}
+          {continuation && (
+            <ContinuationBanner
+              t={t}
+              platform={platform}
+              documents={documents}
+              book={book}
+              continuation={continuation}
+              runtimeTargets={runtimeTargets}
+              busy={busy}
+              work={work}
+              live={live}
+              onDraftSync={onDraftSync}
+              onError={onError}
+              onContinuedSession={onContinuedSession}
+            />
+          )}
+          {book.data.acceptedSteers?.length
+            ? (
+              <p className='cx-status-line' role='status'>
+                {book.data.acceptedSteers.at(-1)?.readBack ? t('steer.observed') : t('steer.received')}
+              </p>
+            )
+            : null}
+          {receipt && (
+            <div className='cx-notice cx-notice-warn cx-receipt-box' role='status'>
+              <span className='cx-notice-text'>
+                {isFileReceipt
+                  ? (uncertain
+                    ? (hasMemoryFiles ? t('attach.uncertain') : t('attach.uncertain.reloaded'))
+                    : t('attach.accepted.pending'))
+                  : uncertain
+                  ? t('uncertain')
+                  : steerPending
+                  ? (receipt.matchingInputSeen ? t('matching.steer') : t('accepted.steer'))
+                  : t('accepted')}
+              </span>
+              {(uncertain || steerPending) && (
+                <details className='cx-inline-disclosure'>
+                  <summary className='cx-inline-summary'>{t('review.input')}</summary>
+                  <div className='cx-receipt-review'>
+                    {isFileReceipt
+                      ? (
+                        <p className='cx-status-line'>
+                          {receipt.fileCount !== undefined
+                            ? `${t('attach.files.count')}: ${receipt.fileCount}`
+                            : t('attach.files.label')}
+                          {receipt.session ? ` · ${receipt.session.providerId}/${receipt.session.remoteSessionId}` : ''}
+                        </p>
+                      )
+                      : <pre className='cx-chat-original cx-original-box'>{outgoing(receipt.draft)}</pre>}
+                    <Button
+                      variant='secondary'
+                      disabled={busy}
+                      onClick={() =>
+                        void work(async () => {
+                          await read()
+                          if (live() && receipt) {
+                            await releaseReviewedReceipt(book, receipt.id)
+                            if (isFileReceipt) onReleasedFileReceipt?.()
+                          }
+                        })}
+                    >
+                      {t('ack.input')}
+                    </Button>
+                  </div>
+                </details>
+              )}
+            </div>
+          )}
+          {editDraftConflict && onResolveEditDraftConflict && (
+            <div
+              className='cx-draft-conflict'
+              role='region'
+              aria-label={t('message.edit.draft.conflict.label')}
+              onKeyDown={e => {
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  onResolveEditDraftConflict('cancel')
+                }
+              }}
+            >
+              <p className='cx-draft-conflict-text'>
+                {editDraftConflict.stagedFileCount > 0
+                  ? t('message.edit.draft.conflict.files')
+                  : t('message.edit.draft.conflict.draft')}
+              </p>
+              {conflictPreview && <p className='cx-draft-conflict-preview'>“{conflictPreview}”</p>}
+              <div className='cx-draft-conflict-actions'>
+                <button
+                  ref={conflictFocusRef}
+                  type='button'
+                  className='cx-msg-action-btn cx-msg-action-accent'
+                  disabled={busy}
+                  onClick={() => onResolveEditDraftConflict('append')}
+                >
+                  {editDraftConflict.stagedFileCount > 0
+                    ? t('message.edit.draft.append.keep.files')
+                    : t('message.edit.draft.append')}
+                </button>
+                {editDraftConflict.stagedFileCount > 0
+                  ? (
+                    <button
+                      type='button'
+                      className='cx-msg-action-btn'
+                      disabled={busy}
+                      onClick={() => onResolveEditDraftConflict('clear-files-and-load')}
+                    >
+                      {t('message.edit.draft.clear.files')}
+                    </button>
+                  )
+                  : (
+                    <button
+                      type='button'
+                      className='cx-msg-action-btn'
+                      disabled={busy}
+                      onClick={() => onResolveEditDraftConflict('replace-text')}
+                    >
+                      {t('message.edit.draft.replace')}
+                    </button>
+                  )}
+                <button
+                  type='button'
+                  className='cx-msg-action-btn'
+                  disabled={busy}
+                  onClick={() => onResolveEditDraftConflict('cancel')}
+                >
+                  {t('cancel')}
+                </button>
+              </div>
+            </div>
+          )}
+          {omittedImageCount !== undefined && omittedImageCount > 0 && (
+            <div className='cx-notice' role='status'>
+              <span className='cx-notice-text'>
+                {t('message.edit.draft.images.omitted')} ({omittedImageCount === 1
+                  ? t('message.images.one')
+                  : `${omittedImageCount} ${t('message.images.many')}`})
+              </span>
+              {onDismissOmittedImageNotice && (
+                <Button variant='ghost' onClick={onDismissOmittedImageNotice}>
+                  {t('attach.paste.dismiss')}
+                </Button>
+              )}
+            </div>
+          )}
+          {(busy || restoredDraft || canRestoreStashedDraft || canUndoEditDraft) && (
+            <div className='cx-status-row'>
+              {busy && <span className='cx-status-line' role='status'>{t('action.pending')}</span>}
+              {restoredDraft && <span className='cx-status-line' role='status'>{t('draft.restored')}</span>}
+              {canUndoEditDraft && onUndoEditDraft && (
+                <button
+                  type='button'
+                  className='cx-msg-action-btn'
+                  disabled={busy}
+                  onClick={onUndoEditDraft}
+                >
+                  {t('message.edit.draft.undo')}
+                </button>
+              )}
+              {canRestoreStashedDraft && (
+                <button
+                  type='button'
+                  className='cx-msg-action-btn'
+                  disabled={busy}
+                  onClick={onRestoreStashedDraft}
+                >
+                  {t('composer.recall.restore')}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {book.data.queue.length > 0 && (
+        <div className='cx-queue-tray'>
+          <div className='cx-queue-header'>
+            <span className='cx-sub-heading'>{t('queue.heading')}</span>
+            <span className='cx-badge'>{book.data.queue.length}</span>
+          </div>
+          <div className='cx-queue-list'>
+            {book.data.queue.map(q => (
+              <div className='cx-chat-queued' key={q.id}>
+                <div className='cx-queued-body'>
+                  <span className='cx-queued-tag'>
+                    {q.paused ? t('queue.paused') : t('queued')}
+                  </span>
+                  <span className='cx-queued-text'>{q.draft.text.slice(0, 80)}</span>
+                </div>
+                <div className='cx-queued-actions'>
+                  {!running && book.data.queue[0]?.id === q.id && (
+                    <Button
+                      variant='secondary'
+                      disabled={busy || !!receipt || !!continuation}
+                      onClick={() =>
+                        void work(async () => {
+                          const c = await read()
+                          if (live()) {
+                            await dispatch(platform, book, c, q.draft, 'send', q, live)
+                          }
+                        })}
+                    >
+                      {t('send.first')}
+                    </Button>
+                  )}
+                  <Button
+                    variant='ghost'
+                    disabled={busy || !!receipt || !!continuation}
+                    onClick={() => void work(() => removeQueued(book, q.id))}
+                  >
+                    {t('remove')}
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </>
+  )
+}

@@ -20,6 +20,6 @@
   "runtimeManifest": {
     "path": "./runtime-manifest.json",
     "schema": "https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/plugin-manifest.v13.schema.json",
-    "digest": "sha256:ad77dc36de17ee912b119fff7738e33ee64ebe4eac9c6d1ea5327a0ae6d77603"
+    "digest": "sha256:5630b29d9f8852551d3646ccd1d6b067f75d044cc46e7f68daf774d1ae30489c"
   }
 }

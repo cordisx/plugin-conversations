@@ -37,7 +37,7 @@
   },
   "devDependencies": {
     "@cordisx/eslint-config": "github:cordisx/cordisxmono#c63c2e8c2ba7e11502934a52ad2ce3734e804cdc",
-    "@cordisx/protocol": "github:cordisx/cordisx-protocol#521a0351a55e14d45e81aed9411a2812bf00b021",
+    "@cordisx/protocol": "github:cordisx/cordisx-protocol#1237c1bcca69d69196e90e9780c051fc9df2bf2d",
     "@deepseek-ai/cordis": "4.0.1",
     "@projectwallace/stylelint-plugin": "0.7.0",
     "@typescript-eslint/parser": "8.69.0",

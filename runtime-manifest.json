@@ -16,6 +16,13 @@
       "scope": {}
     },
     {
+      "name": "ui.extension-points.render",
+      "required": false,
+      "scope": {
+        "extensionPoints": ["manager.settings.navigation-items", "manager.content"]
+      }
+    },
+    {
       "name": "tasks.content.read",
       "required": false,
       "scope": {

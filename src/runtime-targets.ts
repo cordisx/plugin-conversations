@@ -1,0 +1,362 @@
+import type { PlatformRuntimeModelsV1, PlatformRuntimeTargetV1 } from '@cordisx/protocol/platform-runtime-catalog/v1'
+import type { CordisXModelDescriptor, CordisXPlatform } from 'cordisx/contracts'
+
+export type RuntimeTarget = PlatformRuntimeTargetV1<CordisXModelDescriptor>
+export type PairedSshWorkspace = NonNullable<RuntimeTarget['workspace']>
+
+export type ResolvedCreateWorkspace =
+  | {
+    readonly kind: 'local'
+    readonly cwd: string
+    readonly editable: true
+    readonly valid: boolean
+  }
+  | {
+    readonly kind: 'ssh'
+    readonly cwd: string
+    readonly editable: false
+    readonly valid: true
+  }
+  | {
+    readonly kind: 'invalid-remote'
+    readonly cwd: string
+    readonly editable: false
+    readonly valid: false
+  }
+
+export function isAbsoluteCwd(value: string) {
+  const trimmed = value.trim()
+  return trimmed.startsWith('/') || /^[a-zA-Z]:[\\/]/u.test(trimmed)
+}
+
+function hasRawWorkspace(target: RuntimeTarget | undefined): boolean {
+  return target !== undefined && Object.hasOwn(target, 'workspace') && target.workspace !== undefined
+}
+
+/** Validate only the Host-issued workspace field; never infer SSH paths from labels or IDs. */
+export function pairedSshWorkspace(target: RuntimeTarget | undefined): PairedSshWorkspace | undefined {
+  if (!target || typeof target.workspace !== 'object' || target.workspace === null) return undefined
+  const candidate = target.workspace as Record<string, unknown>
+  const keys = Object.keys(candidate)
+  if (keys.length !== 2 || !keys.includes('kind') || !keys.includes('cwd')) return undefined
+  if (candidate.kind !== 'ssh' || typeof candidate.cwd !== 'string') return undefined
+  const cwd = candidate.cwd
+  if (!cwd.startsWith('/') || cwd.length > 4096 || cwd.trim().length === 0 || /[\r\n\0]/u.test(cwd)) {
+    return undefined
+  }
+  return { kind: 'ssh', cwd }
+}
+
+/** Resolve the exact working directory for creation without overwriting the user's local draft. */
+export function resolveCreateWorkspace(input: {
+  readonly localCwd: string
+  readonly target?: RuntimeTarget
+  readonly hasRuntimeCatalog: boolean
+}): ResolvedCreateWorkspace {
+  const { localCwd, target } = input
+  if (hasRawWorkspace(target)) {
+    const ssh = pairedSshWorkspace(target)
+    if (ssh !== undefined) {
+      return { kind: 'ssh', cwd: ssh.cwd, editable: false, valid: true }
+    }
+    return { kind: 'invalid-remote', cwd: '', editable: false, valid: false }
+  }
+  return {
+    kind: 'local',
+    cwd: localCwd.trim(),
+    editable: true,
+    valid: isAbsoluteCwd(localCwd),
+  }
+}
+
+type WorkspaceSessionHint = {
+  readonly hostId?: string
+  readonly runtimeId?: string
+  readonly cwd?: string
+  readonly model: { readonly providerId: string; readonly modelId: string }
+}
+
+function isLocalSessionForCatalog(
+  session: WorkspaceSessionHint,
+  targets: readonly RuntimeTarget[],
+  remoteHostIds: ReadonlySet<string>,
+): boolean {
+  if (!session.cwd || !isAbsoluteCwd(session.cwd)) return false
+  if (targets.length > 0) {
+    const matched = findTargetForModel(targets, session.model, session.hostId)
+    if (matched) return isLocalRuntimeTarget(matched)
+    if (session.hostId && remoteHostIds.has(session.hostId)) return false
+  }
+  if (session.runtimeId === 'codex-ssh') return false
+  return true
+}
+
+/** Pick an initial local cwd from local sessions only, never inheriting a paired remote SSH cwd. */
+export function pickInitialLocalCwd(
+  sessions: readonly (WorkspaceSessionHint & {
+    readonly ref: { readonly providerId: string; readonly remoteSessionId: string }
+  })[],
+  selectedRef: { readonly providerId: string; readonly remoteSessionId: string } | null | undefined,
+  targets: readonly RuntimeTarget[],
+): string {
+  const remoteHostIds = new Set<string>()
+  for (const target of targets) {
+    if (hasRawWorkspace(target)) remoteHostIds.add(target.model.hostId)
+  }
+  const isLocalSession = (session: typeof sessions[number]): boolean =>
+    isLocalSessionForCatalog(session, targets, remoteHostIds)
+  if (selectedRef) {
+    const chosen = sessions.find(
+      s => s.ref.providerId === selectedRef.providerId && s.ref.remoteSessionId === selectedRef.remoteSessionId,
+    )
+    if (chosen && isLocalSession(chosen)) return chosen.cwd!.trim()
+  }
+  const firstLocal = sessions.find(isLocalSession)
+  return firstLocal?.cwd?.trim() ?? ''
+}
+
+export function workspaceDisplayName(cwd: string): string {
+  const trimmed = cwd.trim()
+  if (!trimmed) return ''
+  const stripped = trimmed.replace(/[\\/]+$/u, '')
+  if (!stripped) return trimmed.startsWith('/') ? '/' : trimmed
+  if (/^[a-zA-Z]:$/u.test(stripped)) return `${stripped}\\`
+  const segments = stripped.split(/[\\/]/u).filter(Boolean)
+  return segments.at(-1) ?? stripped
+}
+
+/** Collect unique local working directories already exposed through authorized session catalog reads. */
+export function collectLocalWorkspaces(
+  sessions: readonly WorkspaceSessionHint[],
+  targets: readonly RuntimeTarget[],
+): readonly string[] {
+  const remoteHostIds = new Set<string>()
+  for (const target of targets) {
+    if (hasRawWorkspace(target)) remoteHostIds.add(target.model.hostId)
+  }
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const session of sessions) {
+    if (!isLocalSessionForCatalog(session, targets, remoteHostIds)) continue
+    const normalized = session.cwd!.trim()
+    if (seen.has(normalized)) continue
+    seen.add(normalized)
+    result.push(normalized)
+  }
+  return result
+}
+
+export type PairedSshWorkspaceOption = {
+  readonly id: string
+  readonly hostId: string
+  readonly cwd: string
+  readonly name: string
+  readonly runtimeId: string
+  readonly runtimeLabel: string
+  readonly serviceLabels: readonly string[]
+  readonly targetCount: number
+}
+
+/** Collect real paired SSH workspaces advertised by Host `models.listRuntimeTargets()`. */
+export function collectPairedSshWorkspaces(
+  targets: readonly RuntimeTarget[],
+): readonly PairedSshWorkspaceOption[] {
+  const groups = new Map<
+    string,
+    {
+      readonly id: string
+      readonly hostId: string
+      readonly cwd: string
+      readonly name: string
+      readonly runtimeId: string
+      readonly runtimeLabel: string
+      readonly serviceLabels: string[]
+      targetCount: number
+    }
+  >()
+  for (const target of targets) {
+    const ssh = pairedSshWorkspace(target)
+    if (!ssh) continue
+    const id = JSON.stringify([target.model.hostId, ssh.cwd])
+    const existing = groups.get(id)
+    if (existing) {
+      existing.targetCount += 1
+      if (!existing.serviceLabels.includes(target.serviceLabel)) {
+        existing.serviceLabels.push(target.serviceLabel)
+      }
+    } else {
+      groups.set(id, {
+        id,
+        hostId: target.model.hostId,
+        cwd: ssh.cwd,
+        name: workspaceDisplayName(ssh.cwd),
+        runtimeId: target.runtimeId,
+        runtimeLabel: target.runtimeLabel,
+        serviceLabels: [target.serviceLabel],
+        targetCount: 1,
+      })
+    }
+  }
+  return [...groups.values()]
+}
+
+export function isLocalRuntimeTarget(target: RuntimeTarget): boolean {
+  return !hasRawWorkspace(target)
+}
+
+export function pickTargetForPairedSshWorkspace(
+  targets: readonly RuntimeTarget[],
+  option: Pick<PairedSshWorkspaceOption, 'hostId' | 'cwd'>,
+  current?: { readonly serviceId?: string; readonly modelId?: string },
+): RuntimeTarget | undefined {
+  const pool = targets.filter(
+    t => t.model.hostId === option.hostId && pairedSshWorkspace(t)?.cwd === option.cwd,
+  )
+  if (!pool.length) return undefined
+  if (current?.serviceId && current.modelId) {
+    const exact = pool.find(t => t.serviceId === current.serviceId && t.model.ref.modelId === current.modelId)
+    if (exact) return exact
+  }
+  if (current?.serviceId) {
+    const sameService = pool.filter(t => t.serviceId === current.serviceId)
+    if (sameService.length) return pickDefaultTarget(sameService)
+  }
+  if (current?.modelId) {
+    const sameModel = pool.find(t => t.model.ref.modelId === current.modelId)
+    if (sameModel) return sameModel
+  }
+  return pickDefaultTarget(pool)
+}
+
+export function pickTargetForLocalWorkspace(
+  targets: readonly RuntimeTarget[],
+  preferredKey?: string,
+  current?: { readonly serviceId?: string; readonly modelId?: string },
+): RuntimeTarget | undefined {
+  const localPool = targets.filter(isLocalRuntimeTarget)
+  if (!localPool.length) return undefined
+  if (preferredKey) {
+    const preferred = localPool.find(
+      t => JSON.stringify([t.model.hostId, t.model.ref.providerId, t.model.ref.modelId]) === preferredKey,
+    )
+    if (preferred) return preferred
+  }
+  if (current?.serviceId && current.modelId) {
+    const exact = localPool.find(t => t.serviceId === current.serviceId && t.model.ref.modelId === current.modelId)
+    if (exact) return exact
+  }
+  if (current?.modelId) {
+    const sameModel = localPool.find(t => t.model.ref.modelId === current.modelId)
+    if (sameModel) return sameModel
+  }
+  return pickDefaultTarget(localPool)
+}
+
+type ModelsWithRuntimeTargets =
+  & CordisXPlatform['models']
+  & Partial<PlatformRuntimeModelsV1<CordisXModelDescriptor, unknown>>
+
+export async function fetchRuntimeTargets(
+  platform: CordisXPlatform,
+): Promise<readonly RuntimeTarget[] | undefined> {
+  const modelsApi: ModelsWithRuntimeTargets = platform.models
+  if (typeof modelsApi.listRuntimeTargets !== 'function') return undefined
+  try {
+    const result = await modelsApi.listRuntimeTargets()
+    if (
+      !result.ok || result.value.contract !== 'cordisx.platform-runtime-catalog/v1'
+      || result.value.schemaVersion !== 1 || !Array.isArray(result.value.targets)
+    ) {
+      return undefined
+    }
+    return result.value.targets
+  } catch {
+    return undefined
+  }
+}
+
+export function mergeRuntimeTargetModels(
+  models: readonly CordisXModelDescriptor[],
+  targets: readonly RuntimeTarget[],
+): readonly CordisXModelDescriptor[] {
+  if (!targets.length) return models
+  const indexByKey = new Map<string, number>()
+  const merged = [...models]
+  models.forEach((m, index) => {
+    indexByKey.set(JSON.stringify([m.hostId, m.ref.providerId, m.ref.modelId]), index)
+  })
+  for (const target of targets) {
+    const k = JSON.stringify([target.model.hostId, target.model.ref.providerId, target.model.ref.modelId])
+    const existingIndex = indexByKey.get(k)
+    if (existingIndex === undefined) {
+      indexByKey.set(k, merged.length)
+      merged.push(target.model)
+      continue
+    }
+    const existing = merged[existingIndex]!
+    const targetFeatures = target.model.features
+    if (targetFeatures?.length) {
+      const existingFeatures = existing.features ?? []
+      const extra = targetFeatures.filter(f => !existingFeatures.includes(f))
+      if (extra.length > 0) {
+        merged[existingIndex] = { ...existing, features: [...existingFeatures, ...extra] }
+      }
+    }
+  }
+  return merged
+}
+
+export function findTargetForModel(
+  targets: readonly RuntimeTarget[],
+  ref: { readonly providerId: string; readonly modelId: string },
+  hostId?: string,
+): RuntimeTarget | undefined {
+  if (!hostId) return undefined
+  const matches = targets.filter(
+    t =>
+      t.model.ref.providerId === ref.providerId
+      && t.model.ref.modelId === ref.modelId
+      && t.model.hostId === hostId,
+  )
+  return matches.length === 1 ? matches[0] : undefined
+}
+
+export function pickDefaultTarget(targets: readonly RuntimeTarget[]): RuntimeTarget | undefined {
+  return targets.find(t => t.model.isDefault) ?? targets[0]
+}
+
+function uniqueRuntime(
+  matches: readonly RuntimeTarget[],
+): { readonly runtimeId: string; readonly runtimeLabel: string } | undefined {
+  if (matches.length === 0) return undefined
+  const first = matches[0]!
+  return matches.every(t => t.runtimeId === first.runtimeId)
+    ? { runtimeId: first.runtimeId, runtimeLabel: first.runtimeLabel }
+    : undefined
+}
+
+/** Prefer the session's own Host-issued identity, including when its service is unavailable. */
+export function resolveSessionRuntime(
+  targets: readonly RuntimeTarget[],
+  session: {
+    readonly hostId?: string
+    readonly runtimeId?: string
+    readonly runtimeLabel?: string
+    readonly model: { readonly providerId: string; readonly modelId: string }
+  },
+): { readonly runtimeId: string; readonly runtimeLabel: string } | undefined {
+  if (session.runtimeId?.trim()) {
+    return { runtimeId: session.runtimeId, runtimeLabel: session.runtimeLabel?.trim() || session.runtimeId }
+  }
+  if (!targets.length || !session.hostId) return undefined
+  const exact = findTargetForModel(targets, session.model, session.hostId)
+  if (exact) return { runtimeId: exact.runtimeId, runtimeLabel: exact.runtimeLabel }
+
+  const byHostAndProvider = targets.filter(
+    t => t.model.hostId === session.hostId && t.model.ref.providerId === session.model.providerId,
+  )
+  const uniqueByProvider = uniqueRuntime(byHostAndProvider)
+  if (uniqueByProvider) return uniqueByProvider
+
+  return uniqueRuntime(targets.filter(t => t.model.hostId === session.hostId))
+}

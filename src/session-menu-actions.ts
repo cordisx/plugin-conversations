@@ -1,0 +1,280 @@
+import type {
+  CordisXPlatform,
+  CordisXPlatformResult,
+  CordisXPlatformSessionRef,
+  CordisXSessionProjection,
+  CordisXSessionSummary,
+  CordisXTaskControlInput,
+  CordisXTaskControlOutcome,
+} from 'cordisx/contracts'
+import { caption, displayTitle, type Field, parseMessage } from './prefix.js'
+import { same } from './session.js'
+
+export const RENAME_CONTROL_ACTION_V1 = 'rename-v1' as const
+export const DEFAULT_ACTION_COOLDOWN_MS = 650
+
+const MAX_NATIVE_TITLE_LENGTH = 120
+const ORIGIN_FIELDS: readonly Field[] = ['source', 'sender', 'chat']
+
+export type SessionWithSupportedActions = Pick<CordisXSessionSummary, 'ref' | 'state'> & {
+  readonly supportedControlActions?: readonly string[]
+}
+
+export type SessionControlCapabilities = {
+  readonly canFork: boolean
+  readonly canArchive: boolean
+  readonly canRestore: boolean
+  readonly canDelete: boolean
+  readonly canRenameNative: boolean
+}
+
+export function normalizeSupportedControlActions(raw: unknown): readonly string[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const clean = item.trim()
+    if (!clean || clean.length > 64 || seen.has(clean)) continue
+    seen.add(clean)
+    result.push(clean)
+  }
+  return result
+}
+
+/**
+ * Determine per-action native `tasks.control` availability strictly from Host-advertised
+ * per-session `supportedControlActions` plus global `tasks.control` capability and session state.
+ * Never infer capabilities from model descriptors, `hostId`, `runtimeId` names, or global `tasks.control` alone.
+ * Missing `supportedControlActions` fails closed (hides all native control mutations).
+ */
+export function resolveSessionControlCapabilities(input: {
+  readonly supportedCapabilities: readonly string[]
+  readonly session: SessionWithSupportedActions
+  readonly activeTurn?: boolean
+  readonly hasUnknownTurn?: boolean
+  readonly creationUnverified?: boolean
+  readonly hasOutstanding?: boolean
+}): SessionControlCapabilities {
+  const {
+    supportedCapabilities,
+    session,
+    activeTurn = false,
+    hasUnknownTurn = false,
+    creationUnverified = false,
+    hasOutstanding = false,
+  } = input
+
+  if (!supportedCapabilities.includes('tasks.control')) {
+    return { canFork: false, canArchive: false, canRestore: false, canDelete: false, canRenameNative: false }
+  }
+
+  const normalized = normalizeSupportedControlActions(session.supportedControlActions)
+  if (!normalized || normalized.length === 0) {
+    return { canFork: false, canArchive: false, canRestore: false, canDelete: false, canRenameNative: false }
+  }
+  const actions = new Set(normalized)
+
+  return {
+    canFork: actions.has('fork')
+      && session.state === 'active'
+      && !activeTurn
+      && !hasUnknownTurn
+      && !creationUnverified
+      && !hasOutstanding,
+    canArchive: actions.has('archive') && session.state === 'active' && !activeTurn && !hasOutstanding,
+    canRestore: actions.has('restore') && session.state === 'archived' && !hasOutstanding,
+    canDelete: actions.has('delete') && session.state !== 'deleted' && !activeTurn && !hasOutstanding,
+    canRenameNative: actions.has(RENAME_CONTROL_ACTION_V1)
+      && session.state !== 'deleted'
+      && !activeTurn
+      && !hasOutstanding,
+  }
+}
+
+export function normalizeNativeSessionTitle(raw: string): string {
+  return raw.replace(/[\r\n\p{Cc}]+/gu, ' ').trim().replace(/\s+/gu, ' ').slice(0, MAX_NATIVE_TITLE_LENGTH)
+}
+
+/**
+ * Validate that a Host-generated session link is an http(s) URL matching the current origin.
+ * Rejects cross-origin URLs, `javascript:`, `data:`, control characters, or empty strings.
+ */
+export function validateSameOriginSessionUrl(
+  rawUrl: string | undefined,
+  currentOrigin: string | undefined = globalThis.window?.location?.origin,
+): string | undefined {
+  if (!rawUrl || typeof rawUrl !== 'string') return undefined
+  if (!currentOrigin || currentOrigin === 'null') return undefined
+  const trimmed = rawUrl.trim()
+  if (!trimmed || /[\p{Cc}]/u.test(trimmed)) return undefined
+  try {
+    const parsed = new URL(trimmed, currentOrigin)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined
+    if (parsed.origin !== currentOrigin) return undefined
+    return parsed.href
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Serialize projected user/assistant messages to Markdown while preserving all
+ * user/assistant body line breaks and structured origin metadata (`source`, `sender`, `chat`).
+ */
+export function formatSessionAsMarkdown(
+  chat: Pick<CordisXSessionProjection, 'ref' | 'title' | 'turns'>,
+  customTitle?: string,
+): string {
+  const nativeTitle = displayTitle(chat.title, chat.ref.remoteSessionId)
+  const heading = customTitle?.trim() || nativeTitle
+  const sections: string[] = [`# ${heading}`]
+  if (customTitle?.trim() && customTitle.trim() !== nativeTitle) {
+    sections.push(`> Native title: ${nativeTitle}`)
+  }
+  for (const turn of chat.turns) {
+    for (const item of turn.items) {
+      if (item.kind !== 'user-message' && item.kind !== 'assistant-message') continue
+      const rawText = item.text ?? ''
+      const parsed = parseMessage(rawText)
+      const metadata = parsed.metadata
+      const metadataLines: string[] = []
+      if (metadata) {
+        for (const field of ORIGIN_FIELDS) {
+          if (!metadata[field]) continue
+          const label = field === 'source' ? 'Source' : field === 'sender' ? 'Sender' : 'Chat'
+          metadataLines.push(`> ${label}: ${caption(metadata, [field])}`)
+        }
+      }
+      const isMalformedLiteral = !metadata && parsed.raw.startsWith('@cordisx/message/')
+      const bodyRaw = (isMalformedLiteral ? parsed.raw : parsed.body).replace(/\r\n/gu, '\n')
+      const hasBody = bodyRaw.trim().length > 0
+      if (!hasBody && metadataLines.length === 0) continue
+
+      const speaker = item.kind === 'user-message' ? 'User' : 'Assistant'
+      const parts: string[] = [`## ${speaker}`]
+      if (metadataLines.length > 0) parts.push(metadataLines.join('\n'))
+      if (hasBody) parts.push(bodyRaw)
+      sections.push(parts.join('\n\n'))
+    }
+  }
+  return sections.join('\n\n')
+}
+
+/** Write-only clipboard helper; never reads the user clipboard. */
+export async function writeTextToClipboard(
+  text: string,
+  clipboard: Pick<Clipboard, 'writeText'> | undefined = globalThis.navigator?.clipboard,
+): Promise<void> {
+  if (!clipboard || typeof clipboard.writeText !== 'function') {
+    throw Error('clipboard.unavailable')
+  }
+  try {
+    await clipboard.writeText(text)
+  } catch {
+    throw Error('clipboard.unavailable')
+  }
+}
+
+export type ActionCooldownGate = {
+  readonly isLocked: () => boolean
+  readonly run: <T>(
+    action: () => Promise<T>,
+  ) => Promise<{ readonly skipped: true } | { readonly skipped: false; readonly value: T }>
+  readonly reset: () => void
+}
+
+/**
+ * Guard sensitive session mutations against overlapping clicks and immediate post-action double-dispatches.
+ */
+export function createActionCooldownGate(
+  cooldownMs: number = DEFAULT_ACTION_COOLDOWN_MS,
+  now: () => number = () => Date.now(),
+): ActionCooldownGate {
+  let inFlight = false
+  let cooldownUntil = 0
+  return {
+    isLocked: () => inFlight || now() < cooldownUntil,
+    async run<T>(action: () => Promise<T>) {
+      if (inFlight || now() < cooldownUntil) return { skipped: true as const }
+      inFlight = true
+      try {
+        const value = await action()
+        return { skipped: false as const, value }
+      } finally {
+        inFlight = false
+        cooldownUntil = now() + cooldownMs
+      }
+    },
+    reset() {
+      inFlight = false
+      cooldownUntil = 0
+    },
+  }
+}
+
+type NativeRenameControlInputV1 = {
+  readonly action: typeof RENAME_CONTROL_ACTION_V1
+  readonly session: CordisXPlatformSessionRef
+  readonly title: string
+}
+
+type NativeRenameControlOutcomeV1 = {
+  readonly action: typeof RENAME_CONTROL_ACTION_V1
+  readonly session: CordisXSessionSummary & { readonly supportedControlActions?: readonly string[] }
+}
+
+/** Narrow compatibility adapter allowing `rename-v1` compilation against older SDK types without bypassing Host authorization. */
+type PlatformTasksControlCompat = {
+  control(
+    input: CordisXTaskControlInput | NativeRenameControlInputV1,
+  ): Promise<CordisXPlatformResult<CordisXTaskControlOutcome | NativeRenameControlOutcomeV1>>
+}
+
+/** Dispatch native `tasks.control` `rename-v1` and verify response `action`, exact `ref`, and confirmed `title`. */
+export async function renameNativeSession(
+  platform: Pick<CordisXPlatform, 'tasks'>,
+  session: CordisXPlatformSessionRef,
+  rawTitle: string,
+): Promise<CordisXSessionSummary & { readonly supportedControlActions?: readonly string[] }> {
+  const title = normalizeNativeSessionTitle(rawTitle)
+  if (!title) throw Error('invalid-request')
+  const tasks = platform.tasks as unknown as PlatformTasksControlCompat
+  const result = await tasks.control({ action: RENAME_CONTROL_ACTION_V1, session, title })
+  if (!result.ok) throw Error(result.error.code)
+  const value = result.value as Partial<NativeRenameControlOutcomeV1>
+  if (
+    value.action !== RENAME_CONTROL_ACTION_V1
+    || !value.session
+    || !same(value.session.ref, session)
+  ) {
+    throw Error('wrong.ref')
+  }
+  if (typeof value.session.title !== 'string' || normalizeNativeSessionTitle(value.session.title) !== title) {
+    throw Error('rename.unconfirmed')
+  }
+  return value.session
+}
+
+/** Dispatch native `tasks.control` fork for one exact session and verify a distinct forked ref is returned. */
+export async function forkNativeSession(
+  platform: Pick<CordisXPlatform, 'tasks'>,
+  session: CordisXPlatformSessionRef,
+): Promise<CordisXSessionSummary & { readonly supportedControlActions?: readonly string[] }> {
+  const result = await platform.tasks.control({ action: 'fork', session })
+  if (!result.ok) throw Error(result.error.code)
+  if (result.value.action !== 'fork' || same(result.value.session.ref, session)) throw Error('wrong.ref')
+  return result.value.session
+}
+
+/** Dispatch native `tasks.control` delete for one exact session and require explicit `deleted: true` confirmation. */
+export async function deleteNativeSession(
+  platform: Pick<CordisXPlatform, 'tasks'>,
+  session: CordisXPlatformSessionRef,
+): Promise<void> {
+  const result = await platform.tasks.control({ action: 'delete', session })
+  if (!result.ok) throw Error(result.error.code)
+  if (result.value.action !== 'delete' || !result.value.deleted || !same(result.value.session, session)) {
+    throw Error('wrong.ref')
+  }
+}
