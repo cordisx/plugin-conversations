@@ -8,7 +8,15 @@ A message may include a plain-text annotation. During a turn you can steer or qu
 
 A compatible Host can acknowledge an individual steering submission. You can continue chatting after acceptance. Confirmation in history requires a separately correlated user item. When the outcome is unknown, review the pending input and the chat before unlocking it. Unlocking never sends the message.
 
-To continue with another available model, open **Continue with another model** when idle. Review the last twelve completed user or assistant text items (up to 1,000 characters each) and your draft. Creating the destination leaves this text as an editable draft there. The original history remains in its original session. Tools, approvals and credentials do not transfer.
+In the released 0.1.0 interface, to continue with another available model, open **Continue with another model** when idle. Review the last twelve completed user or assistant text items (up to 1,000 characters each) and your draft. Creating the destination leaves this text as an editable draft there. The original history remains in its original session. Tools, approvals and credentials do not transfer.
+
+In the development interface, choose the runtime, configured model service, model and reasoning level separately. Sending applies an available change. Same-session model changes require native readback. Cross-runtime history transfer requires a Host continuation contract and an explicit disclosure. Until available the original chat and its draft stay in place. See the [maintainer acceptance guide](AGENTS.md#conversations-interface-and-acceptance).
+
+## Message history and attachments
+
+In the development build, use the timeline to jump to a specific turn. Select text in a message to attach a comment linked to the original session, message, and passage. You can copy a code block or reopen a previous user message as a new draft. If the composer already contains a draft or files, choose how to merge them before sending. Runtime history may display a tool's exit code, a compaction, or a failed turn, depending on what the runtime actually reported.
+
+On compatible Hosts, use the attachment menu or paste an image directly. A Codex session can send up to two UTF-8 text, PNG, or JPEG files—each up to 128 KiB, with a combined limit of 192 KiB. Image input also requires the selected model to advertise image support. Switching to an unsupported target retains your selection but blocks sending. Unsent file data is held in memory only and must be reselected after a reload. If delivery status is uncertain, check the original turn before retrying.
 
 ## Source header v1
 
@@ -40,7 +48,7 @@ Each runtime question belongs to the displayed chat and turn. Select an offered 
 
 Full functionality requires the [Protocol conversation extensions](https://github.com/cordisx/cordisx-protocol/pull/206) and a Host adapter implementing each operation. The beta.99 SDK is the build target. Released beta.99 Hosts expose only their available operations. Conversations 0.1.0 was verified in an isolated preview of CordisX Host 0.1.0-beta.100 with the local Provider Fleet enabled. Protocol 0.1.0-beta.24 includes the contracts for session settings, input receipts, native question replies, and message origins. A service connection using a shared backend may provide only catalog, history and basic turn operations. Tool selection does not install servers or grant additional permissions.
 
-The first-line format and portable producer/reader are specified in [Message origin v1](https://github.com/cordisx/cordisx-protocol/blob/521a0351a55e14d45e81aed9411a2812bf00b021/.agents/docs/message-origin-v1.md). Chat displays Markdown and fenced code. Raw HTML, embedded media and malformed origin headers are shown as text. The public projection can expose tool activities, turn outcomes and pending questions. The composer sends text and annotations. Attachments, detailed native tool approvals and omitted native content require the native interface.
+The first-line format and portable producer/reader are specified in [Message origin v1](https://github.com/cordisx/cordisx-protocol/blob/521a0351a55e14d45e81aed9411a2812bf00b021/.agents/docs/message-origin-v1.md). Chat displays Markdown and fenced code. Raw HTML, embedded media and malformed origin headers are shown as text. The public projection can expose tool activities, turn outcomes and pending questions. The released 0.1.0 composer sends text and annotations. Use the native interface for attachments on that release, detailed native tool approvals and omitted runtime content.
 
 ## Development and compatibility
 

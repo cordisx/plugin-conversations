@@ -1,0 +1,242 @@
+import type {
+  CordisXPlatform,
+  CordisXPlatformCapability,
+  CordisXSessionProjection,
+  CordisXSessionSummary,
+} from 'cordisx/contracts'
+import { type Dispatch, type RefObject, type SetStateAction, useRef } from 'cordisx/react'
+import {
+  applyObservedSessionToList,
+  type ArchivedMutationTracker,
+  type ArchivedMutator,
+  mergeArchivedReconcile,
+  mergeSessionLists,
+  observeArchivedSummary,
+  projectionToSummary,
+  reconcileArchivedInBackground,
+  type ReconcileSnapshotToken,
+  runTwoPhaseArchiveOrRestore,
+  shouldAcceptObservedSession,
+} from './archived-sessions.js'
+import type { ConversationView } from './conversation-route.js'
+import type { Copy } from './locales.js'
+import { type OrganizationState, setSessionCustomTitle } from './organization.js'
+import type { OrganizationStore } from './organization-store.js'
+import {
+  createActionCooldownGate,
+  deleteNativeSession,
+  forkNativeSession,
+  renameNativeSession,
+} from './session-menu-actions.js'
+import { key, type Ref, same, type ViewMode } from './session.js'
+
+type Params = {
+  readonly t: Copy
+  readonly platform: CordisXPlatform
+  readonly caps: readonly CordisXPlatformCapability[]
+  readonly org: OrganizationState
+  readonly selected?: Ref
+  readonly liveRef: RefObject<boolean>
+  readonly orgStoreRef: RefObject<OrganizationStore | undefined>
+  readonly archiveGuardRef: RefObject<ArchivedMutationTracker>
+  readonly setOrg: Dispatch<SetStateAction<OrganizationState>>
+  readonly mutateOrg: (edit: (state: OrganizationState) => OrganizationState) => void
+  readonly work: (f: () => Promise<unknown>) => Promise<void>
+  readonly setError: Dispatch<SetStateAction<string>>
+  readonly setSessions: Dispatch<SetStateAction<readonly CordisXSessionSummary[]>>
+  readonly setSearchHits: Dispatch<SetStateAction<readonly CordisXSessionSummary[]>>
+  readonly setChatSyncSeq: Dispatch<SetStateAction<number>>
+  readonly select: Dispatch<SetStateAction<Ref | undefined>>
+  readonly setMobileList: Dispatch<SetStateAction<boolean>>
+  readonly navigateTo: (next: ConversationView) => boolean
+  readonly persistViewState: (next: {
+    readonly selectedSession?: Ref | null
+    readonly activeView?: ViewMode | null
+  }) => void
+  readonly activateSession: (ref: Ref, notice?: string) => void
+}
+
+/**
+ * Coordinates two-phase archive/restore mutations, background archive reconciliation,
+ * observed chat summary updates, and cooldown-gated native list actions (rename/fork/delete).
+ */
+export function useOverviewSessionLifecycle({
+  t,
+  platform,
+  caps,
+  org,
+  selected,
+  liveRef,
+  orgStoreRef,
+  archiveGuardRef,
+  setOrg,
+  mutateOrg,
+  work,
+  setError,
+  setSessions,
+  setSearchHits,
+  setChatSyncSeq,
+  select,
+  setMobileList,
+  navigateTo,
+  persistViewState,
+  activateSession,
+}: Params) {
+  const listActionCooldownRef = useRef(createActionCooldownGate())
+
+  const persistArchived: ArchivedMutator = async edit => {
+    const store = orgStoreRef.current
+    if (!store) throw Error('org.save.failed')
+    if (store.readOnly) throw Error('org.incompatible')
+    const saved = await store.mutate(state => ({
+      ...state,
+      archivedSessions: edit(state.archivedSessions),
+    }))
+    if (liveRef.current) setOrg(saved)
+    return saved.archivedSessions
+  }
+
+  const executeTwoPhaseArchiveOrRestore = async (
+    session: CordisXSessionSummary,
+    action?: 'archive' | 'restore',
+  ) => {
+    const currentArchived = orgStoreRef.current?.state.archivedSessions ?? org.archivedSessions
+    const outcome = await runTwoPhaseArchiveOrRestore({
+      platform,
+      canTaskControl: caps.includes('tasks.control'),
+      session,
+      action,
+      currentArchived,
+      persistArchived,
+      guard: archiveGuardRef.current,
+    })
+    if (!liveRef.current) return outcome
+    const updated = outcome.session
+    if (outcome.action === 'archive') {
+      setSessions(old => old.filter(row => !same(row.ref, updated.ref)))
+      setSearchHits(old => old.filter(row => !same(row.ref, updated.ref)))
+    } else {
+      setSessions(old => [updated, ...old.filter(row => !same(row.ref, updated.ref))])
+      setSearchHits(old =>
+        old.some(row => same(row.ref, updated.ref))
+          ? old.map(row => (same(row.ref, updated.ref) ? { ...row, ...updated } : row))
+          : old
+      )
+    }
+    if (selected && same(selected, updated.ref)) setChatSyncSeq(n => n + 1)
+    return outcome
+  }
+
+  const archiveOrRestoreSession = (session: CordisXSessionSummary) =>
+    work(async () => {
+      const outcome = await executeTwoPhaseArchiveOrRestore(session)
+      if (liveRef.current && !outcome.persisted) setError(t('archived.persist.pending'))
+    })
+
+  const syncArchivedInBackground = () => {
+    const store = orgStoreRef.current
+    const currentArchived = store?.state.archivedSessions ?? org.archivedSessions
+    if (!caps.includes('tasks.content.read') || Object.keys(currentArchived).length === 0) return
+    void reconcileArchivedInBackground(platform, currentArchived, () => liveRef.current, {
+      guard: archiveGuardRef.current,
+    }).then(outcome => {
+      if (!liveRef.current || !outcome.changed) return
+      const freshRestored = outcome.restoredSessions.filter(s =>
+        !archiveGuardRef.current.isStaleForSession(s.ref, outcome.entryTokens[key(s.ref)])
+      )
+      if (freshRestored.length > 0) {
+        setSessions(old => mergeSessionLists(freshRestored, old))
+      }
+      mutateOrg(state => ({
+        ...state,
+        archivedSessions: mergeArchivedReconcile(state.archivedSessions, currentArchived, outcome.archived, {
+          guard: archiveGuardRef.current,
+          entryTokens: outcome.entryTokens,
+        }),
+      }))
+    }).catch(() => {/* Silent background reconciliation never blocks archived access. */})
+  }
+
+  const handleForkedSession = (forked: CordisXSessionSummary) => {
+    setSessions(old => [forked, ...old.filter(v => key(v.ref) !== key(forked.ref))])
+    activateSession(forked.ref)
+  }
+
+  const handleDeletedSession = (deletedRef: Ref) => {
+    const deletedKey = key(deletedRef)
+    setSessions(old => old.filter(v => key(v.ref) !== deletedKey))
+    setSearchHits(old => old.filter(v => key(v.ref) !== deletedKey))
+    mutateOrg(state => {
+      const archived = { ...state.archivedSessions }
+      delete archived[deletedKey]
+      return { ...state, archivedSessions: archived }
+    })
+    if (selected && same(selected, deletedRef)) {
+      if (navigateTo({ kind: 'list' })) return
+      select(undefined)
+      persistViewState({ selectedSession: null, activeView: null })
+      setMobileList(true)
+    }
+  }
+
+  const archiveOrRestoreFromList = (session: CordisXSessionSummary) =>
+    void listActionCooldownRef.current.run(() => archiveOrRestoreSession(session))
+
+  const renameSessionFromList = (session: CordisXSessionSummary, title: string) =>
+    void listActionCooldownRef.current.run(() =>
+      work(async () => {
+        const updated = await renameNativeSession(platform, session.ref, title)
+        if (!liveRef.current) return
+        if (orgStoreRef.current?.state.sessions[key(session.ref)]?.customTitle) {
+          mutateOrg(state => setSessionCustomTitle(state, session.ref, ''))
+        }
+        setSessions(rows => applyObservedSessionToList(rows, updated, { insertMissing: false }))
+        setSearchHits(rows => applyObservedSessionToList(rows, updated, { insertMissing: false }))
+        if (selected && same(selected, session.ref)) setChatSyncSeq(n => n + 1)
+      })
+    )
+
+  const forkSessionFromList = (session: CordisXSessionSummary) =>
+    void listActionCooldownRef.current.run(() =>
+      work(async () => {
+        const forked = await forkNativeSession(platform, session.ref)
+        if (liveRef.current) handleForkedSession(forked)
+      })
+    )
+
+  const deleteSessionFromList = async (session: CordisXSessionSummary) => {
+    await listActionCooldownRef.current.run(() =>
+      work(async () => {
+        await deleteNativeSession(platform, session.ref)
+        if (liveRef.current) handleDeletedSession(session.ref)
+      })
+    )
+  }
+
+  const handleObservedChatSummary = (chat: CordisXSessionProjection, token?: ReconcileSnapshotToken) => {
+    const guardOpts = { guard: archiveGuardRef.current, token }
+    if (!shouldAcceptObservedSession(chat.ref, guardOpts)) return
+    const summary = projectionToSummary(chat)
+    const currentArchived = orgStoreRef.current?.state.archivedSessions ?? org.archivedSessions
+    if (observeArchivedSummary(currentArchived, summary, guardOpts) !== currentArchived) {
+      mutateOrg(state => ({
+        ...state,
+        archivedSessions: observeArchivedSummary(state.archivedSessions, summary, guardOpts),
+      }))
+    }
+    setSessions(rows => applyObservedSessionToList(rows, summary, { ...guardOpts, insertMissing: true }))
+    setSearchHits(rows => applyObservedSessionToList(rows, summary, { ...guardOpts, insertMissing: false }))
+  }
+
+  return {
+    executeTwoPhaseArchiveOrRestore,
+    archiveOrRestoreFromList,
+    syncArchivedInBackground,
+    handleForkedSession,
+    handleDeletedSession,
+    renameSessionFromList,
+    forkSessionFromList,
+    deleteSessionFromList,
+    handleObservedChatSummary,
+  }
+}

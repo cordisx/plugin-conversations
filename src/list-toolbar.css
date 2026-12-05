@@ -1,0 +1,224 @@
+/* Middle-column list toolbar, responsive group-mode tabs, icon-only archived toggle, and search panel. */
+
+.cx-list-toolbar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: var(--cx-header-height, 53px);
+  box-sizing: border-box;
+  padding: var(--cx-header-padding-block, 10px) var(--cx-column-inset, 12px);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 55%, transparent);
+  flex-shrink: 0;
+  min-width: 0;
+  overflow: visible;
+}
+
+.cx-group-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.cx-group-tabs-measure {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.cx-group-tabs-measure .cx-group-tab {
+  font-weight: 600;
+}
+
+.cx-group-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: var(--cx-header-control-size, 32px);
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cx-muted, inherit);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.cx-group-tab[data-compact="true"] {
+  width: var(--cx-header-control-size, 32px);
+  padding: 0;
+  gap: 0;
+}
+
+.cx-group-tab[data-compact="true"] .cx-group-tab-label {
+  display: none;
+}
+
+.cx-group-tab-label {
+  line-height: 1.25;
+}
+
+.cx-group-tab:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 7%, transparent));
+  color: var(--cx-text, inherit);
+}
+
+.cx-group-tab[aria-selected="true"] {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-border, currentColor) 80%,
+    transparent
+  );
+  background: var(
+    --cx-surface-raised,
+    var(--cx-hover, color-mix(in srgb, currentColor 10%, transparent))
+  );
+  color: var(--cx-text, inherit);
+  font-weight: 600;
+}
+
+.cx-group-tab:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 1px;
+}
+
+.cx-group-tab[data-compact="true"]:is(:hover, :focus-visible)::after,
+.cx-archived-toggle-btn:is(:hover, :focus-visible)::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  inset-block-start: calc(100% + 6px);
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  padding: 4px 8px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 18%, transparent));
+  border-radius: 7px;
+  background: var(--cx-surface-raised, var(--cx-surface, Canvas));
+  color: var(--cx-text, CanvasText);
+  box-shadow: 0 6px 18px
+    color-mix(in srgb, var(--cx-shadow, #000) 24%, transparent);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.cx-group-tab[data-compact="true"]:first-child:is(:hover, :focus-visible)::after {
+  inset-inline-start: 0;
+  transform: none;
+}
+
+.cx-archived-toggle-btn:is(:hover, :focus-visible)::after {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+  transform: none;
+}
+
+.cx-list-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.cx-list-action-btn {
+  width: var(--cx-header-control-size, 32px);
+  min-width: var(--cx-header-control-size, 32px);
+  height: var(--cx-header-control-size, 32px);
+  min-height: var(--cx-header-control-size, 32px);
+  border-radius: 8px;
+  padding: 0;
+}
+
+.cx-archived-toggle-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--cx-header-control-size, 32px);
+  min-width: var(--cx-header-control-size, 32px);
+  height: var(--cx-header-control-size, 32px);
+  min-height: var(--cx-header-control-size, 32px);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cx-muted, inherit);
+  font: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.cx-archived-toggle-btn:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 7%, transparent));
+  color: var(--cx-text, inherit);
+}
+
+.cx-archived-toggle-btn[aria-pressed="true"] {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-border, currentColor) 80%,
+    transparent
+  );
+  background: var(
+    --cx-surface-raised,
+    var(--cx-hover, color-mix(in srgb, currentColor 10%, transparent))
+  );
+  color: var(--cx-text, inherit);
+}
+
+.cx-archived-toggle-btn:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 1px;
+}
+
+.cx-toolbar-icon {
+  font-size: 16px;
+  flex-shrink: 0;
+}
+
+.cx-list-search-panel {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px var(--cx-column-inset, 12px) 4px;
+  flex-shrink: 0;
+}
+
+.cx-list-search-field {
+  flex: 1;
+  min-width: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-group-tab,
+  .cx-archived-toggle-btn {
+    transition: none;
+  }
+}

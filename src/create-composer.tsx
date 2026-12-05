@@ -1,0 +1,619 @@
+import type { CordisXModelDescriptor, CordisXSessionSummary } from 'cordisx/contracts'
+import { type ComponentProps, type ComponentType, useEffect, useRef, useState } from 'cordisx/react'
+import { Button, MarkdownEditor } from 'cordisx/ui'
+import { PlusGlyph, type ProviderIconMap, SendArrow } from './brand-icons.js'
+import { attachUnavailableNoteKey, ComposerFileTray } from './composer-file-tray.js'
+import { ComposerSubcard, RuntimeIconSwitcher } from './composer-subcard.js'
+import type { ComposerFilesController } from './use-composer-files.js'
+import { type Choices, defaults } from './create-settings.js'
+import { type CreateOpenMenu, CreateTargetMenus } from './create-target-menus.js'
+import { ExecutionPermissionMenu } from './execution-permission-menu.js'
+import { ComposerPopover, hasHostPopover } from './host-popover.js'
+import type { Copy } from './locales.js'
+import {
+  creationEfforts,
+  modelTargetKey,
+  preserveCompatibleEffort,
+  resolveCreateFastPolicy,
+  restoreRememberedEffort,
+} from './reasoning-effort.js'
+import {
+  collectLocalWorkspaces,
+  collectPairedSshWorkspaces,
+  findTargetForModel,
+  isAbsoluteCwd,
+  isLocalRuntimeTarget,
+  type PairedSshWorkspaceOption,
+  pickDefaultTarget,
+  pickTargetForLocalWorkspace,
+  pickTargetForPairedSshWorkspace,
+  resolveCreateWorkspace,
+  type RuntimeTarget,
+} from './runtime-targets.js'
+import type { Draft } from './session.js'
+import { WorkspacePicker } from './workspace-picker.js'
+
+const ComposerMarkdownEditor = MarkdownEditor as ComponentType<
+  ComponentProps<typeof MarkdownEditor> & { readonly maxLength?: number; readonly embedded?: boolean }
+>
+
+export { isAbsoluteCwd }
+
+export function modelSelectionKey(model: Pick<CordisXModelDescriptor, 'hostId' | 'ref'>) {
+  return JSON.stringify([model.hostId, model.ref.providerId, model.ref.modelId])
+}
+
+type Props = {
+  t: Copy
+  models: readonly CordisXModelDescriptor[]
+  sessions?: readonly CordisXSessionSummary[]
+  runtimeTargets?: readonly RuntimeTarget[]
+  providerIcons?: ProviderIconMap
+  providerFilter: string
+  setProviderFilter: (providerId: string) => void
+  chosen: string
+  setChosen: (refKey: string) => void
+  selectedModel?: CordisXModelDescriptor
+  choices: Choices
+  setChoices: (choices: Choices) => void
+  cwd: string
+  setCwd: (cwd: string) => void
+  draft: Draft
+  onDraftChange: (draft: Draft) => void
+  filesController: ComposerFilesController
+  busy: boolean
+  pending: boolean
+  canCreateAndSend: boolean
+  onSend: () => void
+}
+
+export function CreateComposer({
+  t,
+  models,
+  sessions = [],
+  runtimeTargets = [],
+  providerIcons,
+  providerFilter,
+  setProviderFilter,
+  chosen,
+  setChosen,
+  selectedModel,
+  choices,
+  setChoices,
+  cwd,
+  setCwd,
+  draft,
+  onDraftChange,
+  filesController,
+  busy,
+  pending,
+  canCreateAndSend,
+  onSend,
+}: Props) {
+  const [openMenu, setOpenMenu] = useState<CreateOpenMenu>(null)
+  const [noteOpen, setNoteOpen] = useState(false)
+  const [customPathDraft, setCustomPathDraft] = useState('')
+  const toolbarLeftRef = useRef<HTMLDivElement>(null)
+  const metaBarRef = useRef<HTMLDivElement>(null)
+  const plusWrapRef = useRef<HTMLDivElement>(null)
+  const runtimeBtnRef = useRef<HTMLButtonElement>(null)
+  const providerBtnRef = useRef<HTMLButtonElement>(null)
+  const modelBtnRef = useRef<HTMLButtonElement>(null)
+  const workspaceBtnRef = useRef<HTMLButtonElement>(null)
+  const permissionBtnRef = useRef<HTMLButtonElement>(null)
+  const customPathInputRef = useRef<HTMLInputElement>(null)
+  const noteRef = useRef<HTMLTextAreaElement>(null)
+  const lastLocalTargetKeyRef = useRef<string | undefined>(undefined)
+  const targetEffortsRef = useRef<Record<string, string>>({})
+
+  const closeMenu = (restoreFocus: boolean) => {
+    const current = openMenu
+    setOpenMenu(null)
+    if (!restoreFocus || !current) return
+    const target = current === 'plus'
+      ? plusWrapRef.current?.querySelector<HTMLButtonElement>('button') ?? null
+      : current === 'runtime'
+      ? runtimeBtnRef.current
+      : current === 'provider'
+      ? providerBtnRef.current
+      : current === 'workspace'
+      ? workspaceBtnRef.current
+      : current === 'permission'
+      ? permissionBtnRef.current
+      : modelBtnRef.current
+    requestAnimationFrame(() => target?.focus())
+  }
+
+  useEffect(() => {
+    if (!openMenu || hasHostPopover()) return
+    const onPointerDown = (event: PointerEvent) => {
+      const targetNode = event.target as Node
+      if (
+        (!toolbarLeftRef.current || !toolbarLeftRef.current.contains(targetNode))
+        && (!metaBarRef.current || !metaBarRef.current.contains(targetNode))
+      ) {
+        setOpenMenu(null)
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        closeMenu(true)
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [openMenu])
+
+  const hasRuntimeCatalog = runtimeTargets.length > 0
+  const matchedTarget = hasRuntimeCatalog && selectedModel
+    ? findTargetForModel(runtimeTargets, selectedModel.ref, selectedModel.hostId)
+    : undefined
+  const runtimes = hasRuntimeCatalog
+    ? [...new Map(runtimeTargets.map(rt => [rt.runtimeId, rt.runtimeLabel])).entries()].map(([id, label]) => ({
+      id,
+      label,
+    }))
+    : []
+  const activeRuntimeId = matchedTarget?.runtimeId
+  const runtimeScopedTargets = activeRuntimeId
+    ? runtimeTargets.filter(rt => rt.runtimeId === activeRuntimeId)
+    : []
+  const services = hasRuntimeCatalog && activeRuntimeId
+    ? [...new Map(runtimeScopedTargets.map(rt => [rt.serviceId, rt.serviceLabel])).entries()].map(([id, label]) => ({
+      id,
+      label,
+    }))
+    : []
+  const activeServiceId = matchedTarget?.serviceId
+  const activeProviderKey = hasRuntimeCatalog ? (matchedTarget?.serviceId ?? '') : providerFilter
+  const providers = [...new Set(models.map(m => m.ref.providerId))]
+  const filteredModels = hasRuntimeCatalog
+    ? (activeRuntimeId && activeServiceId
+      ? runtimeTargets
+        .filter(rt => rt.runtimeId === activeRuntimeId && rt.serviceId === activeServiceId)
+        .map(rt => rt.model)
+      : [])
+    : (providerFilter ? models.filter(m => m.ref.providerId === providerFilter) : models)
+
+  const features = selectedModel?.features ?? []
+  const supportsCreationSettings = features.includes('creation-settings/v1')
+  const efforts = creationEfforts(selectedModel)
+  const hasMcp = supportsCreationSettings && features.includes('restrict-configured-mcp/v1')
+
+  const selectEffort = (nextEffort: string) => {
+    if (selectedModel) {
+      const targetKey = modelTargetKey({
+        hostId: selectedModel.hostId,
+        providerId: selectedModel.ref.providerId,
+        modelId: selectedModel.ref.modelId,
+      })
+      if (nextEffort) targetEffortsRef.current[targetKey] = nextEffort
+      else delete targetEffortsRef.current[targetKey]
+    }
+    setChoices({ ...choices, effort: nextEffort })
+  }
+
+  const selectFastMode = (enabled: boolean) => {
+    if (!resolveCreateFastPolicy(selectedModel).writable) return
+    setChoices({ ...choices, fastMode: enabled })
+  }
+
+  const selectRuntime = (runtimeId: string) => {
+    if (runtimeId !== activeRuntimeId) {
+      const nextTarget = pickDefaultTarget(runtimeTargets.filter(item => item.runtimeId === runtimeId))
+      if (nextTarget) {
+        setChosen(modelSelectionKey(nextTarget.model))
+        setProviderFilter(nextTarget.model.ref.providerId)
+        setChoices({ ...defaults, effort: resolveNextEffort(nextTarget.model, false) })
+      }
+    }
+    closeMenu(true)
+  }
+
+  const resolveNextEffort = (nextModel: CordisXModelDescriptor, preserveCurrent: boolean): string => {
+    const allowed = creationEfforts(nextModel)
+    if (allowed.length === 0) return ''
+    const remembered = restoreRememberedEffort({
+      targetEfforts: targetEffortsRef.current,
+      model: nextModel,
+      allowedEfforts: allowed,
+    })
+    if (remembered) return remembered
+    if (!preserveCurrent) return ''
+    return preserveCompatibleEffort(nextModel, choices.effort || undefined) ?? ''
+  }
+
+  const workspace = resolveCreateWorkspace({
+    localCwd: cwd,
+    target: matchedTarget,
+    hasRuntimeCatalog,
+  })
+  const localTargets = hasRuntimeCatalog ? runtimeTargets.filter(isLocalRuntimeTarget) : []
+  const canUseLocalWorkspace = !hasRuntimeCatalog || localTargets.length > 0
+  const pairedSshOptions = collectPairedSshWorkspaces(runtimeTargets)
+  const discoveredLocalDirs = collectLocalWorkspaces(sessions, runtimeTargets)
+  const localDirectoryOptions = isAbsoluteCwd(cwd) && !discoveredLocalDirs.includes(cwd.trim())
+    ? [cwd.trim(), ...discoveredLocalDirs]
+    : discoveredLocalDirs
+
+  if (workspace.kind === 'local' && matchedTarget) {
+    lastLocalTargetKeyRef.current = modelSelectionKey(matchedTarget.model)
+  }
+
+  const applyTargetSelection = (nextTarget: RuntimeTarget) => {
+    setChosen(modelSelectionKey(nextTarget.model))
+    setProviderFilter(nextTarget.model.ref.providerId)
+    setChoices({ ...defaults, effort: resolveNextEffort(nextTarget.model, true) })
+  }
+
+  const selectLocalDirectory = (nextPath: string) => {
+    const trimmed = nextPath.trim()
+    if (!isAbsoluteCwd(trimmed)) return
+    setCwd(trimmed)
+    if (hasRuntimeCatalog && workspace.kind !== 'local') {
+      const nextLocal = pickTargetForLocalWorkspace(runtimeTargets, lastLocalTargetKeyRef.current, {
+        serviceId: matchedTarget?.serviceId,
+        modelId: selectedModel?.ref.modelId,
+      })
+      if (nextLocal) applyTargetSelection(nextLocal)
+    }
+    setCustomPathDraft('')
+    closeMenu(true)
+  }
+
+  const selectPairedSshOption = (option: PairedSshWorkspaceOption) => {
+    const nextRemote = pickTargetForPairedSshWorkspace(runtimeTargets, option, {
+      serviceId: matchedTarget?.serviceId,
+      modelId: selectedModel?.ref.modelId,
+    })
+    if (nextRemote) applyTargetSelection(nextRemote)
+    closeMenu(true)
+  }
+
+  const openWorkspacePicker = () => {
+    if (openMenu === 'workspace') {
+      closeMenu(true)
+      return
+    }
+    setCustomPathDraft(workspace.kind === 'local' ? cwd : '')
+    setOpenMenu('workspace')
+    if (canUseLocalWorkspace && localDirectoryOptions.length === 0) {
+      requestAnimationFrame(() => customPathInputRef.current?.focus())
+    }
+  }
+
+  const cwdValid = workspace.valid
+  const runtimeMatched = !hasRuntimeCatalog || !!matchedTarget
+  const showNote = noteOpen || !!draft.note
+  const hasFiles = filesController.files.length > 0
+  const filesBlocked = filesController.reading
+    || filesController.pasteRejectionBlocked
+    || (hasFiles && !filesController.sendEvaluation.allowed)
+  const hasOutgoingContent = Boolean(draft.text.trim() || hasFiles)
+  const sendDisabled = busy || pending || !canCreateAndSend || !selectedModel || !runtimeMatched || !cwdValid
+    || !hasOutgoingContent || filesBlocked
+  const attachHint = filesController.capability.canSelectImages
+    ? t('attach.hint.text.images')
+    : t('attach.hint.text.only')
+
+  return (
+    <div className='cx-create-stage'>
+      <div className='cx-create-composer-frame'>
+        {!canCreateAndSend && <p className='cx-notice cx-notice-warn' role='status'>{t('capability.missing')}</p>}
+        <ComposerFileTray
+          t={t}
+          files={filesController.files}
+          sendEvaluation={filesController.sendEvaluation}
+          rejections={filesController.rejections}
+          disabledPasteNames={filesController.disabledPasteNames}
+          pasteRejectionBlocked={filesController.pasteRejectionBlocked}
+          busy={busy}
+          onRemoveFile={filesController.removeFile}
+          onDismissNotices={filesController.dismissNotices}
+        />
+        <div className='cx-composer-stack'>
+          <div className='cx-composer-box' onPaste={filesController.handlePaste}>
+            <input
+              ref={filesController.inputRef}
+              type='file'
+              multiple
+              accept={filesController.capability.acceptAttr}
+              className='cx-visually-hidden'
+              tabIndex={-1}
+              aria-hidden='true'
+              onChange={filesController.handleFileInputChange}
+            />
+            {hasHostPopover()
+              ? (
+                <ComposerMarkdownEditor
+                  embedded
+                  className='cx-composer-editor'
+                  aria-label={t('message')}
+                  placeholder={t('message.placeholder')}
+                  disabled={busy}
+                  maxLength={24000}
+                  value={draft.text}
+                  onValueChange={text => onDraftChange({ ...draft, text })}
+                  onKeyDown={e => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      if (!sendDisabled) {
+                        e.preventDefault()
+                        onSend()
+                      }
+                    }
+                  }}
+                />
+              )
+              : (
+                <textarea
+                  className='cx-composer-textarea'
+                  aria-label={t('message')}
+                  placeholder={t('message.placeholder')}
+                  disabled={busy}
+                  value={draft.text}
+                  maxLength={24000}
+                  onChange={e => onDraftChange({ ...draft, text: e.currentTarget.value })}
+                  onKeyDown={e => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      if (!sendDisabled) {
+                        e.preventDefault()
+                        onSend()
+                      }
+                    }
+                  }}
+                />
+              )}
+            {showNote && (
+              <div className='cx-note-panel'>
+                <div className='cx-note-header'>
+                  <span className='cx-note-label'>{t('note')}</span>
+                  {!draft.note && (
+                    <Button
+                      variant='ghost'
+                      presentation='icon'
+                      className='cx-note-close'
+                      aria-label={t('cancel')}
+                      title={t('cancel')}
+                      onClick={() => setNoteOpen(false)}
+                    >
+                      <span aria-hidden='true'>×</span>
+                    </Button>
+                  )}
+                </div>
+                <textarea
+                  ref={noteRef}
+                  className='cx-chat-input cx-note-textarea'
+                  aria-label={t('note')}
+                  placeholder={t('note.placeholder')}
+                  disabled={busy}
+                  value={draft.note}
+                  maxLength={4000}
+                  onChange={e => onDraftChange({ ...draft, note: e.currentTarget.value })}
+                />
+              </div>
+            )}
+            <div className='cx-composer-bar'>
+              <div className='cx-composer-left' ref={toolbarLeftRef}>
+                <div ref={plusWrapRef}>
+                  <ComposerPopover
+                    open={openMenu === 'plus'}
+                    onOpenChange={next => setOpenMenu(next ? 'plus' : null)}
+                    role='menu'
+                    aria-label={t('more.actions')}
+                    className='cx-composer-menu'
+                    trigger={
+                      <Button
+                        variant='ghost'
+                        presentation='icon'
+                        className='cx-composer-plus'
+                        aria-label={t('more.actions')}
+                        title={t('more.actions')}
+                        aria-haspopup='menu'
+                        aria-expanded={openMenu === 'plus'}
+                        onClick={() => setOpenMenu(current => current === 'plus' ? null : 'plus')}
+                      >
+                        <PlusGlyph />
+                      </Button>
+                    }
+                    content={
+                      <>
+                        <button
+                          type='button'
+                          role='menuitem'
+                          className='cx-composer-menu-item'
+                          onClick={() => {
+                            setOpenMenu(null)
+                            if (showNote && !draft.note) {
+                              setNoteOpen(false)
+                            } else {
+                              setNoteOpen(true)
+                              requestAnimationFrame(() => noteRef.current?.focus())
+                            }
+                          }}
+                        >
+                          <span>{t('add.note')}</span>
+                        </button>
+                        {filesController.capability.canSelectText
+                          ? (
+                            <button
+                              type='button'
+                              role='menuitem'
+                              className='cx-composer-menu-item cx-composer-menu-item-stacked'
+                              disabled={busy}
+                              title={attachHint}
+                              onClick={() => {
+                                setOpenMenu(null)
+                                filesController.openFilePicker()
+                              }}
+                            >
+                              <span className='cx-menu-item-title'>{t('attach.file')}</span>
+                              <span className='cx-menu-item-note'>{attachHint}</span>
+                            </button>
+                          )
+                          : (
+                            <button
+                              type='button'
+                              role='menuitem'
+                              className='cx-composer-menu-item cx-composer-menu-item-disabled'
+                              disabled
+                              aria-disabled='true'
+                              title={t(attachUnavailableNoteKey(filesController.capability.unavailableReason))}
+                            >
+                              <span className='cx-menu-item-title'>{t('attach.file')}</span>
+                              <span className='cx-menu-item-note'>
+                                {t(attachUnavailableNoteKey(filesController.capability.unavailableReason))}
+                              </span>
+                            </button>
+                          )}
+                      </>
+                    }
+                  />
+                </div>
+
+                <CreateTargetMenus
+                  t={t}
+                  openMenu={openMenu}
+                  setOpenMenu={setOpenMenu}
+                  closeMenu={closeMenu}
+                  busy={busy}
+                  hasRuntimeCatalog={hasRuntimeCatalog}
+                  runtimeScopedTargets={runtimeScopedTargets}
+                  services={services}
+                  providers={providers}
+                  models={models}
+                  filteredModels={filteredModels}
+                  matchedTarget={matchedTarget}
+                  activeRuntimeId={activeRuntimeId}
+                  activeServiceId={activeServiceId}
+                  activeProviderKey={activeProviderKey}
+                  providerFilter={providerFilter}
+                  setProviderFilter={setProviderFilter}
+                  chosen={chosen}
+                  setChosen={setChosen}
+                  selectedModel={selectedModel}
+                  choices={choices}
+                  setChoices={setChoices}
+                  onSelectEffort={selectEffort}
+                  onSelectFastMode={selectFastMode}
+                  resolveNextEffort={resolveNextEffort}
+                  efforts={efforts}
+                  providerIcons={providerIcons}
+                  providerBtnRef={providerBtnRef}
+                  modelBtnRef={modelBtnRef}
+                />
+              </div>
+
+              <div className='cx-composer-actions'>
+                <Button
+                  variant='primary'
+                  presentation='icon'
+                  className='cx-composer-send'
+                  disabled={sendDisabled}
+                  aria-label={t('create.send')}
+                  title={`${t('create.send')} (${t('shortcut.submit')})`}
+                  onClick={onSend}
+                >
+                  <SendArrow />
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          <ComposerSubcard
+            containerRef={metaBarRef}
+            left={
+              <>
+                <WorkspacePicker
+                  t={t}
+                  open={openMenu === 'workspace'}
+                  busy={busy}
+                  cwd={cwd}
+                  workspace={workspace}
+                  matchedTarget={matchedTarget}
+                  canUseLocalWorkspace={canUseLocalWorkspace}
+                  localDirectoryOptions={localDirectoryOptions}
+                  pairedSshOptions={pairedSshOptions}
+                  customPathDraft={customPathDraft}
+                  onCustomPathDraftChange={setCustomPathDraft}
+                  workspaceBtnRef={workspaceBtnRef}
+                  customPathInputRef={customPathInputRef}
+                  onOpenWorkspacePicker={openWorkspacePicker}
+                  onClose={closeMenu}
+                  onSelectLocalDirectory={selectLocalDirectory}
+                  onSelectPairedSshOption={selectPairedSshOption}
+                />
+                <ExecutionPermissionMenu
+                  t={t}
+                  policy={undefined}
+                  open={openMenu === 'permission'}
+                  onOpenChange={next => setOpenMenu(next ? 'permission' : null)}
+                  triggerRef={permissionBtnRef}
+                  busy={busy}
+                />
+                {hasMcp && (
+                  <details className='cx-disclosure cx-mcp-disclosure'>
+                    <summary className='cx-disclosure-summary'>{t('mcp.services')}</summary>
+                    <div className='cx-disclosure-panel'>
+                      <label className='cx-chat-label'>
+                        <span className='cx-label-text'>{t('mcp.services')}</span>
+                        <select
+                          className='cx-chat-input cx-select'
+                          aria-label={t('mcp.services')}
+                          value={choices.mcp}
+                          onChange={e => setChoices({ ...choices, mcp: e.currentTarget.value as Choices['mcp'] })}
+                        >
+                          <option value='default'>{t('provider.default')}</option>
+                          {features.includes('review-mcp/v1') && <option value='review'>{t('review.mcp')}</option>}
+                          <option value='all'>{t('disable.configured')}</option>
+                          <option value='named'>{t('disable.named')}</option>
+                        </select>
+                      </label>
+                      {choices.mcp === 'named' && (
+                        <label className='cx-chat-label'>
+                          <span className='cx-label-text'>{t('server.names')}</span>
+                          <input
+                            className='cx-chat-input'
+                            maxLength={4159}
+                            value={choices.names}
+                            onChange={e => setChoices({ ...choices, names: e.currentTarget.value })}
+                          />
+                        </label>
+                      )}
+                      <small className='cx-chat-caption'>
+                        {t(selectedModel?.hostId === 'agy-local' ? 'agy.tools' : 'builtins.host')}
+                      </small>
+                    </div>
+                  </details>
+                )}
+              </>
+            }
+            right={
+              <RuntimeIconSwitcher
+                t={t}
+                hasRuntimeCatalog={hasRuntimeCatalog}
+                runtimes={runtimes}
+                activeRuntimeId={activeRuntimeId}
+                activeRuntimeLabel={matchedTarget?.runtimeLabel}
+                open={openMenu === 'runtime'}
+                onOpenChange={next => setOpenMenu(next ? 'runtime' : null)}
+                onSelectRuntime={selectRuntime}
+                triggerRef={runtimeBtnRef}
+                disabled={busy}
+              />
+            }
+          />
+        </div>
+        {!cwdValid && (
+          <p className='cx-cwd-hint' role='status'>
+            {workspace.kind === 'invalid-remote' ? t('workspace.ssh.invalid') : t('cwd.required')}
+          </p>
+        )}
+      </div>
+    </div>
+  )
+}
