@@ -8,7 +8,8 @@ const MAX_QUOTE_CHARS = 4_000
 const MAX_DRAFT_CHARS = 24_000
 const MAX_NOTE_CHARS = 4_000
 const MAX_EXCERPT_CHARS = 800
-const MAX_TIMELINE_SNIPPET = 56
+const MAX_TIMELINE_SNIPPET = 120
+const MAX_TIMELINE_REPLY = 240
 
 export type MessageCommentTarget = {
   readonly sessionRef: Ref
@@ -27,6 +28,7 @@ export type SessionTimelineEntry = {
   readonly state: CordisXTurnProjection['state']
   readonly labelKind: 'user' | 'assistant' | 'tool' | 'compaction' | 'error' | 'unknown'
   readonly snippet: string
+  readonly replySnippet?: string
   readonly imageCount?: number
   readonly hasToolActivity: boolean
   readonly hasUnknownActivity: boolean
@@ -176,7 +178,12 @@ export function buildSessionTimeline(chat: CordisXSessionProjection | undefined)
       item =>
         item.kind === 'user-message' && (Boolean(item.text?.trim()) || parseUserAttachmentSummary(item) !== undefined),
     )
-    const assistantItem = turn.items.find(item => item.kind === 'assistant-message' && item.text?.trim())
+    const assistantItem = turn.items.findLast(
+      item => item.kind === 'assistant-message' && Boolean(extractMessageCopyBody(item.text).body.trim()),
+    )
+    const replySnippet = assistantItem
+      ? summarizeSnippet(extractMessageCopyBody(assistantItem.text).body, MAX_TIMELINE_REPLY)
+      : ''
     const parsedActivities = turn.items.map(item => ({ item, activity: parseHistoryActivity(item) }))
     const hasToolActivity = parsedActivities.some(
       ({ item, activity }) => activity?.kind === 'tool' || (!activity && item.kind === 'tool'),
@@ -202,6 +209,7 @@ export function buildSessionTimeline(chat: CordisXSessionProjection | undefined)
         state: turn.state,
         labelKind: 'user',
         snippet: summarizeSnippet(body),
+        ...(replySnippet ? { replySnippet } : {}),
         ...(imageCount ? { imageCount } : {}),
         hasToolActivity,
         hasUnknownActivity,
@@ -216,6 +224,7 @@ export function buildSessionTimeline(chat: CordisXSessionProjection | undefined)
         state: turn.state,
         labelKind: 'assistant',
         snippet: summarizeSnippet(body),
+        ...(replySnippet ? { replySnippet } : {}),
         hasToolActivity,
         hasUnknownActivity,
       })

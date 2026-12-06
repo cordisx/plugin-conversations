@@ -55,31 +55,23 @@ export function useContinuationLinks(input: {
   return { view, openPeer }
 }
 
-/** Manages desktop/narrow timeline open state, active entry tracking, and focus-preserving jump/highlight. */
+/** Manages active timeline entry tracking and focus-preserving jump/highlight. */
 export function useSessionTimelineNav(input: {
   readonly entries: readonly UnifiedTimelineEntry[]
-  readonly narrow: boolean
   readonly logRef: RefObject<HTMLDivElement | null>
   readonly stickBottom: { current: boolean }
   readonly live: () => boolean
 }) {
-  const { entries, narrow, logRef, stickBottom, live } = input
-  const [desktopOpen, setDesktopOpen] = useState(true)
-  const [drawerOpen, setDrawerOpen] = useState(false)
+  const { entries, logRef, stickBottom, live } = input
   const [activeEntryId, setActiveEntryId] = useState<string | undefined>(undefined)
   const [highlightedEntryId, setHighlightedEntryId] = useState<string | undefined>(undefined)
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-
-  useEffect(() => {
-    if (!narrow) setDrawerOpen(false)
-  }, [narrow])
 
   useEffect(() => () => {
     if (highlightTimerRef.current !== undefined) clearTimeout(highlightTimerRef.current)
   }, [])
 
-  const hasTimeline = entries.length >= 2 || entries.some(entry => entry.kind === 'continuation')
-  const open = hasTimeline && (narrow ? drawerOpen : desktopOpen)
+  const hasTimeline = entries.length > 0
   const effectiveActiveEntryId = activeEntryId && entries.some(entry => entry.entryId === activeEntryId)
     ? activeEntryId
     : entries.at(-1)?.entryId
@@ -102,23 +94,13 @@ export function useSessionTimelineNav(input: {
       && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     targetEl.scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' })
     targetEl.focus({ preventScroll: true })
-    if (narrow) setDrawerOpen(false)
   }
 
   return {
     hasTimeline,
-    open,
     effectiveActiveEntryId,
     highlightedEntryId,
     setActiveEntryId,
     jumpToEntry,
-    toggle: () => {
-      if (narrow) setDrawerOpen(prev => !prev)
-      else setDesktopOpen(prev => !prev)
-    },
-    close: () => {
-      if (narrow) setDrawerOpen(false)
-      else setDesktopOpen(false)
-    },
   }
 }

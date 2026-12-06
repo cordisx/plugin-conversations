@@ -30,9 +30,6 @@ type Props = {
   readonly error: string
   readonly feedback: string
   readonly unsupportedQuestion: boolean
-  readonly hasTimeline: boolean
-  readonly timelineOpen: boolean
-  readonly onToggleTimeline: () => void
   readonly onExpandList?: () => void
   readonly onBack?: () => void
   readonly resolveSessionLink?: (ref: Ref) => Promise<string | undefined>
@@ -66,9 +63,6 @@ export function ChatHeader({
   error,
   feedback,
   unsupportedQuestion,
-  hasTimeline,
-  timelineOpen,
-  onToggleTimeline,
   onExpandList,
   onBack,
   resolveSessionLink,
@@ -208,19 +202,6 @@ export function ChatHeader({
         </div>
         {chat && (
           <div className='cx-header-actions'>
-            {hasTimeline && (
-              <Button
-                variant='ghost'
-                presentation='icon'
-                className='cx-timeline-toggle-btn'
-                aria-label={t('timeline.toggle')}
-                title={t('timeline.toggle')}
-                aria-expanded={timelineOpen}
-                onClick={onToggleTimeline}
-              >
-                <Icon name='session' className='cx-btn-icon' aria-hidden='true' />
-              </Button>
-            )}
             {sessionControlCaps.canRestore && (
               <Button
                 variant='ghost'

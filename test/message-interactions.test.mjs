@@ -24,6 +24,11 @@ const { extractPastedFileNames, removeStagedTurnFile } = await import('../src/co
 const { messages } = await import('../src/locales.ts')
 const { serializeMessage } = await import('../src/prefix.ts')
 const { Notebook, outgoing } = await import('../src/session.ts')
+const {
+  clampTimelineCardTop,
+  projectTimelineEntryPreview,
+  resolveTimelineTickTier,
+} = await import('../src/timeline-model.ts')
 
 const SESSION_REF = { providerId: 'codex', remoteSessionId: 'session-42' }
 const OTHER_SESSION_REF = { providerId: 'codex', remoteSessionId: 'session-99' }
@@ -170,6 +175,7 @@ test('buildSessionTimeline and extractUserMessageHistory track real turns and hi
           kind: 'user-message',
           text: serializeMessage({ source: { id: 'web' } }, 'First question'),
         },
+        { id: 'a1-draft', kind: 'assistant-message', text: 'Interim reply' },
         { id: 'a1', kind: 'assistant-message', text: 'First answer' },
       ],
     },
@@ -197,17 +203,108 @@ test('buildSessionTimeline and extractUserMessageHistory track real turns and hi
   const timeline = buildSessionTimeline(chat)
   assert.equal(timeline.length, 3)
   assert.deepEqual(
-    timeline.map(e => ({ turnId: e.turnId, labelKind: e.labelKind, snippet: e.snippet, state: e.state })),
+    timeline.map(e => ({
+      turnId: e.turnId,
+      labelKind: e.labelKind,
+      snippet: e.snippet,
+      replySnippet: e.replySnippet,
+      state: e.state,
+    })),
     [
-      { turnId: 't1', labelKind: 'user', snippet: 'First question', state: 'completed' },
-      { turnId: 't2', labelKind: 'user', snippet: 'Second question', state: 'failed' },
-      { turnId: 't3', labelKind: 'tool', snippet: 'git status', state: 'in-progress' },
+      { turnId: 't1', labelKind: 'user', snippet: 'First question', replySnippet: 'First answer', state: 'completed' },
+      { turnId: 't2', labelKind: 'user', snippet: 'Second question', replySnippet: undefined, state: 'failed' },
+      { turnId: 't3', labelKind: 'tool', snippet: 'git status', replySnippet: undefined, state: 'in-progress' },
     ],
   )
   assert.equal(timeline[1]?.hasToolActivity, true)
   assert.equal(timeline[1]?.hasUnknownActivity, true)
 
   assert.deepEqual(extractUserMessageHistory(chat), ['First question', 'Second question'])
+})
+
+test('timeline model resolves wave tiers, clamps preview cards inside stage bounds, and projects real previews honestly', () => {
+  const en = messages(1)
+  const t = key => en[key]
+
+  assert.deepEqual(
+    [0, 1, 2, 3, 4].map(idx => resolveTimelineTickTier(idx, null)),
+    ['rest', 'rest', 'rest', 'rest', 'rest'],
+  )
+  assert.deepEqual(
+    [0, 1, 2, 3, 4, 5, 6, 7, 8].map(idx => resolveTimelineTickTier(idx, 4)),
+    ['rest', '3', '2', '1', '0', '1', '2', '3', 'rest'],
+  )
+  assert.deepEqual(
+    [0, 1, 2, 3, 4].map(idx => resolveTimelineTickTier(idx, 0)),
+    ['0', '1', '2', '3', 'rest'],
+  )
+
+  assert.equal(clampTimelineCardTop({ anchorY: 16, cardHeight: 100, stageHeight: 500, padding: 10 }), 10)
+  assert.equal(clampTimelineCardTop({ anchorY: 250, cardHeight: 100, stageHeight: 500, padding: 10 }), 200)
+  assert.equal(clampTimelineCardTop({ anchorY: 490, cardHeight: 100, stageHeight: 500, padding: 10 }), 390)
+  assert.equal(clampTimelineCardTop({ anchorY: 40, cardHeight: 140, stageHeight: 120, padding: 10 }), 10)
+
+  const normalPreview = projectTimelineEntryPreview(
+    {
+      kind: 'turn',
+      entryId: 't1',
+      turnId: 't1',
+      index: 1,
+      state: 'completed',
+      labelKind: 'user',
+      snippet: 'Summarize the API diff',
+      replySnippet: 'Three endpoints changed in the latest commit.',
+      hasToolActivity: false,
+      hasUnknownActivity: false,
+    },
+    t,
+  )
+  assert.equal(normalPreview.title, 'Summarize the API diff')
+  assert.equal(normalPreview.summary, 'Three endpoints changed in the latest commit.')
+  assert.equal(normalPreview.status, undefined)
+
+  const imageStreamingPreview = projectTimelineEntryPreview(
+    {
+      kind: 'turn',
+      entryId: 't2',
+      turnId: 't2',
+      index: 2,
+      state: 'in-progress',
+      labelKind: 'user',
+      snippet: '',
+      replySnippet: 'Inspecting screenshot layout…',
+      imageCount: 2,
+      hasToolActivity: false,
+      hasUnknownActivity: false,
+    },
+    t,
+  )
+  assert.equal(imageStreamingPreview.title, `2 ${en['message.images.many']}`)
+  assert.equal(imageStreamingPreview.summary, 'Inspecting screenshot layout…')
+  assert.equal(imageStreamingPreview.status, en['state.in.progress'])
+
+  const hiddenPeerPreview = projectTimelineEntryPreview(
+    {
+      kind: 'continuation',
+      entryId: 'continuation:outgoing:op-hidden',
+      event: {
+        eventId: 'continuation:outgoing:op-hidden',
+        operationId: 'op-hidden',
+        direction: 'outgoing',
+        mode: 'linked',
+        scope: 'general',
+        source: 'host',
+        peerVisible: false,
+        peerRef: OTHER_SESSION_REF,
+        peerDisplay: { runtimeLabel: 'Secret Runtime', serviceLabel: 'Secret Service' },
+      },
+    },
+    t,
+  )
+  assert.equal(hiddenPeerPreview.title, en['continuation.history.to'])
+  assert.ok(hiddenPeerPreview.summary?.includes(en['continuation.history.peer.hidden']))
+  assert.equal(hiddenPeerPreview.summary?.includes('session-99'), false)
+  assert.equal(hiddenPeerPreview.title.includes('Secret'), false)
 })
 
 test('extractHistoricalDraftCandidate parses valid envelopes, keeps invalid prefixes verbatim, and excludes image-only or streaming items', () => {
@@ -675,6 +772,8 @@ test('locales and UI source modules honor public API boundaries, real stylesheet
     readFile(new URL('../src/continuation-history.ts', import.meta.url), 'utf8'),
     readFile(new URL('../src/continuation-event-card.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/use-continuation-links.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../src/timeline-model.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../src/session-timeline.css', import.meta.url), 'utf8'),
   ])
 
   for (const content of files) {
@@ -688,11 +787,15 @@ test('locales and UI source modules honor public API boundaries, real stylesheet
     )
   }
 
-  // Timeline renders when entries >= 2 or continuation entry is present; CSS never pierces Host internal .cxr-* classes.
-  assert.match(files[13], /entries\.length < 2/u)
+  // Timeline renders for any real entry (including single-turn/continuation) and hides on empty history; CSS never pierces Host .cxr-* classes.
+  assert.match(files[13], /entries\.length === 0/u)
   assert.match(files[13], /entry\.kind === 'continuation'/u)
   assert.match(files[22], /import '\.\/message-history\.css'/u)
+  assert.match(files[22], /import '\.\/session-timeline\.css'/u)
   assert.doesNotMatch(files[23], /\.cxr-/u)
+  assert.doesNotMatch(files[28], /\.cxr-/u)
+  assert.doesNotMatch(files[17], /cx-timeline-toggle-btn/u)
+  assert.doesNotMatch(files[27], /TIMELINE_TICK_WIDTHS|timelineTickWidthPx/u)
   assert.match(files[25], /data-continuation-id=\{event\.eventId\}/u)
   assert.doesNotMatch(files[24], /Date\.now\(|new Date\(/u)
   // Chat header does not add proactive continuation or refresh buttons.

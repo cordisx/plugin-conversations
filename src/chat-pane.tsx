@@ -281,7 +281,6 @@ export function ChatPane(
   )
   const timelineNav = useSessionTimelineNav({
     entries: timelineEntries,
-    narrow,
     logRef,
     stickBottom,
     live: () => alive.current,
@@ -576,9 +575,6 @@ export function ChatPane(
         error={error}
         feedback={feedback}
         unsupportedQuestion={unsupportedQuestion}
-        hasTimeline={timelineNav.hasTimeline}
-        timelineOpen={timelineNav.open}
-        onToggleTimeline={timelineNav.toggle}
         onExpandList={onExpandList}
         onBack={onBack}
         resolveSessionLink={resolveSessionLink}
@@ -598,14 +594,16 @@ export function ChatPane(
         onFeedback={setTransientFeedback}
         onError={showError}
       />
-      <div className='cx-chat-stage'>
+      <div
+        className='cx-chat-stage'
+        data-has-timeline={timelineNav.hasTimeline ? 'true' : undefined}
+        data-timeline-narrow={narrow && timelineNav.hasTimeline ? 'true' : undefined}
+      >
         <SessionTimeline
           t={t}
           entries={timelineEntries}
           activeEntryId={timelineNav.effectiveActiveEntryId}
-          open={timelineNav.open}
           narrow={narrow}
-          onClose={timelineNav.close}
           onSelectEntry={timelineNav.jumpToEntry}
         />
         <ChatTurnList

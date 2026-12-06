@@ -1,0 +1,269 @@
+/* Left-edge minimalist tick timeline with wave expansion and floating preview card. */
+
+.cx-timeline-overlay {
+  --cx-tick-w-0: 52px;
+  --cx-tick-w-1: 40px;
+  --cx-tick-w-2: 28px;
+  --cx-tick-w-3: 20px;
+  --cx-tick-inset: 10px;
+  --cx-tick-hit: 32px;
+  --cx-tick-hit-expanded: 74px;
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  overflow: hidden;
+  color: var(--cx-text, inherit);
+  pointer-events: none;
+}
+
+.cx-timeline-nav {
+  position: absolute;
+  inset-block: 10px;
+  inset-inline-start: 0;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.cx-timeline-list {
+  display: flex;
+  flex-direction: column;
+  width: var(--cx-tick-hit-expanded);
+  max-height: 100%;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 6px 0;
+  pointer-events: none;
+}
+
+.cx-timeline-list::-webkit-scrollbar {
+  display: none;
+}
+
+.cx-timeline-btn {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: var(--cx-tick-hit);
+  height: 20px;
+  padding: 0;
+  padding-inline-start: var(--cx-tick-inset);
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  box-sizing: border-box;
+  cursor: pointer;
+  flex-shrink: 0;
+  pointer-events: auto;
+}
+
+.cx-timeline-nav[data-expanded="true"] .cx-timeline-btn {
+  width: var(--cx-tick-hit-expanded);
+}
+
+.cx-timeline-btn:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: -2px;
+}
+
+.cx-timeline-tick {
+  display: block;
+  width: 12px;
+  height: 3.5px;
+  border-radius: 1.5px;
+  background: color-mix(in srgb, currentColor 20%, transparent);
+  transition: width 150ms ease-out, background-color 150ms ease;
+}
+
+.cx-timeline-btn[data-distance="3"] .cx-timeline-tick {
+  width: var(--cx-tick-w-3);
+  background: color-mix(in srgb, currentColor 20%, transparent);
+}
+
+.cx-timeline-btn[data-distance="2"] .cx-timeline-tick {
+  width: var(--cx-tick-w-2);
+  background: color-mix(in srgb, currentColor 28%, transparent);
+}
+
+.cx-timeline-btn[data-distance="1"] .cx-timeline-tick {
+  width: var(--cx-tick-w-1);
+  background: color-mix(in srgb, currentColor 38%, transparent);
+}
+
+.cx-timeline-btn[data-current="true"] .cx-timeline-tick {
+  background: color-mix(in srgb, currentColor 56%, transparent);
+}
+
+.cx-timeline-btn[data-distance="0"] .cx-timeline-tick,
+.cx-timeline-btn[data-preview="true"] .cx-timeline-tick {
+  width: var(--cx-tick-w-0);
+  background: var(--cx-text, currentColor);
+}
+
+.cx-timeline-btn[data-kind="continuation"] .cx-timeline-tick {
+  background: color-mix(
+    in srgb,
+    var(--cx-primary, currentColor) 44%,
+    transparent
+  );
+}
+
+.cx-timeline-btn-cont[data-current="true"] .cx-timeline-tick {
+  background: color-mix(
+    in srgb,
+    var(--cx-primary, currentColor) 76%,
+    transparent
+  );
+}
+
+.cx-timeline-btn-cont[data-preview="true"] .cx-timeline-tick {
+  background: var(--cx-primary, currentColor);
+}
+
+.cx-timeline-preview {
+  position: absolute;
+  inset-inline-start: var(--cx-tick-hit-expanded);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(23rem, calc(100% - 86px));
+  max-height: calc(100% - 20px);
+  padding: 13px 16px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 12%, transparent));
+  border-radius: 14px;
+  background: var(--cx-surface-raised, var(--cx-surface, Canvas));
+  color: var(--cx-text, inherit);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  box-shadow: 0 8px 24px
+    var(--cx-shadow, color-mix(in srgb, #000 14%, transparent));
+  pointer-events: auto;
+  visibility: hidden;
+  transition: top 110ms ease-out;
+}
+
+.cx-timeline-preview[data-positioned="true"] {
+  visibility: visible;
+}
+
+.cx-timeline-preview:hover {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-text, currentColor) 22%,
+    var(--cx-border, transparent)
+  );
+}
+
+.cx-timeline-preview-title {
+  display: block;
+  min-width: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--cx-text, inherit);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-timeline-preview-summary {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  min-width: 0;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--cx-muted, color-mix(in srgb, currentColor 62%, transparent));
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.cx-timeline-preview-status {
+  display: block;
+  min-width: 0;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: var(--cx-muted, color-mix(in srgb, currentColor 58%, transparent));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-chat-stage[data-has-timeline="true"] .cx-chat-log {
+  padding-inline-start: 32px;
+}
+
+.cx-chat-stage[data-timeline-narrow="true"] .cx-chat-log {
+  padding-inline-start: 26px;
+}
+
+.cx-timeline-overlay[data-narrow="true"] {
+  --cx-tick-w-0: 42px;
+  --cx-tick-w-1: 32px;
+  --cx-tick-w-2: 22px;
+  --cx-tick-w-3: 16px;
+  --cx-tick-inset: 6px;
+  --cx-tick-hit: 26px;
+  --cx-tick-hit-expanded: 56px;
+}
+
+.cx-timeline-overlay[data-narrow="true"] .cx-timeline-preview {
+  width: min(20rem, calc(100% - 66px));
+  padding: 11px 13px;
+}
+
+@media (max-width: 760px) {
+  .cx-chat-stage[data-has-timeline="true"] .cx-chat-log {
+    padding-inline-start: 26px;
+  }
+
+  .cx-timeline-overlay {
+    --cx-tick-w-0: 42px;
+    --cx-tick-w-1: 32px;
+    --cx-tick-w-2: 22px;
+    --cx-tick-w-3: 16px;
+    --cx-tick-inset: 6px;
+    --cx-tick-hit: 26px;
+    --cx-tick-hit-expanded: 56px;
+  }
+
+  .cx-timeline-preview {
+    width: min(20rem, calc(100% - 66px));
+    padding: 11px 13px;
+  }
+}
+
+@media (pointer: coarse) {
+  .cx-timeline-btn {
+    height: 24px;
+  }
+}
+
+@media (forced-colors: active) {
+  .cx-timeline-tick {
+    background: GrayText;
+  }
+
+  .cx-timeline-btn[data-current="true"] .cx-timeline-tick {
+    background: CanvasText;
+  }
+
+  .cx-timeline-btn[data-preview="true"] .cx-timeline-tick {
+    background: Highlight;
+  }
+
+  .cx-timeline-preview {
+    border-color: CanvasText;
+    box-shadow: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-timeline-tick,
+  .cx-timeline-preview {
+    transition: none;
+  }
+}
