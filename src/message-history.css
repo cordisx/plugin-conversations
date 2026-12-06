@@ -79,32 +79,6 @@
   flex-shrink: 0;
 }
 
-.cx-message-controls {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  min-width: 0;
-}
-
-.cx-message-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-  opacity: 0.64;
-  transition: opacity 120ms ease;
-}
-
-.cx-chat-message:hover .cx-message-actions,
-.cx-chat-message:focus-within .cx-message-actions,
-.cx-message-actions:focus-within {
-  opacity: 1;
-}
-
-.cx-chat-message[data-role="user-message"] .cx-message-actions {
-  justify-content: flex-end;
-}
-
 .cx-msg-action-btn {
   display: inline-flex;
   align-items: center;
@@ -149,40 +123,6 @@
     var(--cx-primary, currentColor) 10%,
     transparent
   );
-}
-
-.cx-selection-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.35rem 0.5rem;
-  padding: 0.35rem 0.55rem;
-  border: 1px solid
-    color-mix(in srgb, var(--cx-primary, currentColor) 32%, transparent);
-  border-radius: 8px;
-  background: color-mix(
-    in srgb,
-    var(--cx-primary, currentColor) 7%,
-    transparent
-  );
-  font-size: 0.74rem;
-}
-
-.cx-selection-preview {
-  flex: 1;
-  min-width: 8rem;
-  opacity: 0.86;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cx-selection-btns {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.25rem;
 }
 
 .cx-comment-target {
@@ -750,15 +690,7 @@
   overflow-wrap: anywhere;
 }
 
-.cx-conversations[data-narrow="true"] .cx-message-actions {
-  opacity: 1;
-}
-
 @media (hover: none), (pointer: coarse) {
-  .cx-message-actions {
-    opacity: 1;
-  }
-
   .cx-msg-action-btn {
     min-height: 30px;
     padding: 4px 10px;
@@ -768,7 +700,6 @@
 @media (prefers-reduced-motion: reduce) {
   .cx-turn,
   .cx-continuation-event,
-  .cx-message-actions,
   .cx-msg-action-btn {
     transition: none;
   }

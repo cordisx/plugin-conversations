@@ -253,6 +253,7 @@ export async function sendSessionTextTurn(input: {
   readonly read: () => Promise<CordisXSessionProjection>
   readonly live: () => boolean
   readonly onDraftSync: (draft: Draft) => void
+  readonly onSubmitted?: () => void
   readonly onError: (message: string) => void
   readonly onContinuedSession?: (destination: CordisXSessionProjection, notice?: string) => void
 }): Promise<void> {
@@ -272,6 +273,7 @@ export async function sendSessionTextTurn(input: {
     read,
     live,
     onDraftSync,
+    onSubmitted,
     onError,
     onContinuedSession,
   } = input
@@ -316,6 +318,7 @@ export async function sendSessionTextTurn(input: {
       return
     }
     if (outcome.status === 'sent') {
+      onSubmitted?.()
       clearPendingAfterContinuation()
       onContinuedSession?.(outcome.destination)
       return
@@ -367,8 +370,10 @@ export async function sendSessionTextTurn(input: {
       d.queue.push({ id: crypto.randomUUID(), draft: source, after: turn.id })
       d.draft = { text: '', note: '' }
     })
+    onSubmitted?.()
   } else {
     await dispatch(platform, book, c, source, mode, undefined, live)
+    onSubmitted?.()
   }
   if (live()) {
     onDraftSync(book.data.draft)

@@ -73,6 +73,7 @@ import './composer.css'
 import './composer-settings.css'
 import './message-history.css'
 import './session-timeline.css'
+import './message-interactions.css'
 
 type Props = {
   t: Copy

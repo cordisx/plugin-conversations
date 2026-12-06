@@ -671,7 +671,9 @@ test('locales and UI source modules honor public API boundaries, real stylesheet
     'continuation.history.error.permission',
     'continuation.history.error.navigation',
     'message.actions',
+    'message.more',
     'message.copy',
+    'message.copy.selection',
     'message.copied',
     'message.copy.code',
     'message.quote',
@@ -684,6 +686,24 @@ test('locales and UI source modules honor public API boundaries, real stylesheet
     'message.comment.message',
     'message.comment.origin',
     'message.comment.excerpt',
+    'annotations.title',
+    'annotations.entry',
+    'annotations.add',
+    'annotations.save',
+    'annotations.edit',
+    'annotations.delete',
+    'annotations.empty',
+    'annotations.limit',
+    'annotations.excerpt.limit',
+    'annotations.general',
+    'annotations.source.excerpt',
+    'provider.empty',
+    'provider.search',
+    'provider.search.empty',
+    'model.empty',
+    'model.search',
+    'model.search.empty',
+    'search.clear',
     'message.edit.draft',
     'message.edit.draft.conflict.label',
     'message.edit.draft.conflict.draft',
@@ -774,6 +794,16 @@ test('locales and UI source modules honor public API boundaries, real stylesheet
     readFile(new URL('../src/use-continuation-links.ts', import.meta.url), 'utf8'),
     readFile(new URL('../src/timeline-model.ts', import.meta.url), 'utf8'),
     readFile(new URL('../src/session-timeline.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/message-annotations.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../src/use-message-annotations.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../src/message-action-icons.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/message-context-menu.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/floating-selection-bar.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/searchable-menu.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/message-interactions.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/chat-toolbar.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/create-target-menus.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/message-ui-geometry.ts', import.meta.url), 'utf8'),
   ])
 
   for (const content of files) {
@@ -792,10 +822,27 @@ test('locales and UI source modules honor public API boundaries, real stylesheet
   assert.match(files[13], /entry\.kind === 'continuation'/u)
   assert.match(files[22], /import '\.\/message-history\.css'/u)
   assert.match(files[22], /import '\.\/session-timeline\.css'/u)
+  assert.match(files[22], /import '\.\/message-interactions\.css'/u)
   assert.doesNotMatch(files[23], /\.cxr-/u)
   assert.doesNotMatch(files[28], /\.cxr-/u)
+  assert.doesNotMatch(files[35], /\.cxr-/u)
   assert.doesNotMatch(files[17], /cx-timeline-toggle-btn/u)
   assert.doesNotMatch(files[27], /TIMELINE_TICK_WIDTHS|timelineTickWidthPx/u)
+  // Message actions are icon-only hover controls using public cordisx/ui Icon glyphs and shared SearchableMenu pickers.
+  assert.doesNotMatch(files[14], /cx-selection-strip/u)
+  assert.match(files[18], /FloatingSelectionBar/u)
+  assert.match(files[18], /MessageContextMenu/u)
+  assert.match(files[19], /ComposerAnnotationsBar/u)
+  assert.match(files[31], /from 'cordisx\/ui'/u)
+  assert.match(files[31], /host:copy/u)
+  assert.match(files[31], /host:edit/u)
+  assert.match(files[31], /host:delete/u)
+  assert.match(files[31], /host:more/u)
+  assert.match(files[31], /host:close/u)
+  assert.doesNotMatch(files[34], /type='search'|cx-searchable-menu/u)
+  assert.doesNotMatch(files[35], /\.cx-searchable-menu/u)
+  assert.match(files[36], /<SearchableMenu\b/u)
+  assert.match(files[37], /<SearchableMenu\b/u)
   assert.match(files[25], /data-continuation-id=\{event\.eventId\}/u)
   assert.doesNotMatch(files[24], /Date\.now\(|new Date\(/u)
   // Chat header does not add proactive continuation or refresh buttons.

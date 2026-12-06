@@ -22,10 +22,10 @@ import {
 import { reconcileConversationContinuation } from './continuation.js'
 import { buildUnifiedSessionTimeline } from './continuation-history.js'
 import { ChatTurnList } from './chat-turn-list.js'
-import { CommentTargetPreview } from './message-action-bar.js'
+import { ComposerAnnotationsBar } from './message-action-bar.js'
+import { composeOutgoingDraftWithAnnotations } from './message-annotations.js'
 import {
   appendQuoteToDraft,
-  buildCommentNoteText,
   extractUserMessageHistory,
   formatQuotedExcerpt,
   type MessageCommentTarget,
@@ -35,6 +35,7 @@ import { useComposerFiles } from './use-composer-files.js'
 import { useComposerRecall } from './use-composer-recall.js'
 import { useContinuationLinks, useSessionTimelineNav } from './use-continuation-links.js'
 import { useEditAsDraft } from './use-edit-as-draft.js'
+import { useMessageAnnotations } from './use-message-annotations.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import { resolvePendingTargetInfo, useChatTargetState } from './pending-target-bar.js'
 import { type ProviderIconMap, SendArrow } from './brand-icons.js'
@@ -155,7 +156,6 @@ export function ChatPane(
   }
   const [noteOpen, setNoteOpen] = useState(false)
   const [reselectNotice, setReselectNotice] = useState(false)
-  const [commentTarget, setCommentTarget] = useState<MessageCommentTarget | undefined>(undefined)
   const [, render] = useState(0), actions = useRef(new SessionActions()), alive = useRef(false)
   const logRef = useRef<HTMLDivElement>(null), stickBottom = useRef(true)
   const editorRef = useRef<MarkdownEditorHandle>(null)
@@ -166,6 +166,13 @@ export function ChatPane(
   const readGateRef = useRef<ProjectedReadGate>(createProjectedReadGate(() => archiveGuardRef.current))
   const status = platform.status(), caps = status.supportedCapabilities
   const targetState = useChatTargetState({ book, chat, models, canControl: caps.includes('tasks.control') })
+  const messageAnnotations = useMessageAnnotations({
+    t,
+    book,
+    draftNote: draft.note,
+    live: () => alive.current,
+    onError: showError,
+  })
   const sync = () => {
     if (alive.current) render(n => n + 1)
   }
@@ -197,8 +204,9 @@ export function ChatPane(
       if (!current) return
       setBook(b)
       setDraft(b.data.draft)
+      messageAnnotations.loadFromBook(b)
       targetState.loadFromBook(b)
-      showRestoredDraft(!!(b.data.draft.text || b.data.draft.note))
+      showRestoredDraft(!!(b.data.draft.text || b.data.draft.note || b.data.annotations?.length))
       const c = await read()
       if (current) await observe(b, c)
       if (
@@ -326,9 +334,7 @@ export function ChatPane(
     focusComposer()
   }
   const handleCommentMessage = (nextTarget: MessageCommentTarget) => {
-    setCommentTarget(nextTarget)
-    setNoteOpen(true)
-    requestAnimationFrame(() => noteRef.current?.focus())
+    messageAnnotations.openForTarget(nextTarget)
   }
   useEffect(() => {
     if (!book || !chat) return
@@ -417,7 +423,8 @@ export function ChatPane(
     book,
     target,
     draft,
-    commentTarget,
+    commentTarget: messageAnnotations.pendingTarget,
+    hasAnnotations: messageAnnotations.annotations.length > 0,
     stagedFileCount: composerFiles.files.length,
     busy,
     live: () => alive.current,
@@ -426,8 +433,8 @@ export function ChatPane(
       showRestoredDraft(false)
     },
     onRestoreCommentTarget: nextTarget => {
-      setCommentTarget(nextTarget)
-      if (nextTarget) setNoteOpen(true)
+      if (nextTarget) messageAnnotations.openForTarget(nextTarget)
+      else messageAnnotations.setPendingTarget(undefined)
     },
     onClearStagedFiles: composerFiles.clearFiles,
     onResetRecall: recall.resetRecall,
@@ -445,26 +452,27 @@ export function ChatPane(
       recall.resetRecall()
       editAsDraft.clearAll()
       const hasFiles = composerFiles.files.length > 0
-      const hasMainText = draft.text.trim().length > 0
-      const resolvedText = hasMainText ? draft.text : (commentTarget ? draft.note.trim() : draft.text)
-      const resolvedNote = commentTarget
-        ? buildCommentNoteText(commentTarget, hasMainText ? draft.note : '', {
-          sessionLabel: t('message.comment.session'),
-          messageLabel: t('message.comment.message'),
-          originLabel: t('message.comment.origin'),
-          excerptLabel: t('message.comment.excerpt'),
-          roleLabel: commentTarget.role === 'user-message' ? t('user') : t('assistant'),
-        })
-        : draft.note
-      const source = {
-        text: resolvedText,
-        note: resolvedNote,
-        ...(resolvedNote ? { noteLabel: t('annotation.heading') } : {}),
+      const annotationsSnapshot = [...messageAnnotations.annotations]
+      const composed = composeOutgoingDraftWithAnnotations({
+        draft,
+        annotations: annotationsSnapshot,
+        hasFiles,
+        labels: messageAnnotations.labels,
+      })
+      if (!composed.ok) {
+        showError(composed.reason === 'excerpt-too-long' ? t('annotations.excerpt.limit') : t('annotations.limit'))
+        return
       }
-      const editorDraftSnapshot: Draft = commentTarget ? { text: source.text, note: source.note } : { ...draft }
-      if (commentTarget && alive.current) {
-        setDraft(editorDraftSnapshot)
-        setCommentTarget(undefined)
+      const source = composed.source
+      const editorDraftSnapshot: Draft = { ...draft }
+      const restoreUnsentDraft = async () => {
+        if (annotationsSnapshot.length === 0 || book.data.receipt || book.data.continuation) return
+        if (sameDraft(book.data.draft, source) && !sameDraft(editorDraftSnapshot, source)) {
+          await book.saveDraft(editorDraftSnapshot).catch(() => {})
+          if (alive.current) {
+            setDraft(current => (sameDraft(current, source) ? editorDraftSnapshot : current))
+          }
+        }
       }
       if (hasFiles) {
         const filesSnapshot = [...composerFiles.files]
@@ -481,9 +489,13 @@ export function ChatPane(
           read,
           live: () => alive.current,
         })
-        if (!alive.current || outcome.status === 'cancelled') return
+        if (!alive.current || outcome.status === 'cancelled') {
+          await restoreUnsentDraft()
+          return
+        }
         if (outcome.status === 'accepted') {
           composerFiles.clearFiles()
+          messageAnnotations.clearSentAnnotations(annotationsSnapshot)
           setDraft(current => (sameDraft(current, editorDraftSnapshot) ? book.data.draft : current))
           if (!outcome.persistedAccepted) showError(t('attach.accepted.reconcile'))
           return
@@ -492,27 +504,42 @@ export function ChatPane(
           showError(t('attach.uncertain'))
           return
         }
+        await restoreUnsentDraft()
         throw Error(outcome.code)
       }
-      await sendSessionTextTurn({
-        t,
-        platform,
-        documents,
-        book,
-        target,
-        source,
-        mode,
-        models,
-        runtimeTargets,
-        resolveLatestForSend: targetState.resolveLatestForSend,
-        recordConfirmedIdleChange: targetState.recordConfirmedIdleChange,
-        clearPendingAfterContinuation: targetState.clearPendingAfterContinuation,
-        read,
-        live: () => alive.current,
-        onDraftSync: setDraft,
-        onError: showError,
-        onContinuedSession,
-      })
+      try {
+        await sendSessionTextTurn({
+          t,
+          platform,
+          documents,
+          book,
+          target,
+          source,
+          mode,
+          models,
+          runtimeTargets,
+          resolveLatestForSend: targetState.resolveLatestForSend,
+          recordConfirmedIdleChange: targetState.recordConfirmedIdleChange,
+          clearPendingAfterContinuation: targetState.clearPendingAfterContinuation,
+          read,
+          live: () => alive.current,
+          onDraftSync: next => {
+            if (annotationsSnapshot.length > 0 && sameDraft(next, source) && !sameDraft(editorDraftSnapshot, source)) {
+              return
+            }
+            setDraft(current => (sameDraft(current, editorDraftSnapshot) ? next : current))
+          },
+          onSubmitted: () => {
+            messageAnnotations.clearSentAnnotations(annotationsSnapshot)
+          },
+          onError: showError,
+          onContinuedSession,
+        })
+        await restoreUnsentDraft()
+      } catch (err) {
+        await restoreUnsentDraft()
+        throw err
+      }
     })
   const runtimeFeatures =
     models.find(m => m.ref.providerId === chat?.ref.providerId && m.ref.modelId === chat.model.modelId)?.features ?? []
@@ -535,7 +562,9 @@ export function ChatPane(
   const filesBlocked = composerFiles.reading
     || composerFiles.pasteRejectionBlocked
     || (hasFiles && !composerFiles.sendEvaluation.allowed)
-  const hasOutgoingContent = Boolean(draft.text.trim() || (commentTarget && draft.note.trim()) || hasFiles)
+  const hasOutgoingContent = Boolean(
+    draft.text.trim() || messageAnnotations.annotations.length > 0 || hasFiles,
+  )
   const submitDisabled = busy || !!book?.data.creationUnverified || !hasOutgoingContent || !!book?.data.modelChange
     || !!continuation
     || !chat || chat.state !== 'active'
@@ -553,7 +582,7 @@ export function ChatPane(
   const unsupportedQuestion = !!(
     questions?.unsupported || (!!questions?.requests.length && !caps.includes('turns.control'))
   )
-  const showNote = noteOpen || !!draft.note || !!commentTarget
+  const showNote = noteOpen || !!draft.note
   const sendLabel = run ? t('enqueue') : t('send')
   useEffect(() => {
     if (stickBottom.current && logRef.current) {
@@ -623,6 +652,7 @@ export function ChatPane(
           onCopyMessage={handleCopyMessage}
           onQuoteMessage={handleQuoteMessage}
           onCommentMessage={handleCommentMessage}
+          onAddAnnotation={(nextTarget, comment) => messageAnnotations.addAnnotation(comment, nextTarget)}
           onEditAsDraft={editAsDraft.requestEditAsDraft}
           onOpenContinuationPeer={continuationLinks.openPeer}
         />
@@ -693,6 +723,20 @@ export function ChatPane(
             />
             <div className='cx-composer-stack'>
               <div className='cx-composer-box' onPaste={composerFiles.handlePaste}>
+                <ComposerAnnotationsBar
+                  t={t}
+                  annotations={messageAnnotations.annotations}
+                  pendingTarget={messageAnnotations.pendingTarget}
+                  composerOpen={messageAnnotations.popoverOpen}
+                  openAddSeq={messageAnnotations.openAddSeq}
+                  disabled={busy}
+                  onOpenChange={messageAnnotations.setPopoverOpen}
+                  onClearPendingTarget={() => messageAnnotations.setPendingTarget(undefined)}
+                  onAddAnnotation={(comment, nextTarget) => messageAnnotations.addAnnotation(comment, nextTarget)}
+                  onUpdateAnnotation={messageAnnotations.updateAnnotation}
+                  onDeleteAnnotation={messageAnnotations.deleteAnnotation}
+                  onFocusComposer={focusComposer}
+                />
                 <input
                   ref={composerFiles.inputRef}
                   type='file'
@@ -755,7 +799,7 @@ export function ChatPane(
                   <div className='cx-note-panel'>
                     <div className='cx-note-header'>
                       <span className='cx-note-label'>{t('note')}</span>
-                      {!draft.note && !commentTarget && (
+                      {!draft.note && (
                         <Button
                           variant='ghost'
                           presentation='icon'
@@ -768,13 +812,6 @@ export function ChatPane(
                         </Button>
                       )}
                     </div>
-                    {commentTarget && (
-                      <CommentTargetPreview
-                        t={t}
-                        target={commentTarget}
-                        onClear={() => setCommentTarget(undefined)}
-                      />
-                    )}
                     <textarea
                       ref={noteRef}
                       className='cx-chat-input cx-note-textarea'
@@ -839,14 +876,9 @@ export function ChatPane(
                   canControl={caps.includes('tasks.control')}
                   running={!!run}
                   busy={busy}
-                  showNote={showNote}
+                  showNote={messageAnnotations.popoverOpen || messageAnnotations.annotations.length > 0 || showNote}
                   onToggleNote={() => {
-                    if (showNote && !draft.note && !commentTarget) {
-                      setNoteOpen(false)
-                    } else {
-                      setNoteOpen(true)
-                      requestAnimationFrame(() => noteRef.current?.focus())
-                    }
+                    messageAnnotations.openAddGeneral()
                   }}
                   canRecallPrevious={recall.canRecallPrevious}
                   onRecallPrevious={() => {

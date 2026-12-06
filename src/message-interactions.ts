@@ -20,6 +20,22 @@ export type MessageCommentTarget = {
   readonly originSummary?: string
   readonly startOffset?: number
   readonly endOffset?: number
+  readonly occurrenceIndex?: number
+  readonly occurrenceCount?: number
+  readonly occurrenceContext?: string
+}
+
+export type SelectionRangeContext = {
+  readonly beforeText: string
+  readonly afterText: string
+}
+
+export type ResolvedSelectionAnchor = {
+  readonly startOffset?: number
+  readonly endOffset?: number
+  readonly occurrenceIndex?: number
+  readonly occurrenceCount?: number
+  readonly occurrenceContext?: string
 }
 
 export type SessionTimelineEntry = {
@@ -114,19 +130,203 @@ export function appendQuoteToDraft(currentText: string, quoted: string): string 
   return next.length <= MAX_DRAFT_CHARS ? next : next.slice(0, MAX_DRAFT_CHARS)
 }
 
-/** Locate exact selection offsets within canonical message text when unambiguously matchable. */
-export function locateSelectionOffsets(
+function findAllMatchIndices(haystack: string, needle: string): number[] {
+  const matches: number[] = []
+  let from = 0
+  while (from <= haystack.length - needle.length) {
+    const idx = haystack.indexOf(needle, from)
+    if (idx < 0) break
+    matches.push(idx)
+    from = idx + 1
+  }
+  return matches
+}
+
+function commonSuffixLength(a: string, b: string, cap: number): number {
+  const max = Math.min(a.length, b.length, cap)
+  let len = 0
+  while (len < max && a.charCodeAt(a.length - 1 - len) === b.charCodeAt(b.length - 1 - len)) {
+    len += 1
+  }
+  return len
+}
+
+function commonPrefixLength(a: string, b: string, cap: number): number {
+  const max = Math.min(a.length, b.length, cap)
+  let len = 0
+  while (len < max && a.charCodeAt(len) === b.charCodeAt(len)) {
+    len += 1
+  }
+  return len
+}
+
+function countNonWhitespace(value: string): number {
+  let count = 0
+  for (let i = 0; i < value.length; i += 1) {
+    if (!/\s/u.test(value[i]!)) count += 1
+  }
+  return count
+}
+
+function sliceHeadWellFormed(value: string, maxUnits: number): string {
+  let end = Math.min(value.length, maxUnits)
+  while (end > 0) {
+    const code = value.charCodeAt(end - 1)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      end -= 1
+      continue
+    }
+    break
+  }
+  return value.slice(0, end)
+}
+
+function sliceTailWellFormed(value: string, maxUnits: number): string {
+  let start = Math.max(0, value.length - maxUnits)
+  while (start < value.length) {
+    const code = value.charCodeAt(start)
+    if (code >= 0xdc00 && code <= 0xdfff) {
+      start += 1
+      continue
+    }
+    break
+  }
+  return value.slice(start)
+}
+
+function buildOccurrenceContext(beforeText: string, afterText: string): string | undefined {
+  const beforeFlat = beforeText.replace(/\s+/gu, ' ')
+  const afterFlat = afterText.replace(/\s+/gu, ' ')
+  const beforeTrimmed = beforeFlat.trimStart()
+  const afterTrimmed = afterFlat.trimEnd()
+  if (!beforeTrimmed && !afterTrimmed) return undefined
+  const beforeSlice = beforeTrimmed.length > 24
+    ? `…${sliceTailWellFormed(beforeTrimmed, 24).trimStart()}`
+    : beforeTrimmed
+  const afterSlice = afterTrimmed.length > 24
+    ? `${sliceHeadWellFormed(afterTrimmed, 24).trimEnd()}…`
+    : afterTrimmed
+  return `${beforeSlice}[…]${afterSlice}`.trim()
+}
+
+/**
+ * Resolve a selection back to canonical message source offsets when provable from surrounding DOM Range context.
+ * When rendered Markdown prevents unambiguous source mapping, returns an honest occurrence clue without fabricating
+ * source coordinates from rendered offsets.
+ */
+export function resolveSelectionAnchor(
   body: string,
   excerpt: string,
-): { readonly startOffset: number; readonly endOffset: number } | undefined {
+  context?: SelectionRangeContext,
+): ResolvedSelectionAnchor | undefined {
   const normalizedBody = body.replace(/\r\n/gu, '\n')
   const normalizedExcerpt = excerpt.replace(/\r\n/gu, '\n').trim()
   if (!normalizedExcerpt) return undefined
-  const first = normalizedBody.indexOf(normalizedExcerpt)
-  if (first < 0) return undefined
-  const second = normalizedBody.indexOf(normalizedExcerpt, first + 1)
-  if (second >= 0) return undefined
-  return { startOffset: first, endOffset: first + normalizedExcerpt.length }
+
+  const sourceMatches = findAllMatchIndices(normalizedBody, normalizedExcerpt)
+  let occurrenceIndex: number | undefined
+  let occurrenceCount: number | undefined
+  let occurrenceContext: string | undefined
+  let normBefore = ''
+  let normAfter = ''
+  let renderedFull = ''
+
+  if (context !== undefined) {
+    normBefore = context.beforeText.replace(/\r\n/gu, '\n')
+    normAfter = context.afterText.replace(/\r\n/gu, '\n')
+    renderedFull = normBefore + normalizedExcerpt + normAfter
+    const renderedMatches = findAllMatchIndices(renderedFull, normalizedExcerpt)
+    const renderedOrdinal = renderedMatches.indexOf(normBefore.length)
+    if (renderedOrdinal >= 0) {
+      occurrenceIndex = renderedOrdinal + 1
+      occurrenceCount = renderedMatches.length
+    }
+    occurrenceContext = buildOccurrenceContext(normBefore, normAfter)
+  }
+
+  const repeatedMeta = occurrenceIndex !== undefined && occurrenceCount !== undefined && occurrenceCount > 1
+    ? { occurrenceIndex, occurrenceCount }
+    : undefined
+
+  if (sourceMatches.length === 1) {
+    if (occurrenceCount === undefined || occurrenceCount === 1) {
+      return { startOffset: sourceMatches[0]!, endOffset: sourceMatches[0]! + normalizedExcerpt.length }
+    }
+    return {
+      ...repeatedMeta,
+      ...(occurrenceContext ? { occurrenceContext } : {}),
+    }
+  }
+
+  if (context === undefined) return undefined
+
+  if (sourceMatches.length > 1) {
+    if (renderedFull === normalizedBody && sourceMatches.includes(normBefore.length)) {
+      return {
+        startOffset: normBefore.length,
+        endOffset: normBefore.length + normalizedExcerpt.length,
+        ...repeatedMeta,
+      }
+    }
+
+    const bTrimCtx = normBefore.trimEnd()
+    const aTrimCtx = normAfter.trimStart()
+    const ranked = sourceMatches.map((pos, sourceIndex) => {
+      const bTrimSrc = normalizedBody.slice(0, pos).trimEnd()
+      const aTrimSrc = normalizedBody.slice(pos + normalizedExcerpt.length).trimStart()
+      const bMatch = commonSuffixLength(bTrimSrc, bTrimCtx, 128)
+      const aMatch = commonPrefixLength(aTrimSrc, aTrimCtx, 128)
+      const bNonWs = countNonWhitespace(bTrimCtx.slice(bTrimCtx.length - bMatch))
+      const aNonWs = countNonWhitespace(aTrimCtx.slice(0, aMatch))
+      const bExactStart = bTrimCtx.length === 0 && bTrimSrc.length === 0
+      const aExactEnd = aTrimCtx.length === 0 && aTrimSrc.length === 0
+      const score = bNonWs + aNonWs + (bExactStart ? 4 : 0) + (aExactEnd ? 4 : 0)
+      const hasMeaningfulEvidence = bNonWs >= 2 || aNonWs >= 2 || bExactStart || aExactEnd
+        || (bMatch > 0 && bMatch === bTrimCtx.length && bTrimCtx.length > 0)
+        || (aMatch > 0 && aMatch === aTrimCtx.length && aTrimCtx.length > 0)
+      return { pos, sourceIndex, bNonWs, aNonWs, bExactStart, aExactEnd, score, hasMeaningfulEvidence }
+    }).sort((left, right) => right.score - left.score)
+
+    const best = ranked[0]!
+    const runnerUp = ranked[1]!
+    const sameCardinality = occurrenceCount !== undefined && sourceMatches.length === occurrenceCount
+    const provenByContext = best.hasMeaningfulEvidence && best.score > runnerUp.score && (
+      sameCardinality && occurrenceIndex !== undefined
+        ? best.sourceIndex + 1 === occurrenceIndex
+        : (best.bNonWs >= 1 || best.bExactStart)
+          && (best.aNonWs >= 1 || best.aExactEnd)
+          && best.bNonWs + best.aNonWs >= 2
+          && best.bNonWs >= runnerUp.bNonWs
+          && best.aNonWs >= runnerUp.aNonWs
+    )
+
+    if (provenByContext) {
+      return {
+        startOffset: best.pos,
+        endOffset: best.pos + normalizedExcerpt.length,
+        ...repeatedMeta,
+      }
+    }
+  }
+
+  if (repeatedMeta || occurrenceContext) {
+    return {
+      ...repeatedMeta,
+      ...(occurrenceContext ? { occurrenceContext } : {}),
+    }
+  }
+  return undefined
+}
+
+/** Locate exact selection offsets within canonical message text when unambiguously provable. */
+export function locateSelectionOffsets(
+  body: string,
+  excerpt: string,
+  context?: SelectionRangeContext,
+): { readonly startOffset: number; readonly endOffset: number } | undefined {
+  const resolved = resolveSelectionAnchor(body, excerpt, context)
+  if (resolved?.startOffset === undefined || resolved.endOffset === undefined) return undefined
+  return { startOffset: resolved.startOffset, endOffset: resolved.endOffset }
 }
 
 /**
@@ -146,11 +346,18 @@ export function buildCommentNoteText(
 ): string {
   const cleanExcerpt = target.excerpt.replace(/\r\n/gu, '\n').trim()
   const boundedExcerpt = cleanExcerpt.length > MAX_EXCERPT_CHARS
-    ? `${cleanExcerpt.slice(0, MAX_EXCERPT_CHARS - 1)}…`
+    ? `${sliceHeadWellFormed(cleanExcerpt, MAX_EXCERPT_CHARS - 1).trimEnd()}…`
     : cleanExcerpt
-  const rangeText = target.startOffset !== undefined && target.endOffset !== undefined
-    ? ` [${target.startOffset}..${target.endOffset}]`
-    : ''
+  const locationParts: string[] = []
+  if (target.startOffset !== undefined && target.endOffset !== undefined) {
+    locationParts.push(`[${target.startOffset}..${target.endOffset}]`)
+  } else {
+    if (target.occurrenceIndex !== undefined && target.occurrenceCount !== undefined) {
+      locationParts.push(`#${target.occurrenceIndex}/${target.occurrenceCount}`)
+    }
+    if (target.occurrenceContext) locationParts.push(target.occurrenceContext)
+  }
+  const rangeText = locationParts.length > 0 ? ` ${locationParts.join(' · ')}` : ''
   const lines = [
     `${labels.sessionLabel}: ${target.sessionRef.providerId} / ${target.sessionRef.remoteSessionId}`,
     `${labels.messageLabel}: ${labels.roleLabel} (${target.turnId} / ${target.itemId}${rangeText})`,
@@ -160,13 +367,13 @@ export function buildCommentNoteText(
   ]
   const cleanComment = comment.replace(/\r\n/gu, '\n').trim()
   const full = cleanComment ? `${lines.join('\n')}\n\n${cleanComment}` : lines.join('\n')
-  return full.length <= MAX_NOTE_CHARS ? full : full.slice(0, MAX_NOTE_CHARS)
+  return full.length <= MAX_NOTE_CHARS ? full : sliceHeadWellFormed(full, MAX_NOTE_CHARS)
 }
 
 function summarizeSnippet(raw: string, max = MAX_TIMELINE_SNIPPET): string {
   const singleLine = raw.replace(/\s+/gu, ' ').trim()
   if (!singleLine) return ''
-  return singleLine.length > max ? `${singleLine.slice(0, max - 1)}…` : singleLine
+  return singleLine.length > max ? `${sliceHeadWellFormed(singleLine, max - 1).trimEnd()}…` : singleLine
 }
 
 /** Build meaningful navigable timeline milestones for the active session (omits empty/noise turns). */

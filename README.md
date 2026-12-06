@@ -14,7 +14,9 @@ In the development interface, choose the runtime, configured model service, mode
 
 ## Message history and attachments
 
-In the development build, use the timeline to jump to a specific turn. Select text in a message to attach a comment linked to the original session, message, and passage. You can copy a code block or reopen a previous user message as a new draft. If the composer already contains a draft or files, choose how to merge them before sending. Runtime history may display a tool's exit code, a compaction, or a failed turn, depending on what the runtime actually reported.
+In the development build, short marks along the left edge of the conversation represent turns. Hover or focus a mark to preview the request and reply. Click, tap or press Enter to jump to that turn.
+
+Hover or focus a message to reveal up to three common actions. Open the More menu or right-click the message for additional actions. To comment on a passage, select the text and use the floating action beside it. Open the comment count inside the composer to view the source passages, edit individual comments or remove them. Only the comments you keep are included when you send. You can copy a code block or reopen a previous user message as a new draft. If the composer already contains a draft or files, choose how to merge them before sending. Runtime history may display a tool's exit code, a compaction, or a failed turn, depending on what the runtime actually reported.
 
 On compatible Hosts, use the attachment menu or paste an image directly. A Codex session can send up to two UTF-8 text, PNG, or JPEG files—each up to 128 KiB, with a combined limit of 192 KiB. Image input also requires the selected model to advertise image support. Switching to an unsupported target retains your selection but blocks sending. Unsent file data is held in memory only and must be reselected after a reload. If delivery status is uncertain, check the original turn before retrying.
 

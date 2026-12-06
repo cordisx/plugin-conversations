@@ -52,6 +52,24 @@ function inputEvidence(
   }
 }
 export type PersistedSessionRef = { providerId: string; remoteSessionId: string }
+export type DraftAnnotationTarget = {
+  readonly sessionRef: PersistedSessionRef
+  readonly turnId: string
+  readonly itemId: string
+  readonly role: 'user-message' | 'assistant-message'
+  readonly excerpt: string
+  readonly originSummary?: string
+  readonly startOffset?: number
+  readonly endOffset?: number
+  readonly occurrenceIndex?: number
+  readonly occurrenceCount?: number
+  readonly occurrenceContext?: string
+}
+export type DraftAnnotation = {
+  readonly id: string
+  readonly comment: string
+  readonly target?: DraftAnnotationTarget
+}
 export type ViewMode = 'create' | 'session'
 export type ContinuationPhase = 'starting' | 'unknown' | 'transferring' | 'destination-ready' | 'send-failed'
 export type ContinuationHistoryCategory = 'user-text' | 'assistant-text'
@@ -111,6 +129,7 @@ export type PersistedTargetSelection = {
 
 export type RecordData = {
   draft: Draft
+  annotations?: DraftAnnotation[]
   queue: Entry[]
   receipt: Receipt | null
   selectedSession?: PersistedSessionRef | null
@@ -279,10 +298,42 @@ const targetEffortsIs = (v: unknown): v is Record<string, string> => {
     && entries.every(([k, val]) => nonEmptyText(k, 1024) && nonEmptyText(val, 64))
 }
 
+const draftAnnotationTargetIs = (v: unknown): v is DraftAnnotationTarget => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const t = v as Partial<DraftAnnotationTarget>
+  return refIs(t.sessionRef)
+    && nonEmptyText(t.turnId, 256)
+    && nonEmptyText(t.itemId, 256)
+    && (t.role === 'user-message' || t.role === 'assistant-message')
+    && typeof t.excerpt === 'string' && t.excerpt.length <= 800
+    && (t.originSummary === undefined || (typeof t.originSummary === 'string' && t.originSummary.length <= 512))
+    && (t.startOffset === undefined
+      || (typeof t.startOffset === 'number' && Number.isInteger(t.startOffset) && t.startOffset >= 0))
+    && (t.endOffset === undefined
+      || (typeof t.endOffset === 'number' && Number.isInteger(t.endOffset) && t.endOffset >= 0))
+    && ((t.occurrenceIndex === undefined && t.occurrenceCount === undefined)
+      || (typeof t.occurrenceIndex === 'number' && Number.isInteger(t.occurrenceIndex) && t.occurrenceIndex >= 1
+        && typeof t.occurrenceCount === 'number' && Number.isInteger(t.occurrenceCount)
+        && t.occurrenceCount >= t.occurrenceIndex && t.occurrenceCount <= 10_000))
+    && (t.occurrenceContext === undefined
+      || (typeof t.occurrenceContext === 'string' && t.occurrenceContext.length <= 120))
+}
+
+export const draftAnnotationIs = (v: unknown): v is DraftAnnotation => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const a = v as Partial<DraftAnnotation>
+  return nonEmptyText(a.id, 128)
+    && typeof a.comment === 'string' && a.comment.trim().length > 0 && a.comment.length <= 2_000
+    && (a.target === undefined || draftAnnotationTargetIs(a.target))
+}
+
 const valid = (v: unknown): v is RecordData => {
   if (!v || typeof v !== 'object') return false
   const d = v as RecordData
-  return draftIs(d.draft) && Array.isArray(d.queue)
+  return draftIs(d.draft)
+    && (d.annotations === undefined
+      || (Array.isArray(d.annotations) && d.annotations.length <= 20 && d.annotations.every(draftAnnotationIs)))
+    && Array.isArray(d.queue)
     && d.queue.every(q => q && typeof q.id === 'string' && typeof q.after === 'string' && draftIs(q.draft))
     && (d.selectedSession === undefined || d.selectedSession === null || refIs(d.selectedSession))
     && (d.activeView === undefined || d.activeView === null || d.activeView === 'create' || d.activeView === 'session')

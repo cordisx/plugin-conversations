@@ -1,14 +1,7 @@
 import type { CordisXModelDescriptor, CordisXSessionProjection } from 'cordisx/contracts'
-import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'cordisx/react'
+import { type ReactNode, useEffect, useRef, useState } from 'cordisx/react'
 import { Button } from 'cordisx/ui'
-import {
-  ModelGlyph,
-  PlusGlyph,
-  ProviderGlyph,
-  type ProviderIconMap,
-  SelectedCheck,
-  TriggerCaret,
-} from './brand-icons.js'
+import { ModelGlyph, PlusGlyph, ProviderGlyph, type ProviderIconMap, TriggerCaret } from './brand-icons.js'
 import { ComposerPopover, hasHostPopover } from './host-popover.js'
 import { findTargetForModel, pickDefaultTarget, type RuntimeTarget } from './runtime-targets.js'
 import {
@@ -20,26 +13,9 @@ import {
   restoreRememberedEffort,
 } from './reasoning-effort.js'
 import type { Copy } from './locales.js'
+import { SearchableMenu, type SearchableMenuItem } from './searchable-menu.js'
 import type { Notebook } from './session.js'
 import type { TargetSelection } from './target-selection.js'
-
-function handleListboxKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
-  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
-  const options = Array.from(
-    event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]:not(:disabled)'),
-  )
-  if (!options.length) return
-  event.preventDefault()
-  const currentIndex = options.indexOf(document.activeElement as HTMLButtonElement)
-  const nextIndex = event.key === 'Home'
-    ? 0
-    : event.key === 'End'
-    ? options.length - 1
-    : event.key === 'ArrowDown'
-    ? (currentIndex + 1) % options.length
-    : (currentIndex - 1 + options.length) % options.length
-  options[nextIndex]?.focus()
-}
 
 export function buildChatTargetSelection(input: {
   readonly nextModel: CordisXModelDescriptor
@@ -192,7 +168,10 @@ export function ChatToolbar({
     : []
   const activeServiceId = matchedTarget?.serviceId
   const currentProvider = selection?.providerId ?? ''
-  const providers = [...new Set([...(currentProvider ? [currentProvider] : []), ...models.map(m => m.ref.providerId)])]
+  const baseProviders = [...new Set(models.map(m => m.ref.providerId))]
+  const providers = currentProvider && !baseProviders.includes(currentProvider)
+    ? [...baseProviders, currentProvider]
+    : baseProviders
   const activeProviderKey = hasRuntimeCatalog ? (matchedTarget?.serviceId ?? '') : currentProvider
   const currentProviderModels = hasRuntimeCatalog
     ? (activeRuntimeId && activeServiceId
@@ -252,6 +231,52 @@ export function ChatToolbar({
       effort: nextEffort || undefined,
     }, true)
   }
+
+  const providerMenuItems: readonly SearchableMenuItem[] = hasRuntimeCatalog
+    ? services.map(svc => ({
+      id: svc.id,
+      label: svc.label,
+      searchText: [svc.id, svc.label],
+      selected: svc.id === activeServiceId,
+      leading: <ProviderGlyph providerId={svc.id} icon={providerIcons?.get(svc.id)?.icon} size={16} />,
+    }))
+    : providers.map(id => ({
+      id,
+      label: id,
+      searchText: [id],
+      selected: id === currentProvider,
+      leading: <ProviderGlyph providerId={id} icon={providerIcons?.get(id)?.icon} size={16} />,
+    }))
+
+  const modelChoiceByKey = new Map(
+    currentProviderModels.map(m => [JSON.stringify([m.hostId, m.ref]), m] as const),
+  )
+  const modelMenuItems: readonly SearchableMenuItem[] = currentProviderModels.map(m => {
+    const isSelected = selection?.providerId === m.ref.providerId
+      && selection.modelId === m.ref.modelId
+      && (!selection.hostId || selection.hostId === m.hostId)
+    const fullIdentity = `${m.label} (${m.ref.providerId} / ${m.ref.modelId})`
+    return {
+      id: JSON.stringify([m.hostId, m.ref]),
+      label: m.label,
+      searchText: [m.ref.modelId, m.ref.providerId, m.hostId],
+      title: fullIdentity,
+      'aria-label': fullIdentity,
+      selected: isSelected,
+      leading: (
+        <ModelGlyph
+          providerId={m.ref.providerId}
+          modelId={m.ref.modelId}
+          label={m.label}
+          size={16}
+        />
+      ),
+    }
+  })
+
+  const providerLabelText = hasRuntimeCatalog
+    ? (matchedTarget?.serviceLabel ?? t('choose'))
+    : (currentProvider || t('choose'))
 
   return (
     <div className='cx-composer-bar'>
@@ -340,24 +365,38 @@ export function ChatToolbar({
           />
         </div>
 
-        <ComposerPopover
+        <SearchableMenu
           open={openMenu === 'provider'}
           onOpenChange={next => setOpenMenu(next ? 'provider' : null)}
-          role='listbox'
           aria-label={t('provider')}
-          className='cx-composer-menu cx-picker-menu'
+          searchable='always'
+          searchPlaceholder={t('provider.search')}
+          clearSearchLabel={t('search.clear')}
+          emptyLabel={t('provider.empty')}
+          noMatchesLabel={t('provider.search.empty')}
+          items={providerMenuItems}
+          onSelect={selectedId => {
+            if (hasRuntimeCatalog) {
+              if (selectedId !== activeServiceId) {
+                const nextTarget = pickDefaultTarget(
+                  runtimeScopedTargets.filter(item => item.serviceId === selectedId),
+                )
+                if (nextTarget) {
+                  onSelectionChange(buildTargetSelection(nextTarget.model, false))
+                }
+              }
+            } else if (selectedId !== currentProvider) {
+              onSelectionChange({ providerId: selectedId, modelId: '' })
+            }
+          }}
           trigger={
             <button
               ref={providerBtnRef}
               type='button'
               className='cx-model-trigger'
-              aria-label={`${t('provider')}: ${
-                hasRuntimeCatalog ? (matchedTarget?.serviceLabel ?? t('choose')) : (currentProvider || t('choose'))
-              }`}
-              title={`${t('provider')}: ${
-                hasRuntimeCatalog ? (matchedTarget?.serviceLabel ?? t('choose')) : (currentProvider || t('choose'))
-              }`}
-              aria-haspopup='listbox'
+              aria-label={`${t('provider')}: ${providerLabelText}`}
+              title={`${t('provider')}: ${providerLabelText}`}
+              aria-haspopup='menu'
               aria-expanded={openMenu === 'provider'}
               disabled={busy || !chat || (hasRuntimeCatalog ? services.length === 0 : providers.length === 0)}
               onClick={() => setOpenMenu(current => current === 'provider' ? null : 'provider')}
@@ -366,123 +405,82 @@ export function ChatToolbar({
                 providerId={activeProviderKey}
                 icon={providerIcons?.get(activeProviderKey)?.icon}
               />
-              <span className='cx-model-trigger-label'>
-                {hasRuntimeCatalog ? (matchedTarget?.serviceLabel ?? t('choose')) : (currentProvider || t('choose'))}
-              </span>
+              <span className='cx-model-trigger-label'>{providerLabelText}</span>
               <TriggerCaret />
             </button>
-          }
-          content={
-            <div onKeyDown={handleListboxKeyDown}>
-              {hasRuntimeCatalog
-                ? services.map(svc => {
-                  const isSelected = svc.id === activeServiceId
-                  return (
-                    <button
-                      key={svc.id}
-                      type='button'
-                      role='option'
-                      aria-selected={isSelected}
-                      className='cx-model-option'
-                      data-selected={isSelected ? 'true' : undefined}
-                      onClick={() => {
-                        if (svc.id !== activeServiceId) {
-                          const nextTarget = pickDefaultTarget(
-                            runtimeScopedTargets.filter(item => item.serviceId === svc.id),
-                          )
-                          if (nextTarget) {
-                            onSelectionChange(buildTargetSelection(nextTarget.model, false))
-                          }
-                        }
-                        closeMenu(true)
-                      }}
-                    >
-                      <span className='cx-option-identity'>
-                        <ProviderGlyph providerId={svc.id} icon={providerIcons?.get(svc.id)?.icon} size={16} />
-                        <span className='cx-model-option-name'>{svc.label}</span>
-                      </span>
-                      {isSelected && <SelectedCheck />}
-                    </button>
-                  )
-                })
-                : providers.map(id => {
-                  const isSelected = id === currentProvider
-                  return (
-                    <button
-                      key={id}
-                      type='button'
-                      role='option'
-                      aria-selected={isSelected}
-                      className='cx-model-option'
-                      data-selected={isSelected ? 'true' : undefined}
-                      onClick={() => {
-                        if (id !== currentProvider) onSelectionChange({ providerId: id, modelId: '' })
-                        closeMenu(true)
-                      }}
-                    >
-                      <span className='cx-option-identity'>
-                        <ProviderGlyph providerId={id} icon={providerIcons?.get(id)?.icon} size={16} />
-                        <span className='cx-model-option-name'>{id}</span>
-                      </span>
-                      {isSelected && <SelectedCheck />}
-                    </button>
-                  )
-                })}
-            </div>
           }
         />
 
-        <ComposerPopover
-          open={openMenu === 'model' && !!chat}
-          onOpenChange={next => setOpenMenu(next ? 'model' : null)}
-          role='dialog'
-          aria-label={t('model')}
-          className='cx-model-menu'
-          trigger={
-            <button
-              ref={modelBtnRef}
-              type='button'
-              className='cx-model-trigger'
-              aria-label={selection?.modelId
-                ? `${t('model')}: ${modelLabel} (${currentProvider} / ${selection.modelId})`
-                : t('model')}
-              title={selection?.modelId ? `${modelLabel} (${currentProvider} / ${selection.modelId})` : t('choose')}
-              aria-haspopup='dialog'
-              aria-expanded={openMenu === 'model'}
-              disabled={busy || !chat || (!currentProviderModels.length && !book.data.modelChange)}
-              onClick={() => setOpenMenu(current => current === 'model' ? null : 'model')}
-            >
-              {selection?.modelId && (
-                <ModelGlyph providerId={currentProvider} modelId={selection.modelId} label={modelLabel} />
-              )}
-              <span className='cx-model-trigger-label'>{modelDisplay}</span>
-              <TriggerCaret />
-            </button>
-          }
-          content={book.data.modelChange
-            ? (
-              <div className='cx-notice cx-notice-warn' role='status'>
-                <span className='cx-notice-text'>
-                  {t('model.pending')} {book.data.modelChange.modelId}
-                </span>
-                <Button
-                  variant='secondary'
-                  disabled={busy}
-                  onClick={() =>
-                    void work(async () => {
-                      await read()
-                      await book.change(d => {
-                        delete d.modelChange
-                      })
-                    })}
+        {book.data.modelChange
+          ? (
+            <ComposerPopover
+              open={openMenu === 'model' && !!chat}
+              onOpenChange={next => setOpenMenu(next ? 'model' : null)}
+              role='dialog'
+              aria-label={t('model')}
+              className='cx-model-menu'
+              trigger={
+                <button
+                  ref={modelBtnRef}
+                  type='button'
+                  className='cx-model-trigger'
+                  aria-label={selection?.modelId
+                    ? `${t('model')}: ${modelLabel} (${currentProvider} / ${selection.modelId})`
+                    : t('model')}
+                  title={selection?.modelId
+                    ? `${modelLabel} (${currentProvider} / ${selection.modelId})`
+                    : t('choose')}
+                  aria-haspopup='dialog'
+                  aria-expanded={openMenu === 'model'}
+                  disabled={busy || !chat}
+                  onClick={() => setOpenMenu(current => current === 'model' ? null : 'model')}
                 >
-                  {t('ack.input')}
-                </Button>
-              </div>
-            )
-            : (
-              <>
-                {selectedModel && (
+                  {selection?.modelId && (
+                    <ModelGlyph providerId={currentProvider} modelId={selection.modelId} label={modelLabel} />
+                  )}
+                  <span className='cx-model-trigger-label'>{modelDisplay}</span>
+                  <TriggerCaret />
+                </button>
+              }
+              content={
+                <div className='cx-notice cx-notice-warn' role='status'>
+                  <span className='cx-notice-text'>
+                    {t('model.pending')} {book.data.modelChange.modelId}
+                  </span>
+                  <Button
+                    variant='secondary'
+                    disabled={busy}
+                    onClick={() =>
+                      void work(async () => {
+                        await read()
+                        await book.change(d => {
+                          delete d.modelChange
+                        })
+                      })}
+                  >
+                    {t('ack.input')}
+                  </Button>
+                </div>
+              }
+            />
+          )
+          : (
+            <SearchableMenu
+              open={openMenu === 'model' && !!chat}
+              onOpenChange={next => setOpenMenu(next ? 'model' : null)}
+              aria-label={t('model')}
+              searchable='always'
+              searchPlaceholder={t('model.search')}
+              clearSearchLabel={t('search.clear')}
+              emptyLabel={t('model.empty')}
+              noMatchesLabel={t('model.search.empty')}
+              items={modelMenuItems}
+              onSelect={selectedKey => {
+                const chosenModel = modelChoiceByKey.get(selectedKey)
+                if (chosenModel) onSelectionChange(buildTargetSelection(chosenModel, true))
+              }}
+              header={selectedModel
+                ? (
                   <ReasoningEffortSection
                     t={t}
                     efforts={effortPolicy.efforts}
@@ -502,49 +500,33 @@ export function ChatToolbar({
                     note={effortNote}
                     onChange={selectEffort}
                   />
-                )}
-                <div
-                  className='cx-model-list'
-                  role='listbox'
-                  aria-label={t('model')}
-                  onKeyDown={handleListboxKeyDown}
+                )
+                : undefined}
+              trigger={
+                <button
+                  ref={modelBtnRef}
+                  type='button'
+                  className='cx-model-trigger'
+                  aria-label={selection?.modelId
+                    ? `${t('model')}: ${modelLabel} (${currentProvider} / ${selection.modelId})`
+                    : t('model')}
+                  title={selection?.modelId
+                    ? `${modelLabel} (${currentProvider} / ${selection.modelId})`
+                    : t('choose')}
+                  aria-haspopup='dialog'
+                  aria-expanded={openMenu === 'model'}
+                  disabled={busy || !chat || !currentProviderModels.length}
+                  onClick={() => setOpenMenu(current => current === 'model' ? null : 'model')}
                 >
-                  {currentProviderModels.map(m => {
-                    const isSelected = selection?.providerId === m.ref.providerId
-                      && selection.modelId === m.ref.modelId
-                      && (!selection.hostId || selection.hostId === m.hostId)
-                    const fullIdentity = `${m.label} (${m.ref.providerId} / ${m.ref.modelId})`
-                    return (
-                      <button
-                        key={JSON.stringify([m.hostId, m.ref])}
-                        type='button'
-                        role='option'
-                        aria-selected={isSelected}
-                        aria-label={fullIdentity}
-                        title={fullIdentity}
-                        className='cx-model-option'
-                        data-selected={isSelected ? 'true' : undefined}
-                        onClick={() => {
-                          onSelectionChange(buildTargetSelection(m, true))
-                        }}
-                      >
-                        <span className='cx-option-identity'>
-                          <ModelGlyph
-                            providerId={m.ref.providerId}
-                            modelId={m.ref.modelId}
-                            label={m.label}
-                            size={16}
-                          />
-                          <span className='cx-model-option-name'>{m.label}</span>
-                        </span>
-                        {isSelected && <SelectedCheck />}
-                      </button>
-                    )
-                  })}
-                </div>
-              </>
-            )}
-        />
+                  {selection?.modelId && (
+                    <ModelGlyph providerId={currentProvider} modelId={selection.modelId} label={modelLabel} />
+                  )}
+                  <span className='cx-model-trigger-label'>{modelDisplay}</span>
+                  <TriggerCaret />
+                </button>
+              }
+            />
+          )}
       </div>
 
       <div className='cx-composer-actions'>{children}</div>

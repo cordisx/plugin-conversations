@@ -35,6 +35,7 @@ export function useEditAsDraft(input: {
   readonly target: Ref
   readonly draft: Draft
   readonly commentTarget: MessageCommentTarget | undefined
+  readonly hasAnnotations?: boolean
   readonly stagedFileCount: number
   readonly busy: boolean
   readonly live: () => boolean
@@ -51,6 +52,7 @@ export function useEditAsDraft(input: {
     target,
     draft,
     commentTarget,
+    hasAnnotations = false,
     stagedFileCount,
     busy,
     live,
@@ -111,7 +113,7 @@ export function useEditAsDraft(input: {
       activeSessionRef: target,
       candidate,
       currentDraft: draft,
-      hasCommentTarget: commentTarget !== undefined,
+      hasCommentTarget: commentTarget !== undefined || hasAnnotations,
       stagedFileCount,
     })
     if (!plan) return

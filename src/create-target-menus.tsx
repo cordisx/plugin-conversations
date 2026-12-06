@@ -1,12 +1,11 @@
 import type { CordisXModelDescriptor } from 'cordisx/contracts'
 import type { RefObject } from 'cordisx/react'
-import { ModelGlyph, ProviderGlyph, type ProviderIconMap, SelectedCheck, TriggerCaret } from './brand-icons.js'
+import { ModelGlyph, ProviderGlyph, type ProviderIconMap, TriggerCaret } from './brand-icons.js'
 import { type Choices, defaults } from './create-settings.js'
-import { ComposerPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
 import { modelTriggerDisplay, ReasoningEffortSection, resolveCreateFastPolicy } from './reasoning-effort.js'
 import { pickDefaultTarget, type RuntimeTarget } from './runtime-targets.js'
-import { handleListboxKeyDown } from './workspace-picker.js'
+import { SearchableMenu, type SearchableMenuItem } from './searchable-menu.js'
 
 export type CreateOpenMenu = 'plus' | 'runtime' | 'provider' | 'model' | 'workspace' | 'permission' | null
 
@@ -50,7 +49,6 @@ export function CreateTargetMenus({
   t,
   openMenu,
   setOpenMenu,
-  closeMenu,
   busy,
   hasRuntimeCatalog,
   runtimeScopedTargets,
@@ -81,31 +79,101 @@ export function CreateTargetMenus({
     ? modelTriggerDisplay(selectedModel.label, choices.effort || undefined, t)
     : t('choose')
   const fastPolicy = resolveCreateFastPolicy(selectedModel)
+  const providerLabelText = hasRuntimeCatalog
+    ? (matchedTarget?.serviceLabel ?? t('choose'))
+    : (providerFilter || t('all.providers'))
+
+  const providerMenuItems: readonly SearchableMenuItem[] = hasRuntimeCatalog
+    ? services.map(svc => ({
+      id: svc.id,
+      label: svc.label,
+      searchText: [svc.id, svc.label],
+      selected: svc.id === activeServiceId,
+      leading: <ProviderGlyph providerId={svc.id} icon={providerIcons?.get(svc.id)?.icon} size={16} />,
+    }))
+    : [
+      {
+        id: '',
+        label: t('all.providers'),
+        searchText: [t('all.providers')],
+        selected: providerFilter === '',
+        leading: <ProviderGlyph providerId='' size={16} />,
+      },
+      ...providers.map(id => ({
+        id,
+        label: id,
+        searchText: [id],
+        selected: providerFilter === id,
+        leading: <ProviderGlyph providerId={id} icon={providerIcons?.get(id)?.icon} size={16} />,
+      })),
+    ]
+
+  const modelByKey = new Map(filteredModels.map(m => [selectionKey(m), m] as const))
+  const modelMenuItems: readonly SearchableMenuItem[] = filteredModels.map(m => {
+    const refKey = selectionKey(m)
+    const isSelected = refKey === chosen || JSON.stringify(m.ref) === chosen
+    const fullIdentity = `${m.label} (${m.ref.providerId} / ${m.ref.modelId})`
+    return {
+      id: refKey,
+      label: m.label,
+      searchText: [m.ref.modelId, m.ref.providerId, m.hostId],
+      title: fullIdentity,
+      'aria-label': fullIdentity,
+      selected: isSelected,
+      leading: (
+        <ModelGlyph
+          providerId={m.ref.providerId}
+          modelId={m.ref.modelId}
+          label={m.label}
+          size={16}
+        />
+      ),
+    }
+  })
 
   return (
     <>
-      <ComposerPopover
+      <SearchableMenu
         open={openMenu === 'provider'}
         onOpenChange={next => setOpenMenu(next ? 'provider' : null)}
-        role='listbox'
         aria-label={t('provider')}
-        className='cx-composer-menu cx-picker-menu'
+        searchable='always'
+        searchPlaceholder={t('provider.search')}
+        clearSearchLabel={t('search.clear')}
+        emptyLabel={t('provider.empty')}
+        noMatchesLabel={t('provider.search.empty')}
+        items={providerMenuItems}
+        onSelect={selectedId => {
+          if (hasRuntimeCatalog) {
+            if (selectedId !== activeServiceId) {
+              const nextTarget = pickDefaultTarget(
+                runtimeScopedTargets.filter(item => item.serviceId === selectedId),
+              )
+              if (nextTarget) {
+                setChosen(selectionKey(nextTarget.model))
+                setProviderFilter(nextTarget.model.ref.providerId)
+                setChoices({ ...defaults, effort: resolveNextEffort(nextTarget.model, false) })
+              }
+            }
+            return
+          }
+          setProviderFilter(selectedId)
+          if (selectedId) {
+            const nextPool = models.filter(m => m.ref.providerId === selectedId)
+            if (!nextPool.some(m => selectionKey(m) === chosen || JSON.stringify(m.ref) === chosen)) {
+              setChosen('')
+              setChoices(defaults)
+            }
+          }
+        }}
         trigger={
           <button
             ref={providerBtnRef}
             type='button'
             className='cx-model-trigger'
-            aria-label={`${t('provider')}: ${
-              hasRuntimeCatalog
-                ? (matchedTarget?.serviceLabel ?? t('choose'))
-                : (providerFilter || t('all.providers'))
-            }`}
-            title={`${t('provider')}: ${
-              hasRuntimeCatalog
-                ? (matchedTarget?.serviceLabel ?? t('choose'))
-                : (providerFilter || t('all.providers'))
-            }`}
-            aria-haspopup='listbox'
+            aria-label={`${t('provider')}: ${providerLabelText}`}
+            title={`${t('provider')}: ${providerLabelText}`}
+            aria-haspopup='menu'
             aria-expanded={openMenu === 'provider'}
             disabled={busy
               || (hasRuntimeCatalog ? (!activeRuntimeId || services.length === 0) : providers.length === 0)}
@@ -115,107 +183,57 @@ export function CreateTargetMenus({
               providerId={activeProviderKey}
               icon={providerIcons?.get(activeProviderKey)?.icon}
             />
-            <span className='cx-model-trigger-label'>
-              {hasRuntimeCatalog
-                ? (matchedTarget?.serviceLabel ?? t('choose'))
-                : (providerFilter || t('all.providers'))}
-            </span>
+            <span className='cx-model-trigger-label'>{providerLabelText}</span>
             <TriggerCaret />
           </button>
         }
-        content={
-          <div onKeyDown={handleListboxKeyDown}>
-            {hasRuntimeCatalog
-              ? services.map(svc => {
-                const isSelected = svc.id === activeServiceId
-                return (
-                  <button
-                    key={svc.id}
-                    type='button'
-                    role='option'
-                    aria-selected={isSelected}
-                    className='cx-model-option'
-                    data-selected={isSelected ? 'true' : undefined}
-                    onClick={() => {
-                      if (svc.id !== activeServiceId) {
-                        const nextTarget = pickDefaultTarget(
-                          runtimeScopedTargets.filter(item => item.serviceId === svc.id),
-                        )
-                        if (nextTarget) {
-                          setChosen(selectionKey(nextTarget.model))
-                          setProviderFilter(nextTarget.model.ref.providerId)
-                          setChoices({ ...defaults, effort: resolveNextEffort(nextTarget.model, false) })
-                        }
-                      }
-                      closeMenu(true)
-                    }}
-                  >
-                    <span className='cx-option-identity'>
-                      <ProviderGlyph providerId={svc.id} icon={providerIcons?.get(svc.id)?.icon} size={16} />
-                      <span className='cx-model-option-name'>{svc.label}</span>
-                    </span>
-                    {isSelected && <SelectedCheck />}
-                  </button>
-                )
-              })
-              : (
-                <>
-                  <button
-                    type='button'
-                    role='option'
-                    aria-selected={providerFilter === ''}
-                    className='cx-model-option'
-                    data-selected={providerFilter === '' ? 'true' : undefined}
-                    onClick={() => {
-                      setProviderFilter('')
-                      closeMenu(true)
-                    }}
-                  >
-                    <span className='cx-option-identity'>
-                      <ProviderGlyph providerId='' size={16} />
-                      <span className='cx-model-option-name'>{t('all.providers')}</span>
-                    </span>
-                    {providerFilter === '' && <SelectedCheck />}
-                  </button>
-                  {providers.map(id => (
-                    <button
-                      key={id}
-                      type='button'
-                      role='option'
-                      aria-selected={providerFilter === id}
-                      className='cx-model-option'
-                      data-selected={providerFilter === id ? 'true' : undefined}
-                      onClick={() => {
-                        setProviderFilter(id)
-                        const nextPool = models.filter(m => m.ref.providerId === id)
-                        if (
-                          !nextPool.some(m => selectionKey(m) === chosen || JSON.stringify(m.ref) === chosen)
-                        ) {
-                          setChosen('')
-                          setChoices(defaults)
-                        }
-                        closeMenu(true)
-                      }}
-                    >
-                      <span className='cx-option-identity'>
-                        <ProviderGlyph providerId={id} icon={providerIcons?.get(id)?.icon} size={16} />
-                        <span className='cx-model-option-name'>{id}</span>
-                      </span>
-                      {providerFilter === id && <SelectedCheck />}
-                    </button>
-                  ))}
-                </>
-              )}
-          </div>
-        }
       />
 
-      <ComposerPopover
+      <SearchableMenu
         open={openMenu === 'model'}
         onOpenChange={next => setOpenMenu(next ? 'model' : null)}
-        role='dialog'
         aria-label={t('model')}
-        className='cx-model-menu'
+        searchable='always'
+        searchPlaceholder={t('model.search')}
+        clearSearchLabel={t('search.clear')}
+        emptyLabel={t('model.empty')}
+        noMatchesLabel={t('model.search.empty')}
+        items={modelMenuItems}
+        onSelect={selectedKey => {
+          const m = modelByKey.get(selectedKey)
+          if (!m) return
+          setChosen(selectedKey)
+          if (!providerFilter) setProviderFilter(m.ref.providerId)
+          const nextFast = resolveCreateFastPolicy(m).writable ? choices.fastMode : undefined
+          setChoices({
+            ...defaults,
+            effort: resolveNextEffort(m, true),
+            ...(nextFast !== undefined ? { fastMode: nextFast } : {}),
+          })
+        }}
+        header={selectedModel
+          ? (
+            <ReasoningEffortSection
+              t={t}
+              efforts={efforts}
+              value={choices.effort}
+              disabled={busy}
+              fast={fastPolicy.supported && fastPolicy.writable
+                ? {
+                  supported: true,
+                  writable: true,
+                  state: choices.fastMode === true ? 'on' : choices.fastMode === false ? 'off' : 'unknown',
+                  disabled: busy,
+                  onChange: onSelectFastMode,
+                }
+                : undefined}
+              note={efforts.length === 0
+                ? t(selectedModel.hostId === 'agy-local' ? 'agy.tools' : 'defaults')
+                : undefined}
+              onChange={onSelectEffort}
+            />
+          )
+          : undefined}
         trigger={
           <button
             ref={modelBtnRef}
@@ -242,75 +260,6 @@ export function CreateTargetMenus({
             <span className='cx-model-trigger-label'>{modelButtonText}</span>
             <TriggerCaret />
           </button>
-        }
-        content={
-          <>
-            {selectedModel && (
-              <ReasoningEffortSection
-                t={t}
-                efforts={efforts}
-                value={choices.effort}
-                disabled={busy}
-                fast={fastPolicy.supported && fastPolicy.writable
-                  ? {
-                    supported: true,
-                    writable: true,
-                    state: choices.fastMode === true ? 'on' : choices.fastMode === false ? 'off' : 'unknown',
-                    disabled: busy,
-                    onChange: onSelectFastMode,
-                  }
-                  : undefined}
-                note={efforts.length === 0
-                  ? t(selectedModel.hostId === 'agy-local' ? 'agy.tools' : 'defaults')
-                  : undefined}
-                onChange={onSelectEffort}
-              />
-            )}
-            <div
-              className='cx-model-list'
-              role='listbox'
-              aria-label={t('model')}
-              onKeyDown={handleListboxKeyDown}
-            >
-              {filteredModels.map(m => {
-                const refKey = selectionKey(m)
-                const isSelected = refKey === chosen || JSON.stringify(m.ref) === chosen
-                return (
-                  <button
-                    key={refKey}
-                    type='button'
-                    role='option'
-                    aria-selected={isSelected}
-                    aria-label={`${m.label} (${m.ref.providerId} / ${m.ref.modelId})`}
-                    title={`${m.label} (${m.ref.providerId} / ${m.ref.modelId})`}
-                    className='cx-model-option'
-                    data-selected={isSelected ? 'true' : undefined}
-                    onClick={() => {
-                      setChosen(refKey)
-                      if (!providerFilter) setProviderFilter(m.ref.providerId)
-                      const nextFast = resolveCreateFastPolicy(m).writable ? choices.fastMode : undefined
-                      setChoices({
-                        ...defaults,
-                        effort: resolveNextEffort(m, true),
-                        ...(nextFast !== undefined ? { fastMode: nextFast } : {}),
-                      })
-                    }}
-                  >
-                    <span className='cx-option-identity'>
-                      <ModelGlyph
-                        providerId={m.ref.providerId}
-                        modelId={m.ref.modelId}
-                        label={m.label}
-                        size={16}
-                      />
-                      <span className='cx-model-option-name'>{m.label}</span>
-                    </span>
-                    {isSelected && <SelectedCheck />}
-                  </button>
-                )
-              })}
-            </div>
-          </>
         }
       />
     </>
