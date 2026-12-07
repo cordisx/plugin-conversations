@@ -962,8 +962,8 @@ const strings = {
     'A turn is currently running; this connection does not support steering with files (and queuing with files is unsupported). Files and draft are kept.',
   ],
   'attach.block.continuation': [
-    '跨运行时/服务接续暂不支持携带文件附件；已保留文件与草稿，请移除文件或恢复当前会话目标。',
-    'Cross-runtime or service continuation does not transfer file attachments; files and draft are kept. Remove files or reset target.',
+    '当前暂不能以附件继续；草稿和文件已保留。',
+    'Cannot continue with attachments right now; draft and files are kept.',
   ],
 } as const
 export type CopyKey = keyof typeof strings
