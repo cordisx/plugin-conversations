@@ -8,6 +8,8 @@ export type HostSessionExecutionPolicyObservationRecovery = {
   readonly state?: ExecutionPolicyRecoveryState
   readonly message?: string
   readonly disabled?: boolean
+  readonly hostManaged?: true
+  readonly onRecovered?: () => void | Promise<void>
   readonly onRequest?: () => void | Promise<void>
 }
 

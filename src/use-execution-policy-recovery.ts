@@ -126,10 +126,48 @@ export function useExecutionPolicyRecovery({
     })
   }
 
+  const handleRecovered = () => {
+    if (actionsRef.current.pending) return
+    const exactRef: Ref = { providerId: target.providerId, remoteSessionId: target.remoteSessionId }
+    const gen = ++generationRef.current
+    const isCurrent = () => aliveRef.current && generationRef.current === gen && same(exactRef, targetRef.current)
+    return work(async () => {
+      setScoped({ sessionKey, state: 'pending' })
+      try {
+        const after = await read()
+        if (!isCurrent()) return
+        if (!same(exactRef, after.ref)) {
+          setScoped({
+            sessionKey,
+            state: 'unconfirmed',
+            message: formatExecutionPolicyRecoveryMessage({ status: 'unconfirmed', code: 'wrong.ref' }, t),
+          })
+          return
+        }
+        if (hasUsableNativeExecutionPolicy(after)) {
+          if (bookRef.current) await observe(bookRef.current, after)
+          if (isCurrent()) setScoped(undefined)
+          return
+        }
+        setScoped({
+          sessionKey,
+          state: 'unconfirmed',
+          message: formatExecutionPolicyRecoveryMessage({ status: 'unconfirmed', code: 'policy.unobserved' }, t),
+        })
+      } catch (err) {
+        if (isCurrent()) {
+          setScoped({ sessionKey, state: 'failed', message: diagnostic(err, t) })
+        }
+      }
+    })
+  }
+
   return {
     state: currentScoped?.state ?? 'idle',
     ...(currentScoped?.message ? { message: currentScoped.message } : {}),
     disabled: busy,
+    hostManaged: true,
+    onRecovered: handleRecovered,
     onRequest: handleRequest,
   }
 }
