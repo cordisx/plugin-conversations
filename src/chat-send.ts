@@ -30,6 +30,7 @@ export type SendSessionWithFilesOutcome =
     readonly persistedAccepted: boolean
     readonly postAcceptWarning?: string
     readonly destination?: CordisXSessionProjection
+    readonly destinationDraftEditVersion?: string
   }
   | { readonly status: 'send-failed'; readonly destination: CordisXSessionProjection; readonly code: string;
     readonly fileSendStatus: 'rejected' | 'unknown' }

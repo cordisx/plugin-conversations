@@ -29,6 +29,7 @@ export type ContinuationWithFilesOutcome =
     readonly turnId: string
     readonly persistedAccepted: boolean
     readonly postAcceptWarning?: string
+    readonly destinationDraftEditVersion: string
   }
   | {
     readonly status: 'send-failed'
@@ -159,6 +160,7 @@ export async function runConversationContinuationWithFiles(input: {
   }
 
   const destBook = await Notebook.open(documents, destination.ref)
+  const destinationDraftEditVersion = destBook.currentDraftEditVersion()
   if (!live()) {
     return { status: 'destination-ready', destination }
   }
@@ -193,6 +195,7 @@ export async function runConversationContinuationWithFiles(input: {
       destination,
       turnId: sendOutcome.turnId,
       persistedAccepted: sendOutcome.persistedAccepted,
+      destinationDraftEditVersion,
       ...(sendOutcome.postAcceptWarning ? { postAcceptWarning: sendOutcome.postAcceptWarning } : {}),
     }
   }

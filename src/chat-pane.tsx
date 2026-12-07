@@ -528,6 +528,18 @@ export function ChatPane(
         })
         if (outcome.status === 'accepted' && outcome.destination) {
           const notice = !outcome.persistedAccepted ? t('attach.accepted.reconcile') : undefined
+          if (outcome.persistedAccepted && outcome.destinationDraftEditVersion !== undefined) {
+            fileHandoffCallbacks?.onRecordFileBatch(fileHandoffStore.buildAcceptedFileBatch({
+              target: outcome.destination.ref,
+              action: 'send',
+              turnId: outcome.turnId,
+              sourceDraft: source,
+              editorDraft: source,
+              annotations: [],
+              files: [],
+              draftEditVersion: outcome.destinationDraftEditVersion,
+            }))
+          }
           const latestSel = latestSelectionRef.current
           const unchangedTarget = latestSel?.providerId === sentSelection?.providerId
             && latestSel?.modelId === sentSelection?.modelId
