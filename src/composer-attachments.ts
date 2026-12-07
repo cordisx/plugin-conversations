@@ -12,6 +12,8 @@ export const TURN_FILES_CONTRACT_V1 = 'cordisx.platform-turn-files/v1' as const
 export const TURN_FILES_SCHEMA_VERSION_V1 = 1 as const
 export const TURN_INPUT_FILES_FEATURE_V1 = 'turn-input-files/v1' as const
 export const TURN_INPUT_IMAGES_FEATURE_V1 = 'turn-input-images/v1' as const
+/** Indicates the Host adapter can transport and attempt image inputs; does not assert service or model support. */
+export const TURN_INPUT_IMAGES_ATTEMPT_FEATURE_V1 = 'turn-input-images-attempt/v1' as const
 
 export const TURN_FILES_MAX_COUNT = 2
 export const TURN_FILE_MIN_BYTES = 1
@@ -338,7 +340,8 @@ export function stageValidatedFiles(
 /**
  * Resolve whether the current Host + granted capabilities + bound model can select text and/or image files.
  * Fails closed on Hosts without callable `turns.submitWithFiles`, non-read-write mode, missing `turns.submit`,
- * or models lacking `turn-input-files/v1` (and `turn-input-images/v1` for PNG/JPEG).
+ * or models lacking `turn-input-files/v1` (and `turn-input-images/v1` or `turn-input-images-attempt/v1` for PNG/JPEG;
+ * `turn-input-images-attempt/v1` indicates Host transport attempt only, without asserting service or model support).
  */
 export function resolveTurnFilesCapability(input: {
   readonly platform: Pick<CordisXPlatform, 'turns'> | undefined
@@ -361,6 +364,7 @@ export function resolveTurnFilesCapability(input: {
     return { canSelectText: false, canSelectImages: false, acceptAttr: '', unavailableReason: 'model-unsupported' }
   }
   const canSelectImages = features.includes(TURN_INPUT_IMAGES_FEATURE_V1)
+    || features.includes(TURN_INPUT_IMAGES_ATTEMPT_FEATURE_V1)
   return {
     canSelectText: true,
     canSelectImages,

@@ -17,6 +17,7 @@ const {
   TURN_FILES_CONTRACT_V1,
   TURN_FILES_MAX_TOTAL_BYTES,
   TURN_INPUT_FILES_FEATURE_V1,
+  TURN_INPUT_IMAGES_ATTEMPT_FEATURE_V1,
   TURN_INPUT_IMAGES_FEATURE_V1,
   validateAndEncodeTurnFile,
   validateTurnFileName,
@@ -349,4 +350,110 @@ test('capability gating, model switches, running turn, continuation, and single-
     files: [textFile],
   })
   assert.deepEqual(rejectedOutcome, { status: 'rejected', code: 'permission-denied' })
+})
+
+test('resolveTurnFilesCapability enables image selection for turn-input-images-attempt/v1 and preserves legacy Host and non-image adapter limits', () => {
+  const hostWithFiles = {
+    turns: {
+      submitWithFiles: async () => ({ ok: true, value: { session: SESSION_REF, turnId: 'turn-attempt-1' } }),
+    },
+  }
+  const legacyHost = {
+    turns: {
+      submit: async () => ({ ok: true, value: { session: SESSION_REF, turnId: 'turn-legacy-1' } }),
+    },
+  }
+  const pngFile =
+    validateAndEncodeTurnFile({ id: 'img-png', name: 'shot.png', mimeType: 'image/png', bytes: PNG_BYTES }).file
+  const jpegFile =
+    validateAndEncodeTurnFile({ id: 'img-jpg', name: 'photo.jpg', mimeType: 'image/jpeg', bytes: JPEG_BYTES }).file
+
+  const attemptModels = [
+    {
+      ref: { providerId: 'codex', modelId: 'unknown-image-capability' },
+      features: [TURN_INPUT_FILES_FEATURE_V1, TURN_INPUT_IMAGES_ATTEMPT_FEATURE_V1],
+    },
+    {
+      ref: { providerId: 'codex', modelId: 'false-image-capability' },
+      features: ['text', TURN_INPUT_FILES_FEATURE_V1, TURN_INPUT_IMAGES_ATTEMPT_FEATURE_V1],
+    },
+    {
+      ref: { providerId: 'codex', modelId: 'declared-image-capability' },
+      features: [TURN_INPUT_FILES_FEATURE_V1, TURN_INPUT_IMAGES_FEATURE_V1],
+    },
+  ]
+
+  for (const model of attemptModels) {
+    assert.deepEqual(
+      resolveTurnFilesCapability({
+        platform: hostWithFiles,
+        supportedCapabilities: ['turns.submit'],
+        platformMode: 'read-write',
+        model,
+      }),
+      {
+        canSelectText: true,
+        canSelectImages: true,
+        acceptAttr: 'text/plain,.txt,image/png,.png,image/jpeg,.jpg,.jpeg',
+      },
+    )
+    assert.deepEqual(
+      evaluateStagedFilesForSend({
+        platform: hostWithFiles,
+        supportedCapabilities: ['turns.submit'],
+        platformMode: 'read-write',
+        model,
+        files: [pngFile, jpegFile],
+      }),
+      { allowed: true, incompatibleFileIds: [] },
+    )
+  }
+
+  // Legacy Host without submitWithFiles still fails closed even with attempt feature.
+  assert.deepEqual(
+    resolveTurnFilesCapability({
+      platform: legacyHost,
+      supportedCapabilities: ['turns.submit'],
+      platformMode: 'read-write',
+      model: attemptModels[0],
+    }),
+    { canSelectText: false, canSelectImages: false, acceptAttr: '', unavailableReason: 'host-unsupported' },
+  )
+
+  // Adapters without image transport remain text-only or file-unsupported.
+  const textOnlyAdapter = {
+    ref: { providerId: 'codex', modelId: 'text-only-adapter' },
+    features: [TURN_INPUT_FILES_FEATURE_V1],
+  }
+  assert.deepEqual(
+    resolveTurnFilesCapability({
+      platform: hostWithFiles,
+      supportedCapabilities: ['turns.submit'],
+      platformMode: 'read-write',
+      model: textOnlyAdapter,
+    }),
+    { canSelectText: true, canSelectImages: false, acceptAttr: 'text/plain,.txt' },
+  )
+  assert.deepEqual(
+    evaluateStagedFilesForSend({
+      platform: hostWithFiles,
+      supportedCapabilities: ['turns.submit'],
+      platformMode: 'read-write',
+      model: textOnlyAdapter,
+      files: [pngFile],
+    }),
+    { allowed: false, blockReason: 'images-unsupported', incompatibleFileIds: ['img-png'] },
+  )
+  assert.deepEqual(
+    resolveTurnFilesCapability({
+      platform: hostWithFiles,
+      supportedCapabilities: ['turns.submit'],
+      platformMode: 'read-write',
+      model: {
+        ref: { providerId: 'acp', modelId: 'attempt-without-files' },
+        features: [TURN_INPUT_IMAGES_ATTEMPT_FEATURE_V1],
+      },
+    }),
+    { canSelectText: false, canSelectImages: false, acceptAttr: '', unavailableReason: 'model-unsupported' },
+  )
 })
