@@ -78,6 +78,11 @@ export function WorkspacePicker({
     : workspace.kind === 'local' && cwd.trim()
     ? cwd.trim()
     : ''
+  const workspaceKindLabel = workspace.kind === 'ssh'
+    ? t('workspace.ssh.badge')
+    : workspace.kind === 'invalid-remote'
+    ? t('workspace.ssh.invalid')
+    : t('workspace.local.badge')
   const workspaceTriggerAria = workspace.kind === 'ssh'
     ? `${t('workspace.ssh.directory')}: ${workspace.cwd}`
     : workspaceTriggerPath
@@ -110,21 +115,19 @@ export function WorkspacePicker({
           disabled={busy}
           onClick={onOpenWorkspacePicker}
         >
-          <Icon
-            name={workspace.kind === 'local' ? 'folder' : 'host:link'}
-            className='cx-cwd-icon'
-            aria-hidden='true'
-          />
           <span
-            className='cx-cwd-kind-badge'
-            data-workspace-kind={workspace.kind === 'local' ? 'local' : 'ssh'}
+            className='cx-cwd-icon-wrap'
+            role='img'
+            aria-label={workspaceKindLabel}
+            title={workspaceKindLabel}
           >
-            {t(workspace.kind === 'local' ? 'workspace.local.badge' : 'workspace.ssh.badge')}
+            <Icon
+              name={workspace.kind === 'local' ? 'folder' : 'host:link'}
+              className='cx-cwd-icon'
+              aria-hidden='true'
+            />
           </span>
           <span className='cx-workspace-name'>{workspaceTriggerName}</span>
-          {workspaceTriggerPath && workspaceTriggerPath !== workspaceTriggerName && (
-            <span className='cx-workspace-path'>{workspaceTriggerPath}</span>
-          )}
           <TriggerCaret />
         </button>
       }

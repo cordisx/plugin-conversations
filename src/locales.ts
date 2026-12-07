@@ -725,14 +725,6 @@ const strings = {
   'permission.profile.named': ['命名配置', 'Named profile'],
   'permission.profile.builtin': ['内置配置', 'Built-in profile'],
   'permission.profile.custom': ['自定义命名配置 (config.toml)', 'Custom profile (config.toml)'],
-  'permission.unobserved': [
-    '当前无此会话的执行与审批观察记录；未假定默认模式、完全访问或可编辑权限。',
-    'No execution or approval observation is available for this chat; neither defaults, full access, nor write capability is assumed.',
-  ],
-  'permission.separation.note': [
-    '审批策略与执行范围独立设置；不询问不会扩大执行权限。如需修改，请在 Host「模型服务 → 执行配置与审批」中调整。',
-    'Approval policy is separate from execution scope; never asking does not grant full access. Adjust in Host Model services → Execution settings and approvals.',
-  ],
   'permission.recovery.ineligible': [
     '会话状态已变化，当前无法恢复读取权限设置；请核对会话状态。',
     'Session state changed; resuming to read permission settings is currently unavailable.',

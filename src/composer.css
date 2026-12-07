@@ -493,6 +493,22 @@
   gap: 6px;
   margin-inline-start: auto;
   flex-shrink: 0;
+  max-width: 100%;
+}
+.cx-permission-anchor {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+.cx-composer-actions .cx-menu-anchor > .cx-composer-menu {
+  right: 0;
+  left: auto;
+}
+.cx-composer-actions .cx-subcard-trigger,
+.cx-permission-trigger-inline {
+  max-width: min(10.5rem, 48vw);
+  height: 28px;
+  padding: 0 7px;
 }
 .cx-composer-send {
   width: 28px;

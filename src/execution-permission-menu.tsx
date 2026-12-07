@@ -149,6 +149,7 @@ export function ExecutionPermissionMenu({
   onOpenChange,
   triggerRef,
   busy = false,
+  align = 'end',
 }: {
   readonly t: Copy
   readonly policy: ObservedExecutionPolicy | undefined
@@ -156,6 +157,7 @@ export function ExecutionPermissionMenu({
   readonly onOpenChange: (open: boolean) => void
   readonly triggerRef: RefObject<HTMLButtonElement | null>
   readonly busy?: boolean
+  readonly align?: 'start' | 'end'
 }) {
   const preset = classifyExecutionPolicy(policy)
   const fullAccess = isObservedFullAccess(policy)
@@ -181,7 +183,7 @@ export function ExecutionPermissionMenu({
       open={open}
       onOpenChange={onOpenChange}
       placement='top'
-      align='start'
+      align={align}
       role='dialog'
       aria-label={t('permission.menu')}
       className='cx-composer-menu cx-permission-menu'
@@ -211,46 +213,44 @@ export function ExecutionPermissionMenu({
             <span className='cx-permission-badge'>{statusBadge}</span>
           </div>
 
-          {policy
-            ? (
-              <dl className='cx-permission-axes'>
+          {policy && (
+            <dl className='cx-permission-axes'>
+              <div className='cx-permission-axis-row'>
+                <dt>{t('permission.axis.scope')}</dt>
+                <dd data-full-access={fullAccess ? 'true' : undefined}>{t(SCOPE_LABEL_KEYS[policy.scope])}</dd>
+              </div>
+              <div className='cx-permission-axis-row'>
+                <dt>{t('permission.axis.approval')}</dt>
+                <dd>{t(APPROVAL_LABEL_KEYS[policy.approval])}</dd>
+              </div>
+              {policy.reviewer && (
                 <div className='cx-permission-axis-row'>
-                  <dt>{t('permission.axis.scope')}</dt>
-                  <dd data-full-access={fullAccess ? 'true' : undefined}>{t(SCOPE_LABEL_KEYS[policy.scope])}</dd>
+                  <dt>{t('permission.axis.reviewer')}</dt>
+                  <dd>{t(REVIEWER_LABEL_KEYS[policy.reviewer])}</dd>
                 </div>
+              )}
+              {policy.networkAccess !== undefined && (
                 <div className='cx-permission-axis-row'>
-                  <dt>{t('permission.axis.approval')}</dt>
-                  <dd>{t(APPROVAL_LABEL_KEYS[policy.approval])}</dd>
+                  <dt>{t('permission.axis.network')}</dt>
+                  <dd>{t(policy.networkAccess ? 'permission.network.allow' : 'permission.network.deny')}</dd>
                 </div>
-                {policy.reviewer && (
-                  <div className='cx-permission-axis-row'>
-                    <dt>{t('permission.axis.reviewer')}</dt>
-                    <dd>{t(REVIEWER_LABEL_KEYS[policy.reviewer])}</dd>
-                  </div>
-                )}
-                {policy.networkAccess !== undefined && (
-                  <div className='cx-permission-axis-row'>
-                    <dt>{t('permission.axis.network')}</dt>
-                    <dd>{t(policy.networkAccess ? 'permission.network.allow' : 'permission.network.deny')}</dd>
-                  </div>
-                )}
-                {(policy.namedProfile === true || policy.profileKind !== undefined) && (
-                  <div className='cx-permission-axis-row'>
-                    <dt>{t('permission.axis.profile')}</dt>
-                    <dd>
-                      {t(
-                        policy.profileKind === 'custom'
-                          ? 'permission.profile.custom'
-                          : policy.profileKind === 'built-in'
-                          ? 'permission.profile.builtin'
-                          : 'permission.profile.named',
-                      )}
-                    </dd>
-                  </div>
-                )}
-              </dl>
-            )
-            : <p className='cx-permission-note'>{t('permission.unobserved')}</p>}
+              )}
+              {(policy.namedProfile === true || policy.profileKind !== undefined) && (
+                <div className='cx-permission-axis-row'>
+                  <dt>{t('permission.axis.profile')}</dt>
+                  <dd>
+                    {t(
+                      policy.profileKind === 'custom'
+                        ? 'permission.profile.custom'
+                        : policy.profileKind === 'built-in'
+                        ? 'permission.profile.builtin'
+                        : 'permission.profile.named',
+                    )}
+                  </dd>
+                </div>
+              )}
+            </dl>
+          )}
 
           <div className='cx-permission-list' role='list' aria-label={t('permission.menu')}>
             {MENU_PRESETS.map(item => {
@@ -276,8 +276,6 @@ export function ExecutionPermissionMenu({
               )
             })}
           </div>
-
-          <p className='cx-permission-note'>{t('permission.separation.note')}</p>
         </div>
       }
     />

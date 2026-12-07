@@ -5,7 +5,7 @@ import { QuestionReply } from './question-reply.js'
 import { questionCatalog } from './questions.js'
 import { buildChatTargetSelection, ChatToolbar } from './chat-toolbar.js'
 import { sendSessionTextTurn, sendSessionWithFiles } from './chat-send.js'
-import { ChatComposerSubcard } from './composer-subcard.js'
+import { ChatComposerSubcard, ChatPermissionControl } from './composer-subcard.js'
 import { type StagedTurnFile } from './composer-attachments.js'
 import { attachUnavailableNoteKey, ComposerFileTray } from './composer-file-tray.js'
 import { ChatHeader } from './chat-header.js'
@@ -956,6 +956,7 @@ export function ChatPane(
                       </Button>
                     </>
                   )}
+                  <ChatPermissionControl t={t} chat={chat} busy={busy} policyRecovery={policyRecovery} />
                   {caps.includes('turns.submit') && (
                     <Button
                       variant='primary'
@@ -977,7 +978,6 @@ export function ChatPane(
                 runtimeTargets={runtimeTargets}
                 selection={activeSelection}
                 busy={busy}
-                policyRecovery={policyRecovery}
                 buildTargetSelection={(nextModel, preserveCurrent) =>
                   buildChatTargetSelection({
                     nextModel,

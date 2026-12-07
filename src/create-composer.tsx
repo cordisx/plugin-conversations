@@ -94,6 +94,7 @@ export function CreateComposer({
   const [noteOpen, setNoteOpen] = useState(false)
   const [customPathDraft, setCustomPathDraft] = useState('')
   const toolbarLeftRef = useRef<HTMLDivElement>(null)
+  const actionsRef = useRef<HTMLDivElement>(null)
   const metaBarRef = useRef<HTMLDivElement>(null)
   const plusWrapRef = useRef<HTMLDivElement>(null)
   const runtimeBtnRef = useRef<HTMLButtonElement>(null)
@@ -130,6 +131,7 @@ export function CreateComposer({
       const targetNode = event.target as Node
       if (
         (!toolbarLeftRef.current || !toolbarLeftRef.current.contains(targetNode))
+        && (!actionsRef.current || !actionsRef.current.contains(targetNode))
         && (!metaBarRef.current || !metaBarRef.current.contains(targetNode))
       ) {
         setOpenMenu(null)
@@ -508,7 +510,16 @@ export function CreateComposer({
                 />
               </div>
 
-              <div className='cx-composer-actions'>
+              <div className='cx-composer-actions' ref={actionsRef}>
+                <ExecutionPermissionMenu
+                  t={t}
+                  policy={undefined}
+                  open={openMenu === 'permission'}
+                  onOpenChange={next => setOpenMenu(next ? 'permission' : null)}
+                  triggerRef={permissionBtnRef}
+                  busy={busy}
+                  align='end'
+                />
                 <Button
                   variant='primary'
                   presentation='icon'
@@ -546,14 +557,6 @@ export function CreateComposer({
                   onClose={closeMenu}
                   onSelectLocalDirectory={selectLocalDirectory}
                   onSelectPairedSshOption={selectPairedSshOption}
-                />
-                <ExecutionPermissionMenu
-                  t={t}
-                  policy={undefined}
-                  open={openMenu === 'permission'}
-                  onOpenChange={next => setOpenMenu(next ? 'permission' : null)}
-                  triggerRef={permissionBtnRef}
-                  busy={busy}
                 />
                 {hasMcp && (
                   <details className='cx-disclosure cx-mcp-disclosure'>

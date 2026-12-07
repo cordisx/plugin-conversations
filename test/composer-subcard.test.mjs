@@ -265,6 +265,7 @@ test('composer subcard, icon-only runtime switch, Codex slider, and read-only pe
     permissionMenu,
     reasoningEffort,
     composerCss,
+    composerSettingsCss,
     archivedList,
     listCss,
     locales,
@@ -278,6 +279,7 @@ test('composer subcard, icon-only runtime switch, Codex slider, and read-only pe
     readFile(new URL('../src/execution-permission-menu.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/reasoning-effort.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/composer.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/composer-settings.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/archived-list.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/conversation-list.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/locales.ts', import.meta.url), 'utf8'),
@@ -318,8 +320,20 @@ test('composer subcard, icon-only runtime switch, Codex slider, and read-only pe
   assert.doesNotMatch(composerCss, /\.cx-effort-pill/u)
   assert.match(reasoningEffort, /ComposerReasoningSlider/u)
 
+  // Both New Chat and Existing Chat render the permission entry immediately left of Send inside cx-composer-actions.
+  assert.match(
+    createComposer,
+    /<div className='cx-composer-actions'[\s\S]*?<ExecutionPermissionMenu[\s\S]*?cx-composer-send/u,
+  )
+  assert.match(chatPane, /<ChatPermissionControl[\s\S]*?cx-composer-send/u)
+  assert.doesNotMatch(subcard, /export function ChatComposerSubcard[\s\S]*?ExecutionPermissionMenu/u)
+  assert.match(subcard, /export function ChatPermissionControl/u)
+
   // Permission menu labels native observation honestly, renders 4 public icons as non-interactive rows,
   // and highlights actual full-access in orange via data-full-access.
+  assert.doesNotMatch(permissionMenu, /cx-permission-note|permission\.unobserved[')]|permission\.separation\.note/u)
+  assert.doesNotMatch(composerSettingsCss, /\.cx-permission-note/u)
+  assert.doesNotMatch(locales, /'permission\.unobserved'|'permission\.separation\.note'/u)
   assert.match(permissionMenu, /permission\.observed\.badge/u)
   assert.match(permissionMenu, /permission\.unobserved\.badge/u)
   assert.match(permissionMenu, /permission\.unobserved\.trigger/u)

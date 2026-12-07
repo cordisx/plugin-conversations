@@ -112,20 +112,13 @@
   color: var(--cx-muted, inherit);
   line-height: 1.35;
 }
-.cx-permission-note {
-  margin: 0;
-  padding-inline: 2px;
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: var(--cx-muted, inherit);
-}
 .cx-workspace-trigger {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   min-height: 28px;
-  max-width: min(26rem, 100%);
-  padding: 2px 8px;
+  max-width: min(13.5rem, 100%);
+  padding: 2px 6px;
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
@@ -161,52 +154,21 @@
 .cx-workspace-name {
   font-weight: 600;
   white-space: nowrap;
-  flex-shrink: 0;
-  max-width: 12rem;
+  min-width: 0;
+  max-width: 9rem;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.cx-workspace-path {
-  color: var(--cx-muted, inherit);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.74rem;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.cx-cwd-icon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 .cx-cwd-icon {
   font-size: 0.9rem;
   opacity: 0.75;
   flex-shrink: 0;
-}
-.cx-cwd-kind-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: 999px;
-  border: 1px solid
-    var(--cx-border, color-mix(in srgb, currentColor 18%, transparent));
-  background: color-mix(in srgb, currentColor 5%, transparent);
-  color: var(--cx-muted, inherit);
-  font-size: 0.69rem;
-  font-weight: 600;
-  line-height: 1.4;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.cx-cwd-kind-badge[data-workspace-kind="ssh"] {
-  border-color: color-mix(
-    in srgb,
-    var(--cx-primary, currentColor) 36%,
-    transparent
-  );
-  background: color-mix(
-    in srgb,
-    var(--cx-primary, currentColor) 10%,
-    transparent
-  );
-  color: var(--cx-text, inherit);
 }
 .cx-workspace-menu {
   width: min(24rem, calc(100vw - 24px));
@@ -309,11 +271,11 @@
   padding: 16px 6px 5px 8px;
 }
 .cx-conversations[data-narrow="true"] .cx-workspace-trigger {
-  flex: 1 1 auto;
-  max-width: 100%;
+  flex: 0 1 auto;
+  max-width: min(11.5rem, 100%);
 }
-.cx-conversations[data-narrow="true"] .cx-workspace-path {
-  display: none;
+.cx-conversations[data-narrow="true"] .cx-composer-actions {
+  gap: 4px;
 }
 .cx-conversations[data-narrow="true"] .cx-composer-dock,
 .cx-conversations[data-narrow="true"] .cx-create-stage {
@@ -338,11 +300,11 @@
     padding: 16px 6px 5px 8px;
   }
   .cx-workspace-trigger {
-    flex: 1 1 auto;
-    max-width: 100%;
+    flex: 0 1 auto;
+    max-width: min(11.5rem, 100%);
   }
-  .cx-workspace-path {
-    display: none;
+  .cx-composer-actions {
+    gap: 4px;
   }
   .cx-composer-dock,
   .cx-create-stage {

@@ -250,13 +250,79 @@ export function ComposerSubcard({
   )
 }
 
+export function ChatPermissionControl({
+  t,
+  chat,
+  busy,
+  policyRecovery,
+}: {
+  readonly t: Copy
+  readonly chat?: CordisXSessionProjection
+  readonly busy: boolean
+  readonly policyRecovery?: HostSessionExecutionPolicyObservationRecovery
+}) {
+  const [open, setOpen] = useState(false)
+  const anchorRef = useRef<HTMLSpanElement>(null)
+  const permissionBtnRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (!open || hasHostPopover()) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (anchorRef.current && !anchorRef.current.contains(event.target as Node)) setOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setOpen(false)
+        requestAnimationFrame(() => permissionBtnRef.current?.focus())
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open])
+
+  const observedPolicy = readObservedExecutionPolicy(chat)
+  const useHostPolicyControl = Boolean(chat && resolveSessionExecutionPolicyControl())
+  const inferredLocale = t('send') === '发送' ? 'zh-CN' : 'en'
+
+  if (useHostPolicyControl && chat) {
+    return (
+      <HostSessionExecutionPolicyControl
+        className='cx-permission-trigger-inline'
+        session={chat.ref}
+        policy={observedPolicy}
+        locale={inferredLocale}
+        disabled={busy}
+        observationRecovery={policyRecovery}
+      />
+    )
+  }
+
+  return (
+    <span ref={anchorRef} className='cx-permission-anchor'>
+      <ExecutionPermissionMenu
+        t={t}
+        policy={observedPolicy}
+        open={open}
+        onOpenChange={setOpen}
+        triggerRef={permissionBtnRef}
+        busy={busy}
+        align='end'
+      />
+    </span>
+  )
+}
+
 export function ChatComposerSubcard({
   t,
   chat,
   runtimeTargets,
   selection,
   busy,
-  policyRecovery,
   buildTargetSelection,
   onSelectionChange,
 }: {
@@ -265,21 +331,18 @@ export function ChatComposerSubcard({
   readonly runtimeTargets: readonly RuntimeTarget[]
   readonly selection?: TargetSelection
   readonly busy: boolean
-  readonly policyRecovery?: HostSessionExecutionPolicyObservationRecovery
   readonly buildTargetSelection: (nextModel: CordisXModelDescriptor, preserveCurrent: boolean) => TargetSelection
   readonly onSelectionChange: (next: TargetSelection) => void
 }) {
-  const [openMenu, setOpenMenu] = useState<'runtime' | 'permission' | null>(null)
+  const [openMenu, setOpenMenu] = useState<'runtime' | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const runtimeBtnRef = useRef<HTMLButtonElement>(null)
-  const permissionBtnRef = useRef<HTMLButtonElement>(null)
 
   const closeMenu = (restoreFocus: boolean) => {
     const current = openMenu
     setOpenMenu(null)
     if (!restoreFocus || !current) return
-    const target = current === 'runtime' ? runtimeBtnRef.current : permissionBtnRef.current
-    requestAnimationFrame(() => target?.focus())
+    requestAnimationFrame(() => runtimeBtnRef.current?.focus())
   }
 
   useEffect(() => {
@@ -316,33 +379,10 @@ export function ChatComposerSubcard({
     }))
     : []
   const activeRuntimeId = matchedTarget?.runtimeId
-  const observedPolicy = readObservedExecutionPolicy(chat)
-  const useHostPolicyControl = Boolean(chat && resolveSessionExecutionPolicyControl())
-  const inferredLocale = t('send') === '发送' ? 'zh-CN' : 'en'
 
   return (
     <ComposerSubcard
       containerRef={containerRef}
-      left={useHostPolicyControl && chat
-        ? (
-          <HostSessionExecutionPolicyControl
-            session={chat.ref}
-            policy={observedPolicy}
-            locale={inferredLocale}
-            disabled={busy}
-            observationRecovery={policyRecovery}
-          />
-        )
-        : (
-          <ExecutionPermissionMenu
-            t={t}
-            policy={observedPolicy}
-            open={openMenu === 'permission'}
-            onOpenChange={next => setOpenMenu(next ? 'permission' : null)}
-            triggerRef={permissionBtnRef}
-            busy={busy}
-          />
-        )}
       right={
         <RuntimeIconSwitcher
           t={t}

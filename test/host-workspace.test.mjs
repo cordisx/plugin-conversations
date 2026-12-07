@@ -113,6 +113,13 @@ test('create composer workspace selector lists authorized directories and paired
   assert.match(combined, /collectPairedSshWorkspaces/u)
   assert.match(pickerSource, /cx-workspace-trigger/u)
   assert.match(pickerSource, /workspace\.custom\.input/u)
+  // Narrow workspace trigger omits wide 'local' badge/path text while preserving kind icon aria-label & full-path aria-label/title.
+  assert.doesNotMatch(pickerSource, /cx-cwd-kind-badge|cx-workspace-path/u)
+  assert.match(pickerSource, /className='cx-cwd-icon-wrap'[\s\S]*?role='img'[\s\S]*?aria-label=\{workspaceKindLabel\}/u)
+  assert.match(
+    pickerSource,
+    /aria-label=\{workspaceTriggerAria\}[\s\S]*?title=\{workspaceTriggerPath \|\| t\('workspace\.choose'\)\}/u,
+  )
   // Workspace picker never uses browser file or directory pickers.
   assert.doesNotMatch(pickerSource, /webkitdirectory|showDirectoryPicker|type=['"]file['"]/u)
   // Create composer never uses directory pickers; file input is bound strictly to filesController attachments.
