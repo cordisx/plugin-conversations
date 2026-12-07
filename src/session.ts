@@ -134,6 +134,8 @@ export type ContinuationRecord = {
   disclosureDigest: string
   requestedEffort?: string
   draft: Draft
+  draftEditVersion?: string
+  preserveSourceDraft?: boolean
   draftOwner: 'source' | 'destination'
   destination?: PersistedSessionRef
   errorCode?: string
@@ -320,6 +322,8 @@ const continuationIs = (v: unknown): v is ContinuationRecord => {
     && typeof c.disclosureDigest === 'string' && sha256Hex.test(c.disclosureDigest)
     && (c.requestedEffort === undefined || nonEmptyText(c.requestedEffort, 64))
     && draftIs(c.draft)
+    && (c.draftEditVersion === undefined || nonEmptyText(c.draftEditVersion, 128))
+    && (c.preserveSourceDraft === undefined || typeof c.preserveSourceDraft === 'boolean')
     && (c.draftOwner === 'source' || c.draftOwner === 'destination')
     && (c.destination === undefined || refIs(c.destination))
     && (c.errorCode === undefined || nonEmptyText(c.errorCode, 128))
@@ -471,17 +475,26 @@ export function handoff(
 }
 
 const activeDrafts = new WeakMap<Context['documents'], Map<string, Promise<void>>>()
+const draftEditVersions = new WeakMap<Context['documents'], Map<string, string>>()
 export class Notebook {
   revision = 0
   data = empty()
   private writes = Promise.resolve()
   private latestDraft?: Draft
   private draftWrite?: Promise<void>
+  private readonly draftEditVersions: Map<string, string>
+
+  currentDraftEditVersion(): string { return this.draftEditVersions.get(this.id)! }
+  markComposerEdit(): void { this.draftEditVersions.set(this.id, crypto.randomUUID()) }
   readonly docs: Context['documents']
   readonly id: string
   private constructor(docs: Context['documents'], id: string) {
     this.docs = docs
     this.id = id
+    let versions = draftEditVersions.get(docs)
+    if (!versions) { versions = new Map(); draftEditVersions.set(docs, versions) }
+    if (!versions.has(id)) versions.set(id, crypto.randomUUID())
+    this.draftEditVersions = versions
   }
   static async open(docs: Context['documents'], ref: Ref | string) {
     const bytes = await crypto.subtle.digest(
@@ -500,7 +513,8 @@ export class Notebook {
     }
     return book
   }
-  saveDraft(draft: Draft): Promise<void> {
+  saveDraft(draft: Draft, origin: 'user' | 'system' = 'user'): Promise<void> {
+    if (origin === 'user') this.markComposerEdit()
     this.latestDraft = normalizeDraft(draft)
     if (this.draftWrite) return this.draftWrite
     let byId = activeDrafts.get(this.docs)
@@ -532,6 +546,23 @@ export class Notebook {
     this.draftWrite = operation
     writes.set(this.id, operation)
     return operation
+  }
+
+  async changeWithReceiptRetry(edit: (record: RecordData, afterConflict: boolean) => void): Promise<void> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.change(record => edit(record, attempt > 0))
+        return
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== 'conflict' || attempt >= 2) throw error
+        const result = await this.docs.load(this.id)
+        if (result.status !== 'loaded' || result.snapshot.schemaVersion !== 1 || !valid(result.snapshot.value)) {
+          throw Error('receipt.result-unknown')
+        }
+        this.revision = result.snapshot.revision
+        this.data = result.snapshot.value
+      }
+    }
   }
 
   change(edit: (record: RecordData) => void) {
@@ -575,6 +606,7 @@ export async function dispatch(
   mode: 'send' | 'steer',
   queued?: Entry,
   live: () => boolean = () => true,
+  draftEditVersion: string = book.currentDraftEditVersion(),
 ) {
   const run = active(chat), ref = chat.ref, message = outgoing(draft)
   if (chat.state !== 'active' || chat.turns.some(t => t.state === 'unknown') || (mode === 'steer' ? !run : !!run)) {
@@ -621,7 +653,8 @@ export async function dispatch(
     ? parseInputReceipt(result.value.inputReceipt, ref, turn, mode === 'steer' ? 'steer' : 'submit')
     : undefined
   if ('inputReceipt' in result.value && !evidence) throw Error('wrong.receipt')
-  await book.change(d => {
+  try {
+    await book.changeWithReceiptRetry((d, afterConflict) => {
     if (d.receipt?.id !== id) throw Error('receipt.conflict')
     if (mode === 'steer' && evidence) {
       d.acceptedSteers = [...(d.acceptedSteers ?? []), evidence].slice(-32)
@@ -630,8 +663,14 @@ export async function dispatch(
     if (queued) {
       d.queue = d.queue.filter(q => q.id !== id)
       if (d.queue[0]) d.queue[0].after = turn
-    } else if (sameDraft(d.draft, draft)) d.draft = { text: '', note: '' }
-  })
+    } else if (!afterConflict && live() && book.currentDraftEditVersion() === draftEditVersion && sameDraft(d.draft, draft)) {
+      d.draft = { text: '', note: '' }
+    }
+    })
+  } catch {
+    // Native accepted the request; failure to persist the receipt must never trigger a resend.
+    throw Error('receipt.result-unknown')
+  }
 }
 export async function observe(book: Notebook, chat: CordisXSessionProjection) {
   const found = book.data.acceptedSteers?.filter(s => {

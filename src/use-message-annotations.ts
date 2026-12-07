@@ -35,10 +35,11 @@ export function useMessageAnnotations(input: {
     assistantRoleLabel: t('assistant'),
   }), [t])
 
-  const persist = (next: readonly DraftAnnotation[], targetBook = book) => {
+  const persist = (next: readonly DraftAnnotation[], targetBook = book, userEdit = true) => {
     annotationsRef.current = next
     setAnnotations(next)
     if (!targetBook) return
+    if (userEdit) targetBook.markComposerEdit()
     void targetBook.change(d => {
       if (next.length > 0) d.annotations = [...next]
       else delete d.annotations
@@ -99,7 +100,7 @@ export function useMessageAnnotations(input: {
     const remaining = annotationsRef.current.filter(
       item => !sentSnapshot.some(sent => sameAnnotation(item, sent)),
     )
-    persist(remaining)
+    persist(remaining, book, false)
   }
 
   const openForTarget = (target: MessageCommentTarget) => {

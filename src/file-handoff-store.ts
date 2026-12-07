@@ -180,6 +180,7 @@ export function buildAcceptedFileBatch(input: {
   readonly editorDraft: Draft
   readonly annotations: readonly DraftAnnotation[]
   readonly files: readonly StagedTurnFile[]
+  readonly draftEditVersion?: string
 }): PendingFileHandoffBatch & { readonly acceptedHandoff: AcceptedFileSendHandoff } {
   const acceptedHandoff: AcceptedFileSendHandoff = {
     action: input.action,
@@ -190,6 +191,7 @@ export function buildAcceptedFileBatch(input: {
     editorDraft: input.editorDraft,
     annotations: input.annotations,
     fileIds: input.files.map(file => file.id),
+    ...(input.draftEditVersion !== undefined ? { draftEditVersion: input.draftEditVersion } : {}),
   }
   return {
     id: input.id ?? crypto.randomUUID(),
@@ -223,6 +225,7 @@ export function recordFileSendHandoffOutcome(input: {
   readonly editorDraft: Draft
   readonly annotations: readonly DraftAnnotation[]
   readonly files: readonly StagedTurnFile[]
+  readonly draftEditVersion?: string
   readonly callbacks?: PendingFileHandoffCallbacks
   readonly recordAcceptedSend: (args: AcceptedFileSendHandoff & { readonly handoffId: string }) => boolean
 }): 'reconcile-warning' | 'uncertain-warning' | undefined {
@@ -239,6 +242,7 @@ export function recordFileSendHandoffOutcome(input: {
       editorDraft: input.editorDraft,
       annotations: input.annotations,
       files: input.files,
+      ...(input.draftEditVersion !== undefined ? { draftEditVersion: input.draftEditVersion } : {}),
     })
     // Update only an existing surviving parent batch by target+handoffId without resurrecting removed files.
     input.callbacks?.onAttachAcceptedFileHandoff(input.target, batch.id, batch.acceptedHandoff)

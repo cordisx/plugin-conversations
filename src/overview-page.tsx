@@ -569,6 +569,7 @@ export function OverviewPage({
         || !caps.includes('tasks.create') || !caps.includes('turns.submit') || pending || !live.current
       ) return
       const settings = creationSettings(model, choices)
+      const createDraftEditVersion = book.currentDraftEditVersion()
       const initialCreateDraft: Draft = { text: createDraft.text, note: createDraft.note }
       const startRouteKey = latestRef.current.routeKey
       const draft: Draft = {
@@ -614,7 +615,11 @@ export function OverviewPage({
           return
         }
         if (allFilesMoved) {
-          setCreateDraft(current => (sameDraft(current, initialCreateDraft) ? { text: '', note: '' } : current))
+          setCreateDraft(current =>
+            book.currentDraftEditVersion() === createDraftEditVersion && sameDraft(current, initialCreateDraft)
+              ? { text: '', note: '' }
+              : current
+          )
         }
         setSessions(old => [outcome.session, ...old.filter(v => key(v.ref) !== key(outcome.session.ref))])
         const stillInCreate = latestRef.current.route
@@ -660,6 +665,9 @@ export function OverviewPage({
                     editorDraft: draft,
                     annotations: [],
                     fileIds: filesToSend.map(file => file.id),
+                    ...(outcome.destinationDraftEditVersion !== undefined
+                      ? { draftEditVersion: outcome.destinationDraftEditVersion }
+                      : {}),
                   },
                 }
                 : {}),

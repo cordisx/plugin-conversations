@@ -118,6 +118,7 @@ async function completeAppliedContinuation(input: {
   }
 
   const destBook = await Notebook.open(documents, normalizedDest)
+  const destinationDraftEditVersion = destBook.currentDraftEditVersion()
 
   // Host has returned `state: 'applied'` and destination identity is verified: idempotently persist
   // the confirmed link on source & destination Notebooks (label enrichment + legacy Host fallback).
@@ -167,7 +168,8 @@ async function completeAppliedContinuation(input: {
       } else {
         delete d.continuation.errorCode
       }
-      if (settingsConfirmed && sameDraft(d.draft, record.draft)) {
+      if (!record.preserveSourceDraft && settingsConfirmed && live() && record.draftEditVersion !== undefined
+        && sourceBook.currentDraftEditVersion() === record.draftEditVersion && sameDraft(d.draft, record.draft)) {
         d.draft = { text: '', note: '' }
       }
     })
@@ -202,20 +204,24 @@ async function completeAppliedContinuation(input: {
     return { status: 'send-failed', destination: destChat, sendError: Error('resume.needed') }
   }
 
+  let dispatched = false
   try {
-    await dispatch(platform, destBook, destChat, record.draft, 'send', undefined, live)
-    await sourceBook.change(d => {
+    await dispatch(platform, destBook, destChat, record.draft, 'send', undefined, live, destinationDraftEditVersion)
+    dispatched = true
+    await sourceBook.changeWithReceiptRetry(d => {
       if (d.continuation?.operationId === operationId) delete d.continuation
     })
     return { status: 'sent', destination: destChat }
   } catch (sendError) {
     const code = errorCodeOf(sendError)
-    await sourceBook.change(d => {
+    const uncertain = dispatched || code === 'receipt.result-unknown' || destBook.data.receipt?.state === 'dispatching'
+    await sourceBook.changeWithReceiptRetry(d => {
       if (d.continuation?.operationId === operationId) {
-        d.continuation.phase = 'send-failed'
+        d.continuation.phase = uncertain ? 'unknown' : 'send-failed'
         d.continuation.errorCode = code
       }
     })
+    if (uncertain) return { status: 'unknown', destination: normalizedDest }
     return { status: 'send-failed', destination: destChat, sendError }
   }
 }
@@ -236,6 +242,10 @@ export async function runConversationContinuation(input: {
   readonly requestedEffort?: string
   readonly runtimeTargets: readonly RuntimeTarget[]
   readonly draft: Draft
+  readonly draftEditVersion?: string
+  readonly allowDispatch?: boolean
+  readonly allowEmptyText?: boolean
+  readonly preserveSourceDraft?: boolean
   readonly live: () => boolean
 }): Promise<ContinuationOutcome> {
   const {
@@ -250,7 +260,13 @@ export async function runConversationContinuation(input: {
     live,
   } = input
 
-  outgoing(draft)
+  const draftEditVersion = input.draftEditVersion ?? sourceBook.currentDraftEditVersion()
+  if (input.allowEmptyText && input.allowDispatch !== false) throw Error('invalid.text')
+  if (input.allowEmptyText) {
+    if (draft.text.length > 24000 || draft.note.length > 4000) throw Error('invalid.text')
+  } else {
+    outgoing(draft)
+  }
 
   if (
     sourceChat.state !== 'active'
@@ -353,6 +369,8 @@ export async function runConversationContinuation(input: {
     disclosureDigest: disclosure.disclosureDigest,
     ...(requestedEffort ? { requestedEffort } : {}),
     draft,
+    draftEditVersion,
+    ...(input.preserveSourceDraft ? { preserveSourceDraft: true } : {}),
     draftOwner: 'source',
   }
 
@@ -444,7 +462,7 @@ export async function runConversationContinuation(input: {
     destinationRef: parsed.destination,
     ...(parsed.settingsStatus ? { settingsStatus: parsed.settingsStatus } : {}),
     runtimeTargets,
-    allowDispatch: true,
+    allowDispatch: input.allowDispatch !== false,
     live,
   })
 }

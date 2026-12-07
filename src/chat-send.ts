@@ -1,5 +1,10 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { CordisXModelDescriptor, CordisXPlatform, CordisXSessionProjection } from 'cordisx/contracts'
+import type {
+  CordisXModelDescriptor,
+  CordisXPlatform,
+  CordisXPlatformSessionRef,
+  CordisXSessionProjection,
+} from 'cordisx/contracts'
 import {
   blockReasonToDiagnosticCode,
   evaluateStagedFilesForSend,
@@ -7,13 +12,14 @@ import {
   formatTurnMessageWithFiles,
   type StagedTurnFile,
 } from './composer-attachments.js'
-import { releaseContinuationRecord, runConversationContinuation } from './continuation.js'
+import { releaseContinuationRecord, resolveContinuationService, runConversationContinuation } from './continuation.js'
+import { runConversationContinuationWithFiles } from './continuation-files.js'
 import { dispatchFilesWithReceipt, dispatchSteerFilesWithReceipt } from './file-receipt.js'
 import { type Copy, diagnostic } from './locales.js'
 import { applyIdleModelChange } from './model-change.js'
 import { prepareSendTarget } from './prepare-send-target.js'
 import type { RuntimeTarget } from './runtime-targets.js'
-import { active, dispatch, type Draft, type Notebook, observe, outgoing, type Ref, same } from './session.js'
+import { active, dispatch, type Draft, type Notebook, observe, outgoing, type Ref, same, sameDraft } from './session.js'
 import { planTarget, type TargetSelection } from './target-selection.js'
 
 export type SendSessionWithFilesOutcome =
@@ -23,9 +29,18 @@ export type SendSessionWithFilesOutcome =
     readonly inputId?: string
     readonly persistedAccepted: boolean
     readonly postAcceptWarning?: string
+    readonly destination?: CordisXSessionProjection
   }
+  | { readonly status: 'send-failed'; readonly destination: CordisXSessionProjection; readonly code: string;
+    readonly fileSendStatus: 'rejected' | 'unknown' }
+  | { readonly status: 'destination-ready'; readonly destination: CordisXSessionProjection;
+    readonly code: 'continuation.destination-ready' }
+  | { readonly status: 'destination-draft-conflict'; readonly destination: CordisXSessionProjection;
+    readonly code: 'continuation.destination-draft-conflict' }
+  | { readonly status: 'settings-unconfirmed'; readonly destination: CordisXSessionProjection;
+    readonly code: 'continuation.settings-unconfirmed' }
   | { readonly status: 'rejected'; readonly code: string }
-  | { readonly status: 'unknown'; readonly code: string }
+  | { readonly status: 'unknown'; readonly code: string; readonly destination?: CordisXPlatformSessionRef }
   | { readonly status: 'cancelled' }
 
 async function resumeIfRequired(input: {
@@ -107,6 +122,7 @@ async function configureIdleTargetModel(input: {
  */
 export async function sendSessionWithFiles(input: {
   readonly platform: CordisXPlatform
+  readonly documents?: Context['documents']
   readonly book: Notebook
   readonly target: Ref
   readonly source: Draft
@@ -114,6 +130,7 @@ export async function sendSessionWithFiles(input: {
   readonly mode: 'send' | 'steer' | 'queue'
   readonly expectedTurnId?: string
   readonly models: readonly CordisXModelDescriptor[]
+  readonly runtimeTargets?: readonly RuntimeTarget[]
   readonly resolveLatestForSend: (chat: CordisXSessionProjection) => {
     readonly latestAppliedEffort?: string
     readonly activeChoice: TargetSelection
@@ -128,6 +145,7 @@ export async function sendSessionWithFiles(input: {
 }): Promise<SendSessionWithFilesOutcome> {
   const {
     platform,
+    documents,
     book,
     target,
     source,
@@ -135,6 +153,7 @@ export async function sendSessionWithFiles(input: {
     mode,
     expectedTurnId,
     models,
+    runtimeTargets,
     resolveLatestForSend,
     recordConfirmedIdleChange,
     read,
@@ -144,7 +163,7 @@ export async function sendSessionWithFiles(input: {
   if (mode === 'queue') return { status: 'rejected', code: 'attach.block.running' }
 
   const message = formatTurnMessageWithFiles(source)
-  await book.saveDraft(source)
+  await book.saveDraft(source, 'system')
   let c = await read()
   if (!live()) return { status: 'cancelled' }
 
@@ -157,7 +176,27 @@ export async function sendSessionWithFiles(input: {
     return { status: 'rejected', code: 'target.unavailable' }
   }
   if (plan.kind === 'continuation') {
-    return { status: 'rejected', code: 'attach.block.continuation' }
+    if (mode !== 'send' || !documents || !runtimeTargets?.length || !resolveContinuationService(platform)) {
+      return { status: 'rejected', code: 'attach.block.continuation' }
+    }
+    const cont = await runConversationContinuationWithFiles({
+      platform, documents, sourceBook: book, sourceChat: c, targetModel: plan.model,
+      ...(plan.effort ? { requestedEffort: plan.effort } : {}),
+      runtimeTargets, draft: source, files, live,
+    })
+    if (cont.status === 'destination-ready') {
+      return { status: 'destination-ready', destination: cont.destination, code: 'continuation.destination-ready' }
+    }
+    if (cont.status === 'destination-draft-conflict') {
+      return { status: 'destination-draft-conflict', destination: cont.destination, code: 'continuation.destination-draft-conflict' }
+    }
+    if (cont.status === 'settings-unconfirmed') {
+      return { status: 'settings-unconfirmed', destination: cont.destination, code: 'continuation.settings-unconfirmed' }
+    }
+    if (cont.status === 'unknown') {
+      return { status: 'unknown', code: 'continuation.unknown', ...(cont.destination ? { destination: cont.destination } : {}) }
+    }
+    return cont
   }
 
   if (mode === 'steer') {
@@ -335,8 +374,9 @@ export async function sendSessionTextTurn(input: {
     onContinuedSession,
   } = input
 
+  const draftEditVersion = book.currentDraftEditVersion()
   outgoing(source)
-  await book.saveDraft(source)
+  await book.saveDraft(source, 'system')
   let c = await read()
   if (!live()) return
 
@@ -354,10 +394,11 @@ export async function sendSessionTextTurn(input: {
       requestedEffort: plan.effort,
       runtimeTargets,
       draft: source,
+      draftEditVersion,
       live,
     })
     if (!live()) return
-    onDraftSync(book.data.draft)
+    if (book.currentDraftEditVersion() === draftEditVersion) onDraftSync(book.data.draft)
     if (outcome.status === 'rejected') {
       onError(`${t('continuation.rejected')} (${outcome.code})`)
       return
@@ -375,7 +416,7 @@ export async function sendSessionTextTurn(input: {
       return
     }
     if (outcome.status === 'sent') {
-      onSubmitted?.()
+      if (book.currentDraftEditVersion() === draftEditVersion) onSubmitted?.()
       clearPendingAfterContinuation()
       onContinuedSession?.(outcome.destination)
       return
@@ -425,15 +466,17 @@ export async function sendSessionTextTurn(input: {
     await book.change(d => {
       if (d.queue.length >= 8) throw Error('queue.full')
       d.queue.push({ id: crypto.randomUUID(), draft: source, after: turn.id })
-      d.draft = { text: '', note: '' }
+      if (live() && book.currentDraftEditVersion() === draftEditVersion && sameDraft(d.draft, source)) {
+        d.draft = { text: '', note: '' }
+      }
     })
-    onSubmitted?.()
+    if (book.currentDraftEditVersion() === draftEditVersion) onSubmitted?.()
   } else {
-    await dispatch(platform, book, c, source, mode, undefined, live)
-    onSubmitted?.()
+    await dispatch(platform, book, c, source, mode, undefined, live, draftEditVersion)
+    if (book.currentDraftEditVersion() === draftEditVersion) onSubmitted?.()
   }
   if (live()) {
-    onDraftSync(book.data.draft)
+    if (book.currentDraftEditVersion() === draftEditVersion) onDraftSync(book.data.draft)
     const updated = await read()
     await observe(book, updated)
   }

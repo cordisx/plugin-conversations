@@ -30,7 +30,7 @@ export async function applyIdleModelChange({
   live: () => boolean
 }) {
   if (book.data.receipt || book.data.queue.length || book.data.modelChange || book.data.continuation) return
-  await book.saveDraft(draft)
+  await book.saveDraft(draft, 'system')
   const c = await read()
   if (!live() || active(c) || c.state !== 'active' || c.model.modelId !== chat.model.modelId) {
     throw Error('chat.changed')

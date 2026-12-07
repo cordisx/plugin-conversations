@@ -22,6 +22,7 @@ export type PendingFileSendSnapshot = {
   readonly editorDraft: Draft
   readonly annotations: readonly DraftAnnotation[]
   readonly fileIds: readonly string[]
+  readonly draftEditVersion?: string
 }
 
 export type AcceptedFileSendHandoff = {
@@ -33,6 +34,7 @@ export type AcceptedFileSendHandoff = {
   readonly editorDraft: Draft
   readonly annotations: readonly DraftAnnotation[]
   readonly fileIds: readonly string[]
+  readonly draftEditVersion?: string
 }
 
 export type CompletedFileBatch = {
@@ -64,7 +66,7 @@ export function useFileReceiptReconciliation(input: {
   ) => Promise<readonly { readonly id: string; readonly sha256: string }[]>
   readonly onReconcilePersistedDeletes?: (book: Notebook, session: Ref) => void
   readonly onCompletedBatch?: (completed: CompletedFileBatch) => void
-  readonly onSyncDraft: (editorSnapshot: Draft, persistedDraft: Draft) => void
+  readonly onSyncDraft: (editorSnapshot: Draft, persistedDraft: Draft, draftEditVersion: string) => void
   readonly onSynced: () => void
 }) {
   const {
@@ -118,6 +120,7 @@ export function useFileReceiptReconciliation(input: {
     }
     reconcilingIdRef.current = receipt.id
     let cleared = false
+    let draftCleared = false
     void Promise.resolve(
       resolveCompletedFileDigests ? resolveCompletedFileDigests(snap.session, snap.fileIds) : [],
     ).then(digests => {
@@ -158,8 +161,14 @@ export function useFileReceiptReconciliation(input: {
           if (additions.length > 0) d.pendingDraftFileDeletes = [...existing, ...additions]
         }
         d.receipt = null
-        if (sameDraft(d.draft, snap.sourceDraft)) {
+        if (
+          live()
+          && snap.draftEditVersion !== undefined
+          && currentBook.currentDraftEditVersion() === snap.draftEditVersion
+          && sameDraft(d.draft, snap.sourceDraft)
+        ) {
           d.draft = { text: '', note: '' }
+          draftCleared = true
         }
       })
     }).then(() => {
@@ -174,8 +183,14 @@ export function useFileReceiptReconciliation(input: {
       onReconcilePersistedDeletes?.(currentBook, snap.session)
       if (!live()) return
       removeSentFiles(snap.fileIds)
-      clearSentAnnotations(snap.annotations)
-      onSyncDraft(snap.editorDraft, currentBook.data.draft)
+      const sameEditVersion = snap.draftEditVersion !== undefined
+        && currentBook.currentDraftEditVersion() === snap.draftEditVersion
+      if (sameEditVersion) {
+        clearSentAnnotations(snap.annotations)
+        if (draftCleared) {
+          onSyncDraft(snap.editorDraft, currentBook.data.draft, snap.draftEditVersion)
+        }
+      }
       onSynced()
     }).catch(() => {
       // Fail closed on storage conflict: keep receipt & draft intact for manual review.
@@ -194,6 +209,7 @@ export function useFileReceiptReconciliation(input: {
     readonly editorDraft: Draft
     readonly annotations: readonly DraftAnnotation[]
     readonly fileIds: readonly string[]
+    readonly draftEditVersion?: string
   }) => {
     const receipt = args.currentBook.data.receipt as Receipt | null
     if (
@@ -215,6 +231,7 @@ export function useFileReceiptReconciliation(input: {
       editorDraft: args.editorDraft,
       annotations: args.annotations,
       fileIds: args.fileIds,
+      ...(args.draftEditVersion !== undefined ? { draftEditVersion: args.draftEditVersion } : {}),
     }
     reconcile(args.currentBook)
     return true
@@ -243,6 +260,7 @@ export function useFileReceiptReconciliation(input: {
         editorDraft: initialHandoff.editorDraft,
         annotations: initialHandoff.annotations,
         fileIds: initialHandoff.fileIds,
+        ...(initialHandoff.draftEditVersion !== undefined ? { draftEditVersion: initialHandoff.draftEditVersion } : {}),
       })
       if (registered) registeredHandoffRef.current = initialHandoff
       return

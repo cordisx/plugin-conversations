@@ -19,7 +19,7 @@ import {
   type ProjectedReadGate,
   type ReconcileSnapshotToken,
 } from './archived-sessions.js'
-import { reconcileConversationContinuation } from './continuation.js'
+import { reconcileConversationContinuation, resolveContinuationService } from './continuation.js'
 import { buildUnifiedSessionTimeline } from './continuation-history.js'
 import { ChatTurnList } from './chat-turn-list.js'
 import { ComposerAnnotationsBar } from './message-action-bar.js'
@@ -391,6 +391,8 @@ export function ChatPane(
   const resumeNeeded = !!(chat && 'connectionState' in chat && chat.connectionState === 'resume-required')
   const run = chat && active(chat)
   const activeSelection = targetState.activeSelection
+  const latestSelectionRef = useRef(activeSelection)
+  latestSelectionRef.current = activeSelection
   const selectedTargetModel = activeSelection
     ? models.find(
       m =>
@@ -408,6 +410,8 @@ export function ChatPane(
     appliedEffort: targetState.effectiveAppliedEffort,
     t,
   })
+  const continuationFilesReady = pendingTargetInfo?.kind === 'continuation' && !book?.data.continuation && !run
+    && !!resolveContinuationService(platform) && runtimeTargets.length > 0
   const composerFiles = useComposerFiles({
     scopeKey: key(target),
     draftFileScope: sessionDraftFileScope(target),
@@ -418,7 +422,8 @@ export function ChatPane(
     model: selectedTargetModel,
     running: !!run,
     activeTurnId: run?.id,
-    continuationPending: pendingTargetInfo?.kind === 'continuation' || !!book?.data.continuation,
+    continuationPending: (pendingTargetInfo?.kind === 'continuation' && !continuationFilesReady)
+      || !!book?.data.continuation,
     targetChangePending: pendingTargetInfo?.kind === 'configure' || !!book?.data.modelChange,
     disabled: busy || !!book?.data.receipt,
     initialFiles: initialMemoryFiles,
@@ -455,7 +460,10 @@ export function ChatPane(
     resolveCompletedFileDigests: fileHandoffCallbacks?.onResolveCompletedFileDigests,
     onReconcilePersistedDeletes: fileHandoffCallbacks?.onReconcilePersistedDeletes,
     onCompletedBatch: c => fileHandoffCallbacks?.onCompleteFileBatch(c.session, c.fileIds, c.handoffId),
-    onSyncDraft: (snap, persisted) => setDraft(cur => (sameDraft(cur, snap) ? persisted : cur)),
+    onSyncDraft: (snap, persisted, expectedVersion) =>
+      setDraft(cur =>
+        book?.currentDraftEditVersion() === expectedVersion && sameDraft(cur, snap) ? persisted : cur,
+      ),
     onSynced: sync,
   })
   const send = (mode: 'send' | 'steer' | 'queue', expectedTurnId?: string) =>
@@ -482,21 +490,29 @@ export function ChatPane(
       }
       const source = composed.source
       const editorDraftSnapshot: Draft = { ...draft }
+      const capturedDraftEditVersion = book.currentDraftEditVersion()
       const restoreUnsentDraft = async () => {
         if (annotationsSnapshot.length === 0 || book.data.receipt || book.data.continuation) return
+        if (book.currentDraftEditVersion() !== capturedDraftEditVersion) return
         if (sameDraft(book.data.draft, source) && !sameDraft(editorDraftSnapshot, source)) {
-          await book.saveDraft(editorDraftSnapshot).catch(() => {})
-          if (alive.current) {
-            setDraft(current => (sameDraft(current, source) ? editorDraftSnapshot : current))
+          await book.saveDraft(editorDraftSnapshot, 'system').catch(() => {})
+          if (alive.current && book.currentDraftEditVersion() === capturedDraftEditVersion) {
+            setDraft(current =>
+              book.currentDraftEditVersion() === capturedDraftEditVersion && sameDraft(current, source)
+                ? editorDraftSnapshot
+                : current,
+            )
           }
         }
       }
       if (hasFiles) {
         const filesSnapshot = [...composerFiles.files]
+        const sentSelection = activeSelection
         const preSendBatch = fileHandoffStore.buildPendingFileBatch(target, filesSnapshot)
         fileHandoffCallbacks?.onRecordFileBatch(preSendBatch)
         const outcome = await sendSessionWithFiles({
           platform,
+          documents,
           book,
           target,
           source,
@@ -504,11 +520,39 @@ export function ChatPane(
           mode,
           ...(expectedTurnId ? { expectedTurnId } : {}),
           models,
+          runtimeTargets,
           resolveLatestForSend: targetState.resolveLatestForSend,
           recordConfirmedIdleChange: targetState.recordConfirmedIdleChange,
           read,
           live: () => alive.current,
         })
+        if (outcome.status === 'accepted' && outcome.destination) {
+          const notice = !outcome.persistedAccepted ? t('attach.accepted.reconcile') : undefined
+          const latestSel = latestSelectionRef.current
+          const unchangedTarget = latestSel?.providerId === sentSelection?.providerId
+            && latestSel?.modelId === sentSelection?.modelId
+            && latestSel?.hostId === sentSelection?.hostId
+            && latestSel?.effort === sentSelection?.effort
+          if (alive.current && book.currentDraftEditVersion() === capturedDraftEditVersion && unchangedTarget) {
+            onContinuedSession?.(outcome.destination, notice)
+          } else if (notice && alive.current) {
+            showError(notice)
+          }
+          return
+        }
+        if (
+          outcome.status === 'destination-ready'
+          || outcome.status === 'destination-draft-conflict' || outcome.status === 'settings-unconfirmed'
+        ) {
+          if (alive.current) showError(diagnostic(Error(outcome.code), t))
+          return
+        }
+        if (outcome.status === 'send-failed') {
+          if (alive.current) {
+            showError(outcome.fileSendStatus === 'unknown' ? t('attach.uncertain') : diagnostic(Error(outcome.code), t))
+          }
+          return
+        }
         if (outcome.status === 'accepted' || outcome.status === 'unknown') {
           const warn = fileHandoffStore.recordFileSendHandoffOutcome({
             batchId: preSendBatch.id,
@@ -520,6 +564,7 @@ export function ChatPane(
             editorDraft: editorDraftSnapshot,
             annotations: annotationsSnapshot,
             files: filesSnapshot,
+            draftEditVersion: capturedDraftEditVersion,
             callbacks: fileHandoffCallbacks,
             recordAcceptedSend: args => fileReceiptReconciliation.recordAcceptedSend({ currentBook: book, ...args }),
           })
@@ -528,7 +573,7 @@ export function ChatPane(
         }
         if (!alive.current || outcome.status === 'cancelled') return await restoreUnsentDraft()
         await restoreUnsentDraft()
-        throw Error(outcome.code)
+        throw Error('code' in outcome ? outcome.code : 'rejected')
       }
       try {
         await sendSessionTextTurn({
@@ -550,7 +595,12 @@ export function ChatPane(
             if (annotationsSnapshot.length > 0 && sameDraft(next, source) && !sameDraft(editorDraftSnapshot, source)) {
               return
             }
-            setDraft(current => (sameDraft(current, editorDraftSnapshot) ? next : current))
+            if (book.currentDraftEditVersion() !== capturedDraftEditVersion) return
+            setDraft(current =>
+              book.currentDraftEditVersion() === capturedDraftEditVersion && sameDraft(current, editorDraftSnapshot)
+                ? next
+                : current,
+            )
           },
           onSubmitted: () => {
             messageAnnotations.clearSentAnnotations(annotationsSnapshot)

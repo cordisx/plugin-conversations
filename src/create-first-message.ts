@@ -31,6 +31,7 @@ export type CreateFirstMessageResult =
     readonly fileSendStatus?: 'accepted' | 'rejected' | 'unknown' | 'cancelled'
     readonly turnId?: string
     readonly persistedAccepted?: boolean
+    readonly destinationDraftEditVersion?: string
     readonly migrationOperationId?: string
   }
 
@@ -69,6 +70,7 @@ export async function createFirstMessage({
   files?: readonly StagedTurnFile[]
   live: () => boolean
 }): Promise<CreateFirstMessageResult> {
+  const draftEditVersion = journal.currentDraftEditVersion()
   const hasFiles = !!files && files.length > 0
   let fileMessage = ''
   if (hasFiles) {
@@ -89,7 +91,7 @@ export async function createFirstMessage({
   }
 
   // Persist only text/note draft metadata — never persist base64 file bytes to durable documents.
-  await journal.saveDraft(draft)
+  await journal.saveDraft(draft, 'system')
   const id = crypto.randomUUID()
   await journal.change(d => {
     if (d.receipt) throw Error('create.pending')
@@ -133,6 +135,8 @@ export async function createFirstMessage({
   })
 
   const destination = await Notebook.open(journal.docs, session.ref)
+  const destinationWasEmpty = !destination.data.draft.text && !destination.data.draft.note
+  const initialDestinationVersion = destination.currentDraftEditVersion()
   await destination.change(d => {
     if ((d.draft.text || d.draft.note) && (d.draft.text !== draft.text || d.draft.note !== draft.note)) {
       throw Error('existing.draft')
@@ -140,6 +144,8 @@ export async function createFirstMessage({
     d.draft = draft
     if (!confirmed || unexpectedInitialTurn) d.creationUnverified = true
   })
+  const destinationDraftEditVersion = destinationWasEmpty
+      && destination.currentDraftEditVersion() === initialDestinationVersion ? initialDestinationVersion : undefined
   if (!confirmed) throw Error('settings.unconfirmed')
   if (unexpectedInitialTurn) throw Error('create.pending')
   const pendingFileMigration = hasFiles
@@ -153,7 +159,9 @@ export async function createFirstMessage({
   await journal.change(d => {
     if (d.receipt?.id !== id) throw Error('receipt.conflict')
     d.receipt = null
-    if (sameDraft(d.draft, draft)) d.draft = { text: '', note: '' }
+    if (live() && journal.currentDraftEditVersion() === draftEditVersion && sameDraft(d.draft, draft)) {
+      d.draft = { text: '', note: '' }
+    }
     if (pendingFileMigration) {
       const existing = d.pendingCreateFileMigrations ?? []
       d.pendingCreateFileMigrations = [
@@ -224,6 +232,7 @@ export async function createFirstMessage({
         fileSendStatus: 'accepted',
         turnId: outcome.turnId,
         persistedAccepted: outcome.persistedAccepted,
+        ...(destinationDraftEditVersion ? { destinationDraftEditVersion } : {}),
         migrationOperationId: id,
       }
     }
