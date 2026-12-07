@@ -24,6 +24,7 @@ type Props = {
   readonly canUndoEditDraft?: boolean
   readonly omittedImageCount?: number
   readonly hasMemoryFiles?: boolean
+  readonly receiptTurnState?: CordisXSessionProjection['turns'][number]['state']
   readonly work: (run: () => Promise<void>) => Promise<void>
   readonly read: () => Promise<CordisXSessionProjection>
   readonly live: () => boolean
@@ -53,6 +54,7 @@ export function ChatStatusTray({
   canUndoEditDraft = false,
   omittedImageCount,
   hasMemoryFiles = false,
+  receiptTurnState,
   work,
   read,
   live,
@@ -139,6 +141,18 @@ export function ChatStatusTray({
                 {isFileReceipt
                   ? (uncertain
                     ? (hasMemoryFiles ? t('attach.uncertain') : t('attach.uncertain.reloaded'))
+                    : steerPending
+                    ? (receipt.turnOutcome === 'completed'
+                      ? t('attach.completed.reloaded')
+                      : receiptTurnState === 'failed'
+                      ? (hasMemoryFiles ? t('attach.turn.failed') : t('attach.turn.failed.reloaded'))
+                      : receipt.matchingInputSeen && receiptTurnState === 'in-progress'
+                      ? t('attach.steer.observed.running')
+                      : (hasMemoryFiles ? t('attach.steer.pending') : t('attach.steer.pending.reloaded')))
+                    : receipt.turnOutcome === 'failed'
+                    ? (hasMemoryFiles ? t('attach.turn.failed') : t('attach.turn.failed.reloaded'))
+                    : receipt.turnOutcome === 'completed'
+                    ? t('attach.completed.reloaded')
                     : t('attach.accepted.pending'))
                   : uncertain
                   ? t('uncertain')
@@ -146,7 +160,7 @@ export function ChatStatusTray({
                   ? (receipt.matchingInputSeen ? t('matching.steer') : t('accepted.steer'))
                   : t('accepted')}
               </span>
-              {(uncertain || steerPending) && (
+              {(uncertain || steerPending || isFileReceipt) && (
                 <details className='cx-inline-disclosure'>
                   <summary className='cx-inline-summary'>{t('review.input')}</summary>
                   <div className='cx-receipt-review'>

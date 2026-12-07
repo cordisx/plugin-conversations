@@ -32,9 +32,13 @@ import {
 } from './message-interactions.js'
 import { SessionTimeline } from './session-timeline.js'
 import { useComposerFiles } from './use-composer-files.js'
+import { sessionDraftFileScope } from './draft-files-client.js'
 import { useComposerRecall } from './use-composer-recall.js'
 import { useContinuationLinks, useSessionTimelineNav } from './use-continuation-links.js'
 import { useEditAsDraft } from './use-edit-as-draft.js'
+import { useFileReceiptReconciliation } from './use-file-receipt-reconciliation.js'
+import * as fileHandoffStore from './file-handoff-store.js'
+import type { PendingFileHandoffBatch, PendingFileHandoffCallbacks } from './file-handoff-store.js'
 import { useMessageAnnotations } from './use-message-annotations.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import { resolvePendingTargetInfo, useChatTargetState } from './pending-target-bar.js'
@@ -82,6 +86,8 @@ type Props = {
   initialDraft?: Draft
   initialNotice?: string
   initialMemoryFiles?: readonly StagedTurnFile[]
+  pendingFileBatches?: readonly PendingFileHandoffBatch[]
+  fileHandoffCallbacks?: PendingFileHandoffCallbacks
   externalSyncSeq?: number
   onBack?: () => void
   onExpandList?: () => void
@@ -113,6 +119,8 @@ export function ChatPane(
     initialDraft,
     initialNotice,
     initialMemoryFiles,
+    pendingFileBatches,
+    fileHandoffCallbacks,
     externalSyncSeq = 0,
     updateSummary,
     archiveGuard,
@@ -134,7 +142,9 @@ export function ChatPane(
   }: Props,
 ) {
   const [chat, showChat] = useState<CordisXSessionProjection>(), [book, setBook] = useState<Notebook>()
-  const [restoredDraft, showRestoredDraft] = useState(false)
+  const [restoredDraft, showRestoredDraft] = useState(false),
+    [noteOpen, setNoteOpen] = useState(false),
+    [reselectNotice, setReselectNotice] = useState(false)
   const [draft, setDraft] = useState<Draft>({ text: '', note: '' }),
     [error, showError] = useState(initialNotice ?? ''),
     [feedback, showFeedback] = useState(''),
@@ -154,25 +164,16 @@ export function ChatPane(
       if (alive.current) showFeedback('')
     }, 2600)
   }
-  const [noteOpen, setNoteOpen] = useState(false)
-  const [reselectNotice, setReselectNotice] = useState(false)
   const [, render] = useState(0), actions = useRef(new SessionActions()), alive = useRef(false)
   const logRef = useRef<HTMLDivElement>(null), stickBottom = useRef(true)
-  const editorRef = useRef<MarkdownEditorHandle>(null)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const editorRef = useRef<MarkdownEditorHandle>(null), textareaRef = useRef<HTMLTextAreaElement>(null)
   const noteRef = useRef<HTMLTextAreaElement>(null)
   const archiveGuardRef = useRef(archiveGuard)
   archiveGuardRef.current = archiveGuard
   const readGateRef = useRef<ProjectedReadGate>(createProjectedReadGate(() => archiveGuardRef.current))
   const status = platform.status(), caps = status.supportedCapabilities
   const targetState = useChatTargetState({ book, chat, models, canControl: caps.includes('tasks.control') })
-  const messageAnnotations = useMessageAnnotations({
-    t,
-    book,
-    draftNote: draft.note,
-    live: () => alive.current,
-    onError: showError,
-  })
+  const messageAnnotations = useMessageAnnotations({ t, book, draftNote: draft.note, live: () => alive.current, onError: showError })
   const sync = () => {
     if (alive.current) render(n => n + 1)
   }
@@ -333,12 +334,12 @@ export function ChatPane(
     edit({ ...draft, text: appendQuoteToDraft(draft.text, quoted) })
     focusComposer()
   }
-  const handleCommentMessage = (nextTarget: MessageCommentTarget) => {
-    messageAnnotations.openForTarget(nextTarget)
-  }
+  const handleCommentMessage = (nextTarget: MessageCommentTarget) => messageAnnotations.openForTarget(nextTarget)
   useEffect(() => {
     if (!book || !chat) return
-    const running = !!active(chat) || book.data.receipt?.state === 'accepted' || book.data.queue.length > 0
+    const running = !!active(chat)
+      || (book.data.receipt?.state === 'accepted' && !book.data.receipt.turnOutcome)
+      || book.data.queue.length > 0
     let ended = false
     const tick = async () => {
       if (ended || !alive.current || document.visibilityState === 'hidden') return
@@ -409,12 +410,16 @@ export function ChatPane(
   })
   const composerFiles = useComposerFiles({
     scopeKey: key(target),
+    draftFileScope: sessionDraftFileScope(target),
+    onStageFile: f => fileHandoffCallbacks?.onRecordFileBatch(fileHandoffStore.buildPendingFileBatch(target, [f])),
     platform,
     supportedCapabilities: caps,
     platformMode: status.mode,
     model: selectedTargetModel,
     running: !!run,
+    activeTurnId: run?.id,
     continuationPending: pendingTargetInfo?.kind === 'continuation' || !!book?.data.continuation,
+    targetChangePending: pendingTargetInfo?.kind === 'configure' || !!book?.data.modelChange,
     disabled: busy || !!book?.data.receipt,
     initialFiles: initialMemoryFiles,
   })
@@ -436,12 +441,24 @@ export function ChatPane(
       if (nextTarget) messageAnnotations.openForTarget(nextTarget)
       else messageAnnotations.setPendingTarget(undefined)
     },
-    onClearStagedFiles: composerFiles.clearFiles,
+    onClearStagedFiles: () =>
+      fileHandoffStore.clearStagedFilesWithHandoff(target, composerFiles.files, composerFiles.clearFiles, fileHandoffCallbacks),
     onResetRecall: recall.resetRecall,
     onFocusComposer: focusComposer,
     onError: showError,
   })
-  const send = (mode: 'send' | 'steer' | 'queue') =>
+  const matchedFileBatch = fileHandoffStore.findMatchingAcceptedFileBatch(pendingFileBatches, book?.data.receipt, target)
+  const fileReceiptReconciliation = useFileReceiptReconciliation({
+    book, target, initialHandoffId: matchedFileBatch?.id, initialHandoff: matchedFileBatch?.acceptedHandoff,
+    live: () => alive.current, removeSentFiles: composerFiles.removeFiles,
+    clearSentAnnotations: messageAnnotations.clearSentAnnotations,
+    resolveCompletedFileDigests: fileHandoffCallbacks?.onResolveCompletedFileDigests,
+    onReconcilePersistedDeletes: fileHandoffCallbacks?.onReconcilePersistedDeletes,
+    onCompletedBatch: c => fileHandoffCallbacks?.onCompleteFileBatch(c.session, c.fileIds, c.handoffId),
+    onSyncDraft: (snap, persisted) => setDraft(cur => (sameDraft(cur, snap) ? persisted : cur)),
+    onSynced: sync,
+  })
+  const send = (mode: 'send' | 'steer' | 'queue', expectedTurnId?: string) =>
     work(async () => {
       if (!book) return
       if (book.data.creationUnverified) throw Error('unverified.session')
@@ -476,6 +493,8 @@ export function ChatPane(
       }
       if (hasFiles) {
         const filesSnapshot = [...composerFiles.files]
+        const preSendBatch = fileHandoffStore.buildPendingFileBatch(target, filesSnapshot)
+        fileHandoffCallbacks?.onRecordFileBatch(preSendBatch)
         const outcome = await sendSessionWithFiles({
           platform,
           book,
@@ -483,27 +502,31 @@ export function ChatPane(
           source,
           files: filesSnapshot,
           mode,
+          ...(expectedTurnId ? { expectedTurnId } : {}),
           models,
           resolveLatestForSend: targetState.resolveLatestForSend,
           recordConfirmedIdleChange: targetState.recordConfirmedIdleChange,
           read,
           live: () => alive.current,
         })
-        if (!alive.current || outcome.status === 'cancelled') {
-          await restoreUnsentDraft()
+        if (outcome.status === 'accepted' || outcome.status === 'unknown') {
+          const warn = fileHandoffStore.recordFileSendHandoffOutcome({
+            batchId: preSendBatch.id,
+            alive: alive.current,
+            outcome,
+            mode,
+            target,
+            sourceDraft: source,
+            editorDraft: editorDraftSnapshot,
+            annotations: annotationsSnapshot,
+            files: filesSnapshot,
+            callbacks: fileHandoffCallbacks,
+            recordAcceptedSend: args => fileReceiptReconciliation.recordAcceptedSend({ currentBook: book, ...args }),
+          })
+          if (warn && alive.current) showError(t(warn === 'uncertain-warning' ? 'attach.uncertain' : 'attach.accepted.reconcile'))
           return
         }
-        if (outcome.status === 'accepted') {
-          composerFiles.clearFiles()
-          messageAnnotations.clearSentAnnotations(annotationsSnapshot)
-          setDraft(current => (sameDraft(current, editorDraftSnapshot) ? book.data.draft : current))
-          if (!outcome.persistedAccepted) showError(t('attach.accepted.reconcile'))
-          return
-        }
-        if (outcome.status === 'unknown') {
-          showError(t('attach.uncertain'))
-          return
-        }
+        if (!alive.current || outcome.status === 'cancelled') return await restoreUnsentDraft()
         await restoreUnsentDraft()
         throw Error(outcome.code)
       }
@@ -559,9 +582,10 @@ export function ChatPane(
     read,
   })
   const hasFiles = composerFiles.files.length > 0
-  const filesBlocked = composerFiles.reading
-    || composerFiles.pasteRejectionBlocked
+  const filesBlocked = composerFiles.reading || composerFiles.pasteRejectionBlocked
     || (hasFiles && !composerFiles.sendEvaluation.allowed)
+  const steerFilesBlocked = composerFiles.reading || composerFiles.pasteRejectionBlocked
+    || (hasFiles && !composerFiles.steerEvaluation.allowed)
   const hasOutgoingContent = Boolean(
     draft.text.trim() || messageAnnotations.annotations.length > 0 || hasFiles,
   )
@@ -573,21 +597,20 @@ export function ChatPane(
     || filesBlocked
     || (hasFiles && !!run)
     || (resumeNeeded && !caps.includes('tasks.control')) || (!run && !!book?.data.queue.length)
-  const hasOutstanding = !!(
-    book?.data.receipt || book?.data.modelChange || continuation || book?.data.queue.length
-  )
+  const hasOutstanding = !!(book?.data.receipt || book?.data.modelChange || continuation || book?.data.queue.length)
   const attachHint = composerFiles.capability.canSelectImages
     ? t('attach.hint.text.images')
     : t('attach.hint.text.only')
   const unsupportedQuestion = !!(
     questions?.unsupported || (!!questions?.requests.length && !caps.includes('turns.control'))
   )
+  const receiptTurnState = book?.data.receipt?.turn
+    ? chat?.turns.find(item => item.id === book.data.receipt?.turn)?.state
+    : undefined
   const showNote = noteOpen || !!draft.note
   const sendLabel = run ? t('enqueue') : t('send')
   useEffect(() => {
-    if (stickBottom.current && logRef.current) {
-      logRef.current.scrollTop = logRef.current.scrollHeight
-    }
+    if (stickBottom.current && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
   }, [chat?.turns.length, chat?.turns.at(-1)?.items.length, chat?.turns.at(-1)?.state])
   return (
     <section className='cx-chat-pane'>
@@ -688,6 +711,7 @@ export function ChatPane(
               canUndoEditDraft={editAsDraft.canUndo}
               omittedImageCount={editAsDraft.omittedImageCount}
               hasMemoryFiles={hasFiles}
+              receiptTurnState={receiptTurnState}
               work={work}
               read={read}
               live={() => alive.current}
@@ -701,9 +725,9 @@ export function ChatPane(
               onUndoEditDraft={editAsDraft.undoLastEdit}
               onDismissOmittedImageNotice={editAsDraft.dismissOmittedImageNotice}
               onReleasedFileReceipt={() => {
-                if (composerFiles.files.length === 0 && (draft.text.trim() || draft.note.trim())) {
-                  setReselectNotice(true)
-                }
+                fileReceiptReconciliation.clearSnapshot()
+                if (matchedFileBatch?.id) fileHandoffCallbacks?.onReleaseFileHandoff(target, matchedFileBatch.id)
+                if (!composerFiles.files.length && (draft.text.trim() || draft.note.trim())) setReselectNotice(true)
               }}
               onError={showError}
               onContinuedSession={onContinuedSession}
@@ -711,13 +735,14 @@ export function ChatPane(
             <ComposerFileTray
               t={t}
               files={composerFiles.files}
-              sendEvaluation={composerFiles.sendEvaluation}
+              sendEvaluation={run ? composerFiles.steerEvaluation : composerFiles.sendEvaluation}
               rejections={composerFiles.rejections}
               disabledPasteNames={composerFiles.disabledPasteNames}
               pasteRejectionBlocked={composerFiles.pasteRejectionBlocked}
               reselectNotice={reselectNotice && !book.data.receipt}
               busy={busy}
-              onRemoveFile={composerFiles.removeFile}
+              onRemoveFile={id =>
+                fileHandoffStore.removeStagedFileWithHandoff(target, id, composerFiles.removeFile, fileHandoffCallbacks)}
               onDismissNotices={composerFiles.dismissNotices}
               onDismissReselectNotice={() => setReselectNotice(false)}
             />
@@ -901,9 +926,11 @@ export function ChatPane(
                         <Button
                           variant='secondary'
                           disabled={busy || !!book.data.creationUnverified || !hasOutgoingContent
-                            || hasFiles || composerFiles.reading || composerFiles.pasteRejectionBlocked
-                            || !!book.data.receipt || !!continuation}
-                          onClick={() => void send('steer')}
+                            || !chat || chat.state !== 'active'
+                            || !activeSelection?.modelId
+                            || steerFilesBlocked
+                            || !!book.data.receipt || !!continuation || !!book.data.modelChange}
+                          onClick={() => void send('steer', run.id)}
                         >
                           {t('steer')}
                         </Button>

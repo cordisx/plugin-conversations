@@ -3,11 +3,12 @@ import type { CordisXModelDescriptor, CordisXPlatform, CordisXSessionProjection 
 import {
   blockReasonToDiagnosticCode,
   evaluateStagedFilesForSend,
+  evaluateStagedFilesForSteer,
   formatTurnMessageWithFiles,
   type StagedTurnFile,
 } from './composer-attachments.js'
 import { releaseContinuationRecord, runConversationContinuation } from './continuation.js'
-import { dispatchFilesWithReceipt } from './file-receipt.js'
+import { dispatchFilesWithReceipt, dispatchSteerFilesWithReceipt } from './file-receipt.js'
 import { type Copy, diagnostic } from './locales.js'
 import { applyIdleModelChange } from './model-change.js'
 import { prepareSendTarget } from './prepare-send-target.js'
@@ -19,6 +20,7 @@ export type SendSessionWithFilesOutcome =
   | {
     readonly status: 'accepted'
     readonly turnId: string
+    readonly inputId?: string
     readonly persistedAccepted: boolean
     readonly postAcceptWarning?: string
   }
@@ -98,10 +100,10 @@ async function configureIdleTargetModel(input: {
 }
 
 /**
- * Orchestrate an idle `submitWithFiles` turn on an existing session:
- * - Never downgrades to text-only `turns.submit`, never queues or steers with files, never migrates across runtimes.
+ * Orchestrate an idle `submitWithFiles` or running-turn `steerWithFiles` on an existing session:
+ * - Never downgrades to text-only `turns.submit` / `turns.control`, never queues with files, never migrates across runtimes.
  * - Saves only text/note draft to durable `Notebook` (never base64 bytes).
- * - Confirms target model & exact `expectedModelId` before dispatching one single-shot `submitWithFiles` call.
+ * - Confirms target model, exact `expectedModelId` (and exact active `expectedTurnId` for steer) before one single-shot dispatch.
  */
 export async function sendSessionWithFiles(input: {
   readonly platform: CordisXPlatform
@@ -110,6 +112,7 @@ export async function sendSessionWithFiles(input: {
   readonly source: Draft
   readonly files: readonly StagedTurnFile[]
   readonly mode: 'send' | 'steer' | 'queue'
+  readonly expectedTurnId?: string
   readonly models: readonly CordisXModelDescriptor[]
   readonly resolveLatestForSend: (chat: CordisXSessionProjection) => {
     readonly latestAppliedEffort?: string
@@ -130,6 +133,7 @@ export async function sendSessionWithFiles(input: {
     source,
     files,
     mode,
+    expectedTurnId,
     models,
     resolveLatestForSend,
     recordConfirmedIdleChange,
@@ -137,7 +141,7 @@ export async function sendSessionWithFiles(input: {
     live,
   } = input
 
-  if (mode !== 'send') return { status: 'rejected', code: 'attach.block.running' }
+  if (mode === 'queue') return { status: 'rejected', code: 'attach.block.running' }
 
   const message = formatTurnMessageWithFiles(source)
   await book.saveDraft(source)
@@ -149,8 +153,61 @@ export async function sendSessionWithFiles(input: {
   const { latestAppliedEffort, activeChoice } = resolveLatestForSend(c)
   const plan = planTarget(c, activeChoice, models, caps.includes('tasks.control'), latestAppliedEffort)
 
+  if (plan.kind === 'unavailable') {
+    return { status: 'rejected', code: 'target.unavailable' }
+  }
   if (plan.kind === 'continuation') {
     return { status: 'rejected', code: 'attach.block.continuation' }
+  }
+
+  if (mode === 'steer') {
+    const runningTurn = active(c)
+    if (!runningTurn) return { status: 'rejected', code: 'turn.ended' }
+    if (expectedTurnId && runningTurn.id !== expectedTurnId) {
+      return { status: 'rejected', code: 'chat.changed' }
+    }
+    if (plan.kind === 'configure') {
+      return { status: 'rejected', code: 'target.busy' }
+    }
+    const currentModel = models.find(
+      m => m.ref.providerId === c.model.providerId && m.ref.modelId === c.model.modelId && m.hostId === c.hostId,
+    )
+    const steerCheck = evaluateStagedFilesForSteer({
+      platform,
+      supportedCapabilities: caps,
+      platformMode: status.mode,
+      model: currentModel,
+      files,
+      activeTurnId: runningTurn.id,
+      continuationPending: false,
+      targetChangePending: false,
+    })
+    if (!steerCheck.allowed) {
+      return { status: 'rejected', code: blockReasonToDiagnosticCode(steerCheck.blockReason) }
+    }
+    const outcome = await dispatchSteerFilesWithReceipt({
+      platform,
+      book,
+      chat: c,
+      expectedTurnId: runningTurn.id,
+      expectedModelId: c.model.modelId,
+      draft: source,
+      message,
+      files,
+      live,
+    })
+    if (outcome.status === 'accepted') {
+      if (live()) {
+        try {
+          const updated = await read()
+          if (live()) await observe(book, updated)
+        } catch {
+          // Post-acceptance readback failure must never downgrade an accepted steer to rejected/retryable.
+        }
+      }
+      return outcome
+    }
+    return outcome
   }
 
   const targetModel = plan.kind === 'configure'

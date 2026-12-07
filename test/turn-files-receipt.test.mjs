@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import './source-imports.mjs'
-import { deferred, makeDocsMemory, SESSION_REF, UTF8_BYTES } from './turn-files-fixtures.mjs'
+import { deferred, makeDocsMemory, PNG_BYTES, SESSION_REF, UTF8_BYTES } from './turn-files-fixtures.mjs'
 
-const { TURN_INPUT_FILES_FEATURE_V1, validateAndEncodeTurnFile } = await import('../src/composer-attachments.ts')
+const {
+  TURN_INPUT_FILES_FEATURE_V1,
+  TURN_INPUT_IMAGES_ATTEMPT_FEATURE_V1,
+  TURN_STEER_FILES_FEATURE_V1,
+  validateAndEncodeTurnFile,
+} = await import('../src/composer-attachments.ts')
+const { sendSessionWithFiles } = await import('../src/chat-send.ts')
 const { createFirstMessage } = await import('../src/create-first-message.ts')
-const { dispatchFilesWithReceipt } = await import('../src/file-receipt.ts')
+const { dispatchFilesWithReceipt, dispatchSteerFilesWithReceipt } = await import('../src/file-receipt.ts')
 const { dispatch, Notebook, observe, releaseReviewedReceipt } = await import('../src/session.ts')
 
 test('createFirstMessage with files splits confirmed creation and one idle submitWithFiles without storing base64 or recreating sessions', async () => {
@@ -192,12 +198,13 @@ test('dispatchFilesWithReceipt and createFirstMessage preserve accepted/pending 
   })
   assert.equal(book1.data.receipt?.state, 'accepted')
 
-  // observe() clears ONLY when exact session + exact turnId appear.
+  // Only exact session + exact turnId can record completion; the receipt remains for snapshot reconciliation.
   await observe(book1, {
     ...baseChat,
     turns: [{ id: 'turn-exact-1', state: 'completed', items: [] }],
   })
-  assert.equal(book1.data.receipt, null)
+  assert.equal(book1.data.receipt?.turnOutcome, 'completed')
+  assert.deepEqual(book1.data.draft, newDraft)
 
   // 2. Existing session: storage conflict AFTER Host accepted NEVER downgrades to rejected and keeps fence locked.
   const baseDocs2 = makeDocsMemory()
@@ -373,7 +380,7 @@ test('dispatchFilesWithReceipt and createFirstMessage preserve accepted/pending 
   assert.equal(book4.data.receipt?.withFiles, true)
 })
 
-test('dispatchFilesWithReceipt keeps concurrent noteLabel-only edits and clears unchanged drafts', async () => {
+test('dispatchFilesWithReceipt retains both unchanged drafts and concurrent noteLabel-only edits on acceptance', async () => {
   const textFile =
     validateAndEncodeTurnFile({ id: 't-label', name: 'spec.txt', mimeType: 'text/plain', bytes: UTF8_BYTES }).file
   const baseChat = {
@@ -426,7 +433,7 @@ test('dispatchFilesWithReceipt keeps concurrent noteLabel-only edits and clears 
   const reopened1 = await Notebook.open(docs1, SESSION_REF)
   assert.deepEqual(reopened1.data.draft, updatedDraft)
 
-  // 2. Without concurrent modification, an accepted send with matching noteLabel clears the draft cleanly.
+  // 2. Acceptance alone retains an unchanged draft until the exact turn is reconciled.
   const docs2 = makeDocsMemory()
   const book2 = await Notebook.open(docs2, SESSION_REF)
   await book2.saveDraft(sentDraft)
@@ -445,7 +452,227 @@ test('dispatchFilesWithReceipt keeps concurrent noteLabel-only edits and clears 
     files: [textFile],
   })
   assert.deepEqual(clearedOutcome, { status: 'accepted', turnId: 'turn-label-2', persistedAccepted: true })
-  assert.deepEqual(book2.data.draft, { text: '', note: '' })
+  assert.deepEqual(book2.data.draft, sentDraft)
   const reopened2 = await Notebook.open(docs2, SESSION_REF)
-  assert.deepEqual(reopened2.data.draft, { text: '', note: '' })
+  assert.deepEqual(reopened2.data.draft, sentDraft)
+})
+
+test('dispatchSteerFilesWithReceipt and sendSessionWithFiles preserve receipt, draft, and fail closed for running-turn image steer', async () => {
+  const pngFile =
+    validateAndEncodeTurnFile({ id: 'img-steer-1', name: 'shot.png', mimeType: 'image/png', bytes: PNG_BYTES }).file
+  const steerModel = {
+    contract: 'cordisx.platform-model/v1',
+    schemaVersion: 1,
+    ref: { providerId: 'codex', modelId: 'gpt-5-attempt' },
+    hostId: 'codex-local',
+    label: 'GPT-5 Attempt',
+    features: [TURN_INPUT_FILES_FEATURE_V1, TURN_INPUT_IMAGES_ATTEMPT_FEATURE_V1, TURN_STEER_FILES_FEATURE_V1],
+  }
+  const runningChat = {
+    contract: 'cordisx.platform-session/v1',
+    schemaVersion: 1,
+    ref: SESSION_REF,
+    hostId: 'codex-local',
+    model: steerModel.ref,
+    cwd: '/workspace',
+    state: 'active',
+    turns: [{ id: 'turn-run-1', state: 'in-progress', items: [{ id: 'u0', kind: 'user-message', text: 'start' }] }],
+  }
+
+  // 1. Accepted Codex-style steer receipt (no expectedItemId) keeps minimal accepted receipt and draft intact,
+  //    never persists base64, and observe() does not treat existing turnId or matching text as readback.
+  const docs1 = makeDocsMemory()
+  const book1 = await Notebook.open(docs1, SESSION_REF)
+  const draft1 = { text: 'check this image', note: '' }
+  const steerPayloads = []
+  const outcome1 = await sendSessionWithFiles({
+    platform: {
+      status: () => ({ mode: 'read-write', supportedCapabilities: ['turns.submit', 'turns.control'] }),
+      turns: {
+        submit: async () => {
+          throw Error('must-not-downgrade-to-submit')
+        },
+        control: async () => {
+          throw Error('must-not-downgrade-to-text-steer')
+        },
+        steerWithFiles: async input => {
+          steerPayloads.push(input)
+          return {
+            ok: true,
+            value: {
+              action: 'steer',
+              session: SESSION_REF,
+              turnId: 'turn-run-1',
+              inputReceipt: {
+                contract: 'cordisx.platform-input-receipt/v1',
+                schemaVersion: 1,
+                inputId: 'steer-input-1',
+                session: SESSION_REF,
+                turnId: 'turn-run-1',
+                action: 'steer',
+                status: 'accepted',
+              },
+            },
+          }
+        },
+      },
+    },
+    book: book1,
+    target: SESSION_REF,
+    source: draft1,
+    files: [pngFile],
+    mode: 'steer',
+    expectedTurnId: 'turn-run-1',
+    models: [steerModel],
+    resolveLatestForSend: () => ({
+      activeChoice: { providerId: 'codex', modelId: 'gpt-5-attempt', hostId: 'codex-local' },
+    }),
+    recordConfirmedIdleChange: () => {},
+    read: async () => runningChat,
+    live: () => true,
+  })
+
+  assert.deepEqual(outcome1, {
+    status: 'accepted',
+    turnId: 'turn-run-1',
+    inputId: 'steer-input-1',
+    persistedAccepted: true,
+  })
+  assert.equal(steerPayloads.length, 1)
+  assert.equal(steerPayloads[0].turnId, 'turn-run-1')
+  assert.equal(steerPayloads[0].files.expectedModelId, 'gpt-5-attempt')
+  assert.equal(book1.data.receipt?.state, 'accepted')
+  assert.equal(book1.data.receipt?.action, 'steer')
+  assert.equal(book1.data.receipt?.withFiles, true)
+  assert.deepEqual(book1.data.receipt?.draft, { text: '', note: '' })
+  assert.deepEqual(book1.data.draft, draft1)
+  assert.equal(book1.data.acceptedSteers?.at(-1)?.id, 'steer-input-1')
+  assert.equal(book1.data.acceptedSteers?.at(-1)?.readBack, false)
+  assert.equal(JSON.stringify(Array.from(docs1.store.values())).includes(pngFile.data), false)
+
+  // observe() with existing turnId + matching text/image summary MUST NOT clear receipt or mark readBack=true.
+  await observe(book1, {
+    ...runningChat,
+    turns: [
+      {
+        id: 'turn-run-1',
+        state: 'completed',
+        items: [
+          { id: 'u0', kind: 'user-message', text: 'start' },
+          { id: 'u1', kind: 'user-message', text: 'check this image', attachmentSummary: { images: 1 } },
+        ],
+      },
+    ],
+  })
+  assert.equal(book1.data.receipt?.state, 'accepted')
+  assert.equal(book1.data.acceptedSteers?.at(-1)?.readBack, false)
+
+  // 2. Mismatched inputReceipt or unknown error stays locked in dispatching without auto-retry.
+  const docs2 = makeDocsMemory()
+  const book2 = await Notebook.open(docs2, SESSION_REF)
+  await book2.saveDraft(draft1)
+  const wrongReceiptOutcome = await dispatchSteerFilesWithReceipt({
+    platform: {
+      status: () => ({ mode: 'read-write', supportedCapabilities: ['turns.control'] }),
+      turns: {
+        steerWithFiles: async () => ({
+          ok: true,
+          value: {
+            action: 'steer',
+            session: SESSION_REF,
+            turnId: 'turn-run-1',
+            inputReceipt: {
+              contract: 'cordisx.platform-input-receipt/v1',
+              schemaVersion: 1,
+              inputId: 'bad-1',
+              session: SESSION_REF,
+              turnId: 'turn-other',
+              action: 'steer',
+              status: 'accepted',
+            },
+          },
+        }),
+      },
+    },
+    book: book2,
+    chat: runningChat,
+    expectedTurnId: 'turn-run-1',
+    expectedModelId: 'gpt-5-attempt',
+    draft: draft1,
+    message: 'check this image',
+    files: [pngFile],
+  })
+  assert.deepEqual(wrongReceiptOutcome, { status: 'unknown', code: 'wrong.receipt' })
+  assert.equal(book2.data.receipt?.state, 'dispatching')
+  assert.deepEqual(book2.data.draft, draft1)
+
+  // 3. Ended turn, stale turnId, and queue mode all reject cleanly without downgrading or clearing draft.
+  const docs3 = makeDocsMemory()
+  const book3 = await Notebook.open(docs3, SESSION_REF)
+  let steerCalls3 = 0
+  const platform3 = {
+    status: () => ({ mode: 'read-write', supportedCapabilities: ['turns.submit', 'turns.control'] }),
+    turns: {
+      control: async () => {
+        throw Error('must-not-call-plain-control')
+      },
+      steerWithFiles: async () => {
+        steerCalls3 += 1
+        return { ok: true, value: { action: 'steer', session: SESSION_REF, turnId: 'turn-run-1' } }
+      },
+    },
+  }
+  const endedOutcome = await sendSessionWithFiles({
+    platform: platform3,
+    book: book3,
+    target: SESSION_REF,
+    source: draft1,
+    files: [pngFile],
+    mode: 'steer',
+    expectedTurnId: 'turn-run-1',
+    models: [steerModel],
+    resolveLatestForSend: () => ({
+      activeChoice: { providerId: 'codex', modelId: 'gpt-5-attempt', hostId: 'codex-local' },
+    }),
+    recordConfirmedIdleChange: () => {},
+    read: async () => ({ ...runningChat, turns: [{ id: 'turn-run-1', state: 'completed', items: [] }] }),
+    live: () => true,
+  })
+  assert.deepEqual(endedOutcome, { status: 'rejected', code: 'turn.ended' })
+  const staleOutcome = await sendSessionWithFiles({
+    platform: platform3,
+    book: book3,
+    target: SESSION_REF,
+    source: draft1,
+    files: [pngFile],
+    mode: 'steer',
+    expectedTurnId: 'turn-old-0',
+    models: [steerModel],
+    resolveLatestForSend: () => ({
+      activeChoice: { providerId: 'codex', modelId: 'gpt-5-attempt', hostId: 'codex-local' },
+    }),
+    recordConfirmedIdleChange: () => {},
+    read: async () => runningChat,
+    live: () => true,
+  })
+  assert.deepEqual(staleOutcome, { status: 'rejected', code: 'chat.changed' })
+  const queueOutcome = await sendSessionWithFiles({
+    platform: platform3,
+    book: book3,
+    target: SESSION_REF,
+    source: draft1,
+    files: [pngFile],
+    mode: 'queue',
+    models: [steerModel],
+    resolveLatestForSend: () => ({
+      activeChoice: { providerId: 'codex', modelId: 'gpt-5-attempt', hostId: 'codex-local' },
+    }),
+    recordConfirmedIdleChange: () => {},
+    read: async () => runningChat,
+    live: () => true,
+  })
+  assert.deepEqual(queueOutcome, { status: 'rejected', code: 'attach.block.running' })
+  assert.equal(steerCalls3, 0)
+  assert.deepEqual(book3.data.draft, draft1)
+  assert.equal(book3.data.receipt, null)
 })

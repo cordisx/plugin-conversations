@@ -30,6 +30,8 @@ const BLOCK_REASON_KEYS: Readonly<Record<TurnFilesSubmitBlockReason, CopyKey>> =
   'model-unsupported': 'attach.block.model',
   'images-unsupported': 'attach.block.images',
   'running-turn': 'attach.block.running',
+  'target-busy': 'target.busy',
+  'turn-ended': 'turn.ended',
   'continuation-pending': 'attach.block.continuation',
   'expected-model-missing': 'attach.block.model',
   'count-exceeded': 'attach.reject.count',
@@ -161,7 +163,6 @@ export function ComposerFileTray({
               {t(BLOCK_REASON_KEYS[sendEvaluation.blockReason])}
             </p>
           )}
-          <p className='cx-file-memory-note'>{t('attach.memory.note')}</p>
         </div>
       )}
     </div>

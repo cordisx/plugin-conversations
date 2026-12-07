@@ -870,8 +870,8 @@ const strings = {
   'attach.files.count': ['附带文件数量', 'Attached file count'],
   'attach.remove': ['移除文件', 'Remove file'],
   'attach.memory.note': [
-    '附件仅保留在当前页面内存，重新打开或刷新后需重新选择；不会写入草稿存储。',
-    'Files stay in memory for this view only and are not persisted to drafts; reselect after reopening.',
+    '附件字节仅保留在当前会话页面内存，离开会话、刷新或卸载插件均可能丢失；不会写入 JSON 草稿文档。',
+    'Attachment bytes stay in this chat view’s memory only and may be lost when leaving the chat, reloading, or unloading the plugin; never written to JSON draft documents.',
   ],
   'attach.uncertain': [
     '带附件消息的提交结果尚未确认，已暂停发送且不会自动重发；请先刷新并核对会话记录，再手动解除暂停。',
@@ -882,8 +882,32 @@ const strings = {
     'A previous file submission outcome is still unknown and sending is paused. Memory-only file bytes do not survive reload; verify history first, then reselect files if needed after unlocking (never sent silently as plain text).',
   ],
   'attach.accepted.pending': [
-    'Host 已接收带附件消息，等待历史读回对应轮次；请勿重复发送。',
-    'The Host accepted the message with files. Waiting for the turn to appear in history; do not resend.',
+    'Host 已接收带附件消息，等待该轮次结果确认；已保留正文与附件，请勿重复发送。',
+    'The Host accepted the message with files. Waiting for the turn outcome; draft and files are kept—do not resend.',
+  ],
+  'attach.turn.failed': [
+    '该带附件轮次在服务端失败，已保留原正文与附件供核对和修改（不会自动重发）；核对后请手动解除暂停。',
+    'This turn with files failed on the server. Original draft and files are kept for review without automatic retry; unlock manually after checking.',
+  ],
+  'attach.turn.failed.reloaded': [
+    '该带附件轮次在服务端失败，已保留草稿供核对（不会自动重发）；页面刷新后未保留原内存附件字节，核对后请手动解除暂停并按需重新选择文件。',
+    'This turn with files failed on the server. Draft is kept without automatic retry; memory-only file bytes did not survive reload—unlock after checking and reselect files if needed.',
+  ],
+  'attach.completed.reloaded': [
+    '对应带附件轮次已完成，但页面刷新后缺少发送前内存快照；已保留当前草稿与待核对锁，请核对历史记录后手动解除暂停（不会自动重发）。',
+    'The correlated turn with files completed, but the pre-send memory snapshot is unavailable after reload; draft and pending lock are kept—check history and unlock manually (no automatic retry).',
+  ],
+  'attach.steer.observed.running': [
+    '已读回本次带附件引导，当前轮次仍在执行中；已保留正文、附件与待核对回执，等待轮次完成（不会自动重发）。',
+    'This steering input with files has been read back in history, while the turn is still running; draft, files, and receipt are kept until completion (no automatic retry).',
+  ],
+  'attach.steer.pending': [
+    'Host 已受理带附件引导，但尚未确认历史读回与模型结果；已保留正文、附件与待核对回执，不会自动重发。请核对记录后手动解除暂停。',
+    'The Host accepted steering with files, but history readback and model outcome are unconfirmed; draft, files, and receipt are kept without automatic retry. Check history before unlocking.',
+  ],
+  'attach.steer.pending.reloaded': [
+    'Host 已受理带附件引导，但尚未确认历史读回与模型结果；页面刷新后未保留原内存附件字节，已保留草稿与待核对回执（不会自动重发），请核对记录后手动解除暂停。',
+    'The Host accepted steering with files, but history readback and model outcome are unconfirmed; memory-only file bytes did not survive reload. Draft and receipt are kept without automatic retry—check history before unlocking.',
   ],
   'attach.accepted.reconcile': [
     'Host 已接收带附件消息，但本地状态保存发生冲突；已保留待核实锁防止重复发送，请刷新记录核对。',
@@ -917,8 +941,8 @@ const strings = {
   'attach.reject.utf8': ['文本文件不是有效的 UTF-8 编码', 'Text file is not valid UTF-8'],
   'attach.reject.image': ['图片文件内容与 PNG/JPEG 格式不匹配', 'Image file contents do not match PNG or JPEG format'],
   'attach.reject.images.unsupported': [
-    '当前模型仅支持文本文件，不支持图片输入（缺少 turn-input-images/v1）',
-    'Selected model supports text files only and does not support images (missing turn-input-images/v1)',
+    '当前连接仅提供文本文件传输，不能发送图片',
+    'This connection provides text file transfer only and cannot send images',
   ],
   'attach.reject.read': ['无法读取所选文件内容', 'Could not read the selected file'],
   'attach.block.host': [
@@ -938,12 +962,12 @@ const strings = {
     'Selected model does not support file inputs (missing turn-input-files/v1); files and draft are kept so you can remove them or switch models.',
   ],
   'attach.block.images': [
-    '所选模型不支持图片附件（缺少 turn-input-images/v1）；已保留文件与草稿，请移除图片或切换支持图片的模型。',
-    'Selected model does not support image attachments (missing turn-input-images/v1); files and draft are kept so you can remove images or switch models.',
+    '当前连接未提供图片传输，不能发送图片附件；已保留文件与草稿，可移除图片或切换提供图片传输的连接。',
+    'This connection does not provide image transfer and cannot send image attachments; files and draft are kept so you can remove images or switch to a connection with image transfer.',
   ],
   'attach.block.running': [
-    '当前轮次正在运行，附带文件暂仅支持空闲时发送（不支持运行中引导或排队）；已保留文件与草稿，请等待完成或移除文件。',
-    'A turn is currently running; file attachments are supported for idle sends only (not steering or queuing). Files and draft are kept.',
+    '当前轮次正在运行，当前连接不支持在运行中引导发送附件（也不支持带附件排队）；已保留文件与草稿，请等待完成或移除文件。',
+    'A turn is currently running; this connection does not support steering with files (and queuing with files is unsupported). Files and draft are kept.',
   ],
   'attach.block.continuation': [
     '跨运行时/服务接续暂不支持携带文件附件；已保留文件与草稿，请移除文件或恢复当前会话目标。',

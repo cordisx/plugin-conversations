@@ -17,15 +17,35 @@ import {
   key,
   normalizeSessionRef,
   Notebook,
+  type PendingCreateFileMigrationRecord,
+  readPendingCreateFileMigrations,
   type Ref,
   resolveRestoredSelection,
+  sameDraft,
   type ViewMode,
 } from './session.js'
 import { creationSettings, defaults } from './create-settings.js'
-import { type StagedTurnFile } from './composer-attachments.js'
 import { modelSelectionKey } from './create-composer.js'
 import { createFirstMessage } from './create-first-message.js'
+import {
+  CREATE_DRAFT_FILE_SCOPE,
+  finalizeCreateDraftFileMigration,
+  hasBlockedCreateMigrationFiles,
+  reconcilePendingCreateFileMigration,
+  reconcilePendingDraftFileDeletes,
+  resolveDraftFilesService,
+  resolveStagedFileDigests,
+} from './draft-files-client.js'
 import { useComposerFiles } from './use-composer-files.js'
+import {
+  appendPendingFileHandoff,
+  attachAcceptedFileHandoff,
+  type PendingFileHandoffCallbacks,
+  type PendingFileHandoffStore,
+  releasePendingFileHandoff,
+  removePendingFileIds,
+  selectSessionPendingFiles,
+} from './file-handoff-store.js'
 import {
   fetchRuntimeTargets,
   findTargetForModel,
@@ -118,9 +138,7 @@ export function OverviewPage({
   const [syncedRouteKey, setSyncedRouteKey] = useState(routeKey)
   const [selected, select] = useState<Ref | undefined>(initialView.selected),
     [continuedNotice, setContinuedNotice] = useState<{ readonly targetKey: string; readonly text: string }>(),
-    [pendingFileHandoff, setPendingFileHandoff] = useState<
-      { readonly targetKey: string; readonly files: readonly StagedTurnFile[] } | undefined
-    >(undefined),
+    [pendingFileHandoffs, setPendingFileHandoffs] = useState<PendingFileHandoffStore>({}),
     [creating, createMode] = useState(initialView.creating),
     [createDraft, setCreateDraft] = useState<Draft>({ text: '', note: '' }),
     [mobileList, setMobileList] = useState(initialView.mobileList),
@@ -133,6 +151,9 @@ export function OverviewPage({
     setMobileList(nextView.mobileList)
   }
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [pending, setPending] = useState(false)
+  const [pendingCreateMigrations, setPendingCreateMigrations] = useState<readonly PendingCreateFileMigrationRecord[]>(
+    [],
+  )
 
   const lock = useRef(false),
     live = useRef(true),
@@ -140,9 +161,16 @@ export function OverviewPage({
     orgStoreRef = useRef<OrganizationStore | undefined>(undefined),
     pendingOrgEditsRef = useRef<Array<(state: OrganizationState) => OrganizationState>>([]),
     archiveGuardRef = useRef<ArchivedMutationTracker>(new ArchivedMutationTracker())
+  const pendingFileHandoffsRef = useRef<PendingFileHandoffStore>({})
+  const updatePendingFileHandoffs = (fn: (cur: PendingFileHandoffStore) => PendingFileHandoffStore) => {
+    const next = fn(pendingFileHandoffsRef.current)
+    pendingFileHandoffsRef.current = next
+    if (live.current) setPendingFileHandoffs(next)
+  }
   const latestRef = useRef({
     chosen,
     cwd,
+    creating,
     createDraft,
     models,
     sessions,
@@ -151,7 +179,18 @@ export function OverviewPage({
     routeKey,
     runtimeTargets,
   })
-  latestRef.current = { chosen, cwd, createDraft, models, sessions, selected, route, routeKey, runtimeTargets }
+  latestRef.current = {
+    chosen,
+    cwd,
+    creating,
+    createDraft,
+    models,
+    sessions,
+    selected,
+    route,
+    routeKey,
+    runtimeTargets,
+  }
   const lastHandledRouteKeyRef = useRef(routeKey),
     legacyModelsRef = useRef<readonly CordisXModelDescriptor[]>([]),
     refreshSeq = useRef(0),
@@ -215,6 +254,7 @@ export function OverviewPage({
   const status = platform.status(), caps = status.supportedCapabilities
   const createFiles = useComposerFiles({
     scopeKey: 'create',
+    draftFileScope: CREATE_DRAFT_FILE_SCOPE,
     platform,
     supportedCapabilities: caps,
     platformMode: status.mode,
@@ -360,7 +400,6 @@ export function OverviewPage({
   const activateSession = (ref: Ref, notice?: string) => {
     userInteractedRef.current = true
     setContinuedNotice(notice === undefined ? undefined : { targetKey: key(ref), text: notice })
-    setPendingFileHandoff(current => (current?.targetKey === key(ref) ? current : undefined))
     if (navigateTo({ kind: 'session', ref })) return
     select(ref)
     persistViewState({ selectedSession: ref, activeView: 'session' })
@@ -374,12 +413,10 @@ export function OverviewPage({
       await route.navigate({ kind: 'session', ref: peerRef })
       if (live.current) {
         setContinuedNotice(undefined)
-        setPendingFileHandoff(current => (current?.targetKey === key(peerRef) ? current : undefined))
       }
       return
     }
     setContinuedNotice(undefined)
-    setPendingFileHandoff(current => (current?.targetKey === key(peerRef) ? current : undefined))
     select(peerRef)
     persistViewState({ selectedSession: peerRef, activeView: 'session' })
     createMode(false)
@@ -392,7 +429,6 @@ export function OverviewPage({
     userInteractedRef.current = true
     if (route.view.kind === 'create') {
       setContinuedNotice(undefined)
-      setPendingFileHandoff(undefined)
       hydrateCreateMode(false)
     } else if (route.view.kind === 'session') {
       const targetKey = key(route.view.ref)
@@ -441,6 +477,7 @@ export function OverviewPage({
       }
       if (live.current) {
         setPending(!!journal.current.data.receipt)
+        setPendingCreateMigrations(readPendingCreateFileMigrations(journal.current.data))
         if (
           !latestRef.current.createDraft.text && !latestRef.current.createDraft.note
           && (journal.current.data.draft.text || journal.current.data.draft.note)
@@ -521,6 +558,10 @@ export function OverviewPage({
       })
       const hasCreateFiles = createFiles.files.length > 0
       const hasCreateContent = Boolean(createDraft.text.trim() || hasCreateFiles)
+      if (hasBlockedCreateMigrationFiles(pendingCreateMigrations, createFiles.files)) {
+        setError(t('attach.accepted.reconcile'))
+        return
+      }
       if (
         !book || !model || (hasRuntimeCatalog && !matchedTarget) || !workspace.valid || !hasCreateContent
         || createFiles.reading || createFiles.pasteRejectionBlocked
@@ -528,6 +569,8 @@ export function OverviewPage({
         || !caps.includes('tasks.create') || !caps.includes('turns.submit') || pending || !live.current
       ) return
       const settings = creationSettings(model, choices)
+      const initialCreateDraft: Draft = { text: createDraft.text, note: createDraft.note }
+      const startRouteKey = latestRef.current.routeKey
       const draft: Draft = {
         text: createDraft.text,
         note: createDraft.note,
@@ -546,26 +589,92 @@ export function OverviewPage({
           files: filesToSend,
           live: () => live.current,
         })
-        if (!live.current || outcome.status === 'cancelled') return
-        setCreateDraft({ text: '', note: '' })
-        createFiles.clearFiles()
-        setSessions(old => [outcome.session, ...old.filter(v => key(v.ref) !== key(outcome.session.ref))])
-        if (filesToSend && (outcome.fileSendStatus === 'rejected' || outcome.fileSendStatus === 'unknown')) {
-          setPendingFileHandoff({
-            targetKey: key(outcome.session.ref),
+        if (outcome.status === 'cancelled') return
+        let allFilesMoved = true
+        if (filesToSend) {
+          const draftFilesSvc = resolveDraftFilesService(platform)
+          const migrated = await finalizeCreateDraftFileMigration({
+            ...(outcome.migrationOperationId ? { operationId: outcome.migrationOperationId } : {}),
+            draftFiles: draftFilesSvc,
+            journal: book,
+            destination: outcome.session.ref,
+            fileSendStatus: outcome.fileSendStatus ?? 'unknown',
+            ...(outcome.turnId ? { turnId: outcome.turnId } : {}),
             files: filesToSend,
           })
-          activateSession(
-            outcome.session.ref,
-            outcome.fileSendStatus === 'unknown'
-              ? t('attach.uncertain')
-              : (outcome.sendError !== undefined ? diagnostic(outcome.sendError, t) : undefined),
-          )
-        } else {
-          setPendingFileHandoff(undefined)
-          if (outcome.fileSendStatus === 'accepted' && outcome.persistedAccepted === false) {
-            activateSession(outcome.session.ref, t('attach.accepted.reconcile'))
+          if (!live.current) return
+          if (draftFilesSvc) {
+            if (migrated.movedIds.length > 0) createFiles.detachLocalFiles(migrated.movedIds)
+            setPendingCreateMigrations(readPendingCreateFileMigrations(book.data))
+            allFilesMoved = migrated.allMoved
           } else {
+            createFiles.removeFiles(filesToSend.map(file => file.id))
+          }
+        } else if (!live.current) {
+          return
+        }
+        if (allFilesMoved) {
+          setCreateDraft(current => (sameDraft(current, initialCreateDraft) ? { text: '', note: '' } : current))
+        }
+        setSessions(old => [outcome.session, ...old.filter(v => key(v.ref) !== key(outcome.session.ref))])
+        const stillInCreate = latestRef.current.route
+          ? latestRef.current.routeKey === startRouteKey && latestRef.current.route.view.kind === 'create'
+          : latestRef.current.creating
+        if (
+          filesToSend
+          && (outcome.fileSendStatus === 'rejected' || outcome.fileSendStatus === 'unknown'
+            || outcome.fileSendStatus === 'cancelled')
+        ) {
+          const targetKey = key(outcome.session.ref)
+          updatePendingFileHandoffs(current =>
+            appendPendingFileHandoff(current, {
+              id: crypto.randomUUID(),
+              targetKey,
+              files: filesToSend,
+            })
+          )
+          if (stillInCreate && allFilesMoved) {
+            activateSession(
+              outcome.session.ref,
+              outcome.fileSendStatus === 'unknown'
+                ? t('attach.uncertain')
+                : (outcome.sendError !== undefined ? diagnostic(outcome.sendError, t) : undefined),
+            )
+          } else if (stillInCreate && !allFilesMoved) {
+            setError(t('attach.uncertain'))
+          }
+        } else if (filesToSend && outcome.fileSendStatus === 'accepted') {
+          const targetKey = key(outcome.session.ref)
+          updatePendingFileHandoffs(current =>
+            appendPendingFileHandoff(current, {
+              id: crypto.randomUUID(),
+              targetKey,
+              files: filesToSend,
+              ...(outcome.persistedAccepted !== false && outcome.turnId
+                ? {
+                  acceptedHandoff: {
+                    action: 'send' as const,
+                    session: outcome.session.ref,
+                    turnId: outcome.turnId,
+                    sourceDraft: draft,
+                    editorDraft: draft,
+                    annotations: [],
+                    fileIds: filesToSend.map(file => file.id),
+                  },
+                }
+                : {}),
+            })
+          )
+          if (stillInCreate && allFilesMoved) {
+            activateSession(
+              outcome.session.ref,
+              outcome.persistedAccepted === false ? t('attach.accepted.reconcile') : undefined,
+            )
+          } else if (stillInCreate && !allFilesMoved) {
+            setError(t('attach.accepted.reconcile'))
+          }
+        } else {
+          if (stillInCreate) {
             if (outcome.sendError !== undefined) setError(diagnostic(outcome.sendError, t))
             activateSession(outcome.session.ref)
           }
@@ -624,26 +733,49 @@ export function OverviewPage({
   })
 
   const notices = (
-    <CreationNotices
-      t={t}
-      error={error}
-      pending={pending}
-      busy={busy}
-      documents={documents}
-      getJournal={() => journal.current}
-      refresh={() => refresh()}
-      work={work}
-      live={() => live.current}
-      onRecoveredSession={destination => activateSession(destination)}
-      onRecoveredDraft={recovered => {
-        userInteractedRef.current = true
-        setCreateDraft(recovered)
-        if (navigateTo({ kind: 'create' })) return
-        createMode(true)
-        setMobileList(false)
-      }}
-      onClearedPending={() => setPending(false)}
-    />
+    <>
+      <CreationNotices
+        t={t} error={error} pending={pending} busy={busy} documents={documents}
+        getJournal={() => journal.current}
+        refresh={() => refresh()}
+        work={work}
+        live={() => live.current}
+        onRecoveredSession={destination => activateSession(destination)}
+        onRecoveredDraft={recovered => {
+          userInteractedRef.current = true
+          setCreateDraft(recovered)
+          if (navigateTo({ kind: 'create' })) return
+          createMode(true)
+          setMobileList(false)
+        }}
+        onClearedPending={() => setPending(false)}
+      />
+      {pendingCreateMigrations.map((migration, idx) => (
+        <div key={migration.operationId ?? `${key(migration.destination)}:${idx}`} className='cx-notice cx-notice-warn' role='status'>
+          <span className='cx-notice-text'>{t('attach.accepted.reconcile')}</span>
+          <button type='button' disabled={busy} onClick={() => activateSession(migration.destination)}>
+            {t('continuation.open-destination')}
+          </button>
+          {resolveDraftFilesService(platform) && (
+            <button
+              type='button'
+              disabled={busy}
+              onClick={() =>
+                void work(async () => {
+                  const svc = resolveDraftFilesService(platform), book = journal.current
+                  if (!svc || !book) return
+                  const res = await reconcilePendingCreateFileMigration({ draftFiles: svc, journal: book, migration })
+                  if (!live.current) return
+                  if (res.movedIds.length > 0) createFiles.detachLocalFiles(res.movedIds)
+                  setPendingCreateMigrations(readPendingCreateFileMigrations(book.data))
+                })}
+            >
+              {t('refresh')}
+            </button>
+          )}
+        </div>
+      ))}
+    </>
   )
 
   const effectiveResolveSessionLink = resolveSessionLink ?? route?.resolveSessionLink
@@ -707,6 +839,20 @@ export function OverviewPage({
     />
   )
 
+  const selectedKey = selected ? key(selected) : undefined
+  const selectedFileBatches = selectedKey ? pendingFileHandoffs[selectedKey] : undefined
+  const selectedMemoryFiles = selectedKey ? selectSessionPendingFiles(pendingFileHandoffs, selectedKey) : undefined
+  const fileHandoffCallbacks: PendingFileHandoffCallbacks = {
+    onCompleteFileBatch: (ref, ids, id) => updatePendingFileHandoffs(cur => removePendingFileIds(cur, key(ref), ids, id)),
+    onRemoveMemoryFileIds: (ref, ids) => updatePendingFileHandoffs(cur => removePendingFileIds(cur, key(ref), ids)),
+    onReleaseFileHandoff: (ref, id) => updatePendingFileHandoffs(cur => releasePendingFileHandoff(cur, key(ref), id)),
+    onRecordFileBatch: batch => updatePendingFileHandoffs(cur => appendPendingFileHandoff(cur, batch)),
+    onAttachAcceptedFileHandoff: (ref, id, h) => updatePendingFileHandoffs(cur => attachAcceptedFileHandoff(cur, key(ref), id, h)),
+    onResolveCompletedFileDigests: (ref, ids) =>
+      resolveStagedFileDigests((selectSessionPendingFiles(pendingFileHandoffsRef.current, key(ref)) ?? []).filter(f => ids.includes(f.id))),
+    onReconcilePersistedDeletes: (book, ref) => { const svc = resolveDraftFilesService(platform); if (svc) void reconcilePendingDraftFileDeletes(svc, book, ref) },
+  }
+
   const mainPane = (
     <main className='cx-chat-main'>
       {useHostColumns && ((narrow && showingDetail) || (!narrow && org.listCollapsed)) ? notices : null}
@@ -753,8 +899,12 @@ export function OverviewPage({
             key={key(selected)}
             target={selected}
             narrow={narrow}
-            initialNotice={continuedNotice?.targetKey === key(selected) ? continuedNotice.text : undefined}
-            initialMemoryFiles={pendingFileHandoff?.targetKey === key(selected) ? pendingFileHandoff.files : undefined}
+            initialNotice={continuedNotice && continuedNotice.targetKey === selectedKey
+              ? continuedNotice.text
+              : undefined}
+            initialMemoryFiles={selectedMemoryFiles}
+            pendingFileBatches={selectedFileBatches}
+            fileHandoffCallbacks={fileHandoffCallbacks}
             externalSyncSeq={chatSyncSeq}
             onBack={returnToList}
             onExpandList={showExpandListButton ? expandList : undefined}

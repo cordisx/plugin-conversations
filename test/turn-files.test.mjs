@@ -8,10 +8,13 @@ const {
   bytesToStandardBase64,
   dispatchTurnWithFiles,
   evaluateStagedFilesForSend,
+  evaluateStagedFilesForSteer,
   formatTurnMessageWithFiles,
+  hasCallableSteerWithFiles,
   hasCallableSubmitWithFiles,
   isValidStandardBase64,
   resolveTurnFilesCapability,
+  resolveTurnSteerFilesCapability,
   stageValidatedFiles,
   TURN_FILE_MAX_BYTES,
   TURN_FILES_CONTRACT_V1,
@@ -19,6 +22,7 @@ const {
   TURN_INPUT_FILES_FEATURE_V1,
   TURN_INPUT_IMAGES_ATTEMPT_FEATURE_V1,
   TURN_INPUT_IMAGES_FEATURE_V1,
+  TURN_STEER_FILES_FEATURE_V1,
   validateAndEncodeTurnFile,
   validateTurnFileName,
 } = await import('../src/composer-attachments.ts')
@@ -455,5 +459,147 @@ test('resolveTurnFilesCapability enables image selection for turn-input-images-a
       },
     }),
     { canSelectText: false, canSelectImages: false, acceptAttr: '', unavailableReason: 'model-unsupported' },
+  )
+})
+
+test('resolveTurnSteerFilesCapability and evaluateStagedFilesForSteer gate running-turn file steer strictly without requiring model image declaration', () => {
+  const hostWithSteer = {
+    turns: {
+      submitWithFiles: async () => ({ ok: true, value: { session: SESSION_REF, turnId: 't-send' } }),
+      steerWithFiles: async () => ({ ok: true, value: { action: 'steer', session: SESSION_REF, turnId: 't-run' } }),
+    },
+  }
+  const hostIdleOnly = {
+    turns: {
+      submitWithFiles: async () => ({ ok: true, value: { session: SESSION_REF, turnId: 't-send' } }),
+    },
+  }
+  const pngFile =
+    validateAndEncodeTurnFile({ id: 'steer-img', name: 'shot.png', mimeType: 'image/png', bytes: PNG_BYTES }).file
+  const modelSteerAttempt = {
+    ref: { providerId: 'codex', modelId: 'codex-attempt' },
+    features: [TURN_INPUT_FILES_FEATURE_V1, TURN_INPUT_IMAGES_ATTEMPT_FEATURE_V1, TURN_STEER_FILES_FEATURE_V1],
+  }
+  const modelSteerTextOnly = {
+    ref: { providerId: 'codex', modelId: 'codex-text-steer' },
+    features: [TURN_INPUT_FILES_FEATURE_V1, TURN_STEER_FILES_FEATURE_V1],
+  }
+  const modelNoSteerFeature = {
+    ref: { providerId: 'codex', modelId: 'codex-idle-only' },
+    features: [TURN_INPUT_FILES_FEATURE_V1, TURN_INPUT_IMAGES_ATTEMPT_FEATURE_V1],
+  }
+  const modelInterruptOnly = {
+    ref: { providerId: 'acp', modelId: 'acp-interrupt-only' },
+    features: [
+      TURN_INPUT_FILES_FEATURE_V1,
+      TURN_INPUT_IMAGES_ATTEMPT_FEATURE_V1,
+      TURN_STEER_FILES_FEATURE_V1,
+      'interrupt-only/v1',
+    ],
+  }
+
+  assert.equal(hasCallableSteerWithFiles(hostWithSteer), true)
+  assert.equal(hasCallableSteerWithFiles(hostIdleOnly), false)
+
+  // Allowed when Host exposes steerWithFiles, turns.control is granted, turn is active, and model has turn-steer-files/v1 + image attempt.
+  assert.deepEqual(
+    resolveTurnSteerFilesCapability({
+      platform: hostWithSteer,
+      supportedCapabilities: ['turns.control'],
+      platformMode: 'read-write',
+      model: modelSteerAttempt,
+    }),
+    { canSteerText: true, canSteerImages: true },
+  )
+  assert.deepEqual(
+    evaluateStagedFilesForSteer({
+      platform: hostWithSteer,
+      supportedCapabilities: ['turns.control'],
+      platformMode: 'read-write',
+      model: modelSteerAttempt,
+      files: [pngFile],
+      activeTurnId: 't-run',
+    }),
+    { allowed: true, incompatibleFileIds: [] },
+  )
+
+  // Missing steerWithFiles, missing turn-steer-files/v1, or interrupt-only/v1 blocks with running-turn.
+  for (
+    const [platform, model] of [
+      [hostIdleOnly, modelSteerAttempt],
+      [hostWithSteer, modelNoSteerFeature],
+      [hostWithSteer, modelInterruptOnly],
+    ]
+  ) {
+    assert.equal(
+      evaluateStagedFilesForSteer({
+        platform,
+        supportedCapabilities: ['turns.submit', 'turns.control'],
+        platformMode: 'read-write',
+        model,
+        files: [pngFile],
+        activeTurnId: 't-run',
+      }).blockReason,
+      'running-turn',
+    )
+  }
+
+  // Missing turns.control, pending target change, continuation, ended turn, and non-image adapter all fail closed.
+  assert.equal(
+    evaluateStagedFilesForSteer({
+      platform: hostWithSteer,
+      supportedCapabilities: ['turns.submit'],
+      platformMode: 'read-write',
+      model: modelSteerAttempt,
+      files: [pngFile],
+      activeTurnId: 't-run',
+    }).blockReason,
+    'permission-missing',
+  )
+  assert.equal(
+    evaluateStagedFilesForSteer({
+      platform: hostWithSteer,
+      supportedCapabilities: ['turns.control'],
+      platformMode: 'read-write',
+      model: modelSteerAttempt,
+      files: [pngFile],
+      activeTurnId: 't-run',
+      targetChangePending: true,
+    }).blockReason,
+    'target-busy',
+  )
+  assert.equal(
+    evaluateStagedFilesForSteer({
+      platform: hostWithSteer,
+      supportedCapabilities: ['turns.control'],
+      platformMode: 'read-write',
+      model: modelSteerAttempt,
+      files: [pngFile],
+      activeTurnId: 't-run',
+      continuationPending: true,
+    }).blockReason,
+    'continuation-pending',
+  )
+  assert.equal(
+    evaluateStagedFilesForSteer({
+      platform: hostWithSteer,
+      supportedCapabilities: ['turns.control'],
+      platformMode: 'read-write',
+      model: modelSteerAttempt,
+      files: [pngFile],
+      activeTurnId: undefined,
+    }).blockReason,
+    'turn-ended',
+  )
+  assert.deepEqual(
+    evaluateStagedFilesForSteer({
+      platform: hostWithSteer,
+      supportedCapabilities: ['turns.control'],
+      platformMode: 'read-write',
+      model: modelSteerTextOnly,
+      files: [pngFile],
+      activeTurnId: 't-run',
+    }),
+    { allowed: false, blockReason: 'images-unsupported', incompatibleFileIds: ['steer-img'] },
   )
 })

@@ -36,6 +36,8 @@ export type ComposerFileIntakeQueue = {
     },
   ) => Promise<ComposerFileIntakeBatchResult>
   readonly removeFile: (id: string) => readonly StagedTurnFile[]
+  readonly removeFiles: (ids: readonly string[]) => readonly StagedTurnFile[]
+  readonly mergeRestoredFiles: (restored: readonly StagedTurnFile[]) => readonly StagedTurnFile[]
   readonly clearFiles: () => void
   readonly setScope: (nextScopeKey: string, initialFiles?: readonly StagedTurnFile[]) => void
   readonly dispose: () => void
@@ -65,12 +67,14 @@ export function createComposerFileIntakeQueue(options: {
   readonly initialScopeKey: string
   readonly initialFiles?: readonly StagedTurnFile[]
   readonly onFilesChange?: (files: readonly StagedTurnFile[]) => void
+  readonly onFileAdded?: (file: StagedTurnFile) => void
   readonly onRejections?: (rejections: readonly FileStageRejection[], append: boolean) => void
   readonly onReadingChange?: (reading: boolean) => void
 }): ComposerFileIntakeQueue {
   let scopeKey = options.initialScopeKey
   let epoch = 0
   let files: StagedTurnFile[] = [...(options.initialFiles ?? [])]
+  let removedIds = new Set<string>()
   let activeJobs = 0
   let chain: Promise<void> = Promise.resolve()
 
@@ -183,6 +187,7 @@ export function createComposerFileIntakeQueue(options: {
           }
 
           files = [...files, validated.file]
+          options.onFileAdded?.(validated.file)
           options.onFilesChange?.([...files])
         }
 
@@ -214,13 +219,46 @@ export function createComposerFileIntakeQueue(options: {
     getFiles: () => [...files],
     enqueue,
     removeFile: id => {
+      removedIds.add(id)
       const next = files.filter(item => item.id !== id)
       files = next
       options.onFilesChange?.([...files])
       return [...files]
     },
+    removeFiles: ids => {
+      if (ids.length === 0) return [...files]
+      for (const id of ids) removedIds.add(id)
+      const removeSet = new Set(ids)
+      const next = files.filter(item => !removeSet.has(item.id))
+      if (next.length === files.length) return [...files]
+      files = next
+      options.onFilesChange?.([...files])
+      return [...files]
+    },
+    mergeRestoredFiles: restored => {
+      if (restored.length === 0) return [...files]
+      const existingIds = new Set(files.map(item => item.id))
+      const additions: StagedTurnFile[] = []
+      let currentCount = files.length
+      let currentBytes = totalBytes()
+      for (const file of restored) {
+        if (removedIds.has(file.id) || existingIds.has(file.id)) continue
+        if (currentCount >= TURN_FILES_MAX_COUNT || currentBytes + file.byteLength > TURN_FILES_MAX_TOTAL_BYTES) {
+          continue
+        }
+        existingIds.add(file.id)
+        additions.push(file)
+        currentCount += 1
+        currentBytes += file.byteLength
+      }
+      if (additions.length === 0) return [...files]
+      files = [...additions, ...files]
+      options.onFilesChange?.([...files])
+      return [...files]
+    },
     clearFiles: () => {
       epoch += 1
+      for (const item of files) removedIds.add(item.id)
       files = []
       activeJobs = 0
       chain = Promise.resolve()
@@ -232,6 +270,7 @@ export function createComposerFileIntakeQueue(options: {
       if (nextScopeKey === scopeKey) return
       scopeKey = nextScopeKey
       epoch += 1
+      removedIds = new Set<string>()
       files = [...(initialFiles ?? [])]
       activeJobs = 0
       chain = Promise.resolve()

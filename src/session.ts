@@ -21,15 +21,33 @@ export type Receipt = {
   withFiles?: true
   session?: PersistedSessionRef
   fileCount?: number
+  inputId?: string
+  turnOutcome?: 'completed' | 'failed'
 }
-type AcceptedInput = {
+export type AcceptedInput = {
   id: string
   turn: string
+  session?: PersistedSessionRef
   expectedItemId?: string
   readBack: boolean
 }
 
-function inputEvidence(
+function parseHistoryInputAssociation(item: unknown): string | undefined {
+  if (!item || typeof item !== 'object') return undefined
+  if (Reflect.get(item, 'kind') !== 'user-message') return undefined
+  const raw = Reflect.get(item, 'inputAssociation')
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const record = raw as Record<string, unknown>
+  if (record.contract !== 'cordisx.platform-history-input-association/v1' || record.schemaVersion !== 1) {
+    return undefined
+  }
+  if (typeof record.inputId !== 'string' || !record.inputId.trim() || record.inputId.length > 512) {
+    return undefined
+  }
+  return record.inputId
+}
+
+export function parseInputReceipt(
   value: unknown,
   session: Ref,
   turnId: string,
@@ -41,12 +59,13 @@ function inputEvidence(
     r.contract !== 'cordisx.platform-input-receipt/v1' || r.schemaVersion !== 1 || r.status !== 'accepted'
     || r.action !== action || r.turnId !== turnId || ref?.providerId !== session.providerId
     || ref?.remoteSessionId !== session.remoteSessionId || typeof r.inputId !== 'string'
-    || !r.inputId || r.inputId.length > 512 || (r.expectedItemId !== undefined
-      && (typeof r.expectedItemId !== 'string' || !r.expectedItemId || r.expectedItemId.length > 512))
+    || !r.inputId.trim() || r.inputId.length > 512 || (r.expectedItemId !== undefined
+      && (typeof r.expectedItemId !== 'string' || !r.expectedItemId.trim() || r.expectedItemId.length > 512))
   ) return
   return {
     id: r.inputId,
     turn: turnId,
+    session: normalizeSessionRef(session),
     readBack: false,
     ...(typeof r.expectedItemId === 'string' ? { expectedItemId: r.expectedItemId } : {}),
   }
@@ -127,11 +146,35 @@ export type PersistedTargetSelection = {
   effort?: string
 }
 
+export type PendingCreateFileMigrationItem = {
+  readonly id: string
+  readonly sha256: string
+}
+
+export type PendingCreateFileMigrationRecord = {
+  readonly operationId?: string
+  readonly destination: PersistedSessionRef
+  readonly fileSendStatus: 'pending' | 'accepted' | 'rejected' | 'unknown' | 'cancelled'
+  readonly turnId?: string
+  readonly items: readonly PendingCreateFileMigrationItem[]
+}
+
+export type PendingDraftFileDeleteRecord = {
+  readonly id: string
+  readonly sha256: string
+  readonly session: PersistedSessionRef
+  readonly turnId: string
+  readonly inputId?: string
+}
+
 export type RecordData = {
   draft: Draft
   annotations?: DraftAnnotation[]
   queue: Entry[]
   receipt: Receipt | null
+  pendingCreateFileMigration?: PendingCreateFileMigrationRecord
+  pendingCreateFileMigrations?: PendingCreateFileMigrationRecord[]
+  pendingDraftFileDeletes?: PendingDraftFileDeleteRecord[]
   selectedSession?: PersistedSessionRef | null
   activeView?: ViewMode | null
   creationUnverified?: boolean
@@ -327,10 +370,52 @@ export const draftAnnotationIs = (v: unknown): v is DraftAnnotation => {
     && (a.target === undefined || draftAnnotationTargetIs(a.target))
 }
 
+const pendingCreateFileMigrationIs = (v: unknown): v is PendingCreateFileMigrationRecord => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const m = v as Partial<PendingCreateFileMigrationRecord>
+  return refIs(m.destination)
+    && (m.operationId === undefined || nonEmptyText(m.operationId, 128))
+    && (m.fileSendStatus === 'pending' || m.fileSendStatus === 'accepted' || m.fileSendStatus === 'rejected'
+      || m.fileSendStatus === 'unknown' || m.fileSendStatus === 'cancelled')
+    && (m.turnId === undefined || nonEmptyText(m.turnId, 256))
+    && Array.isArray(m.items) && m.items.length >= 1 && m.items.length <= 2
+    && m.items.every(item =>
+      !!item && typeof item === 'object'
+      && nonEmptyText((item as Partial<PendingCreateFileMigrationItem>).id, 128)
+      && typeof (item as Partial<PendingCreateFileMigrationItem>).sha256 === 'string'
+      && sha256Hex.test((item as Partial<PendingCreateFileMigrationItem>).sha256!)
+    )
+}
+
+export function readPendingCreateFileMigrations(data: RecordData): readonly PendingCreateFileMigrationRecord[] {
+  const list = data.pendingCreateFileMigrations ?? []
+  if (!data.pendingCreateFileMigration) return list
+  const legacy = data.pendingCreateFileMigration
+  if (legacy.operationId && list.some(item => item.operationId === legacy.operationId)) return list
+  return [legacy, ...list]
+}
+
+const pendingDraftFileDeleteIs = (v: unknown): v is PendingDraftFileDeleteRecord => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const r = v as Partial<PendingDraftFileDeleteRecord>
+  return nonEmptyText(r.id, 128)
+    && typeof r.sha256 === 'string' && sha256Hex.test(r.sha256)
+    && refIs(r.session)
+    && nonEmptyText(r.turnId, 256)
+    && (r.inputId === undefined || nonEmptyText(r.inputId, 512))
+}
+
 const valid = (v: unknown): v is RecordData => {
   if (!v || typeof v !== 'object') return false
   const d = v as RecordData
   return draftIs(d.draft)
+    && (d.pendingCreateFileMigration === undefined || pendingCreateFileMigrationIs(d.pendingCreateFileMigration))
+    && (d.pendingCreateFileMigrations === undefined
+      || (Array.isArray(d.pendingCreateFileMigrations)
+        && d.pendingCreateFileMigrations.every(pendingCreateFileMigrationIs)))
+    && (d.pendingDraftFileDeletes === undefined
+      || (Array.isArray(d.pendingDraftFileDeletes)
+        && d.pendingDraftFileDeletes.every(pendingDraftFileDeleteIs)))
     && (d.annotations === undefined
       || (Array.isArray(d.annotations) && d.annotations.length <= 20 && d.annotations.every(draftAnnotationIs)))
     && Array.isArray(d.queue)
@@ -347,6 +432,7 @@ const valid = (v: unknown): v is RecordData => {
         && d.acceptedSteers.every(it =>
           it && typeof it.id === 'string' && typeof it.turn === 'string'
           && typeof it.readBack === 'boolean'
+          && (it.session === undefined || refIs(it.session))
           && (it.expectedItemId === undefined || typeof it.expectedItemId === 'string')
         ))
     && Array.isArray(d.order) && d.order.every(f => ['source', 'sender', 'chat'].includes(f))
@@ -358,7 +444,11 @@ const valid = (v: unknown): v is RecordData => {
         && (d.receipt.session === undefined || refIs(d.receipt.session))
         && (d.receipt.fileCount === undefined
           || (typeof d.receipt.fileCount === 'number' && Number.isInteger(d.receipt.fileCount)
-            && d.receipt.fileCount >= 1 && d.receipt.fileCount <= 2)))
+            && d.receipt.fileCount >= 1 && d.receipt.fileCount <= 2))
+        && (d.receipt.inputId === undefined || nonEmptyText(d.receipt.inputId, 512))
+        && (d.receipt.turnOutcome === undefined
+          || d.receipt.turnOutcome === 'completed'
+          || d.receipt.turnOutcome === 'failed'))
 }
 export function outgoing(draft: Draft) {
   if (!draft.text.trim() || draft.text.length > 24000 || draft.note.length > 4000) throw Error('invalid.text')
@@ -528,7 +618,7 @@ export async function dispatch(
   }
   const turn = result.value.turnId
   const evidence = 'inputReceipt' in result.value
-    ? inputEvidence(result.value.inputReceipt, ref, turn, mode === 'steer' ? 'steer' : 'submit')
+    ? parseInputReceipt(result.value.inputReceipt, ref, turn, mode === 'steer' ? 'steer' : 'submit')
     : undefined
   if ('inputReceipt' in result.value && !evidence) throw Error('wrong.receipt')
   await book.change(d => {
@@ -544,12 +634,18 @@ export async function dispatch(
   })
 }
 export async function observe(book: Notebook, chat: CordisXSessionProjection) {
-  const found = book.data.acceptedSteers?.filter(s =>
-    !s.readBack && s.expectedItemId
-    && chat.turns.some(t =>
-      t.id === s.turn && t.items.some(i => i.kind === 'user-message' && i.id === s.expectedItemId)
-    )
-  )
+  const found = book.data.acceptedSteers?.filter(s => {
+    if (s.readBack) return false
+    if (s.expectedItemId) {
+      return (!s.session || same(chat.ref, s.session))
+        && chat.turns.some(t =>
+          t.id === s.turn && t.items.some(i => i.kind === 'user-message' && i.id === s.expectedItemId)
+        )
+    }
+    if (!s.id || !s.session || !same(chat.ref, s.session)) return false
+    const turn = chat.turns.find(t => t.id === s.turn)
+    return !!turn && turn.items.filter(item => parseHistoryInputAssociation(item) === s.id).length === 1
+  })
   if (found?.length) {
     await book.change(d => {
       for (const item of d.acceptedSteers ?? []) {
@@ -562,8 +658,48 @@ export async function observe(book: Notebook, chat: CordisXSessionProjection) {
   if (receipt.session && !same(chat.ref, receipt.session)) return
   const turn = chat.turns.find(t => t.id === receipt.turn)
   if (!turn) return
+  if (receipt.withFiles) {
+    if (!receipt.session || !same(chat.ref, receipt.session)) return
+    if (receipt.action === 'steer') {
+      if (!receipt.inputId) return
+      const matches = turn.items.filter(item => parseHistoryInputAssociation(item) === receipt.inputId)
+      if (matches.length > 1) {
+        if (receipt.matchingInputSeen || receipt.turnOutcome === 'completed') {
+          await book.change(d => {
+            if (d.receipt?.id !== receipt.id || !d.receipt.withFiles || d.receipt.action !== 'steer') return
+            delete d.receipt.matchingInputSeen
+            if (d.receipt.turnOutcome === 'completed') delete d.receipt.turnOutcome
+          })
+        }
+        return
+      }
+      if (matches.length !== 1) return
+      const nextOutcome = turn.state === 'completed' ? 'completed' : undefined
+      const needsSeen = !receipt.matchingInputSeen
+      const needsOutcome = nextOutcome === 'completed' && receipt.turnOutcome !== 'completed'
+      if (needsSeen || needsOutcome) {
+        await book.change(d => {
+          if (d.receipt?.id !== receipt.id || !d.receipt.withFiles || d.receipt.action !== 'steer') return
+          d.receipt.matchingInputSeen = true
+          if (nextOutcome === 'completed') d.receipt.turnOutcome = 'completed'
+        })
+      }
+      return
+    }
+    if (receipt.action !== 'send') return
+    if (turn.state !== 'completed' && turn.state !== 'failed') return
+    const outcome = turn.state
+    if (receipt.turnOutcome !== outcome) {
+      await book.change(d => {
+        if (d.receipt?.id === receipt.id && d.receipt.withFiles && d.receipt.action === 'send') {
+          d.receipt.turnOutcome = outcome
+        }
+      })
+    }
+    return
+  }
   const observed = receipt.action === 'send'
-    || (!receipt.withFiles && receipt.previousItems
+    || (receipt.previousItems
       && turn.items.some(i =>
         i.kind === 'user-message' && !receipt.previousItems!.includes(i.id) && i.text === outgoing(receipt.draft)
       ))

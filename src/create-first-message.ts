@@ -11,8 +11,9 @@ import {
   type StagedTurnFile,
 } from './composer-attachments.js'
 import type { CreateSettingsPayload } from './create-settings.js'
+import { buildPendingCreateFileMigration } from './draft-files-client.js'
 import { dispatchFilesWithReceipt } from './file-receipt.js'
-import { dispatch, type Draft, Notebook, outgoing, same } from './session.js'
+import { dispatch, type Draft, Notebook, outgoing, same, sameDraft } from './session.js'
 
 type CreateTaskInput = Omit<Parameters<CordisXPlatform['tasks']['create']>[0], 'settings'> & {
   readonly settings?: CreateSettingsPayload
@@ -30,6 +31,7 @@ export type CreateFirstMessageResult =
     readonly fileSendStatus?: 'accepted' | 'rejected' | 'unknown' | 'cancelled'
     readonly turnId?: string
     readonly persistedAccepted?: boolean
+    readonly migrationOperationId?: string
   }
 
 const definiteCreationFailure = new Set([
@@ -140,13 +142,34 @@ export async function createFirstMessage({
   })
   if (!confirmed) throw Error('settings.unconfirmed')
   if (unexpectedInitialTurn) throw Error('create.pending')
+  const pendingFileMigration = hasFiles
+    ? await buildPendingCreateFileMigration({
+      operationId: id,
+      destination: session.ref,
+      fileSendStatus: 'pending',
+      unmovedFiles: files,
+    })
+    : undefined
   await journal.change(d => {
     if (d.receipt?.id !== id) throw Error('receipt.conflict')
     d.receipt = null
-    d.draft = { text: '', note: '' }
+    if (sameDraft(d.draft, draft)) d.draft = { text: '', note: '' }
+    if (pendingFileMigration) {
+      const existing = d.pendingCreateFileMigrations ?? []
+      d.pendingCreateFileMigrations = [
+        ...existing.filter(item => item.operationId !== id),
+        pendingFileMigration,
+      ]
+    }
   })
 
-  if (!live()) return { status: 'created', session }
+  if (!live()) {
+    return {
+      status: 'created',
+      session,
+      ...(hasFiles ? { fileSendStatus: 'cancelled' as const, migrationOperationId: id } : {}),
+    }
+  }
 
   let readChat: CordisXSessionProjection
   try {
@@ -177,6 +200,23 @@ export async function createFirstMessage({
       files,
       live,
     })
+    const nextStatus = outcome.status === 'accepted'
+      ? 'accepted'
+      : outcome.status === 'cancelled'
+      ? 'cancelled'
+      : outcome.status
+    await journal.change(d => {
+      if (!d.pendingCreateFileMigrations) return
+      d.pendingCreateFileMigrations = d.pendingCreateFileMigrations.map(item =>
+        item.operationId === id
+          ? {
+            ...item,
+            fileSendStatus: nextStatus,
+            ...(outcome.status === 'accepted' ? { turnId: outcome.turnId } : {}),
+          }
+          : item
+      )
+    }).catch(() => {})
     if (outcome.status === 'accepted') {
       return {
         status: 'created',
@@ -184,16 +224,18 @@ export async function createFirstMessage({
         fileSendStatus: 'accepted',
         turnId: outcome.turnId,
         persistedAccepted: outcome.persistedAccepted,
+        migrationOperationId: id,
       }
     }
     if (outcome.status === 'cancelled') {
-      return { status: 'created', session, fileSendStatus: 'cancelled' }
+      return { status: 'created', session, fileSendStatus: 'cancelled', migrationOperationId: id }
     }
     return {
       status: 'created',
       session,
       sendError: Error(outcome.code),
       fileSendStatus: outcome.status,
+      migrationOperationId: id,
     }
   }
 

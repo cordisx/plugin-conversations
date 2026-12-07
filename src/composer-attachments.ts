@@ -4,6 +4,7 @@ import type {
   CordisXPlatform,
   CordisXPlatformResult,
   CordisXPlatformSessionRef,
+  CordisXTurnControlOutcome,
   CordisXTurnStart,
 } from 'cordisx/contracts'
 import { type Draft, same } from './session.js'
@@ -14,6 +15,8 @@ export const TURN_INPUT_FILES_FEATURE_V1 = 'turn-input-files/v1' as const
 export const TURN_INPUT_IMAGES_FEATURE_V1 = 'turn-input-images/v1' as const
 /** Indicates the Host adapter can transport and attempt image inputs; does not assert service or model support. */
 export const TURN_INPUT_IMAGES_ATTEMPT_FEATURE_V1 = 'turn-input-images-attempt/v1' as const
+/** Indicates the Host/runtime can carry all staged files during a running-turn steer (`turns.steerWithFiles`). */
+export const TURN_STEER_FILES_FEATURE_V1 = 'turn-steer-files/v1' as const
 
 export const TURN_FILES_MAX_COUNT = 2
 export const TURN_FILE_MIN_BYTES = 1
@@ -55,8 +58,22 @@ export type SubmitWithFilesInput = {
   readonly files: TurnFilesPayloadV1
 }
 
+export type SteerWithFilesInput = {
+  readonly session: CordisXPlatformSessionRef
+  readonly turnId: string
+  readonly message: string
+  readonly files: TurnFilesPayloadV1
+}
+
+export type TurnSteerWithFilesOutcomeCompat = CordisXTurnControlOutcome & {
+  readonly inputReceipt?: unknown
+}
+
 export type PlatformTurnsWithFilesCompat = {
   readonly submitWithFiles?: (input: SubmitWithFilesInput) => Promise<CordisXPlatformResult<CordisXTurnStart>>
+  readonly steerWithFiles?: (
+    input: SteerWithFilesInput,
+  ) => Promise<CordisXPlatformResult<TurnSteerWithFilesOutcomeCompat>>
 }
 
 /** Memory-only staged attachment; raw base64 bytes must never be persisted to durable documents or logged. */
@@ -81,10 +98,18 @@ export type TurnFilesCapabilityState = {
   readonly unavailableReason?: TurnFilesCapabilityUnavailableReason
 }
 
+export type TurnSteerFilesCapabilityState = {
+  readonly canSteerText: boolean
+  readonly canSteerImages: boolean
+  readonly unavailableReason?: TurnFilesCapabilityUnavailableReason
+}
+
 export type TurnFilesSubmitBlockReason =
   | TurnFilesCapabilityUnavailableReason
   | 'images-unsupported'
   | 'running-turn'
+  | 'target-busy'
+  | 'turn-ended'
   | 'continuation-pending'
   | 'expected-model-missing'
   | 'count-exceeded'
@@ -129,6 +154,12 @@ export type ClipboardLike = {
 export function hasCallableSubmitWithFiles(platform: Pick<CordisXPlatform, 'turns'> | undefined): boolean {
   if (!platform || !platform.turns || typeof platform.turns !== 'object') return false
   return typeof Reflect.get(platform.turns, 'submitWithFiles') === 'function'
+}
+
+/** True ONLY when the Host explicitly exposes a callable public `platform.turns.steerWithFiles` method. */
+export function hasCallableSteerWithFiles(platform: Pick<CordisXPlatform, 'turns'> | undefined): boolean {
+  if (!platform || !platform.turns || typeof platform.turns !== 'object') return false
+  return typeof Reflect.get(platform.turns, 'steerWithFiles') === 'function'
 }
 
 export function isImageMediaType(mediaType: TurnFileMediaType): boolean {
@@ -373,6 +404,43 @@ export function resolveTurnFilesCapability(input: {
 }
 
 /**
+ * Resolve whether the current Host + granted capabilities + bound model can carry staged files during a running-turn steer.
+ * Fails closed without callable `turns.steerWithFiles`, non-read-write mode, missing `turns.control`,
+ * `interrupt-only/v1`, or models lacking `turn-input-files/v1` and `turn-steer-files/v1`.
+ */
+export function resolveTurnSteerFilesCapability(input: {
+  readonly platform: Pick<CordisXPlatform, 'turns'> | undefined
+  readonly supportedCapabilities: readonly string[]
+  readonly platformMode?: 'unavailable' | 'read-only' | 'read-write'
+  readonly model: Pick<CordisXModelDescriptor, 'features'> | undefined
+}): TurnSteerFilesCapabilityState {
+  const { platform, supportedCapabilities, platformMode, model } = input
+  if (!hasCallableSteerWithFiles(platform)) {
+    return { canSteerText: false, canSteerImages: false, unavailableReason: 'host-unsupported' }
+  }
+  if (platformMode !== 'read-write') {
+    return { canSteerText: false, canSteerImages: false, unavailableReason: 'read-only' }
+  }
+  if (!supportedCapabilities.includes('turns.control')) {
+    return { canSteerText: false, canSteerImages: false, unavailableReason: 'permission-missing' }
+  }
+  const features = model?.features ?? []
+  if (
+    !features.includes(TURN_INPUT_FILES_FEATURE_V1)
+    || !features.includes(TURN_STEER_FILES_FEATURE_V1)
+    || features.includes('interrupt-only/v1')
+  ) {
+    return { canSteerText: false, canSteerImages: false, unavailableReason: 'model-unsupported' }
+  }
+  const canSteerImages = features.includes(TURN_INPUT_IMAGES_FEATURE_V1)
+    || features.includes(TURN_INPUT_IMAGES_ATTEMPT_FEATURE_V1)
+  return {
+    canSteerText: true,
+    canSteerImages,
+  }
+}
+
+/**
  * Evaluate whether staged files can be submitted right now.
  * Never strips files or downgrades to text-only; returns exact blocking reason and incompatible file IDs
  * so the composer retains files and draft while guiding the user to remove files or switch target.
@@ -453,6 +521,117 @@ export function evaluateStagedFilesForSend(input: {
   return { allowed: true, incompatibleFileIds: [] }
 }
 
+/**
+ * Evaluate whether staged files can be steered into the exact currently running turn.
+ * Never strips files or downgrades to text-only steer; retains draft and files while reporting exact blocking reason.
+ */
+export function evaluateStagedFilesForSteer(input: {
+  readonly platform: Pick<CordisXPlatform, 'turns'> | undefined
+  readonly supportedCapabilities: readonly string[]
+  readonly platformMode?: 'unavailable' | 'read-only' | 'read-write'
+  readonly model: Pick<CordisXModelDescriptor, 'features' | 'ref'> | undefined
+  readonly files: readonly StagedTurnFile[]
+  readonly activeTurnId?: string
+  readonly continuationPending?: boolean
+  readonly targetChangePending?: boolean
+}): TurnFilesSendEvaluation {
+  const {
+    platform,
+    supportedCapabilities,
+    platformMode,
+    model,
+    files,
+    activeTurnId,
+    continuationPending = false,
+    targetChangePending = false,
+  } = input
+  if (files.length === 0) return { allowed: true, incompatibleFileIds: [] }
+
+  const invalidIds = files
+    .filter(
+      f =>
+        !validateTurnFileName(f.name)
+        || f.byteLength < TURN_FILE_MIN_BYTES
+        || f.byteLength > TURN_FILE_MAX_BYTES
+        || !isValidStandardBase64(f.data),
+    )
+    .map(f => f.id)
+
+  if (continuationPending) {
+    return { allowed: false, blockReason: 'continuation-pending', incompatibleFileIds: files.map(f => f.id) }
+  }
+  if (targetChangePending) {
+    return { allowed: false, blockReason: 'target-busy', incompatibleFileIds: files.map(f => f.id) }
+  }
+  if (!activeTurnId?.trim()) {
+    return { allowed: false, blockReason: 'turn-ended', incompatibleFileIds: [] }
+  }
+
+  const steerCapability = resolveTurnSteerFilesCapability({
+    platform,
+    supportedCapabilities,
+    platformMode,
+    model,
+  })
+  if (!steerCapability.canSteerText) {
+    if (steerCapability.unavailableReason === 'read-only' || steerCapability.unavailableReason === 'permission-missing') {
+      return {
+        allowed: false,
+        blockReason: steerCapability.unavailableReason,
+        incompatibleFileIds: files.map(f => f.id),
+      }
+    }
+    const baseCapability = resolveTurnFilesCapability({
+      platform,
+      supportedCapabilities,
+      platformMode,
+      model,
+    })
+    if (
+      !baseCapability.canSelectText
+      && (baseCapability.unavailableReason === 'host-unsupported'
+        || baseCapability.unavailableReason === 'model-unsupported')
+    ) {
+      return {
+        allowed: false,
+        blockReason: baseCapability.unavailableReason,
+        incompatibleFileIds: files.map(f => f.id),
+      }
+    }
+    return { allowed: false, blockReason: 'running-turn', incompatibleFileIds: [] }
+  }
+  if (!model?.ref.modelId) {
+    return { allowed: false, blockReason: 'expected-model-missing', incompatibleFileIds: files.map(f => f.id) }
+  }
+  const unsupportedImageIds = !steerCapability.canSteerImages
+    ? files.filter(f => isImageMediaType(f.mediaType)).map(f => f.id)
+    : []
+  if (unsupportedImageIds.length > 0) {
+    return { allowed: false, blockReason: 'images-unsupported', incompatibleFileIds: unsupportedImageIds }
+  }
+  if (files.length > TURN_FILES_MAX_COUNT) {
+    return {
+      allowed: false,
+      blockReason: 'count-exceeded',
+      incompatibleFileIds: files.slice(TURN_FILES_MAX_COUNT).map(f => f.id),
+    }
+  }
+  const oversizedIds = files.filter(f => f.byteLength < TURN_FILE_MIN_BYTES || f.byteLength > TURN_FILE_MAX_BYTES).map(
+    f => f.id,
+  )
+  if (oversizedIds.length > 0) {
+    return { allowed: false, blockReason: 'size-exceeded', incompatibleFileIds: oversizedIds }
+  }
+  if (invalidIds.length > 0) {
+    return { allowed: false, blockReason: 'invalid-file', incompatibleFileIds: invalidIds }
+  }
+  const totalBytes = files.reduce((sum, f) => sum + f.byteLength, 0)
+  if (totalBytes > TURN_FILES_MAX_TOTAL_BYTES) {
+    return { allowed: false, blockReason: 'total-size-exceeded', incompatibleFileIds: files.map(f => f.id) }
+  }
+  return { allowed: true, incompatibleFileIds: [] }
+}
+
 export function blockReasonToDiagnosticCode(reason: TurnFilesSubmitBlockReason | undefined): string {
   switch (reason) {
     case 'host-unsupported':
@@ -468,6 +647,10 @@ export function blockReasonToDiagnosticCode(reason: TurnFilesSubmitBlockReason |
       return 'attach.block.images'
     case 'running-turn':
       return 'attach.block.running'
+    case 'target-busy':
+      return 'target.busy'
+    case 'turn-ended':
+      return 'turn.ended'
     case 'continuation-pending':
       return 'attach.block.continuation'
     case 'count-exceeded':
@@ -541,6 +724,27 @@ export function buildSubmitWithFilesPayload(input: {
       expectedModelId,
       items,
     },
+  }
+}
+
+/** Build and verify the exact versioned `cordisx.platform-turn-files/v1` steer payload (fail-closed). */
+export function buildSteerWithFilesPayload(input: {
+  readonly session: CordisXPlatformSessionRef
+  readonly turnId: string
+  readonly expectedModelId: string
+  readonly message: string
+  readonly files: readonly StagedTurnFile[]
+}): SteerWithFilesInput {
+  const { session, turnId, expectedModelId, message, files } = input
+  if (!turnId.trim()) {
+    throw Error('invalid-request')
+  }
+  const base = buildSubmitWithFilesPayload({ session, expectedModelId, message, files })
+  return {
+    session: base.session,
+    turnId,
+    message: base.message,
+    files: base.files,
   }
 }
 
