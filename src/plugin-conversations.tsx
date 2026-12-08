@@ -1,15 +1,23 @@
+import { conversationRoute } from './conversation-route.js'
 import { messages } from './locales.js'
+import type { ModelProvidersFacade, ModelProviderSummary } from './brand-icons.js'
+import { createWebChatHeaderBridge } from './host-workspace.js'
 import type { Context } from '@deepseek-ai/cordis'
-import { defineReactPage, lazy, Suspense } from 'cordisx/react'
+import { defineReactPage as defineHostReactPage, lazy, Suspense } from 'cordisx/react'
 import {
   CORDISX_PAGE_SCHEMA_V3,
+  CORDISX_PAGE_SCHEMA_V4,
   CORDISX_PLUGIN_MANIFEST_SCHEMA_V13,
   CORDISX_ROUTE_SCHEMA_V2,
+  CORDISX_SURFACE_CONTRIBUTION_SCHEMA_V9,
+  type CordisXCommands,
+  type CordisXPageHeaderActionV4,
   type CordisXPluginManifestV13,
+  type CordisXReactPageProps,
 } from 'cordisx/contracts'
 
 export const name = 'conversations'
-export const inject = ['i18n', 'pages', 'routes', 'slots', 'platform', 'documents']
+export const inject = ['i18n', 'pages', 'routes', 'slots', 'platform', 'documents', 'commands']
 const exact = ['tasks.content.read', 'tasks.create', 'tasks.control', 'turns.submit', 'turns.control'] as const
 export const manifest = {
   $schema: CORDISX_PLUGIN_MANIFEST_SCHEMA_V13,
@@ -20,14 +28,140 @@ export const manifest = {
   capabilities: [
     { name: 'models.read', required: false, scope: {} },
     { name: 'tasks.catalog.read', required: false, scope: {} },
+    {
+      name: 'ui.extension-points.render',
+      required: false,
+      scope: { extensionPoints: ['manager.settings.navigation-items', 'manager.content'] },
+    },
     ...exact.map(name => ({ name, required: false as const, scope: { runtime: 'exact-request' as const } })),
   ],
 } satisfies CordisXPluginManifestV13
 
 const title = { key: 'title', fallback: 'Conversations' }
 const description = { key: 'description', fallback: 'Chat with a model available through CordisX.' }
+const webChatHeaderActions: readonly CordisXPageHeaderActionV4[] = [
+  {
+    id: 'search',
+    label: { key: 'search', fallback: 'Search' },
+    icon: 'host:search',
+    command: { id: 'toggle-search' },
+  },
+  {
+    id: 'new-chat',
+    label: { key: 'new.chat', fallback: 'New chat' },
+    icon: 'host:new',
+    command: { id: 'new-chat' },
+  },
+]
 const Page = lazy(async () => ({ default: (await import('./overview-page.js')).OverviewPage }))
+type ReactPageRouteUpdateOptions = Readonly<{ routeUpdates?: 'same-page/v1' }>
+const defineReactPage: (
+  component: Parameters<typeof defineHostReactPage>[0],
+  options?: ReactPageRouteUpdateOptions,
+) => ReturnType<typeof defineHostReactPage> = defineHostReactPage
+const samePageRouteUpdates: ReactPageRouteUpdateOptions = { routeUpdates: 'same-page/v1' }
+
+function readCommandsService(ctx: Context): Pick<CordisXCommands, 'register'> | undefined {
+  try {
+    const candidate = Reflect.get(ctx, 'commands')
+    if (candidate && typeof candidate === 'object' && typeof Reflect.get(candidate, 'register') === 'function') {
+      return candidate as Pick<CordisXCommands, 'register'>
+    }
+  } catch { /* Unavailable on minimal contexts or older Hosts. */ }
+  return undefined
+}
+
+function readModelProvidersFacade(ctx: Context): ModelProvidersFacade | undefined {
+  try {
+    const candidate = Reflect.get(ctx, 'modelProviders')
+    if (
+      candidate && typeof candidate === 'object'
+      && Reflect.get(candidate, 'contract') === 'cordisx.model-providers/v1'
+    ) {
+      return candidate as ModelProvidersFacade
+    }
+  } catch { /* Unavailable on older Hosts without modelProviders. */ }
+  return undefined
+}
+
+function createOptionalModelProviders(ctx: Context): ModelProvidersFacade {
+  let current = readModelProvidersFacade(ctx)
+  let unsubscribeUpstream: (() => void) | undefined
+  const listeners = new Set<() => void>()
+  const notify = () => {
+    for (const listener of [...listeners]) listener()
+  }
+  const attach = (next: ModelProvidersFacade | undefined) => {
+    if (next === current) return
+    unsubscribeUpstream?.()
+    unsubscribeUpstream = undefined
+    current = next
+    if (next && listeners.size > 0) {
+      try {
+        unsubscribeUpstream = next.subscribe(notify)
+      } catch { /* Host owner unavailable. */ }
+    }
+    notify()
+  }
+  try {
+    ctx.inject(['modelProviders'], childCtx => {
+      attach(readModelProvidersFacade(childCtx))
+    })
+  } catch { /* Safe noop on Hosts without modelProviders service. */ }
+  return {
+    contract: 'cordisx.model-providers/v1',
+    list(): readonly ModelProviderSummary[] {
+      const facade = current ?? readModelProvidersFacade(ctx)
+      if (!facade) return []
+      try {
+        return facade.list()
+      } catch {
+        return []
+      }
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      const facade = current ?? readModelProvidersFacade(ctx)
+      if (facade && !unsubscribeUpstream) {
+        try {
+          unsubscribeUpstream = facade.subscribe(notify)
+        } catch { /* Host owner unavailable. */ }
+      }
+      return () => {
+        listeners.delete(listener)
+        if (listeners.size === 0) {
+          unsubscribeUpstream?.()
+          unsubscribeUpstream = undefined
+        }
+      }
+    },
+  }
+}
+
+function registerChatRoutes(ctx: Context, base: string, outlet: 'main' | 'manager.content', path: string) {
+  for (
+    const [suffix, segment] of [['', ''], ['-new', '/new'], ['-session', '/sessions/:providerId/:sessionId']] as const
+  ) {
+    ctx.routes.register({
+      $schema: CORDISX_ROUTE_SCHEMA_V2,
+      schemaVersion: 2,
+      id: base + suffix,
+      path: path + segment,
+      page: base,
+      outlet,
+      title,
+      description,
+    })
+  }
+}
+
+function pageNavigation(mount: CordisXReactPageProps) {
+  const route = conversationRoute(mount)
+  return route ? { route, resolveSessionLink: route.resolveSessionLink } : {}
+}
+
 export function apply(ctx: Context) {
+  const modelProviders = createOptionalModelProviders(ctx)
   ctx.i18n.define({
     namespace: name,
     locale: 'en',
@@ -41,25 +175,81 @@ export function apply(ctx: Context) {
   })
   ctx.pages.register(
     { $schema: CORDISX_PAGE_SCHEMA_V3, schemaVersion: 3, id: 'chat', title, description, icon: 'host:info' },
-    defineReactPage(({ t }) => (
+    defineReactPage(mount => (
       <Suspense fallback={null}>
-        <Page t={t} platform={ctx.platform} documents={ctx.documents} />
+        <Page
+          {...pageNavigation(mount)}
+          t={mount.t}
+          platform={ctx.platform}
+          documents={ctx.documents}
+          modelProviders={modelProviders}
+        />
       </Suspense>
-    )),
+    ), samePageRouteUpdates),
   )
-  ctx.routes.register({
-    $schema: CORDISX_ROUTE_SCHEMA_V2,
-    schemaVersion: 2,
-    id: 'chat',
-    path: '/main/conversations',
-    outlet: 'main',
-    page: 'chat',
-    title,
-    description,
-  })
+  registerChatRoutes(ctx, 'chat', 'main', '/main/conversations')
   ctx.slots.register({ name: 'sidebar.navigation.items', id: 'open', order: 10 }, {
     label: title,
     icon: 'host:open',
     route: { id: 'chat' },
+  })
+  const commands = readCommandsService(ctx)
+  const headerBridge = commands ? createWebChatHeaderBridge(commands) : undefined
+  if (headerBridge) {
+    try {
+      ctx.effect?.(() => () => headerBridge.dispose())
+    } catch { /* Minimal test contexts may omit lifecycle hooks. */ }
+  }
+  const makeWebChatPage = (hostedHeaderActions: boolean) =>
+    defineReactPage(mount => (
+      <Suspense fallback={null}>
+        <Page
+          {...pageNavigation(mount)}
+          t={mount.t}
+          platform={ctx.platform}
+          documents={ctx.documents}
+          modelProviders={modelProviders}
+          embedded
+          hasHostHeaderActions={hostedHeaderActions}
+          headerBridge={hostedHeaderActions ? headerBridge : undefined}
+        />
+      </Suspense>
+    ), samePageRouteUpdates)
+  const baseWebChatMetadata = {
+    $schema: CORDISX_PAGE_SCHEMA_V4,
+    schemaVersion: 4,
+    id: 'web-chat',
+    title,
+    description,
+    icon: 'host:chat',
+    contentInset: 'none',
+  } as const
+  if (headerBridge) {
+    try {
+      ctx.pages.register(
+        {
+          ...baseWebChatMetadata,
+          headerActions: webChatHeaderActions,
+        },
+        makeWebChatPage(true),
+      )
+    } catch {
+      headerBridge.dispose()
+      ctx.pages.register(baseWebChatMetadata, makeWebChatPage(false))
+    }
+  } else {
+    ctx.pages.register(baseWebChatMetadata, makeWebChatPage(false))
+  }
+  registerChatRoutes(ctx, 'web-chat', 'manager.content', '/manager/extensions/conversations/chat')
+  ctx.slots.register({
+    $schema: CORDISX_SURFACE_CONTRIBUTION_SCHEMA_V9,
+    schemaVersion: 9,
+    name: 'manager.settings.navigation-items',
+    id: 'open-web',
+    group: 'after-settings',
+    order: 10,
+  }, {
+    route: { id: 'web-chat' },
+    navigationGroup: { id: 'collaboration' },
   })
 }

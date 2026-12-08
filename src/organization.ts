@@ -1,0 +1,648 @@
+import type { CordisXModelDescriptor, CordisXSessionSummary } from 'cordisx/contracts'
+import type { ArchivedSessionRecord } from './archived-sessions.js'
+import type { Copy } from './locales.js'
+import { displayTitle } from './prefix.js'
+import { resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
+import { key, normalizeSessionRef, type PersistedSessionRef, type Ref } from './session.js'
+
+export const ORGANIZATION_DOC_ID = 'conversations-org-v1'
+export const PINNED_SECTION_ID = '__pinned__'
+export const CUSTOM_UNGROUPED_SECTION_ID = 'custom:'
+export const TAG_UNTAGGED_SECTION_ID = 'tag:'
+
+const MAX_GROUP_NAME_LENGTH = 48
+const MAX_GROUPS = 64
+const MAX_TAG_LENGTH = 32
+const MAX_TAGS_PER_SESSION = 12
+const MAX_CUSTOM_TITLE_LENGTH = 80
+
+export type GroupMode = 'custom' | 'model' | 'runtime' | 'tag'
+
+export type UserGroup = {
+  readonly id: string
+  readonly name: string
+  readonly collapsed?: boolean
+}
+
+export type SessionOrgRecord = {
+  readonly ref: PersistedSessionRef
+  readonly groupId?: string | null
+  readonly pinned?: boolean
+  readonly tags?: readonly string[]
+  /** Plugin-held display title for this view only; never mutates the native session title. */
+  readonly customTitle?: string
+}
+
+export type OrganizationState = {
+  readonly groupMode: GroupMode
+  readonly listCollapsed: boolean
+  readonly groups: readonly UserGroup[]
+  readonly sessions: Readonly<Record<string, SessionOrgRecord>>
+  readonly archivedSessions: Readonly<Record<string, ArchivedSessionRecord>>
+  readonly order: Readonly<Record<string, readonly string[]>>
+  readonly collapsedSections: Readonly<Record<string, boolean>>
+}
+
+export type ConversationSection = {
+  readonly id: string
+  readonly kind: 'pinned' | 'custom' | 'ungrouped' | 'model' | 'runtime' | 'tag' | 'untagged'
+  readonly label: string
+  readonly groupId?: string
+  readonly runtimeId?: string
+  readonly modelIdentity?: { readonly providerId: string; readonly modelId: string }
+  readonly tagName?: string
+  readonly collapsed: boolean
+  readonly items: readonly CordisXSessionSummary[]
+  readonly emptyDroppable: boolean
+}
+
+export function emptyOrganizationState(): OrganizationState {
+  return {
+    groupMode: 'custom',
+    listCollapsed: false,
+    groups: [],
+    sessions: {},
+    archivedSessions: {},
+    order: {},
+    collapsedSections: {},
+  }
+}
+
+export function customGroupSectionId(groupId: string): string {
+  return `custom:${groupId}`
+}
+
+export function modelSectionId(providerId: string, modelId: string): string {
+  return `model:${JSON.stringify([providerId, modelId])}`
+}
+
+export function runtimeSectionId(runtimeId: string): string {
+  return `runtime:${runtimeId}`
+}
+
+export function tagSectionId(tag: string): string {
+  return `tag:${tag}`
+}
+
+export function normalizeGroupName(raw: string): string {
+  return raw.trim().replace(/\s+/gu, ' ').slice(0, MAX_GROUP_NAME_LENGTH)
+}
+
+export function normalizeTag(raw: string): string {
+  return raw.trim().replace(/\s+/gu, ' ').slice(0, MAX_TAG_LENGTH)
+}
+
+export function normalizeCustomTitle(raw: string): string {
+  return raw.trim().replace(/\s+/gu, ' ').slice(0, MAX_CUSTOM_TITLE_LENGTH)
+}
+
+export function normalizeTags(rawTags: readonly string[]): readonly string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const raw of rawTags) {
+    const clean = normalizeTag(raw)
+    if (!clean) continue
+    const dedupeKey = clean.toLocaleLowerCase()
+    if (seen.has(dedupeKey)) continue
+    seen.add(dedupeKey)
+    result.push(clean)
+    if (result.length >= MAX_TAGS_PER_SESSION) break
+  }
+  return result
+}
+
+export function setGroupMode(state: OrganizationState, groupMode: GroupMode): OrganizationState {
+  if (state.groupMode === groupMode) return state
+  return { ...state, groupMode }
+}
+
+export function setListCollapsed(state: OrganizationState, listCollapsed: boolean): OrganizationState {
+  if (state.listCollapsed === listCollapsed) return state
+  return { ...state, listCollapsed }
+}
+
+export function createGroup(
+  state: OrganizationState,
+  rawName: string,
+  createId: () => string = () => `grp-${crypto.randomUUID()}`,
+): { readonly state: OrganizationState; readonly group?: UserGroup } {
+  const name = normalizeGroupName(rawName)
+  if (!name || state.groups.length >= MAX_GROUPS) return { state }
+  const group: UserGroup = { id: createId(), name }
+  return {
+    state: { ...state, groups: [...state.groups, group] },
+    group,
+  }
+}
+
+export function renameGroup(state: OrganizationState, groupId: string, rawName: string): OrganizationState {
+  const name = normalizeGroupName(rawName)
+  if (!name) return state
+  let changed = false
+  const groups = state.groups.map(group => {
+    if (group.id !== groupId || group.name === name) return group
+    changed = true
+    return { ...group, name }
+  })
+  return changed ? { ...state, groups } : state
+}
+
+export function deleteGroup(state: OrganizationState, groupId: string): OrganizationState {
+  if (!state.groups.some(g => g.id === groupId)) return state
+  const groups = state.groups.filter(g => g.id !== groupId)
+  const sessions: Record<string, SessionOrgRecord> = {}
+  for (const [k, entry] of Object.entries(state.sessions)) {
+    if (entry.groupId === groupId) {
+      const { groupId: _removed, ...rest } = entry
+      sessions[k] = rest
+    } else {
+      sessions[k] = entry
+    }
+  }
+  const order = { ...state.order }
+  delete order[customGroupSectionId(groupId)]
+  const collapsedSections = { ...state.collapsedSections }
+  delete collapsedSections[customGroupSectionId(groupId)]
+  return { ...state, groups, sessions, order, collapsedSections }
+}
+
+export function toggleSectionCollapsed(state: OrganizationState, sectionId: string): OrganizationState {
+  if (sectionId.startsWith('custom:') && sectionId !== CUSTOM_UNGROUPED_SECTION_ID) {
+    const groupId = sectionId.slice('custom:'.length)
+    const groups = state.groups.map(group => group.id === groupId ? { ...group, collapsed: !group.collapsed } : group)
+    return { ...state, groups }
+  }
+  const nextCollapsed = !state.collapsedSections[sectionId]
+  const collapsedSections = { ...state.collapsedSections }
+  if (nextCollapsed) collapsedSections[sectionId] = true
+  else delete collapsedSections[sectionId]
+  return { ...state, collapsedSections }
+}
+
+function upsertSession(
+  state: OrganizationState,
+  ref: Ref,
+  update: (current: SessionOrgRecord) => SessionOrgRecord,
+): Record<string, SessionOrgRecord> {
+  const canonical = key(ref)
+  const normalizedRef = normalizeSessionRef(ref)
+  const existing = state.sessions[canonical] ?? { ref: normalizedRef }
+  return {
+    ...state.sessions,
+    [canonical]: update({ ...existing, ref: normalizedRef }),
+  }
+}
+
+function removeFromBucketOrder(
+  order: Readonly<Record<string, readonly string[]>>,
+  bucketId: string,
+  canonical: string,
+): Record<string, readonly string[]> {
+  const current = order[bucketId]
+  if (!current?.includes(canonical)) return { ...order }
+  const next = { ...order }
+  const filtered = current.filter(item => item !== canonical)
+  if (filtered.length > 0) next[bucketId] = filtered
+  else delete next[bucketId]
+  return next
+}
+
+function insertIntoBucketOrder(
+  order: Readonly<Record<string, readonly string[]>>,
+  bucketId: string,
+  canonical: string,
+  visibleKeys: readonly string[],
+  targetIndex: number,
+): Record<string, readonly string[]> {
+  const existing = (order[bucketId] ?? []).filter(item => item !== canonical)
+  const visibleWithoutSelf = visibleKeys.filter(item => item !== canonical)
+  const clampedIndex = Math.max(0, Math.min(targetIndex, visibleWithoutSelf.length))
+  const nextVisible = [
+    ...visibleWithoutSelf.slice(0, clampedIndex),
+    canonical,
+    ...visibleWithoutSelf.slice(clampedIndex),
+  ]
+  const visibleSet = new Set(nextVisible)
+  const preservedHidden = existing.filter(item => !visibleSet.has(item))
+  return {
+    ...order,
+    [bucketId]: [...nextVisible, ...preservedHidden],
+  }
+}
+
+export function setSessionCustomTitle(state: OrganizationState, ref: Ref, rawTitle: string): OrganizationState {
+  const clean = normalizeCustomTitle(rawTitle)
+  const sessions = upsertSession(state, ref, entry => {
+    if (!clean) {
+      const { customTitle: _removed, ...rest } = entry
+      return rest
+    }
+    return { ...entry, customTitle: clean }
+  })
+  return { ...state, sessions }
+}
+
+export function toggleSessionPin(state: OrganizationState, ref: Ref): OrganizationState {
+  const canonical = key(ref)
+  const wasPinned = state.sessions[canonical]?.pinned === true
+  const sessions = upsertSession(state, ref, entry => {
+    if (wasPinned) {
+      const { pinned: _removed, ...rest } = entry
+      return rest
+    }
+    return { ...entry, pinned: true }
+  })
+  const order = wasPinned
+    ? removeFromBucketOrder(state.order, PINNED_SECTION_ID, canonical)
+    : {
+      ...state.order,
+      [PINNED_SECTION_ID]: [canonical, ...(state.order[PINNED_SECTION_ID] ?? []).filter(item => item !== canonical)],
+    }
+  return { ...state, sessions, order }
+}
+
+export function setSessionGroup(state: OrganizationState, ref: Ref, groupId: string | null): OrganizationState {
+  if (groupId !== null && !state.groups.some(g => g.id === groupId)) return state
+  const canonical = key(ref)
+  const previousGroupId = state.sessions[canonical]?.groupId ?? null
+  const sessions = upsertSession(state, ref, entry => {
+    if (groupId === null) {
+      const { groupId: _removed, ...rest } = entry
+      return rest
+    }
+    return { ...entry, groupId }
+  })
+  const prevBucket = previousGroupId ? customGroupSectionId(previousGroupId) : CUSTOM_UNGROUPED_SECTION_ID
+  const nextBucket = groupId ? customGroupSectionId(groupId) : CUSTOM_UNGROUPED_SECTION_ID
+  let order = removeFromBucketOrder(state.order, prevBucket, canonical)
+  if (nextBucket !== prevBucket) {
+    order = {
+      ...order,
+      [nextBucket]: [canonical, ...(order[nextBucket] ?? []).filter(item => item !== canonical)],
+    }
+  }
+  return { ...state, sessions, order }
+}
+
+export function setSessionTags(state: OrganizationState, ref: Ref, rawTags: readonly string[]): OrganizationState {
+  const tags = normalizeTags(rawTags)
+  const sessions = upsertSession(state, ref, entry => {
+    if (tags.length === 0) {
+      const { tags: _removed, ...rest } = entry
+      return rest
+    }
+    return { ...entry, tags }
+  })
+  return { ...state, sessions }
+}
+
+export function moveSession(
+  state: OrganizationState,
+  input: {
+    readonly ref: Ref
+    readonly sourceSectionId: string
+    readonly targetSectionId: string
+    readonly targetIndex: number
+    readonly visibleKeysInTarget: readonly string[]
+    readonly mode: GroupMode
+  },
+): OrganizationState {
+  const canonical = key(input.ref)
+  const { sourceSectionId, targetSectionId, targetIndex, visibleKeysInTarget, mode } = input
+
+  if (targetSectionId === PINNED_SECTION_ID) {
+    const sessions = upsertSession(state, input.ref, entry => ({ ...entry, pinned: true }))
+    const order = insertIntoBucketOrder(state.order, PINNED_SECTION_ID, canonical, visibleKeysInTarget, targetIndex)
+    return { ...state, sessions, order }
+  }
+
+  if (mode === 'custom') {
+    if (targetSectionId !== CUSTOM_UNGROUPED_SECTION_ID && !targetSectionId.startsWith('custom:')) return state
+    const targetGroupId = targetSectionId === CUSTOM_UNGROUPED_SECTION_ID
+      ? null
+      : targetSectionId.slice('custom:'.length)
+    if (targetGroupId !== null && !state.groups.some(g => g.id === targetGroupId)) return state
+
+    const sessions = upsertSession(state, input.ref, entry => ({
+      ref: entry.ref,
+      ...(targetGroupId ? { groupId: targetGroupId } : {}),
+      ...(entry.tags?.length ? { tags: entry.tags } : {}),
+    }))
+    let order = removeFromBucketOrder(state.order, PINNED_SECTION_ID, canonical)
+    if (sourceSectionId !== targetSectionId) {
+      order = removeFromBucketOrder(order, sourceSectionId, canonical)
+    }
+    order = insertIntoBucketOrder(order, targetSectionId, canonical, visibleKeysInTarget, targetIndex)
+    return { ...state, sessions, order }
+  }
+
+  if (mode === 'tag') {
+    if (targetSectionId !== TAG_UNTAGGED_SECTION_ID && !targetSectionId.startsWith('tag:')) return state
+    const targetTag = targetSectionId === TAG_UNTAGGED_SECTION_ID ? null : targetSectionId.slice('tag:'.length)
+    const sourceTag = sourceSectionId.startsWith('tag:') && sourceSectionId !== TAG_UNTAGGED_SECTION_ID
+      ? sourceSectionId.slice('tag:'.length)
+      : null
+    const sessions = upsertSession(state, input.ref, entry => {
+      const existingTags = entry.tags ?? []
+      let nextTags: readonly string[]
+      if (targetTag === null) {
+        nextTags = []
+      } else {
+        const filtered = sourceTag && sourceTag !== targetTag
+          ? existingTags.filter(t => t.toLocaleLowerCase() !== sourceTag.toLocaleLowerCase())
+          : existingTags
+        nextTags = normalizeTags([...filtered, targetTag])
+      }
+      return {
+        ref: entry.ref,
+        ...(entry.groupId ? { groupId: entry.groupId } : {}),
+        ...(nextTags.length > 0 ? { tags: nextTags } : {}),
+      }
+    })
+    let order = removeFromBucketOrder(state.order, PINNED_SECTION_ID, canonical)
+    if (sourceSectionId !== targetSectionId) {
+      order = removeFromBucketOrder(order, sourceSectionId, canonical)
+    }
+    order = insertIntoBucketOrder(order, targetSectionId, canonical, visibleKeysInTarget, targetIndex)
+    return { ...state, sessions, order }
+  }
+
+  const leavingPinned = sourceSectionId === PINNED_SECTION_ID && targetSectionId !== PINNED_SECTION_ID
+  if (sourceSectionId !== targetSectionId && !leavingPinned) return state
+  const sessions = leavingPinned
+    ? upsertSession(state, input.ref, entry => {
+      const { pinned: _removed, ...rest } = entry
+      return rest
+    })
+    : state.sessions
+  let order = leavingPinned ? removeFromBucketOrder(state.order, PINNED_SECTION_ID, canonical) : state.order
+  order = insertIntoBucketOrder(order, targetSectionId, canonical, visibleKeysInTarget, targetIndex)
+  return { ...state, sessions, order }
+}
+
+export function moveSessionByDelta(
+  state: OrganizationState,
+  input: {
+    readonly ref: Ref
+    readonly sectionId: string
+    readonly orderedSectionKeys: readonly string[]
+    readonly delta: -1 | 1
+  },
+): OrganizationState {
+  const canonical = key(input.ref)
+  const currentIndex = input.orderedSectionKeys.indexOf(canonical)
+  if (currentIndex < 0) return state
+  const nextIndex = currentIndex + input.delta
+  if (nextIndex < 0 || nextIndex >= input.orderedSectionKeys.length) return state
+  const reordered = [...input.orderedSectionKeys]
+  reordered.splice(currentIndex, 1)
+  reordered.splice(nextIndex, 0, canonical)
+  const existing = state.order[input.sectionId] ?? []
+  const visibleSet = new Set(reordered)
+  const preservedHidden = existing.filter(item => !visibleSet.has(item))
+  return {
+    ...state,
+    order: {
+      ...state.order,
+      [input.sectionId]: [...reordered, ...preservedHidden],
+    },
+  }
+}
+
+export function collectAllTags(state: OrganizationState): readonly string[] {
+  const seen = new Map<string, string>()
+  for (const entry of Object.values(state.sessions)) {
+    for (const tag of entry.tags ?? []) {
+      const lower = tag.toLocaleLowerCase()
+      if (!seen.has(lower)) seen.set(lower, tag)
+    }
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b))
+}
+
+function sortByManualOrder(
+  items: readonly CordisXSessionSummary[],
+  manualOrder: readonly string[] | undefined,
+): readonly CordisXSessionSummary[] {
+  if (!manualOrder?.length || items.length <= 1) return items
+  const rank = new Map(manualOrder.map((k, index) => [k, index]))
+  return [...items].sort((a, b) => {
+    const rankA = rank.get(key(a.ref))
+    const rankB = rank.get(key(b.ref))
+    if (rankA !== undefined && rankB !== undefined) return rankA - rankB
+    if (rankA !== undefined) return -1
+    if (rankB !== undefined) return 1
+    return 0
+  })
+}
+
+export function matchesSessionSearch(
+  session: CordisXSessionSummary,
+  query: string,
+  state: OrganizationState,
+  runtimeTargets: readonly RuntimeTarget[],
+): boolean {
+  const needle = query.trim().toLocaleLowerCase()
+  if (!needle) return true
+  const canonical = key(session.ref)
+  const meta = state.sessions[canonical]
+  const title = displayTitle(session.title, session.ref.remoteSessionId).toLocaleLowerCase()
+  if (title.includes(needle)) return true
+  if (meta?.customTitle?.toLocaleLowerCase().includes(needle)) return true
+  if (session.ref.remoteSessionId.toLocaleLowerCase().includes(needle)) return true
+  if (session.model.modelId.toLocaleLowerCase().includes(needle)) return true
+  if (session.model.providerId.toLocaleLowerCase().includes(needle)) return true
+  const runtime = resolveSessionRuntime(runtimeTargets, session)
+  if (runtime?.runtimeLabel.toLocaleLowerCase().includes(needle)) return true
+  if (runtime?.runtimeId.toLocaleLowerCase().includes(needle)) return true
+  if (meta?.tags?.some(tag => tag.toLocaleLowerCase().includes(needle))) return true
+  if (meta?.groupId) {
+    const group = state.groups.find(g => g.id === meta.groupId)
+    if (group?.name.toLocaleLowerCase().includes(needle)) return true
+  }
+  return false
+}
+
+export function buildConversationSections(input: {
+  readonly sessions: readonly CordisXSessionSummary[]
+  readonly org: OrganizationState
+  readonly models: readonly CordisXModelDescriptor[]
+  readonly runtimeTargets: readonly RuntimeTarget[]
+  readonly t: Copy
+  readonly searchTerm?: string
+}): readonly ConversationSection[] {
+  const { sessions, org, models, runtimeTargets, t, searchTerm = '' } = input
+  const trimmedSearch = searchTerm.trim()
+  const filtered = trimmedSearch
+    ? sessions.filter(s => matchesSessionSearch(s, trimmedSearch, org, runtimeTargets))
+    : sessions
+
+  const pinnedItems: CordisXSessionSummary[] = []
+  const regularItems: CordisXSessionSummary[] = []
+  for (const session of filtered) {
+    const meta = org.sessions[key(session.ref)]
+    if (meta?.pinned) pinnedItems.push(session)
+    else regularItems.push(session)
+  }
+
+  const sections: ConversationSection[] = []
+  if (pinnedItems.length > 0) {
+    sections.push({
+      id: PINNED_SECTION_ID,
+      kind: 'pinned',
+      label: t('group.pinned'),
+      collapsed: org.collapsedSections[PINNED_SECTION_ID] === true,
+      items: sortByManualOrder(pinnedItems, org.order[PINNED_SECTION_ID]),
+      emptyDroppable: false,
+    })
+  }
+
+  if (org.groupMode === 'custom') {
+    const byGroup = new Map<string, CordisXSessionSummary[]>(org.groups.map(group => [group.id, []]))
+    const ungrouped: CordisXSessionSummary[] = []
+    for (const session of regularItems) {
+      const groupId = org.sessions[key(session.ref)]?.groupId
+      const bucket = groupId ? byGroup.get(groupId) : undefined
+      if (bucket) bucket.push(session)
+      else ungrouped.push(session)
+    }
+
+    for (const group of org.groups) {
+      const groupItems = byGroup.get(group.id) ?? []
+      const matchesGroupName = trimmedSearch
+        ? group.name.toLocaleLowerCase().includes(trimmedSearch.toLocaleLowerCase())
+        : false
+      if (trimmedSearch && groupItems.length === 0 && !matchesGroupName) continue
+      const sectionId = customGroupSectionId(group.id)
+      sections.push({
+        id: sectionId,
+        kind: 'custom',
+        label: group.name,
+        groupId: group.id,
+        collapsed: group.collapsed === true,
+        items: sortByManualOrder(groupItems, org.order[sectionId]),
+        emptyDroppable: true,
+      })
+    }
+
+    if (ungrouped.length > 0 || (org.groups.length > 0 && !trimmedSearch)) {
+      sections.push({
+        id: CUSTOM_UNGROUPED_SECTION_ID,
+        kind: 'ungrouped',
+        label: t('group.ungrouped'),
+        collapsed: org.collapsedSections[CUSTOM_UNGROUPED_SECTION_ID] === true,
+        items: sortByManualOrder(ungrouped, org.order[CUSTOM_UNGROUPED_SECTION_ID]),
+        emptyDroppable: true,
+      })
+    }
+    return sections
+  }
+
+  if (org.groupMode === 'model') {
+    const modelLabels = new Map<string, string>()
+    for (const m of models) {
+      modelLabels.set(JSON.stringify([m.ref.providerId, m.ref.modelId]), m.label)
+    }
+    const buckets = new Map<
+      string,
+      { label: string; providerId: string; modelId: string; items: CordisXSessionSummary[] }
+    >()
+    for (const session of regularItems) {
+      const providerId = session.model.providerId
+      const modelId = session.model.modelId
+      const id = modelSectionId(providerId, modelId)
+      let bucket = buckets.get(id)
+      if (!bucket) {
+        const label = modelLabels.get(JSON.stringify([providerId, modelId])) || modelId || t('group.unknown.model')
+        bucket = { label, providerId, modelId, items: [] }
+        buckets.set(id, bucket)
+      }
+      bucket.items.push(session)
+    }
+    for (const [id, bucket] of buckets) {
+      sections.push({
+        id,
+        kind: 'model',
+        label: bucket.label,
+        modelIdentity: { providerId: bucket.providerId, modelId: bucket.modelId },
+        collapsed: org.collapsedSections[id] === true,
+        items: sortByManualOrder(bucket.items, org.order[id]),
+        emptyDroppable: false,
+      })
+    }
+    return sections
+  }
+
+  if (org.groupMode === 'runtime') {
+    const buckets = new Map<string, { label: string; runtimeId?: string; items: CordisXSessionSummary[] }>()
+    for (const session of regularItems) {
+      const runtime = resolveSessionRuntime(runtimeTargets, session)
+      const id = runtime ? runtimeSectionId(runtime.runtimeId) : 'runtime:'
+      let bucket = buckets.get(id)
+      if (!bucket) {
+        bucket = {
+          label: runtime ? runtime.runtimeLabel : t('group.unknown.runtime'),
+          ...(runtime ? { runtimeId: runtime.runtimeId } : {}),
+          items: [],
+        }
+        buckets.set(id, bucket)
+      }
+      bucket.items.push(session)
+    }
+    for (const [id, bucket] of buckets) {
+      sections.push({
+        id,
+        kind: 'runtime',
+        label: bucket.label,
+        ...(bucket.runtimeId ? { runtimeId: bucket.runtimeId } : {}),
+        collapsed: org.collapsedSections[id] === true,
+        items: sortByManualOrder(bucket.items, org.order[id]),
+        emptyDroppable: false,
+      })
+    }
+    return sections
+  }
+
+  const tagBuckets = new Map<string, { label: string; items: CordisXSessionSummary[] }>()
+  const untagged: CordisXSessionSummary[] = []
+  for (const session of regularItems) {
+    const tags = org.sessions[key(session.ref)]?.tags ?? []
+    if (tags.length === 0) {
+      untagged.push(session)
+      continue
+    }
+    for (const tag of tags) {
+      const lower = tag.toLocaleLowerCase()
+      let bucket = tagBuckets.get(lower)
+      if (!bucket) {
+        bucket = { label: tag, items: [] }
+        tagBuckets.set(lower, bucket)
+      }
+      bucket.items.push(session)
+    }
+  }
+  const sortedTags = [...tagBuckets.values()].sort((a, b) => a.label.localeCompare(b.label))
+  for (const bucket of sortedTags) {
+    const id = tagSectionId(bucket.label)
+    sections.push({
+      id,
+      kind: 'tag',
+      label: bucket.label,
+      tagName: bucket.label,
+      collapsed: org.collapsedSections[id] === true,
+      items: sortByManualOrder(bucket.items, org.order[id]),
+      emptyDroppable: true,
+    })
+  }
+  if (untagged.length > 0 || (sortedTags.length > 0 && !trimmedSearch)) {
+    sections.push({
+      id: TAG_UNTAGGED_SECTION_ID,
+      kind: 'untagged',
+      label: t('group.untagged'),
+      collapsed: org.collapsedSections[TAG_UNTAGGED_SECTION_ID] === true,
+      items: sortByManualOrder(untagged, org.order[TAG_UNTAGGED_SECTION_ID]),
+      emptyDroppable: true,
+    })
+  }
+  return sections
+}

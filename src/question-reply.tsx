@@ -76,63 +76,77 @@ export function QuestionReply(
       }
     })
   return (
-    <fieldset disabled={busy} className='cx-chat-question'>
-      <legend>{t(request.blocking ? 'question.blocking' : 'question.nonblocking')}</legend>
-      {request.questions.map(q => (
-        <div key={q.id}>
-          <label className='cx-chat-label'>
-            {q.mode === 'unsupported-secret' ? t('question.secret') : q.prompt}
-            <select
-              className='cx-chat-input'
-              value={entries[q.id]?.mode ?? ''}
-              onChange={e => {
-                const mode = e.currentTarget.value
-                set(v => ({ ...v, [q.id]: { mode, text: v[q.id]?.text ?? '' } }))
-              }}
-            >
-              <option value=''>{t('choose')}</option>
-              {q.choices.map((choice, i) => <option key={i} value={'option:' + i}>{choice}</option>)}
-              {(q.mode === 'text' || q.mode === 'custom-choice') && <option value='text'>{t('question.custom')}
-              </option>}
-              <option value='skip'>{t('question.skip')}</option>
-            </select>
-          </label>
-          {(q.mode === 'text' || q.mode === 'custom-choice') && entries[q.id]?.mode === 'text' && (
-            <textarea
-              className='cx-chat-input cx-chat-textarea'
-              aria-label={q.prompt}
-              maxLength={4096}
-              value={entries[q.id]?.text ?? ''}
-              onChange={e => {
-                const text = e.currentTarget.value
-                set(v => ({ ...v, [q.id]: { mode: 'text', text } }))
-              }}
-            />
-          )}
-        </div>
-      ))}
-      {uncertain
-        ? (
-          <div role='status'>
-            {t('question.pending')}{' '}
-            <Button
-              onClick={() =>
-                void work(async () => {
-                  const current = await read()
-                  if (live() && questionCatalog(current).requests.some(q => q.requestKey === request.requestKey)) {
-                    setUncertain(false)
-                  }
-                })}
-            >
-              {t('refresh')}
-            </Button>
+    <fieldset disabled={busy} className='cx-chat-question' data-blocking={request.blocking ? 'true' : 'false'}>
+      <legend className='cx-question-legend'>
+        {t(request.blocking ? 'question.blocking' : 'question.nonblocking')}
+      </legend>
+      <div className='cx-question-list'>
+        {request.questions.map(q => (
+          <div key={q.id} className='cx-question-item'>
+            <label className='cx-chat-label'>
+              <span className='cx-label-text'>
+                {q.mode === 'unsupported-secret' ? t('question.secret') : q.prompt}
+              </span>
+              <select
+                className='cx-chat-input cx-select'
+                value={entries[q.id]?.mode ?? ''}
+                onChange={e => {
+                  const mode = e.currentTarget.value
+                  set(v => ({ ...v, [q.id]: { mode, text: v[q.id]?.text ?? '' } }))
+                }}
+              >
+                <option value=''>{t('choose')}</option>
+                {q.choices.map((choice, i) => <option key={i} value={'option:' + i}>{choice}</option>)}
+                {(q.mode === 'text' || q.mode === 'custom-choice') && (
+                  <option value='text'>{t('question.custom')}</option>
+                )}
+                <option value='skip'>{t('question.skip')}</option>
+              </select>
+            </label>
+            {(q.mode === 'text' || q.mode === 'custom-choice') && entries[q.id]?.mode === 'text' && (
+              <textarea
+                className='cx-chat-input cx-chat-textarea'
+                aria-label={q.prompt}
+                maxLength={4096}
+                value={entries[q.id]?.text ?? ''}
+                onChange={e => {
+                  const text = e.currentTarget.value
+                  set(v => ({ ...v, [q.id]: { mode: 'text', text } }))
+                }}
+              />
+            )}
           </div>
-        )
-        : (
-          <Button disabled={answers.length !== request.questions.length} onClick={() => void submit()}>
-            {t('question.reply')}
-          </Button>
-        )}
+        ))}
+      </div>
+      <div className='cx-question-actions'>
+        {uncertain
+          ? (
+            <div className='cx-notice cx-notice-warn' role='status'>
+              <span className='cx-notice-text'>{t('question.pending')}</span>
+              <Button
+                variant='secondary'
+                onClick={() =>
+                  void work(async () => {
+                    const current = await read()
+                    if (live() && questionCatalog(current).requests.some(q => q.requestKey === request.requestKey)) {
+                      setUncertain(false)
+                    }
+                  })}
+              >
+                {t('refresh')}
+              </Button>
+            </div>
+          )
+          : (
+            <Button
+              variant='primary'
+              disabled={answers.length !== request.questions.length}
+              onClick={() => void submit()}
+            >
+              {t('question.reply')}
+            </Button>
+          )}
+      </div>
     </fieldset>
   )
 }

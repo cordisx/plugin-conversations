@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import test from 'node:test'
+import ts from 'typescript'
+
+async function loadHostWorkspace(mockUiExportSource) {
+  const uiModule = `data:text/javascript;base64,${Buffer.from(mockUiExportSource).toString('base64')}`
+  const source = await readFile(new URL('../src/host-workspace.ts', import.meta.url), 'utf8')
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  }).outputText.replaceAll("'cordisx/ui'", `'${uiModule}'`)
+  return await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
+}
+
+test('resolves WorkspaceColumns safely across Hosts with and without the component', async () => {
+  const withoutColumns = await loadHostWorkspace('export const Button = () => null;')
+  assert.equal(withoutColumns.resolveWorkspaceColumns(), undefined)
+
+  const withColumns = await loadHostWorkspace('export function WorkspaceColumns() { return null }')
+  assert.equal(typeof withColumns.resolveWorkspaceColumns(), 'function')
+})
+
+test('manages generation-scoped header commands, availability, unmount cleanup, and disposal', async () => {
+  const { createWebChatHeaderBridge } = await loadHostWorkspace('export function WorkspaceColumns() { return null }')
+  const active = new Map()
+  const commands = {
+    register(metadata, handler) {
+      assert.ok(!active.has(metadata.id), `duplicate command registration: ${metadata.id}`)
+      active.set(metadata.id, { metadata, handler })
+      return () => {
+        active.delete(metadata.id)
+      }
+    },
+  }
+
+  const bridge = createWebChatHeaderBridge(commands)
+  assert.equal(active.size, 0)
+
+  let searches = 0
+  let creates = 0
+  const unbindFirst = bridge.bind({
+    toggleSearch: () => {
+      searches += 1
+    },
+    openCreate: () => {
+      creates += 1
+    },
+  })
+  assert.deepEqual([...active.keys()], ['toggle-search'])
+  assert.equal(active.get('toggle-search').metadata.icon, 'host:search')
+
+  active.get('toggle-search').handler()
+  assert.equal(searches, 1)
+
+  bridge.setCanCreate(true)
+  assert.deepEqual([...active.keys()], ['toggle-search', 'new-chat'])
+  assert.equal(active.get('new-chat').metadata.icon, 'host:new')
+  active.get('new-chat').handler()
+  assert.equal(creates, 1)
+
+  bridge.setCanCreate(false)
+  assert.deepEqual([...active.keys()], ['toggle-search'])
+
+  bridge.setCanCreate(true)
+  assert.deepEqual([...active.keys()], ['toggle-search', 'new-chat'])
+
+  // Re-binding replaces active handlers; unbinding the superseded token must not tear down the current mount.
+  let secondSearches = 0
+  const unbindSecond = bridge.bind({
+    toggleSearch: () => {
+      secondSearches += 1
+    },
+    openCreate: () => {},
+  })
+  unbindFirst()
+  assert.deepEqual([...active.keys()], ['toggle-search', 'new-chat'])
+  active.get('toggle-search').handler()
+  assert.equal(secondSearches, 1)
+
+  // Unmounting the active page cleans up all registered commands.
+  unbindSecond()
+  assert.equal(active.size, 0)
+
+  // Generation disposal cleans up any live commands and blocks subsequent binds.
+  bridge.bind({ toggleSearch: () => {}, openCreate: () => {} })
+  bridge.setCanCreate(true)
+  assert.deepEqual([...active.keys()], ['toggle-search', 'new-chat'])
+  bridge.dispose()
+  assert.equal(active.size, 0)
+  bridge.bind({ toggleSearch: () => {}, openCreate: () => {} })
+  bridge.setCanCreate(true)
+  assert.equal(active.size, 0)
+})
+
+test('list toolbar exposes responsive group tabs, icon-only archive toggle, and search close paths without touching Host DOM', async () => {
+  const source = await readFile(new URL('../src/list-toolbar.tsx', import.meta.url), 'utf8')
+  const css = await readFile(new URL('../src/list-toolbar.css', import.meta.url), 'utf8')
+  assert.match(source, /event\.key === 'Escape'/u)
+  assert.match(source, /aria-label=\{t\('search\.close'\)\}/u)
+  assert.match(source, /role='tablist'/u)
+  assert.match(source, /handleGroupTabsKeyDown/u)
+  assert.match(source, /ResizeObserver/u)
+  assert.match(css, /height: var\(--cx-header-height, 53px\)/u)
+  assert.match(css, /var\(--cx-column-inset, 12px\)/u)
+  assert.doesNotMatch(source, /cxr-header|data-manager-page-header/u)
+})
+
+test('create composer workspace selector lists authorized directories and paired SSH targets while keeping file pickers strictly for message attachments', async () => {
+  const composerSource = await readFile(new URL('../src/create-composer.tsx', import.meta.url), 'utf8')
+  const pickerSource = await readFile(new URL('../src/workspace-picker.tsx', import.meta.url), 'utf8')
+  const combined = `${composerSource}\n${pickerSource}`
+  assert.match(combined, /collectLocalWorkspaces/u)
+  assert.match(combined, /collectPairedSshWorkspaces/u)
+  assert.match(pickerSource, /cx-workspace-trigger/u)
+  assert.match(pickerSource, /workspace\.custom\.input/u)
+  // Narrow workspace trigger omits wide 'local' badge/path text while preserving kind icon aria-label & full-path aria-label/title.
+  assert.doesNotMatch(pickerSource, /cx-cwd-kind-badge|cx-workspace-path/u)
+  assert.match(pickerSource, /className='cx-cwd-icon-wrap'[\s\S]*?role='img'[\s\S]*?aria-label=\{workspaceKindLabel\}/u)
+  assert.match(
+    pickerSource,
+    /aria-label=\{workspaceTriggerAria\}[\s\S]*?title=\{workspaceTriggerPath \|\| t\('workspace\.choose'\)\}/u,
+  )
+  // Workspace picker never uses browser file or directory pickers.
+  assert.doesNotMatch(pickerSource, /webkitdirectory|showDirectoryPicker|type=['"]file['"]/u)
+  // Create composer never uses directory pickers; file input is bound strictly to filesController attachments.
+  assert.doesNotMatch(composerSource, /webkitdirectory|showDirectoryPicker/u)
+  assert.match(
+    composerSource,
+    /<input[\s\S]*?type='file'[\s\S]*?accept=\{filesController\.capability\.acceptAttr\}/u,
+  )
+})
