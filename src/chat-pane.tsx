@@ -1,5 +1,15 @@
 import { type Copy, diagnostic } from './locales.js'
 import { type FC, useEffect, useMemo, useRef, useState } from 'cordisx/react'
+import {
+  ChatComposerNotePanel,
+  ChatComposerRunActions,
+  type FastOpState,
+  reconcilePendingContinuationOnMount,
+  runInterruptChatTurn,
+  runToggleChatFastMode,
+  triggerSubmitShortcut,
+} from './chat-composer-controls.js'
+import type { ChatPaneProps } from './chat-pane-types.js'
 import { SessionActions } from './session-actions.js'
 import { QuestionReply } from './question-reply.js'
 import { questionCatalog } from './questions.js'
@@ -11,7 +21,7 @@ import { attachUnavailableNoteKey, ComposerFileTray } from './composer-file-tray
 import { ChatHeader } from './chat-header.js'
 import { ChatStatusTray } from './chat-status-tray.js'
 import { useExecutionPolicyRecovery } from './use-execution-policy-recovery.js'
-import { configureSessionFastMode, type FastModeControlPlatform, readNativeFastMode } from './reasoning-effort.js'
+import { readNativeFastMode } from './reasoning-effort.js'
 import { readInBackground } from './background-read.js'
 import {
   type ArchivedMutationTracker,
@@ -19,7 +29,7 @@ import {
   type ProjectedReadGate,
   type ReconcileSnapshotToken,
 } from './archived-sessions.js'
-import { reconcileConversationContinuation, resolveContinuationService } from './continuation.js'
+import { resolveContinuationService } from './continuation.js'
 import { buildUnifiedSessionTimeline } from './continuation-history.js'
 import { ChatTurnList } from './chat-turn-list.js'
 import { ComposerAnnotationsBar } from './message-action-bar.js'
@@ -71,40 +81,6 @@ import {
   sameDraft,
 } from './session.js'
 
-type Props = {
-  t: Copy
-  platform: CordisXPlatform
-  documents: Context['documents']
-  models: readonly CordisXModelDescriptor[]
-  catalogSessions?: readonly CordisXSessionSummary[]
-  runtimeTargets?: readonly RuntimeTarget[]
-  providerIcons?: ProviderIconMap
-  target: Ref
-  narrow?: boolean
-  updateSummary: (chat: CordisXSessionProjection, token?: ReconcileSnapshotToken) => void
-  archiveGuard?: ArchivedMutationTracker
-  initialDraft?: Draft
-  initialNotice?: string
-  initialMemoryFiles?: readonly StagedTurnFile[]
-  pendingFileBatches?: readonly PendingFileHandoffBatch[]
-  fileHandoffCallbacks?: PendingFileHandoffCallbacks
-  externalSyncSeq?: number
-  onBack?: () => void
-  onExpandList?: () => void
-  resolveSessionLink?: (ref: Ref) => Promise<string | undefined>
-  org?: OrganizationState
-  onTogglePin?: (ref: Ref) => void
-  onSetCustomTitle?: (ref: Ref, title: string) => void
-  onSetSessionGroup?: (ref: Ref, groupId: string | null) => void
-  onCreateGroupAndMove?: (name: string, ref: Ref) => void
-  onSetSessionTags?: (ref: Ref, tags: readonly string[]) => void
-  onArchiveSession?: (chat: CordisXSessionProjection) => Promise<{ readonly persisted: boolean }>
-  onRestoreSession?: (chat: CordisXSessionProjection) => Promise<{ readonly persisted: boolean }>
-  onForkedSession?: (forked: CordisXSessionSummary) => void
-  onDeletedSession?: (ref: Ref) => void
-  onContinuedSession?: (destination: CordisXSessionProjection, notice?: string) => void
-  onOpenLinkedSession?: (peerRef: Ref) => Promise<void> | void
-}
 export function ChatPane(
   {
     t,
@@ -139,7 +115,7 @@ export function ChatPane(
     onDeletedSession,
     onContinuedSession,
     onOpenLinkedSession,
-  }: Props,
+  }: ChatPaneProps,
 ) {
   const [chat, showChat] = useState<CordisXSessionProjection>(), [book, setBook] = useState<Notebook>()
   const [restoredDraft, showRestoredDraft] = useState(false),
@@ -149,9 +125,7 @@ export function ChatPane(
     [error, showError] = useState(initialNotice ?? ''),
     [feedback, showFeedback] = useState(''),
     [busy, setBusy] = useState(false),
-    [fastOp, setFastOp] = useState<
-      { readonly status: 'pending' | 'unconfirmed' | 'failed'; readonly targetKey: string } | undefined
-    >(undefined)
+    [fastOp, setFastOp] = useState<FastOpState | undefined>(undefined)
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => {
     if (feedbackTimerRef.current !== undefined) clearTimeout(feedbackTimerRef.current)
@@ -216,28 +190,17 @@ export function ChatPane(
       showRestoredDraft(!!(b.data.draft.text || b.data.draft.note || b.data.annotations?.length))
       const c = await read()
       if (current) await observe(b, c)
-      if (
-        current && b.data.continuation
-        && (b.data.continuation.phase === 'starting' || b.data.continuation.phase === 'unknown'
-          || b.data.continuation.phase === 'transferring')
-      ) {
-        const reconciled = await reconcileConversationContinuation({
+      if (current) {
+        await reconcilePendingContinuationOnMount({
           platform,
           documents,
           sourceBook: b,
           runtimeTargets,
+          t,
           live: () => current && alive.current,
+          setDraft,
+          showError,
         })
-        if (current) {
-          setDraft(b.data.draft)
-          if (reconciled?.status === 'rejected') {
-            showError(`${t('continuation.rejected')} (${reconciled.code})`)
-          } else if (reconciled?.status === 'destination-draft-conflict') {
-            showError(t('continuation.destination-draft-conflict'))
-          } else if (reconciled?.status === 'settings-unconfirmed') {
-            showError(t('continuation.settings-unconfirmed'))
-          }
-        }
       }
       sync()
     })().catch(e => {
@@ -873,15 +836,10 @@ export function ChatPane(
                       onKeyDown={e => {
                         if (
                           recall.handleRecallKeyDown(e, () => editorRef.current?.getSelection() ?? { start: 0, end: 0 })
-                        ) {
-                          return
-                        }
-                        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                          if (caps.includes('turns.submit') && !submitDisabled) {
-                            e.preventDefault()
-                            void send(run ? 'queue' : 'send')
-                          }
-                        }
+                        ) return
+                        triggerSubmitShortcut(e, caps.includes('turns.submit') && !submitDisabled, () => {
+                          void send(run ? 'queue' : 'send')
+                        })
                       }}
                     />
                   )
@@ -897,51 +855,25 @@ export function ChatPane(
                       onChange={e => edit({ ...draft, text: e.currentTarget.value })}
                       onKeyDown={e => {
                         if (recall.handleRecallKeyDown(e)) return
-                        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                          if (caps.includes('turns.submit') && !submitDisabled) {
-                            e.preventDefault()
-                            void send(run ? 'queue' : 'send')
-                          }
-                        }
+                        triggerSubmitShortcut(e, caps.includes('turns.submit') && !submitDisabled, () => {
+                          void send(run ? 'queue' : 'send')
+                        })
                       }}
                     />
                   )}
                 {showNote && (
-                  <div className='cx-note-panel'>
-                    <div className='cx-note-header'>
-                      <span className='cx-note-label'>{t('note')}</span>
-                      {!draft.note && (
-                        <Button
-                          variant='ghost'
-                          presentation='icon'
-                          className='cx-note-close'
-                          aria-label={t('cancel')}
-                          title={t('cancel')}
-                          onClick={() => setNoteOpen(false)}
-                        >
-                          <span aria-hidden='true'>×</span>
-                        </Button>
-                      )}
-                    </div>
-                    <textarea
-                      ref={noteRef}
-                      className='cx-chat-input cx-note-textarea'
-                      aria-label={t('note')}
-                      placeholder={t('note.placeholder')}
-                      disabled={busy}
-                      value={draft.note}
-                      maxLength={4000}
-                      onChange={e => edit({ ...draft, note: e.currentTarget.value })}
-                      onKeyDown={e => {
-                        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                          if (caps.includes('turns.submit') && !submitDisabled) {
-                            e.preventDefault()
-                            void send(run ? 'queue' : 'send')
-                          }
-                        }
-                      }}
-                    />
-                  </div>
+                  <ChatComposerNotePanel
+                    t={t}
+                    draft={draft}
+                    busy={busy}
+                    noteRef={noteRef}
+                    onEditDraft={edit}
+                    onCloseNote={() => setNoteOpen(false)}
+                    onShortcutKeyDown={e =>
+                      triggerSubmitShortcut(e, caps.includes('turns.submit') && !submitDisabled, () => {
+                        void send(run ? 'queue' : 'send')
+                      })}
+                  />
                 )}
                 <ChatToolbar
                   t={t}
@@ -957,32 +889,18 @@ export function ChatPane(
                   fastOpStatus={chat && fastOp?.targetKey === `${key(chat.ref)}:${chat.model.modelId}`
                     ? fastOp.status
                     : undefined}
-                  onToggleFastMode={nextFast => {
-                    if (!chat) return
-                    const expectedModelId = chat.model.modelId
-                    const opKey = `${key(chat.ref)}:${expectedModelId}`
-                    void work(async () => {
-                      setFastOp({ status: 'pending', targetKey: opKey })
-                      try {
-                        const outcome = await configureSessionFastMode({
-                          platform: platform as unknown as FastModeControlPlatform,
-                          expectedModelId,
-                          fastMode: nextFast,
-                          read,
-                          isAlive: () => alive.current,
-                        })
-                        if (!alive.current) return
-                        if (outcome.status === 'applied') setFastOp(undefined)
-                        else if (outcome.status === 'unconfirmed') {
-                          setFastOp({ status: 'unconfirmed', targetKey: opKey })
-                          showError(t('fast.unconfirmed'))
-                        }
-                      } catch (err) {
-                        if (alive.current) setFastOp({ status: 'failed', targetKey: opKey })
-                        throw err
-                      }
-                    })
-                  }}
+                  onToggleFastMode={nextFast =>
+                    runToggleChatFastMode({
+                      chat,
+                      nextFast,
+                      platform,
+                      t,
+                      read,
+                      work,
+                      isAlive: () => alive.current,
+                      setFastOp,
+                      showError,
+                    })}
                   onSelectionChange={targetState.handleSelectionChange}
                   canControl={caps.includes('tasks.control')}
                   running={!!run}
@@ -1007,40 +925,26 @@ export function ChatPane(
                   read={read}
                 >
                   {run && caps.includes('turns.control') && (
-                    <>
-                      {canSteer && (
-                        <Button
-                          variant='secondary'
-                          disabled={busy || !!book.data.creationUnverified || !hasOutgoingContent
-                            || !chat || chat.state !== 'active'
-                            || !activeSelection?.modelId
-                            || steerFilesBlocked
-                            || !!book.data.receipt || !!continuation || !!book.data.modelChange}
-                          onClick={() => void send('steer', run.id)}
-                        >
-                          {t('steer')}
-                        </Button>
-                      )}
-                      <Button
-                        variant='secondary'
-                        disabled={busy}
-                        onClick={() =>
-                          void work(async () => {
-                            const c = await read()
-                            if (!alive.current) return
-                            if (active(c)?.id !== run.id) throw Error('changed')
-                            const r = await platform.turns.control({
-                              session: target,
-                              turnId: run.id,
-                              action: 'interrupt',
-                            })
-                            if (!r.ok) throw Error(r.error.code)
-                            await read()
-                          })}
-                      >
-                        {t('stop')}
-                      </Button>
-                    </>
+                    <ChatComposerRunActions
+                      t={t}
+                      busy={busy}
+                      canSteer={canSteer}
+                      steerDisabled={busy || !!book.data.creationUnverified || !hasOutgoingContent
+                        || !chat || chat.state !== 'active'
+                        || !activeSelection?.modelId
+                        || steerFilesBlocked
+                        || !!book.data.receipt || !!continuation || !!book.data.modelChange}
+                      onSteer={() => void send('steer', run.id)}
+                      onStop={() =>
+                        runInterruptChatTurn({
+                          runId: run.id,
+                          target,
+                          platform,
+                          read,
+                          work,
+                          isAlive: () => alive.current,
+                        })}
+                    />
                   )}
                   <ChatPermissionControl t={t} chat={chat} busy={busy} policyRecovery={policyRecovery} />
                   {caps.includes('turns.submit') && (

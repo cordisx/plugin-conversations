@@ -1,0 +1,50 @@
+import type { Context } from '@deepseek-ai/cordis'
+import type {
+  CordisXModelDescriptor,
+  CordisXPlatform,
+  CordisXSessionProjection,
+  CordisXSessionSummary,
+} from 'cordisx/contracts'
+import type { ArchivedMutationTracker, ReconcileSnapshotToken } from './archived-sessions.js'
+import type { ProviderIconMap } from './brand-icons.js'
+import type { StagedTurnFile } from './composer-attachments.js'
+import type { PendingFileHandoffBatch, PendingFileHandoffCallbacks } from './file-handoff-store.js'
+import type { Copy } from './locales.js'
+import type { OrganizationState } from './organization.js'
+import type { RuntimeTarget } from './runtime-targets.js'
+import type { Draft, Ref } from './session.js'
+
+export type ChatPaneProps = {
+  t: Copy
+  platform: CordisXPlatform
+  documents: Context['documents']
+  models: readonly CordisXModelDescriptor[]
+  catalogSessions?: readonly CordisXSessionSummary[]
+  runtimeTargets?: readonly RuntimeTarget[]
+  providerIcons?: ProviderIconMap
+  target: Ref
+  narrow?: boolean
+  updateSummary: (chat: CordisXSessionProjection, token?: ReconcileSnapshotToken) => void
+  archiveGuard?: ArchivedMutationTracker
+  initialDraft?: Draft
+  initialNotice?: string
+  initialMemoryFiles?: readonly StagedTurnFile[]
+  pendingFileBatches?: readonly PendingFileHandoffBatch[]
+  fileHandoffCallbacks?: PendingFileHandoffCallbacks
+  externalSyncSeq?: number
+  onBack?: () => void
+  onExpandList?: () => void
+  resolveSessionLink?: (ref: Ref) => Promise<string | undefined>
+  org?: OrganizationState
+  onTogglePin?: (ref: Ref) => void
+  onSetCustomTitle?: (ref: Ref, title: string) => void
+  onSetSessionGroup?: (ref: Ref, groupId: string | null) => void
+  onCreateGroupAndMove?: (name: string, ref: Ref) => void
+  onSetSessionTags?: (ref: Ref, tags: readonly string[]) => void
+  onArchiveSession?: (chat: CordisXSessionProjection) => Promise<{ readonly persisted: boolean }>
+  onRestoreSession?: (chat: CordisXSessionProjection) => Promise<{ readonly persisted: boolean }>
+  onForkedSession?: (forked: CordisXSessionSummary) => void
+  onDeletedSession?: (ref: Ref) => void
+  onContinuedSession?: (destination: CordisXSessionProjection, notice?: string) => void
+  onOpenLinkedSession?: (peerRef: Ref) => Promise<void> | void
+}

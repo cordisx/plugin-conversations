@@ -84,6 +84,7 @@ import { ConversationList } from './conversation-list.js'
 import { CreationNotices } from './creation-notices.js'
 import { OverviewCreatePane } from './overview-create-pane.js'
 import { OverviewEmptyPane } from './overview-empty-pane.js'
+import { OverviewWorkspaceLayout } from './overview-workspace-layout.js'
 import { useProviderIcons, useWebChatHeaderBridge } from './overview-header-bridge.js'
 import { useOverviewSearch } from './overview-search.js'
 import { useOverviewSessionLifecycle } from './overview-session-lifecycle.js'
@@ -978,44 +979,21 @@ export function OverviewPage({
   )
 
   return (
-    <div
-      className='cx-conversations'
-      data-view={showingDetail ? 'detail' : 'list'}
-      data-narrow={narrow ? 'true' : undefined}
-      data-list-collapsed={!narrow && org.listCollapsed ? 'true' : undefined}
-      data-embedded={embedded ? 'true' : undefined}
-    >
-      {!useHostColumns ? notices : null}
-      {HostWorkspaceColumns !== undefined
-        ? (
-          <HostWorkspaceColumns
-            className='cx-workspace-columns'
-            initialMiddleSize={280}
-            minMiddleSize={220}
-            maxMiddleSize={420}
-            separatorLabel={t('sessions')}
-            middleLabel={t('sessions')}
-            narrowView={showingDetail ? 'main' : 'middle'}
-            onNarrowViewChange={view => {
-              if (view === 'middle') returnToList()
-              else setMobileList(false)
-            }}
-            onNarrowModeChange={setNarrow}
-            middleCollapsible
-            middleCollapsed={org.listCollapsed}
-            onMiddleCollapsedChange={collapsed => mutateOrg(state => setListCollapsed(state, collapsed))}
-            collapseMiddleLabel={t('collapse.list')}
-            expandMiddleLabel={t('expand.list')}
-            middle={middlePane}
-            main={mainPane}
-          />
-        )
-        : (
-          <div className='cx-workspace'>
-            {middlePane}
-            {mainPane}
-          </div>
-        )}
-    </div>
+    <OverviewWorkspaceLayout
+      t={t}
+      embedded={embedded}
+      narrow={narrow}
+      showingDetail={showingDetail}
+      listCollapsed={org.listCollapsed}
+      useHostColumns={useHostColumns}
+      notices={notices}
+      HostWorkspaceColumns={HostWorkspaceColumns}
+      middlePane={middlePane}
+      mainPane={mainPane}
+      onReturnToList={returnToList}
+      onShowDetailMobile={() => setMobileList(false)}
+      onNarrowModeChange={setNarrow}
+      onMiddleCollapsedChange={collapsed => mutateOrg(state => setListCollapsed(state, collapsed))}
+    />
   )
 }
