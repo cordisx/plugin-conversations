@@ -279,7 +279,11 @@
   flex: 0 1 auto;
   max-width: min(11.5rem, 100%);
 }
+.cx-conversations[data-narrow="true"] .cx-composer-left {
+  flex: 1 1 100%;
+}
 .cx-conversations[data-narrow="true"] .cx-composer-actions {
+  margin-inline-start: auto;
   gap: 4px;
 }
 .cx-conversations[data-narrow="true"] .cx-composer-dock,
@@ -308,7 +312,11 @@
     flex: 0 1 auto;
     max-width: min(11.5rem, 100%);
   }
+  .cx-composer-left {
+    flex: 1 1 100%;
+  }
   .cx-composer-actions {
+    margin-inline-start: auto;
     gap: 4px;
   }
   .cx-composer-dock,

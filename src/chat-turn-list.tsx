@@ -153,6 +153,13 @@ export function ChatTurnList({
       onActiveEntryChange(undefined)
       return
     }
+    const atBottom = container.scrollHeight > container.clientHeight + 8
+      && container.scrollHeight - container.scrollTop - container.clientHeight <= 8
+    if (atBottom) {
+      const last = items.at(-1)
+      onActiveEntryChange(last?.dataset.turnId ?? last?.dataset.continuationId)
+      return
+    }
     const containerTop = container.getBoundingClientRect().top
     let bestId = items[0]?.dataset.turnId ?? items[0]?.dataset.continuationId
     for (const el of items) {

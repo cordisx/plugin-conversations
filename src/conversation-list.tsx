@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from 'cordisx/react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'cordisx/react'
 import type { CordisXModelDescriptor, CordisXSessionSummary } from 'cordisx/contracts'
 import { Button, Icon } from 'cordisx/ui'
 import { ModelGlyph, RuntimeGlyph } from './brand-icons.js'
@@ -161,6 +161,7 @@ export function ConversationList({
 
   const renameInputRef = useRef<HTMLInputElement>(null)
   const listScrollRef = useRef<HTMLDivElement>(null)
+  const savedScrollTopRef = useRef(0)
   const activeDragRef = useRef<ActiveDrag | null>(null)
   const dragCleanupRef = useRef<(() => void) | null>(null)
   activeDragRef.current = activeDrag
@@ -181,6 +182,14 @@ export function ConversationList({
   const selectedKey = !creating && selected ? key(selected) : undefined
   const showSingleUngroupedFlat = org.groupMode === 'custom' && sections.length === 1
     && sections[0]?.kind === 'ungrouped'
+
+  useLayoutEffect(() => {
+    if (archivedOpen) return
+    const container = listScrollRef.current
+    if (container && savedScrollTopRef.current > 0) {
+      container.scrollTop = savedScrollTopRef.current
+    }
+  }, [archivedOpen])
 
   useEffect(() => {
     if (!renamingGroupId) return
@@ -225,7 +234,7 @@ export function ConversationList({
       dragCleanupRef.current = null
       activeDragRef.current = null
     }
-  }, [])
+  }, [archivedOpen])
 
   const finishDrag = (commit: boolean) => {
     dragCleanupRef.current?.()
@@ -375,6 +384,9 @@ export function ConversationList({
             ref={listScrollRef}
             className='cx-list-scroll'
             data-dragging={activeDrag ? 'true' : undefined}
+            onScroll={event => {
+              savedScrollTopRef.current = event.currentTarget.scrollTop
+            }}
             onClick={() => {
               if (swipedCardId) setSwipedCardId(null)
             }}
