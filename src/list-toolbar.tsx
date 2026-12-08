@@ -1,13 +1,16 @@
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'cordisx/react'
-import { Button, Icon, type IconProps, SearchField } from 'cordisx/ui'
+import { Icon, type IconProps, SearchField } from 'cordisx/ui'
+import { SelectedCheck } from './brand-icons.js'
+import { ComposerPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
 import type { GroupMode } from './organization.js'
 import './list-toolbar.css'
 
 export const GROUP_MODES = [
   { mode: 'custom', labelKey: 'group.mode.custom', shortLabelKey: 'group.mode.custom.short', icon: 'host:layers' },
-  { mode: 'model', labelKey: 'group.mode.model', shortLabelKey: 'group.mode.model.short', icon: 'host:chat' },
+  { mode: 'project', labelKey: 'group.mode.project', shortLabelKey: 'group.mode.project.short', icon: 'host:folder' },
   { mode: 'runtime', labelKey: 'group.mode.runtime', shortLabelKey: 'group.mode.runtime.short', icon: 'runtime' },
+  { mode: 'model', labelKey: 'group.mode.model', shortLabelKey: 'group.mode.model.short', icon: 'host:chat' },
   { mode: 'tag', labelKey: 'group.mode.tag', shortLabelKey: 'group.mode.tag.short', icon: 'host:tags' },
 ] as const satisfies readonly {
   readonly mode: GroupMode
@@ -52,18 +55,13 @@ type Props = {
   readonly archivedCount: number
   readonly archivedOpen: boolean
   readonly onArchivedOpenChange: (open: boolean) => void
-  readonly creatingGroup: boolean
-  readonly onCreatingGroupChange: (open: boolean) => void
-  readonly newGroupName: string
-  readonly onNewGroupNameChange: (name: string) => void
-  readonly onSubmitNewGroup: () => void
-  readonly busy: boolean
-  readonly canCreate: boolean
   readonly canTaskControl: boolean
   readonly headerActionsHosted?: boolean
   readonly showInlineCollapse: boolean
-  readonly onOpenCreate: () => void
   readonly onCollapseList?: () => void
+  readonly onExpandAllSections?: () => void
+  readonly onCollapseAllSections?: () => void
+  readonly onRefreshList?: () => void
 }
 
 export function ListToolbar({
@@ -78,27 +76,22 @@ export function ListToolbar({
   archivedCount,
   archivedOpen,
   onArchivedOpenChange,
-  creatingGroup,
-  onCreatingGroupChange,
-  newGroupName,
-  onNewGroupNameChange,
-  onSubmitNewGroup,
-  busy,
-  canCreate,
   canTaskControl,
   headerActionsHosted = false,
   showInlineCollapse,
-  onOpenCreate,
   onCollapseList,
+  onExpandAllSections,
+  onCollapseAllSections,
+  onRefreshList,
 }: Props) {
   const toolbarRef = useRef<HTMLDivElement>(null)
   const tabsRef = useRef<HTMLDivElement>(null)
   const measureTabsRef = useRef<HTMLDivElement>(null)
   const actionsRef = useRef<HTMLDivElement>(null)
   const searchPanelRef = useRef<HTMLDivElement>(null)
-  const searchToggleWrapRef = useRef<HTMLSpanElement>(null)
-  const newGroupInputRef = useRef<HTMLInputElement>(null)
+  const searchToggleRef = useRef<HTMLButtonElement>(null)
   const [compactTabs, setCompactTabs] = useState(true)
+  const [moreOpen, setMoreOpen] = useState(false)
 
   useEffect(() => {
     if (!searchOpen) return
@@ -107,13 +100,9 @@ export function ListToolbar({
     })
   }, [searchOpen])
 
-  useEffect(() => {
-    if (!creatingGroup) return
-    requestAnimationFrame(() => newGroupInputRef.current?.focus())
-  }, [creatingGroup])
-
-  const showNewGroupAction = groupMode === 'custom' && !archivedOpen
-  const showArchivedAction = canTaskControl || archivedCount > 0
+  const trimmedFilter = filter.trim()
+  const hasActiveFilter = trimmedFilter.length > 0
+  const showArchivedAction = canTaskControl || archivedCount > 0 || archivedOpen
   const visibleLabelsKey = GROUP_MODES.map(item => t(item.shortLabelKey)).join('\0')
 
   useLayoutEffect(() => {
@@ -151,17 +140,17 @@ export function ListToolbar({
       alive = false
       observer?.disconnect()
     }
-  }, [showNewGroupAction, showArchivedAction, headerActionsHosted, canCreate, showInlineCollapse, visibleLabelsKey])
+  }, [showArchivedAction, visibleLabelsKey])
 
-  const closeSearch = (restoreFocus: boolean) => {
-    if (filter.trim()) onFilterChange('')
+  /** Collapse search panel while preserving any typed filter text. */
+  const collapseSearchPanel = (restoreFocus: boolean) => {
     onSearchOpenChange(false)
     if (restoreFocus) {
       requestAnimationFrame(() => {
         if (headerActionsHosted) {
           tabsRef.current?.querySelector<HTMLButtonElement>('[role="tab"][tabindex="0"]')?.focus()
         } else {
-          searchToggleWrapRef.current?.querySelector<HTMLButtonElement>('button')?.focus()
+          searchToggleRef.current?.focus()
         }
       })
     }
@@ -191,58 +180,226 @@ export function ListToolbar({
     ? `${t('archived.toggle')} (${archivedCount})`
     : t('archived.toggle')
 
-  const searchPanel = searchOpen
-    ? (
-      <div
-        className='cx-list-search-panel'
-        ref={searchPanelRef}
-        onKeyDown={event => {
-          if (event.key === 'Escape') {
-            event.preventDefault()
-            event.stopPropagation()
-            closeSearch(true)
-          }
-        }}
-      >
-        <div className='cx-list-search-field'>
-          <SearchField
-            clearable
-            clearLabel={t('search.clear')}
-            aria-label={t('search')}
-            placeholder={t('search.placeholder')}
-            value={filter}
-            onChange={onFilterChange}
-            onKeyDown={event => {
-              if (event.key === 'Escape') {
-                event.preventDefault()
-                event.stopPropagation()
-                closeSearch(true)
-                return
-              }
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                event.preventDefault()
-                onSearchSubmit()
-              }
-            }}
-          />
-        </div>
-        <Button
-          variant='ghost'
-          presentation='icon'
-          className='cx-list-action-btn cx-search-close-btn'
-          aria-label={t('search.close')}
-          title={t('search.close')}
-          onClick={() => closeSearch(true)}
-        >
-          <Icon name='host:close' className='cx-btn-icon' aria-hidden='true' />
-        </Button>
-      </div>
-    )
-    : null
-
   return (
     <>
-      {headerActionsHosted ? searchPanel : null}
+      {!headerActionsHosted && (
+        <header className='cx-sidebar-header'>
+          <div className='cx-sidebar-header-leading'>
+            <Icon name='host:chat' className='cx-sidebar-title-icon' aria-hidden='true' />
+            <h2 className='cx-pane-title'>{t('sessions')}</h2>
+          </div>
+          <div className='cx-sidebar-header-actions'>
+            <button
+              ref={searchToggleRef}
+              type='button'
+              className='cx-sidebar-icon-btn'
+              aria-label={t('search')}
+              title={t('search')}
+              aria-expanded={searchOpen}
+              aria-pressed={searchOpen || hasActiveFilter}
+              data-filter-active={!searchOpen && hasActiveFilter ? 'true' : undefined}
+              onClick={() => {
+                if (searchOpen) collapseSearchPanel(false)
+                else onSearchOpenChange(true)
+              }}
+            >
+              <Icon name='search' className='cx-toolbar-icon' aria-hidden='true' />
+            </button>
+
+            <ComposerPopover
+              open={moreOpen}
+              onOpenChange={setMoreOpen}
+              placement='bottom'
+              align='end'
+              role='menu'
+              aria-label={t('more.actions')}
+              className='cx-composer-menu cx-sidebar-more-menu'
+              trigger={
+                <button
+                  type='button'
+                  className='cx-sidebar-icon-btn'
+                  aria-label={t('more.actions')}
+                  title={t('more.actions')}
+                  aria-haspopup='menu'
+                  aria-expanded={moreOpen}
+                  onClick={() => setMoreOpen(cur => !cur)}
+                >
+                  <Icon name='host:more' className='cx-toolbar-icon' aria-hidden='true' />
+                </button>
+              }
+              content={
+                <>
+                  <div className='cx-menu-section-label'>{t('group.by')}</div>
+                  {GROUP_MODES.map(item => {
+                    const active = !archivedOpen && groupMode === item.mode
+                    return (
+                      <button
+                        key={item.mode}
+                        type='button'
+                        role='menuitemradio'
+                        aria-checked={active}
+                        className='cx-composer-menu-item cx-sidebar-more-item'
+                        onClick={() => {
+                          setMoreOpen(false)
+                          onGroupModeChange(item.mode)
+                          if (archivedOpen) onArchivedOpenChange(false)
+                        }}
+                      >
+                        <span className='cx-btn-content'>
+                          <Icon name={item.icon} className='cx-menu-icon' aria-hidden='true' />
+                          <span>{t(item.labelKey)}</span>
+                        </span>
+                        {active && <SelectedCheck />}
+                      </button>
+                    )
+                  })}
+                  <div className='cx-card-menu-sep' role='separator' />
+                  {showArchivedAction && (
+                    <button
+                      type='button'
+                      role='menuitemcheckbox'
+                      aria-checked={archivedOpen}
+                      className='cx-composer-menu-item cx-sidebar-more-item'
+                      onClick={() => {
+                        setMoreOpen(false)
+                        onArchivedOpenChange(!archivedOpen)
+                      }}
+                    >
+                      <span className='cx-btn-content'>
+                        <Icon name='host:archive' className='cx-menu-icon' aria-hidden='true' />
+                        <span>{archivedLabel}</span>
+                      </span>
+                      {archivedOpen && <SelectedCheck />}
+                    </button>
+                  )}
+                  {onExpandAllSections && (
+                    <button
+                      type='button'
+                      role='menuitem'
+                      className='cx-composer-menu-item'
+                      onClick={() => {
+                        setMoreOpen(false)
+                        onExpandAllSections()
+                      }}
+                    >
+                      <span className='cx-btn-content'>
+                        <Icon name='host:folder-open' className='cx-menu-icon' aria-hidden='true' />
+                        <span>{t('groups.expand.all')}</span>
+                      </span>
+                    </button>
+                  )}
+                  {onCollapseAllSections && (
+                    <button
+                      type='button'
+                      role='menuitem'
+                      className='cx-composer-menu-item'
+                      onClick={() => {
+                        setMoreOpen(false)
+                        onCollapseAllSections()
+                      }}
+                    >
+                      <span className='cx-btn-content'>
+                        <Icon name='host:folder' className='cx-menu-icon' aria-hidden='true' />
+                        <span>{t('groups.collapse.all')}</span>
+                      </span>
+                    </button>
+                  )}
+                  {onRefreshList && (
+                    <button
+                      type='button'
+                      role='menuitem'
+                      className='cx-composer-menu-item'
+                      onClick={() => {
+                        setMoreOpen(false)
+                        onRefreshList()
+                      }}
+                    >
+                      <span className='cx-btn-content'>
+                        <Icon name='reset' className='cx-menu-icon' aria-hidden='true' />
+                        <span>{t('refresh.list')}</span>
+                      </span>
+                    </button>
+                  )}
+                </>
+              }
+            />
+
+            {showInlineCollapse && onCollapseList && (
+              <button
+                type='button'
+                className='cx-sidebar-icon-btn'
+                aria-label={t('collapse.list')}
+                title={t('collapse.list')}
+                onClick={onCollapseList}
+              >
+                <Icon name='host:sidebar-collapse' className='cx-toolbar-icon' aria-hidden='true' />
+              </button>
+            )}
+          </div>
+        </header>
+      )}
+
+      {searchOpen && (
+        <div
+          className='cx-list-search-panel'
+          ref={searchPanelRef}
+          onKeyDown={event => {
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              event.stopPropagation()
+              collapseSearchPanel(true)
+            }
+          }}
+        >
+          <div className='cx-list-search-field'>
+            <SearchField
+              clearable
+              clearLabel={t('search.clear')}
+              aria-label={t('search')}
+              placeholder={t('search.placeholder')}
+              value={filter}
+              onChange={onFilterChange}
+              onKeyDown={event => {
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  collapseSearchPanel(true)
+                  return
+                }
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                  event.preventDefault()
+                  onSearchSubmit()
+                }
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {!searchOpen && hasActiveFilter && (
+        <div className='cx-list-active-filter'>
+          <button
+            type='button'
+            className='cx-active-filter-pill'
+            aria-label={`${t('search')}: ${trimmedFilter}`}
+            title={`${t('search')}: ${trimmedFilter}`}
+            onClick={() => onSearchOpenChange(true)}
+          >
+            <Icon name='search' className='cx-active-filter-icon' aria-hidden='true' />
+            <span className='cx-active-filter-text'>{t('search.active.filter')}: {trimmedFilter}</span>
+          </button>
+          <button
+            type='button'
+            className='cx-active-filter-clear'
+            aria-label={t('search.clear')}
+            title={t('search.clear')}
+            onClick={() => onFilterChange('')}
+          >
+            <Icon name='host:close' className='cx-active-filter-icon' aria-hidden='true' />
+          </button>
+        </div>
+      )}
+
       <div
         ref={toolbarRef}
         className='cx-list-toolbar'
@@ -302,39 +459,6 @@ export function ListToolbar({
         </div>
 
         <div ref={actionsRef} className='cx-list-toolbar-actions'>
-          {!headerActionsHosted && (
-            <span ref={searchToggleWrapRef} className='cx-inline-wrap'>
-              <Button
-                variant='ghost'
-                presentation='icon'
-                className='cx-list-action-btn'
-                aria-label={t('search')}
-                title={t('search')}
-                aria-expanded={searchOpen}
-                aria-pressed={searchOpen}
-                onClick={() => {
-                  if (searchOpen) closeSearch(false)
-                  else onSearchOpenChange(true)
-                }}
-              >
-                <Icon name='search' className='cx-btn-icon' aria-hidden='true' />
-              </Button>
-            </span>
-          )}
-          {showNewGroupAction && (
-            <Button
-              variant='ghost'
-              presentation='icon'
-              className='cx-list-action-btn cx-new-group-btn'
-              aria-label={t('group.new')}
-              title={t('group.new')}
-              aria-expanded={creatingGroup}
-              aria-pressed={creatingGroup}
-              onClick={() => onCreatingGroupChange(!creatingGroup)}
-            >
-              <Icon name='host:new' className='cx-toolbar-icon' aria-hidden='true' />
-            </Button>
-          )}
           {showArchivedAction && (
             <button
               type='button'
@@ -350,73 +474,22 @@ export function ListToolbar({
               <Icon name='host:archive' className='cx-toolbar-icon' aria-hidden='true' />
             </button>
           )}
-          {!headerActionsHosted && canCreate && (
-            <Button
-              variant='ghost'
-              presentation='icon'
-              className='cx-list-action-btn'
-              disabled={busy}
-              aria-label={t('new.chat')}
-              title={t('new.chat')}
-              onClick={onOpenCreate}
-            >
-              <Icon name='create' className='cx-btn-icon' aria-hidden='true' />
-            </Button>
-          )}
-          {showInlineCollapse && onCollapseList && (
-            <Button
-              variant='ghost'
-              presentation='icon'
-              className='cx-list-action-btn'
-              aria-label={t('collapse.list')}
-              title={t('collapse.list')}
-              aria-expanded={true}
-              onClick={onCollapseList}
-            >
-              <Icon name='host:sidebar-collapse' className='cx-btn-icon' aria-hidden='true' />
-            </Button>
-          )}
         </div>
       </div>
 
-      {headerActionsHosted ? null : searchPanel}
-
-      {creatingGroup && (
-        <div className='cx-group-inline-form'>
-          <input
-            ref={newGroupInputRef}
-            className='cx-inline-text-input'
-            aria-label={t('group.name.placeholder')}
-            placeholder={t('group.name.placeholder')}
-            maxLength={48}
-            value={newGroupName}
-            onChange={e => onNewGroupNameChange(e.currentTarget.value)}
-            onKeyDown={e => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                e.preventDefault()
-                onSubmitNewGroup()
-              } else if (e.key === 'Escape') {
-                e.preventDefault()
-                onCreatingGroupChange(false)
-                onNewGroupNameChange('')
-              }
-            }}
-          />
-          <Button variant='primary' disabled={!newGroupName.trim()} onClick={onSubmitNewGroup}>
-            {t('group.create.confirm')}
-          </Button>
-          <Button
-            variant='ghost'
-            presentation='icon'
-            aria-label={t('cancel')}
-            title={t('cancel')}
-            onClick={() => {
-              onCreatingGroupChange(false)
-              onNewGroupNameChange('')
-            }}
+      {archivedOpen && (
+        <div className='cx-archived-banner' role='region' aria-label={archivedLabel}>
+          <span className='cx-archived-banner-label'>
+            <Icon name='host:archive' className='cx-active-filter-icon' aria-hidden='true' />
+            <span>{archivedLabel}</span>
+          </span>
+          <button
+            type='button'
+            className='cx-archived-banner-back'
+            onClick={() => onArchivedOpenChange(false)}
           >
-            <Icon name='host:close' className='cx-btn-icon' aria-hidden='true' />
-          </Button>
+            {t('archived.back')}
+          </button>
         </div>
       )}
     </>

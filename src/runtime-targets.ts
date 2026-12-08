@@ -1,6 +1,38 @@
 import type { PlatformRuntimeModelsV1, PlatformRuntimeTargetV1 } from '@cordisx/protocol/platform-runtime-catalog/v1'
 import type { CordisXModelDescriptor, CordisXPlatform } from 'cordisx/contracts'
 
+const RUNTIME_DISPLAY_LABELS: Readonly<Record<string, string>> = {
+  codex: 'Codex',
+  'codex-ssh': 'Codex SSH',
+  agy: 'Antigravity',
+  antigravity: 'Antigravity',
+  'claude-code': 'Claude Code',
+  claude: 'Claude Code',
+  aiden: 'Aiden',
+  'aiden-local': 'Aiden',
+  dsh: 'DSH',
+}
+
+export function canonicalRuntimeId(raw?: string): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const clean = raw.trim().slice(0, 128).toLowerCase()
+  if (!clean) return undefined
+  if (clean === 'antigravity' || clean === 'agy-local') return 'agy'
+  if (clean === 'claude' || clean === 'claude-code-local') return 'claude-code'
+  if (clean === 'aiden-local' || clean === 'acp-aiden') return 'aiden'
+  return clean
+}
+
+export function defaultRuntimeLabel(runtimeId?: string, explicitLabel?: string): string | undefined {
+  const cleanExplicit = typeof explicitLabel === 'string' && explicitLabel.trim().length > 0
+    ? explicitLabel.trim().slice(0, 128)
+    : undefined
+  if (cleanExplicit && cleanExplicit.toLowerCase() !== runtimeId?.toLowerCase()) return cleanExplicit
+  const canonical = canonicalRuntimeId(runtimeId)
+  if (canonical && RUNTIME_DISPLAY_LABELS[canonical]) return RUNTIME_DISPLAY_LABELS[canonical]
+  return cleanExplicit ?? canonical
+}
+
 export type RuntimeTarget = PlatformRuntimeTargetV1<CordisXModelDescriptor>
 export type PairedSshWorkspace = NonNullable<RuntimeTarget['workspace']>
 
@@ -355,23 +387,40 @@ export function resolveSessionRuntime(
   targets: readonly RuntimeTarget[],
   session: {
     readonly hostId?: string
+    readonly runtime?: string
     readonly runtimeId?: string
     readonly runtimeLabel?: string
     readonly model: { readonly providerId: string; readonly modelId: string }
   },
 ): { readonly runtimeId: string; readonly runtimeLabel: string } | undefined {
-  if (session.runtimeId?.trim()) {
-    return { runtimeId: session.runtimeId, runtimeLabel: session.runtimeLabel?.trim() || session.runtimeId }
+  const directRuntime = canonicalRuntimeId(session.runtimeId ?? session.runtime)
+  if (directRuntime) {
+    return {
+      runtimeId: directRuntime,
+      runtimeLabel: defaultRuntimeLabel(directRuntime, session.runtimeLabel) ?? directRuntime,
+    }
   }
-  if (!targets.length || !session.hostId) return undefined
-  const exact = findTargetForModel(targets, session.model, session.hostId)
-  if (exact) return { runtimeId: exact.runtimeId, runtimeLabel: exact.runtimeLabel }
+  if (targets.length && session.hostId) {
+    const exact = findTargetForModel(targets, session.model, session.hostId)
+    if (exact) return { runtimeId: exact.runtimeId, runtimeLabel: exact.runtimeLabel }
 
-  const byHostAndProvider = targets.filter(
-    t => t.model.hostId === session.hostId && t.model.ref.providerId === session.model.providerId,
-  )
-  const uniqueByProvider = uniqueRuntime(byHostAndProvider)
-  if (uniqueByProvider) return uniqueByProvider
+    const byHostAndProvider = targets.filter(
+      t => t.model.hostId === session.hostId && t.model.ref.providerId === session.model.providerId,
+    )
+    const uniqueByProvider = uniqueRuntime(byHostAndProvider)
+    if (uniqueByProvider) return uniqueByProvider
 
-  return uniqueRuntime(targets.filter(t => t.model.hostId === session.hostId))
+    const uniqueByHost = uniqueRuntime(targets.filter(t => t.model.hostId === session.hostId))
+    if (uniqueByHost) return uniqueByHost
+  }
+  if (session.hostId === 'agy-local' || session.model.providerId === 'agy-local') {
+    return { runtimeId: 'agy', runtimeLabel: 'Antigravity' }
+  }
+  if (session.model.providerId === 'claude-code-local') {
+    return { runtimeId: 'claude-code', runtimeLabel: 'Claude Code' }
+  }
+  if (session.model.providerId === 'acp-aiden') {
+    return { runtimeId: 'aiden', runtimeLabel: 'Aiden' }
+  }
+  return undefined
 }

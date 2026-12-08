@@ -11,7 +11,14 @@ import type {
   CordisXPlatformSessionRef,
   CordisXSessionProjection,
 } from 'cordisx/contracts'
-import { findTargetForModel, isAbsoluteCwd, pairedSshWorkspace, type RuntimeTarget } from './runtime-targets.js'
+import {
+  canonicalRuntimeId,
+  defaultRuntimeLabel,
+  findTargetForModel,
+  isAbsoluteCwd,
+  pairedSshWorkspace,
+  type RuntimeTarget,
+} from './runtime-targets.js'
 import { type ContinuationHistoryCategory, type ContinuationRecord, same } from './session.js'
 
 /**
@@ -113,10 +120,80 @@ function targetHasRawWorkspace(target: RuntimeTarget | undefined): boolean {
   return target !== undefined && Object.hasOwn(target, 'workspace') && target.workspace !== undefined
 }
 
+function resolveHistoricalLocalSourceTarget(
+  sourceChat: CordisXSessionProjection,
+  runtimeTargets: readonly RuntimeTarget[],
+): RuntimeTarget | undefined {
+  const rawRecord = sourceChat as unknown as Record<string, unknown>
+  const rawRuntime = typeof rawRecord.runtimeId === 'string'
+    ? rawRecord.runtimeId
+    : typeof rawRecord.runtime === 'string'
+    ? rawRecord.runtime
+    : undefined
+  if (rawRuntime === 'codex-ssh') return undefined
+  if (runtimeTargets.some(rt => targetHasRawWorkspace(rt) && rt.model.hostId === sourceChat.hostId)) {
+    return undefined
+  }
+
+  // 1. Active local service/host with a historical modelId no longer in today's model list.
+  const sameHostProvider = runtimeTargets.filter(
+    rt =>
+      !targetHasRawWorkspace(rt)
+      && rt.model.hostId === sourceChat.hostId
+      && rt.model.ref.providerId === sourceChat.model.providerId,
+  )
+  if (sameHostProvider.length > 0) {
+    const first = sameHostProvider[0]!
+    const uniform = sameHostProvider.every(
+      rt => rt.runtimeId === first.runtimeId && rt.serviceId === first.serviceId,
+    )
+    if (uniform) {
+      return {
+        runtimeId: first.runtimeId,
+        runtimeLabel: first.runtimeLabel,
+        serviceId: first.serviceId,
+        serviceLabel: first.serviceLabel,
+        model: {
+          ...first.model,
+          ref: sourceChat.model,
+          label: sourceChat.model.modelId,
+        },
+      }
+    }
+  }
+
+  // 2. Local disk raw-transcript session from a retired or offline local provider.
+  if (rawRecord.historySource !== 'raw-transcript') return undefined
+  const runtimeId = canonicalRuntimeId(rawRuntime)
+    ?? (sourceChat.hostId === 'agy-local' || sourceChat.model.providerId === 'agy-local'
+      ? 'agy'
+      : sourceChat.hostId === 'claude-code-local' || sourceChat.model.providerId === 'claude-code-local'
+      ? 'claude-code'
+      : sourceChat.hostId === 'acp-aiden' || sourceChat.model.providerId === 'acp-aiden'
+      ? 'aiden'
+      : 'codex')
+  const explicitRuntimeLabel = typeof rawRecord.runtimeLabel === 'string' ? rawRecord.runtimeLabel : undefined
+  const runtimeLabel = defaultRuntimeLabel(runtimeId, explicitRuntimeLabel) ?? runtimeId
+  return {
+    runtimeId,
+    runtimeLabel,
+    serviceId: sourceChat.model.providerId,
+    serviceLabel: sourceChat.model.providerId,
+    model: {
+      contract: 'cordisx.platform-model/v1',
+      schemaVersion: 1,
+      hostId: sourceChat.hostId,
+      ref: sourceChat.model,
+      label: sourceChat.model.modelId,
+    },
+  }
+}
+
 /**
  * Verify source and destination share the same Host-issued filesystem locality and working directory.
  * Never infer locality from runtimeId names, opaque hostId scanning, or identical cwd strings:
- * both source and target must bind uniquely to entries in `runtimeTargets` and their Host `workspace` descriptors.
+ * both source and target must bind uniquely to entries in `runtimeTargets` and their Host `workspace` descriptors
+ * (with safe local fallback for historical modelIds on active local services and Host-verified local raw transcripts).
  */
 export function checkContinuationWorkspaceCompatibility(input: {
   readonly sourceChat: CordisXSessionProjection
@@ -137,6 +214,7 @@ export function checkContinuationWorkspaceCompatibility(input: {
     return { ok: false, code: 'continuation.target-evidence-missing' }
   }
   const sourceTarget = findTargetForModel(runtimeTargets, sourceChat.model, sourceChat.hostId)
+    ?? resolveHistoricalLocalSourceTarget(sourceChat, runtimeTargets)
   if (!sourceTarget) {
     return { ok: false, code: 'continuation.source-evidence-missing' }
   }

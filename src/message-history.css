@@ -7,6 +7,19 @@
   overflow: hidden;
 }
 
+.cx-load-older-turns {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-bottom: 0.25rem;
+}
+
+.cx-load-older-count {
+  font-size: 12px;
+  color: var(--cx-muted, inherit);
+}
+
 .cx-turn {
   border-radius: 10px;
   transition: background-color 220ms ease, box-shadow 220ms ease;

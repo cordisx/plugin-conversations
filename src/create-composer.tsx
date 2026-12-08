@@ -156,31 +156,32 @@ export function CreateComposer({
   const matchedTarget = hasRuntimeCatalog && selectedModel
     ? findTargetForModel(runtimeTargets, selectedModel.ref, selectedModel.hostId)
     : undefined
+  const defaultTarget = hasRuntimeCatalog ? pickDefaultTarget(runtimeTargets) : undefined
   const runtimes = hasRuntimeCatalog
     ? [...new Map(runtimeTargets.map(rt => [rt.runtimeId, rt.runtimeLabel])).entries()].map(([id, label]) => ({
       id,
       label,
     }))
     : []
-  const activeRuntimeId = matchedTarget?.runtimeId
+  const activeRuntimeId = matchedTarget?.runtimeId ?? defaultTarget?.runtimeId
   const runtimeScopedTargets = activeRuntimeId
     ? runtimeTargets.filter(rt => rt.runtimeId === activeRuntimeId)
-    : []
-  const services = hasRuntimeCatalog && activeRuntimeId
+    : runtimeTargets
+  const services = hasRuntimeCatalog
     ? [...new Map(runtimeScopedTargets.map(rt => [rt.serviceId, rt.serviceLabel])).entries()].map(([id, label]) => ({
       id,
       label,
     }))
     : []
-  const activeServiceId = matchedTarget?.serviceId
-  const activeProviderKey = hasRuntimeCatalog ? (matchedTarget?.serviceId ?? '') : providerFilter
+  const activeServiceId = matchedTarget?.serviceId ?? pickDefaultTarget(runtimeScopedTargets)?.serviceId
+  const activeProviderKey = hasRuntimeCatalog ? (activeServiceId ?? '') : providerFilter
   const providers = [...new Set(models.map(m => m.ref.providerId))]
   const filteredModels = hasRuntimeCatalog
-    ? (activeRuntimeId && activeServiceId
-      ? runtimeTargets
-        .filter(rt => rt.runtimeId === activeRuntimeId && rt.serviceId === activeServiceId)
+    ? (activeServiceId
+      ? runtimeScopedTargets
+        .filter(rt => rt.serviceId === activeServiceId)
         .map(rt => rt.model)
-      : [])
+      : runtimeScopedTargets.map(rt => rt.model))
     : (providerFilter ? models.filter(m => m.ref.providerId === providerFilter) : models)
 
   const features = selectedModel?.features ?? []
@@ -613,7 +614,7 @@ export function CreateComposer({
                 hasRuntimeCatalog={hasRuntimeCatalog}
                 runtimes={runtimes}
                 activeRuntimeId={activeRuntimeId}
-                activeRuntimeLabel={matchedTarget?.runtimeLabel}
+                activeRuntimeLabel={matchedTarget?.runtimeLabel ?? defaultTarget?.runtimeLabel}
                 open={openMenu === 'runtime'}
                 onOpenChange={next => setOpenMenu(next ? 'runtime' : null)}
                 onSelectRuntime={selectRuntime}

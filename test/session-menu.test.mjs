@@ -1,45 +1,21 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import ts from 'typescript'
+import './source-imports.mjs'
 
-async function loadTsModule(relativePath, rewrites = {}) {
-  const url = new URL(relativePath, import.meta.url)
-  const source = await readFile(url, 'utf8')
-  let compiled = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
-  }).outputText
-  for (const [specifier, replacement] of Object.entries(rewrites)) {
-    compiled = compiled.replaceAll(specifier, replacement)
-  }
-  return `data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`
-}
-
-const sessionUrl = new URL('../src/session.ts', import.meta.url).href
-const prefixUrl = new URL('../src/prefix.ts', import.meta.url).href
-const runtimeTargetsUrl = new URL('../src/runtime-targets.ts', import.meta.url).href
-
-const actionsUrl = await loadTsModule('../src/session-menu-actions.ts', {
-  "'./prefix.js'": `'${prefixUrl}'`,
-  "'./runtime-targets.js'": `'${runtimeTargetsUrl}'`,
-  "'./session.js'": `'${sessionUrl}'`,
-})
-const archivedUrl = await loadTsModule('../src/archived-sessions.ts', {
-  "'./background-read.js'": `'${new URL('../src/background-read.ts', import.meta.url).href}'`,
-  "'./session-menu-actions.js'": `'${actionsUrl}'`,
-  "'./session.js'": `'${sessionUrl}'`,
-})
-const orgUrl = await loadTsModule('../src/organization.ts', {
-  "'./session.js'": `'${sessionUrl}'`,
-  "'./prefix.js'": `'${prefixUrl}'`,
-  "'./runtime-targets.js'": `'${runtimeTargetsUrl}'`,
-})
-const orgStoreUrl = await loadTsModule('../src/organization-store.ts', {
-  "'./organization.js'": `'${orgUrl}'`,
-  "'./session-menu-actions.js'": `'${actionsUrl}'`,
-  "'./session.js'": `'${sessionUrl}'`,
-})
-
+const {
+  archivedRecordFromSummary,
+  patchSessionSummaryList,
+  projectionToSummary,
+  summaryFromArchivedRecord,
+} = await import('../src/archived-sessions.ts')
+const {
+  emptyOrganizationState,
+  matchesSessionSearch,
+  setSessionCustomTitle,
+} = await import('../src/organization.ts')
+const { OrganizationStore } = await import('../src/organization-store.ts')
+const { serializeMessage } = await import('../src/prefix.ts')
 const {
   createActionCooldownGate,
   deleteNativeSession,
@@ -50,20 +26,7 @@ const {
   resolveSessionControlCapabilities,
   validateSameOriginSessionUrl,
   writeTextToClipboard,
-} = await import(actionsUrl)
-const {
-  archivedRecordFromSummary,
-  patchSessionSummaryList,
-  projectionToSummary,
-  summaryFromArchivedRecord,
-} = await import(archivedUrl)
-const {
-  emptyOrganizationState,
-  matchesSessionSearch,
-  setSessionCustomTitle,
-} = await import(orgUrl)
-const { OrganizationStore } = await import(orgStoreUrl)
-const { serializeMessage } = await import(prefixUrl)
+} = await import('../src/session-menu-actions.ts')
 
 test('resolveSessionControlCapabilities fails closed without supportedControlActions and never guesses from model, hostId, runtimeId, or global tasks.control', () => {
   const baseSession = {

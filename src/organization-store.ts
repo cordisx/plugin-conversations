@@ -32,7 +32,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isGroupMode(value: unknown): value is GroupMode {
-  return value === 'custom' || value === 'model' || value === 'runtime' || value === 'tag'
+  return value === 'custom' || value === 'project' || value === 'model' || value === 'runtime' || value === 'tag'
 }
 
 function isArchivedStatus(value: unknown): value is ArchivedRecordStatus {
@@ -98,7 +98,14 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
       const canonical = key(ref)
       const extras: UnknownBag = {}
       for (const [k, v] of Object.entries(rawEntry)) {
-        if (k !== 'ref' && k !== 'groupId' && k !== 'pinned' && k !== 'tags' && k !== 'customTitle') {
+        if (
+          k !== 'ref'
+          && k !== 'groupId'
+          && k !== 'unassignedGroup'
+          && k !== 'pinned'
+          && k !== 'tags'
+          && k !== 'customTitle'
+        ) {
           extras[k] = structuredClone(v)
         }
       }
@@ -115,7 +122,8 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
       sessions[canonical] = {
         ref,
         ...(rawGroupId ? { groupId: rawGroupId } : {}),
-        ...(rawEntry.pinned === true ? { pinned: true } : {}),
+        ...(!rawGroupId && rawEntry.unassignedGroup === true ? { unassignedGroup: true } : {}),
+        ...(typeof rawEntry.pinned === 'boolean' ? { pinned: rawEntry.pinned } : {}),
         ...(tags.length > 0 ? { tags } : {}),
         ...(customTitle ? { customTitle } : {}),
       }
@@ -229,14 +237,19 @@ function serializeSnapshot(
   for (const [canonical, entry] of Object.entries(state.sessions)) {
     const entryExtras = extras.sessionExtras[canonical]
     const hasKnownData = Boolean(
-      entry.groupId || entry.pinned || (entry.tags && entry.tags.length > 0) || entry.customTitle,
+      entry.groupId
+        || entry.unassignedGroup
+        || typeof entry.pinned === 'boolean'
+        || (entry.tags && entry.tags.length > 0)
+        || entry.customTitle,
     )
     if (!hasKnownData && (!entryExtras || Object.keys(entryExtras).length === 0)) continue
     sessions[canonical] = {
       ...(entryExtras ? structuredClone(entryExtras) : {}),
       ref: normalizeSessionRef(entry.ref),
       ...(entry.groupId ? { groupId: entry.groupId } : {}),
-      ...(entry.pinned ? { pinned: true } : {}),
+      ...(!entry.groupId && entry.unassignedGroup ? { unassignedGroup: true } : {}),
+      ...(typeof entry.pinned === 'boolean' ? { pinned: entry.pinned } : {}),
       ...(entry.tags && entry.tags.length > 0 ? { tags: [...entry.tags] } : {}),
       ...(entry.customTitle ? { customTitle: entry.customTitle } : {}),
     }

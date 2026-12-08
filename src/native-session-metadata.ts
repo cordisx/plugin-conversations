@@ -1,0 +1,214 @@
+import type {
+  CordisXPlatform,
+  CordisXPlatformResult,
+  CordisXPlatformSessionRef,
+  CordisXSessionPage,
+  CordisXSessionProjection,
+  CordisXSessionSummary,
+  CordisXTasksListInput,
+} from 'cordisx/contracts'
+import { canonicalRuntimeId, defaultRuntimeLabel } from './runtime-targets.js'
+
+export { canonicalRuntimeId, defaultRuntimeLabel }
+
+export type NativeGroupDescriptor = {
+  readonly id: string
+  readonly name: string
+  readonly runtime?: string
+  readonly position?: number
+}
+
+export type NativeProjectDescriptor = {
+  readonly id: string
+  readonly name: string
+  readonly rootPath?: string
+  readonly pinned?: boolean
+  readonly position?: number
+}
+
+export type NativeSessionMetadata = {
+  readonly runtimeId?: string
+  readonly runtimeLabel?: string
+  readonly pinned: boolean
+  readonly pinnedOrder?: number
+  readonly archived: boolean
+  readonly projectId?: string
+  readonly projectName?: string
+  readonly groupId?: string
+  readonly groupName?: string
+  readonly groupOrder?: number
+  readonly preview?: string
+}
+
+export type PaginatedSessionPage = CordisXSessionPage & {
+  readonly totalCount?: number
+  readonly nativeGroups: readonly NativeGroupDescriptor[]
+  readonly nativeProjects: readonly NativeProjectDescriptor[]
+}
+
+export type PaginatedSessionProjection = CordisXSessionProjection & {
+  readonly hasOlderTurns: boolean
+  readonly nextBeforeCursor?: string
+  readonly totalTurnCount?: number
+  readonly historySource?: 'live' | 'raw-transcript'
+}
+
+export type ExtendedTasksListInput = CordisXTasksListInput & {
+  readonly includeArchived?: boolean
+  readonly includePinned?: boolean
+}
+
+export type ExtendedTaskReadInput = {
+  readonly session: CordisXPlatformSessionRef
+  readonly limit?: number
+  readonly beforeCursor?: string
+}
+
+type ExtendedTasksFacade = {
+  list(input?: ExtendedTasksListInput): Promise<CordisXPlatformResult<CordisXSessionPage>>
+  read(input: ExtendedTaskReadInput): Promise<CordisXPlatformResult<CordisXSessionProjection>>
+}
+
+function nonEmptyString(value: unknown, maxLen = 512): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed.slice(0, maxLen) : undefined
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+/** Extract optional Host-projected native metadata from a session summary or projection. */
+export function readNativeSessionMetadata(session: CordisXSessionSummary): NativeSessionMetadata {
+  const record = session as unknown as Record<string, unknown>
+  const rawRuntime = nonEmptyString(record.runtimeId, 128) ?? nonEmptyString(record.runtime, 128)
+  const providerHint = session.ref?.providerId ?? session.model?.providerId
+  const inferredRuntime = !rawRuntime
+    ? (session.hostId === 'agy-local' || providerHint === 'agy-local'
+      ? 'agy'
+      : providerHint === 'claude-code-local'
+      ? 'claude-code'
+      : providerHint === 'acp-aiden'
+      ? 'aiden'
+      : undefined)
+    : undefined
+  const runtimeId = canonicalRuntimeId(rawRuntime ?? inferredRuntime)
+  const runtimeLabel = defaultRuntimeLabel(runtimeId, nonEmptyString(record.runtimeLabel, 128))
+  const pinned = record.pinned === true
+  const pinnedOrder = finiteNumber(record.pinnedOrder)
+  const archived = record.archived === true || session.state === 'archived'
+  const projectId = nonEmptyString(record.projectId, 256)
+  const projectName = nonEmptyString(record.projectName, 160)
+  const groupId = nonEmptyString(record.groupId, 256)
+  const groupName = nonEmptyString(record.groupName, 160)
+  const groupOrder = finiteNumber(record.groupOrder)
+  const preview = nonEmptyString(record.preview, 320)
+
+  return {
+    ...(runtimeId ? { runtimeId } : {}),
+    ...(runtimeLabel ? { runtimeLabel } : {}),
+    pinned,
+    ...(pinnedOrder !== undefined ? { pinnedOrder } : {}),
+    archived,
+    ...(projectId ? { projectId } : {}),
+    ...(projectName ? { projectName } : {}),
+    ...(groupId ? { groupId } : {}),
+    ...(groupName ? { groupName } : {}),
+    ...(groupOrder !== undefined ? { groupOrder } : {}),
+    ...(preview ? { preview } : {}),
+  }
+}
+
+export function parseNativeGroups(raw: unknown): readonly NativeGroupDescriptor[] {
+  if (!Array.isArray(raw)) return []
+  const result: NativeGroupDescriptor[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const rec = item as Record<string, unknown>
+    const id = nonEmptyString(rec.id, 256)
+    const name = nonEmptyString(rec.name, 160)
+    if (!id || !name || seen.has(id)) continue
+    seen.add(id)
+    const runtime = canonicalRuntimeId(nonEmptyString(rec.runtime, 128))
+    const position = finiteNumber(rec.position)
+    result.push({
+      id,
+      name,
+      ...(runtime ? { runtime } : {}),
+      ...(position !== undefined ? { position } : {}),
+    })
+  }
+  return result
+}
+
+export function parseNativeProjects(raw: unknown): readonly NativeProjectDescriptor[] {
+  if (!Array.isArray(raw)) return []
+  const result: NativeProjectDescriptor[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const rec = item as Record<string, unknown>
+    const id = nonEmptyString(rec.id, 256)
+    const name = nonEmptyString(rec.name, 160)
+    if (!id || !name || seen.has(id)) continue
+    seen.add(id)
+    const rootPath = nonEmptyString(rec.rootPath, 1024)
+    const position = finiteNumber(rec.position)
+    result.push({
+      id,
+      name,
+      ...(rootPath ? { rootPath } : {}),
+      ...(rec.pinned === true ? { pinned: true } : {}),
+      ...(position !== undefined ? { position } : {}),
+    })
+  }
+  return result
+}
+
+export async function listTasksPaginated(
+  platform: CordisXPlatform,
+  input?: ExtendedTasksListInput,
+): Promise<CordisXPlatformResult<PaginatedSessionPage>> {
+  const tasks = platform.tasks as unknown as ExtendedTasksFacade
+  const res = await tasks.list(input)
+  if (!res.ok) return res
+  const record = res.value as unknown as Record<string, unknown>
+  const totalCount = finiteNumber(record.totalCount)
+  return {
+    ok: true,
+    value: {
+      ...res.value,
+      ...(totalCount !== undefined ? { totalCount } : {}),
+      nativeGroups: parseNativeGroups(record.nativeGroups),
+      nativeProjects: parseNativeProjects(record.nativeProjects),
+    },
+  }
+}
+
+export async function readTaskPaginated(
+  platform: CordisXPlatform,
+  input: ExtendedTaskReadInput,
+): Promise<CordisXPlatformResult<PaginatedSessionProjection>> {
+  const tasks = platform.tasks as unknown as ExtendedTasksFacade
+  const res = await tasks.read(input)
+  if (!res.ok) return res
+  const record = res.value as unknown as Record<string, unknown>
+  const nextBeforeCursor = nonEmptyString(record.nextBeforeCursor, 512)
+  const hasOlderTurns = record.hasOlderTurns === true || Boolean(nextBeforeCursor)
+  const totalTurnCount = finiteNumber(record.totalTurnCount)
+  const historySource = record.historySource === 'live' || record.historySource === 'raw-transcript'
+    ? record.historySource
+    : undefined
+  return {
+    ok: true,
+    value: {
+      ...res.value,
+      hasOlderTurns,
+      ...(nextBeforeCursor ? { nextBeforeCursor } : {}),
+      ...(totalTurnCount !== undefined ? { totalTurnCount } : {}),
+      ...(historySource ? { historySource } : {}),
+    },
+  }
+}

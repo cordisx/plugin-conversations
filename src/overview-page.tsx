@@ -1,7 +1,7 @@
 import { type Copy, diagnostic } from './locales.js'
 import { useEffect, useRef, useState } from 'cordisx/react'
 import type { Context } from '@deepseek-ai/cordis'
-import type { CordisXModelDescriptor, CordisXPlatform, CordisXSessionSummary } from 'cordisx/contracts'
+import type { CordisXPlatform } from 'cordisx/contracts'
 import {
   type ConversationRoute,
   type ConversationView,
@@ -47,30 +47,26 @@ import {
   selectSessionPendingFiles,
 } from './file-handoff-store.js'
 import {
-  fetchRuntimeTargets,
   findTargetForModel,
-  mergeRuntimeTargetModels,
   pickDefaultTarget,
   pickInitialLocalCwd,
   resolveCreateWorkspace,
-  type RuntimeTarget,
 } from './runtime-targets.js'
-import {
-  ArchivedMutationTracker,
-  mergeSessionLists,
-  projectionToSummary,
-  reconcileArchivedWithCatalog,
-} from './archived-sessions.js'
+import { ArchivedMutationTracker, mergeSessionLists, projectionToSummary } from './archived-sessions.js'
 import type { ModelProvidersFacade } from './brand-icons.js'
 import { resolveWorkspaceColumns, type WebChatHeaderBridge } from './host-workspace.js'
+import { readNativeSessionMetadata } from './native-session-metadata.js'
 import {
+  buildConversationSections,
   createGroup,
   deleteGroup,
   emptyOrganizationState,
+  hasNativeBucketMetadata,
   moveSession,
   moveSessionByDelta,
   type OrganizationState,
   renameGroup,
+  setAllSectionsCollapsed,
   setGroupMode,
   setListCollapsed,
   setSessionCustomTitle,
@@ -80,6 +76,8 @@ import {
   toggleSessionPin,
 } from './organization.js'
 import { OrganizationStore } from './organization-store.js'
+import { writeCachedCatalogSnapshot } from './session-cache.js'
+import { useOverviewCatalog } from './use-overview-catalog.js'
 import { ConversationList } from './conversation-list.js'
 import { CreationNotices } from './creation-notices.js'
 import { OverviewCreatePane } from './overview-create-pane.js'
@@ -90,6 +88,7 @@ import { useOverviewSearch } from './overview-search.js'
 import { useOverviewSessionLifecycle } from './overview-session-lifecycle.js'
 import './conversation.css'
 import './conversation-list.css'
+import './conversation-menus.css'
 import './composer.css'
 import './composer-settings.css'
 import './message-history.css'
@@ -120,18 +119,77 @@ export function OverviewPage({
   resolveSessionLink,
 }: Props) {
   const providerIcons = useProviderIcons(modelProviders)
+  const status = platform.status(), caps = status.supportedCapabilities
 
-  const [models, setModels] = useState<readonly CordisXModelDescriptor[]>([]),
-    [runtimeTargets, setRuntimeTargets] = useState<readonly RuntimeTarget[]>([]),
-    [sessions, setSessions] = useState<readonly CordisXSessionSummary[]>([])
-  const [cursor, setCursor] = useState<string>(),
-    [chosen, setChosen] = useState(''),
-    [cwd, setCwd] = useState('')
+  const [chosen, setChosen] = useState(''), [cwd, setCwd] = useState('')
   const [choices, setChoices] = useState(defaults)
   const [providerFilter, setProviderFilter] = useState('')
-  const [org, setOrg] = useState<OrganizationState>(emptyOrganizationState)
   const [archivedOpen, setArchivedOpen] = useState(false)
   const [chatSyncSeq, setChatSyncSeq] = useState(0)
+  const [error, setError] = useState(''), [busy, setBusy] = useState(false), [pending, setPending] = useState(false)
+  const [pendingCreateMigrations, setPendingCreateMigrations] = useState<readonly PendingCreateFileMigrationRecord[]>(
+    [],
+  )
+
+  const lock = useRef(false),
+    live = useRef(true),
+    chosenRef = useRef(chosen),
+    journal = useRef<Notebook | undefined>(undefined),
+    orgStoreRef = useRef<OrganizationStore | undefined>(undefined),
+    pendingOrgEditsRef = useRef<Array<(state: OrganizationState) => OrganizationState>>([]),
+    archiveGuardRef = useRef<ArchivedMutationTracker>(new ArchivedMutationTracker())
+  chosenRef.current = chosen
+
+  const chooseModel = (next: string) => {
+    chosenRef.current = next
+    setChosen(next)
+  }
+
+  const persistOrgEdit = (store: OrganizationStore, edit: (state: OrganizationState) => OrganizationState) => {
+    void store.mutate(edit).then(saved => {
+      if (live.current) {
+        setOrg(saved)
+        writeCachedCatalogSnapshot(status.hostId, { org: saved })
+      }
+    }).catch(e => {
+      if (live.current) {
+        setOrg(store.state)
+        setError(diagnostic(e, t))
+      }
+    })
+  }
+
+  const mutateOrg = (edit: (state: OrganizationState) => OrganizationState) => {
+    const store = orgStoreRef.current
+    setOrg(current => {
+      const updated = edit(current)
+      writeCachedCatalogSnapshot(status.hostId, { org: updated })
+      return updated
+    })
+    if (!store) {
+      pendingOrgEditsRef.current.push(edit)
+      return
+    }
+    persistOrgEdit(store, edit)
+  }
+
+  const catalog = useOverviewCatalog({
+    t,
+    platform,
+    hostId: status.hostId,
+    caps,
+    liveRef: live,
+    orgStoreRef,
+    archiveGuardRef,
+    getChosenModel: () => chosenRef.current,
+    chooseModel,
+    setProviderFilter,
+    mutateOrg,
+    setError,
+  })
+  const { models, runtimeTargets, sessions, setSessions } = catalog
+  const [org, setOrg] = useState<OrganizationState>(() => catalog.initialCachedOrg ?? emptyOrganizationState())
+
   const selectedModel = models.find(m => modelSelectionKey(m) === chosen)
     ?? models.find(m => JSON.stringify(m.ref) === chosen)
   const routeKey = conversationViewKey(route?.view)
@@ -151,17 +209,7 @@ export function OverviewPage({
     createMode(nextView.creating)
     setMobileList(nextView.mobileList)
   }
-  const [error, setError] = useState(''), [busy, setBusy] = useState(false), [pending, setPending] = useState(false)
-  const [pendingCreateMigrations, setPendingCreateMigrations] = useState<readonly PendingCreateFileMigrationRecord[]>(
-    [],
-  )
 
-  const lock = useRef(false),
-    live = useRef(true),
-    journal = useRef<Notebook | undefined>(undefined),
-    orgStoreRef = useRef<OrganizationStore | undefined>(undefined),
-    pendingOrgEditsRef = useRef<Array<(state: OrganizationState) => OrganizationState>>([]),
-    archiveGuardRef = useRef<ArchivedMutationTracker>(new ArchivedMutationTracker())
   const pendingFileHandoffsRef = useRef<PendingFileHandoffStore>({})
   const updatePendingFileHandoffs = (fn: (cur: PendingFileHandoffStore) => PendingFileHandoffStore) => {
     const next = fn(pendingFileHandoffsRef.current)
@@ -193,8 +241,6 @@ export function OverviewPage({
     runtimeTargets,
   }
   const lastHandledRouteKeyRef = useRef(routeKey),
-    legacyModelsRef = useRef<readonly CordisXModelDescriptor[]>([]),
-    refreshSeq = useRef(0),
     userInteractedRef = useRef(false)
 
   const persistViewState = (next: {
@@ -216,8 +262,8 @@ export function OverviewPage({
 
   const navigateTo = (next: ConversationView) => {
     if (!route) return false
-    void route.navigate(next).catch(error => {
-      if (live.current) setError(diagnostic(error, t))
+    void route.navigate(next).catch(err => {
+      if (live.current) setError(diagnostic(err, t))
     })
     return true
   }
@@ -226,33 +272,6 @@ export function OverviewPage({
     if (!navigateTo({ kind: 'list' })) setMobileList(true)
   }
 
-  const persistOrgEdit = (store: OrganizationStore, edit: (state: OrganizationState) => OrganizationState) => {
-    void store.mutate(edit).then(saved => {
-      if (live.current) setOrg(saved)
-    }).catch(e => {
-      if (live.current) {
-        setOrg(store.state)
-        setError(diagnostic(e, t))
-      }
-    })
-  }
-
-  const mutateOrg = (edit: (state: OrganizationState) => OrganizationState) => {
-    const store = orgStoreRef.current
-    setOrg(current => edit(current))
-    if (!store) {
-      pendingOrgEditsRef.current.push(edit)
-      return
-    }
-    persistOrgEdit(store, edit)
-  }
-
-  const chooseModel = (next: string) => {
-    latestRef.current.chosen = next
-    setChosen(next)
-  }
-
-  const status = platform.status(), caps = status.supportedCapabilities
   const createFiles = useComposerFiles({
     scopeKey: 'create',
     draftFileScope: CREATE_DRAFT_FILE_SCOPE,
@@ -286,90 +305,6 @@ export function OverviewPage({
     setError,
   })
 
-  const refresh = async (append = false) => {
-    const seq = ++refreshSeq.current
-    if (caps.includes('models.read')) {
-      void fetchRuntimeTargets(platform).then(targets => {
-        if (!live.current || seq !== refreshSeq.current || targets === undefined) return
-        latestRef.current.runtimeTargets = targets
-        setRuntimeTargets(targets)
-        setModels(mergeRuntimeTargetModels(legacyModelsRef.current, targets))
-        if (!latestRef.current.chosen) {
-          const fallbackTarget = pickDefaultTarget(targets)
-          if (fallbackTarget) {
-            chooseModel(modelSelectionKey(fallbackTarget.model))
-            setProviderFilter(fallbackTarget.model.ref.providerId)
-          }
-        }
-      })
-      // Model discovery and the session catalog have independent permissions and lifetimes.
-      void platform.models.list().then(result => {
-        if (!live.current || seq !== refreshSeq.current) return
-        if (!result.ok) {
-          setError(diagnostic(Error(result.error.code), t))
-          return
-        }
-        legacyModelsRef.current = result.value.models
-        setModels(mergeRuntimeTargetModels(result.value.models, latestRef.current.runtimeTargets))
-        if (!latestRef.current.chosen) {
-          const advertisedDefault = result.value.models.find(item => item.isDefault)
-          if (advertisedDefault) {
-            chooseModel(modelSelectionKey(advertisedDefault))
-            setProviderFilter(advertisedDefault.ref.providerId)
-          }
-        }
-      }).catch(e => {
-        if (live.current && seq === refreshSeq.current) setError(diagnostic(e, t))
-      })
-    }
-    const catalogToken = archiveGuardRef.current.captureSnapshot()
-    const list = caps.includes('tasks.catalog.read')
-      ? await platform.tasks.list({
-        limit: 40,
-        ...(append ? { cursor } : {}),
-      })
-      : undefined
-    if (!live.current || seq !== refreshSeq.current) return
-    if (list?.ok) {
-      const catalogSessions = list.value.sessions
-      const store = orgStoreRef.current
-      const archivedNow = store?.state.archivedSessions
-      const freshCatalog = archivedNow
-        ? catalogSessions.filter(s =>
-          !(Object.hasOwn(archivedNow, key(s.ref))
-            && archiveGuardRef.current.isStaleForSession(s.ref, catalogToken))
-        )
-        : catalogSessions
-      setSessions(old => {
-        const preservedRestored = old.filter(row =>
-          !(archivedNow && Object.hasOwn(archivedNow, key(row.ref)))
-          && archiveGuardRef.current.isStaleForSession(row.ref, catalogToken)
-        )
-        const base = append
-          ? [...new Map([...old, ...freshCatalog].map(s => [key(s.ref), s])).values()]
-          : freshCatalog
-        return mergeSessionLists(preservedRestored, base)
-      })
-      setCursor(list.value.nextCursor)
-      if (store && Object.keys(store.state.archivedSessions).length > 0) {
-        const guardOpts = { guard: archiveGuardRef.current, token: catalogToken }
-        const reconciled = reconcileArchivedWithCatalog(store.state.archivedSessions, catalogSessions, guardOpts)
-        if (reconciled !== store.state.archivedSessions) {
-          mutateOrg(state => ({
-            ...state,
-            archivedSessions: reconcileArchivedWithCatalog(state.archivedSessions, catalogSessions, guardOpts),
-          }))
-        }
-      }
-    }
-    if (list && !list.ok) throw Error(list.error.code)
-    return {
-      listOk: !!list?.ok,
-      sessions: list?.ok ? list.value.sessions : [],
-      hasMore: Boolean(list?.ok && list.value.nextCursor),
-    }
-  }
-
   const hydrateCreateMode = (replaceDraftFromJournal: boolean) => {
     persistViewState({ activeView: 'create' })
     const saved = journal.current?.data.draft
@@ -388,9 +323,13 @@ export function OverviewPage({
       )
       if (inheritedCwd) setCwd(inheritedCwd)
     }
-    if (!latestRef.current.chosen) {
-      const advertisedDefault = pickDefaultTarget(latestRef.current.runtimeTargets)?.model
+    const currentTargets = latestRef.current.runtimeTargets
+    const matchesTarget = currentTargets.length === 0
+      || currentTargets.some(rt => modelSelectionKey(rt.model) === latestRef.current.chosen)
+    if (!latestRef.current.chosen || !matchesTarget) {
+      const advertisedDefault = pickDefaultTarget(currentTargets)?.model
         ?? latestRef.current.models.find(m => m.isDefault)
+        ?? latestRef.current.models[0]
       if (advertisedDefault) {
         setProviderFilter(advertisedDefault.ref.providerId)
         chooseModel(modelSelectionKey(advertisedDefault))
@@ -412,9 +351,7 @@ export function OverviewPage({
     userInteractedRef.current = true
     if (route) {
       await route.navigate({ kind: 'session', ref: peerRef })
-      if (live.current) {
-        setContinuedNotice(undefined)
-      }
+      if (live.current) setContinuedNotice(undefined)
       return
     }
     setContinuedNotice(undefined)
@@ -452,53 +389,61 @@ export function OverviewPage({
         currentRouteKey: latestRef.current.routeKey,
       })
     let unsubscribeOrg: (() => void) | undefined
-    void work(async () => {
-      const [openedJournal, openedOrg] = await Promise.all([
-        Notebook.open(documents, 'creation-v1'),
-        OrganizationStore.open(documents).catch(e => {
-          if (live.current) setError(diagnostic(e, t))
-          return undefined
-        }),
-      ])
-      journal.current = openedJournal
-      if (openedOrg && live.current) {
-        orgStoreRef.current = openedOrg
-        const queuedEdits = pendingOrgEditsRef.current.splice(0)
-        if (queuedEdits.length > 0) {
-          const replay = (state: OrganizationState) => queuedEdits.reduce((acc, fn) => fn(acc), state)
-          setOrg(replay(openedOrg.state))
-          persistOrgEdit(openedOrg, replay)
-        } else {
-          setOrg(openedOrg.state)
+    // Background SWR revalidation runs without locking interactive UI when cache is already warm.
+    void (async () => {
+      try {
+        const [openedJournal, openedOrg] = await Promise.all([
+          Notebook.open(documents, 'creation-v1'),
+          OrganizationStore.open(documents).catch(e => {
+            if (live.current) setError(diagnostic(e, t))
+            return undefined
+          }),
+        ])
+        journal.current = openedJournal
+        if (openedOrg && live.current) {
+          orgStoreRef.current = openedOrg
+          const queuedEdits = pendingOrgEditsRef.current.splice(0)
+          if (queuedEdits.length > 0) {
+            const replay = (state: OrganizationState) => queuedEdits.reduce((acc, fn) => fn(acc), state)
+            const replayed = replay(openedOrg.state)
+            setOrg(replayed)
+            writeCachedCatalogSnapshot(status.hostId, { org: replayed })
+            persistOrgEdit(openedOrg, replay)
+          } else {
+            setOrg(openedOrg.state)
+            writeCachedCatalogSnapshot(status.hostId, { org: openedOrg.state })
+          }
+          unsubscribeOrg = openedOrg.subscribeRemote(nextState => {
+            archiveGuardRef.current.noteExternalChange()
+            if (live.current) {
+              setOrg(nextState)
+              writeCachedCatalogSnapshot(status.hostId, { org: nextState })
+            }
+          })
         }
-        unsubscribeOrg = openedOrg.subscribeRemote(nextState => {
-          archiveGuardRef.current.noteExternalChange()
-          if (live.current) setOrg(nextState)
-        })
-      }
-      if (live.current) {
-        setPending(!!journal.current.data.receipt)
-        setPendingCreateMigrations(readPendingCreateFileMigrations(journal.current.data))
+        if (!live.current) return
+        setPending(!!openedJournal.data.receipt)
+        setPendingCreateMigrations(readPendingCreateFileMigrations(openedJournal.data))
         if (
           !latestRef.current.createDraft.text && !latestRef.current.createDraft.note
-          && (journal.current.data.draft.text || journal.current.data.draft.note)
+          && (openedJournal.data.draft.text || openedJournal.data.draft.note)
         ) {
-          setCreateDraft(journal.current.data.draft)
+          setCreateDraft(openedJournal.data.draft)
         }
-        const persisted = journal.current.data.selectedSession
+        const persisted = openedJournal.data.selectedSession
         const currentRoute = latestRef.current.route
         const persistedView = currentRoute
           ? (currentRoute.view.kind === 'create' ? 'create' : null)
-          : journal.current.data.activeView
+          : openedJournal.data.activeView
         if (persistedView === 'create' && canRestore()) {
           createMode(true)
           setMobileList(false)
         }
-        const catalog = await refresh()
+        const fetched = await catalog.refresh()
         if (!live.current) return
         if (latestRef.current.route?.view.kind === 'create' || (persistedView === 'create' && canRestore())) {
           const inheritedCwd = pickInitialLocalCwd(
-            catalog?.sessions ?? [],
+            fetched?.sessions ?? [],
             persisted,
             latestRef.current.runtimeTargets,
           )
@@ -506,15 +451,15 @@ export function OverviewPage({
           return
         }
         if (!canRestore()) return
-        if (!latestRef.current.route && catalog && persisted) {
+        if (!latestRef.current.route && fetched && persisted) {
           const archivedRefs = Object.values(openedOrg?.state.archivedSessions ?? {}).map(item => ({ ref: item.ref }))
           const resolution = await resolveRestoredSelection({
             persisted,
             activeView: persistedView,
             capabilities: caps,
-            sessions: [...catalog.sessions, ...archivedRefs],
-            listOk: catalog.listOk,
-            hasMore: catalog.hasMore,
+            sessions: [...fetched.sessions, ...archivedRefs],
+            listOk: fetched.listOk,
+            hasMore: fetched.hasMore,
             readInBackground: ref => readInBackground(platform, ref),
           })
           if (!canRestore()) return
@@ -526,8 +471,10 @@ export function OverviewPage({
             persistViewState({ selectedSession: null, activeView: null })
           }
         }
+      } catch (e) {
+        if (live.current) setError(diagnostic(e, t))
       }
-    })
+    })()
     return () => {
       live.current = false
       unsubscribeOrg?.()
@@ -682,11 +629,9 @@ export function OverviewPage({
           } else if (stillInCreate && !allFilesMoved) {
             setError(t('attach.accepted.reconcile'))
           }
-        } else {
-          if (stillInCreate) {
-            if (outcome.sendError !== undefined) setError(diagnostic(outcome.sendError, t))
-            activateSession(outcome.session.ref)
-          }
+        } else if (stillInCreate) {
+          if (outcome.sendError !== undefined) setError(diagnostic(outcome.sendError, t))
+          activateSession(outcome.session.ref)
         }
       } finally {
         if (live.current) setPending(!!journal.current?.data.receipt)
@@ -724,6 +669,28 @@ export function OverviewPage({
     activateSession,
   })
 
+  const handleArchivedOpenChange = (open: boolean) => {
+    setArchivedOpen(open)
+    if (open) {
+      lifecycle.syncArchivedInBackground()
+      void catalog.refreshArchivedCatalog()
+    }
+  }
+
+  const effectiveResolveSessionLink = resolveSessionLink ?? route?.resolveSessionLink
+  const effectiveSessions = search.filter.trim() ? mergeSessionLists(search.searchHits, sessions) : sessions
+  const currentSectionIds = () =>
+    buildConversationSections({
+      sessions: effectiveSessions,
+      org,
+      models,
+      runtimeTargets,
+      nativeGroups: catalog.nativeGroups,
+      nativeProjects: catalog.nativeProjects,
+      t,
+      searchTerm: search.filter,
+    }).map(s => s.id)
+
   const showingDetail = !mobileList && (creating || !!selected)
   const HostWorkspaceColumns = resolveWorkspaceColumns()
   const useHostColumns = HostWorkspaceColumns !== undefined
@@ -732,13 +699,21 @@ export function OverviewPage({
   const expandList = () => mutateOrg(state => setListCollapsed(state, false))
   const collapseList = () => mutateOrg(state => setListCollapsed(state, true))
   const canCreate = caps.includes('tasks.create')
+
   useWebChatHeaderBridge({
     enabled: useHostHeaderActions,
     headerBridge,
     canCreate,
     busy,
     toggleSearch: search.toggleHeaderSearch,
-    openCreate,
+    setGroupMode: mode => {
+      mutateOrg(state => setGroupMode(state, mode))
+      if (archivedOpen) setArchivedOpen(false)
+    },
+    toggleArchived: () => handleArchivedOpenChange(!archivedOpen),
+    expandAllGroups: () => mutateOrg(state => setAllSectionsCollapsed(state, currentSectionIds(), false)),
+    collapseAllGroups: () => mutateOrg(state => setAllSectionsCollapsed(state, currentSectionIds(), true)),
+    refreshList: () => void work(() => catalog.refresh(false)),
   })
 
   const notices = (
@@ -750,7 +725,7 @@ export function OverviewPage({
         busy={busy}
         documents={documents}
         getJournal={() => journal.current}
-        refresh={() => refresh()}
+        refresh={() => catalog.refresh()}
         work={work}
         live={() => live.current}
         onRecoveredSession={destination => activateSession(destination)}
@@ -795,14 +770,16 @@ export function OverviewPage({
     </>
   )
 
-  const effectiveResolveSessionLink = resolveSessionLink ?? route?.resolveSessionLink
-  const effectiveSessions = search.filter.trim() ? mergeSessionLists(search.searchHits, sessions) : sessions
+  const findSessionSummary = (ref: Ref) => effectiveSessions.find(s => key(s.ref) === key(ref))
 
   const middlePane = (
     <ConversationList
       t={t}
       notices={useHostColumns && (!narrow || !showingDetail) ? notices : null}
       sessions={effectiveSessions}
+      archivedCatalogSessions={catalog.archivedCatalogSessions}
+      nativeGroups={catalog.nativeGroups}
+      nativeProjects={catalog.nativeProjects}
       models={models}
       runtimeTargets={runtimeTargets}
       org={org}
@@ -810,23 +787,23 @@ export function OverviewPage({
       creating={creating}
       filter={search.filter}
       busy={busy}
+      catalogLoaded={catalog.catalogLoaded}
+      loadingMore={catalog.loadingMore}
       unavailable={status.mode === 'unavailable'}
-      hasMore={!!cursor && !search.filter.trim()}
-      canCreate={caps.includes('tasks.create')}
+      hasMore={!!catalog.cursor && !search.filter.trim()}
+      canCreate={canCreate}
       canTaskControl={caps.includes('tasks.control')}
       archivedOpen={archivedOpen}
-      onArchivedOpenChange={open => {
-        setArchivedOpen(open)
-        if (open) lifecycle.syncArchivedInBackground()
-      }}
+      onArchivedOpenChange={handleArchivedOpenChange}
       headerActionsHosted={useHostHeaderActions}
       searchOpen={search.searchOpen}
       onSearchOpenChange={search.setSearchOpen}
-      showInlineCollapse={!embedded || !useHostColumns}
+      showInlineCollapse={!narrow && (!embedded || !useHostColumns)}
       onCollapseList={collapseList}
       onFilterChange={search.handleFilterChange}
       onSearchSubmit={search.submitSearch}
-      onLoadMore={() => void work(() => refresh(true))}
+      onLoadMore={() => void catalog.loadMorePage()}
+      onRefreshList={() => void work(() => catalog.refresh(false))}
       onOpenCreate={openCreate}
       onSelectSession={ref => activateSession(ref)}
       resolveSessionLink={effectiveResolveSessionLink}
@@ -839,17 +816,22 @@ export function OverviewPage({
         if (live.current) setError(diagnostic(err, t))
       }}
       onGroupModeChange={mode => mutateOrg(state => setGroupMode(state, mode))}
-      onCreateGroup={name => mutateOrg(state => createGroup(state, name).state)}
       onCreateGroupAndMove={(name, ref) =>
         mutateOrg(state => {
           const created = createGroup(state, name)
-          return created.group ? setSessionGroup(created.state, ref, created.group.id) : created.state
+          const hasNative = (() => {
+            const matched = findSessionSummary(ref)
+            return matched ? hasNativeBucketMetadata(matched) : false
+          })()
+          return created.group ? setSessionGroup(created.state, ref, created.group.id, hasNative) : created.state
         })}
       onRenameGroup={(groupId, name) => mutateOrg(state => renameGroup(state, groupId, name))}
       onDeleteGroup={groupId => mutateOrg(state => deleteGroup(state, groupId))}
       onToggleSectionCollapsed={sectionId => mutateOrg(state => toggleSectionCollapsed(state, sectionId))}
-      onTogglePin={ref => mutateOrg(state => toggleSessionPin(state, ref))}
-      onSetSessionGroup={(ref, groupId) => mutateOrg(state => setSessionGroup(state, ref, groupId))}
+      onSetAllSectionsCollapsed={(ids, collapsed) => mutateOrg(state => setAllSectionsCollapsed(state, ids, collapsed))}
+      onTogglePin={(ref, nativePinned) => mutateOrg(state => toggleSessionPin(state, ref, nativePinned))}
+      onSetSessionGroup={(ref, groupId, hasNativeBucket) =>
+        mutateOrg(state => setSessionGroup(state, ref, groupId, hasNativeBucket))}
       onSetSessionTags={(ref, tags) => mutateOrg(state => setSessionTags(state, ref, tags))}
       onMoveSession={input => mutateOrg(state => moveSession(state, { ...input, mode: state.groupMode }))}
       onMoveSessionByDelta={input => mutateOrg(state => moveSessionByDelta(state, input))}
@@ -934,13 +916,23 @@ export function OverviewPage({
             onExpandList={showExpandListButton ? expandList : undefined}
             resolveSessionLink={effectiveResolveSessionLink}
             org={org}
-            onTogglePin={ref => mutateOrg(state => toggleSessionPin(state, ref))}
+            onTogglePin={ref => {
+              const matched = findSessionSummary(ref)
+              const nativePinned = matched ? readNativeSessionMetadata(matched).pinned : false
+              mutateOrg(state => toggleSessionPin(state, ref, nativePinned))
+            }}
             onSetCustomTitle={(ref, title) => mutateOrg(state => setSessionCustomTitle(state, ref, title))}
-            onSetSessionGroup={(ref, groupId) => mutateOrg(state => setSessionGroup(state, ref, groupId))}
+            onSetSessionGroup={(ref, groupId) => {
+              const matched = findSessionSummary(ref)
+              const hasNative = matched ? hasNativeBucketMetadata(matched) : false
+              mutateOrg(state => setSessionGroup(state, ref, groupId, hasNative))
+            }}
             onCreateGroupAndMove={(name, ref) =>
               mutateOrg(state => {
                 const created = createGroup(state, name)
-                return created.group ? setSessionGroup(created.state, ref, created.group.id) : created.state
+                const matched = findSessionSummary(ref)
+                const hasNative = matched ? hasNativeBucketMetadata(matched) : false
+                return created.group ? setSessionGroup(created.state, ref, created.group.id, hasNative) : created.state
               })}
             onSetSessionTags={(ref, tags) => mutateOrg(state => setSessionTags(state, ref, tags))}
             archiveGuard={archiveGuardRef.current}
@@ -968,8 +960,9 @@ export function OverviewPage({
             t={t}
             showExpandListButton={showExpandListButton}
             unavailable={status.mode === 'unavailable'}
+            catalogLoaded={catalog.catalogLoaded}
             hasSessions={sessions.length > 0}
-            canCreate={caps.includes('tasks.create')}
+            canCreate={canCreate}
             busy={busy}
             onExpandList={expandList}
             onOpenCreate={openCreate}

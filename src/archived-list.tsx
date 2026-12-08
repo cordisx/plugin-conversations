@@ -1,8 +1,9 @@
 import type { CordisXSessionSummary } from 'cordisx/contracts'
 import { Button, Icon, StatusBadge } from 'cordisx/ui'
 import { type ArchivedSessionRecord, effectiveArchivedStatus, summaryFromArchivedRecord } from './archived-sessions.js'
-import { ModelGlyph, RuntimeGlyph } from './brand-icons.js'
+import { RuntimeGlyph } from './brand-icons.js'
 import type { Copy } from './locales.js'
+import { readNativeSessionMetadata } from './native-session-metadata.js'
 import { matchesSessionSearch, type OrganizationState } from './organization.js'
 import { displayTitle } from './prefix.js'
 import { resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
@@ -12,6 +13,7 @@ import { key, type Ref } from './session.js'
 type Props = {
   readonly t: Copy
   readonly records: readonly ArchivedSessionRecord[]
+  readonly catalogArchivedSessions?: readonly CordisXSessionSummary[]
   readonly org: OrganizationState
   readonly runtimeTargets: readonly RuntimeTarget[]
   readonly selectedKey?: string
@@ -26,6 +28,7 @@ type Props = {
 export function ArchivedList({
   t,
   records,
+  catalogArchivedSessions = [],
   org,
   runtimeTargets,
   selectedKey,
@@ -36,11 +39,31 @@ export function ArchivedList({
   onRestore,
   onRequestDelete,
 }: Props) {
-  const ordered = [...records].sort((a, b) => b.archivedAt.localeCompare(a.archivedAt))
+  const orderedLocal = [...records].sort((a, b) => b.archivedAt.localeCompare(a.archivedAt))
+  const seenKeys = new Set<string>()
+  const combined: {
+    readonly record?: ArchivedSessionRecord
+    readonly summary: CordisXSessionSummary
+  }[] = []
+
+  for (const record of orderedLocal) {
+    const summary = summaryFromArchivedRecord(record)
+    const canonical = key(summary.ref)
+    seenKeys.add(canonical)
+    combined.push({ record, summary })
+  }
+
+  for (const summary of catalogArchivedSessions) {
+    const canonical = key(summary.ref)
+    if (seenKeys.has(canonical)) continue
+    seenKeys.add(canonical)
+    combined.push({ summary })
+  }
+
   const trimmedFilter = filter.trim()
-  const items = ordered
-    .map(record => ({ record, summary: summaryFromArchivedRecord(record) }))
-    .filter(({ summary }) => !trimmedFilter || matchesSessionSearch(summary, trimmedFilter, org, runtimeTargets))
+  const items = combined.filter(
+    ({ summary }) => !trimmedFilter || matchesSessionSearch(summary, trimmedFilter, org, runtimeTargets),
+  )
 
   return (
     <div className='cx-list-scroll cx-archived-list' role='region' aria-label={t('archived.toggle')}>
@@ -53,10 +76,15 @@ export function ArchivedList({
         : items.map(({ record, summary }) => {
           const canonical = key(summary.ref)
           const meta = org.sessions[canonical]
+          const native = readNativeSessionMetadata(summary)
           const title = meta?.customTitle || displayTitle(summary.title, summary.ref.remoteSessionId)
           const runtime = resolveSessionRuntime(runtimeTargets, summary)
-          const runtimeLabel = runtime ? `${t('runtime.short')}: ${runtime.runtimeLabel}` : t('runtime.short')
-          const status = effectiveArchivedStatus(record)
+          const effectiveRuntimeId = runtime?.runtimeId ?? native.runtimeId
+          const effectiveRuntimeName = runtime?.runtimeLabel ?? native.runtimeLabel
+          const runtimeLabel = effectiveRuntimeName
+            ? `${t('runtime.short')}: ${effectiveRuntimeName}`
+            : t('runtime.short')
+          const status = record ? effectiveArchivedStatus(record) : 'archived'
           const statusTone = status === 'archived' ? 'neutral' : 'warning'
           const statusLabel = status === 'archiving'
             ? t('archived.status.archiving')
@@ -68,6 +96,11 @@ export function ArchivedList({
             supportedCapabilities: canTaskControl ? ['tasks.control'] : [],
             session: summary,
           })
+          const rowTooltip = [
+            title,
+            effectiveRuntimeName,
+            summary.model.modelId,
+          ].filter(Boolean).join(' · ')
           return (
             <div
               key={canonical}
@@ -79,24 +112,18 @@ export function ArchivedList({
                 type='button'
                 className='cx-conversation-row cx-archived-row-btn'
                 aria-pressed={selectedKey === canonical}
+                title={rowTooltip}
                 onClick={() => onSelectSession(summary.ref)}
               >
-                <span className='cx-row-top'>
-                  <strong className='cx-row-title' title={title}>{title}</strong>
+                <span className='cx-row-runtime-icon' role='img' aria-label={runtimeLabel}>
+                  <RuntimeGlyph runtimeId={effectiveRuntimeId} size={16} />
+                </span>
+                <span className='cx-row-title-wrap'>
+                  <span className='cx-row-title'>{title}</span>
+                </span>
+                <span className='cx-row-trailing'>
                   <StatusBadge tone={statusTone}>{statusLabel}</StatusBadge>
                 </span>
-                <small
-                  className='cx-row-meta cx-option-identity'
-                  title={`${
-                    runtime ? `${runtime.runtimeLabel} · ` : ''
-                  }${summary.ref.providerId} · ${summary.model.modelId}`}
-                >
-                  <span className='cx-row-runtime-icon' role='img' aria-label={runtimeLabel} title={runtimeLabel}>
-                    <RuntimeGlyph runtimeId={runtime?.runtimeId} />
-                  </span>
-                  <ModelGlyph providerId={summary.ref.providerId} modelId={summary.model.modelId} />
-                  <span className='cx-model-option-name'>{summary.model.modelId}</span>
-                </small>
               </button>
               {controlCaps.canRestore && (
                 <Button

@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from 'cordisx/react'
-import { RuntimeGlyph, SelectedCheck } from './brand-icons.js'
+import { RuntimeGlyph, SelectedCheck, TriggerCaret } from './brand-icons.js'
 import { ExecutionPermissionMenu, readObservedExecutionPolicy } from './execution-permission-menu.js'
 import {
   HostSessionExecutionPolicyControl,
@@ -18,7 +18,7 @@ import {
 } from './host-execution-policy.js'
 import { ComposerPopover, hasHostPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
-import { findTargetForModel, pickDefaultTarget, type RuntimeTarget } from './runtime-targets.js'
+import { findTargetForModel, pickDefaultTarget, resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
 import type { TargetSelection } from './target-selection.js'
 import { handleListboxKeyDown } from './workspace-picker.js'
 
@@ -201,6 +201,8 @@ export function RuntimeIconSwitcher({
             }}
           >
             <RuntimeGlyph runtimeId={activeRuntimeId} size={16} />
+            <span className='cx-subcard-runtime-label'>{activeRuntimeLabel ?? t('runtime.short')}</span>
+            <TriggerCaret />
           </button>
         }
         content={
@@ -375,13 +377,15 @@ export function ChatComposerSubcard({
       selection.hostId,
     )
     : undefined
+  const fallbackSessionRuntime = !matchedTarget && chat ? resolveSessionRuntime(runtimeTargets, chat) : undefined
   const runtimes = hasRuntimeCatalog
     ? [...new Map(runtimeTargets.map(rt => [rt.runtimeId, rt.runtimeLabel])).entries()].map(([id, label]) => ({
       id,
       label,
     }))
     : []
-  const activeRuntimeId = matchedTarget?.runtimeId
+  const activeRuntimeId = matchedTarget?.runtimeId ?? fallbackSessionRuntime?.runtimeId
+  const activeRuntimeLabel = matchedTarget?.runtimeLabel ?? fallbackSessionRuntime?.runtimeLabel
 
   return (
     <ComposerSubcard
@@ -392,11 +396,11 @@ export function ChatComposerSubcard({
           hasRuntimeCatalog={hasRuntimeCatalog}
           runtimes={runtimes}
           activeRuntimeId={activeRuntimeId}
-          activeRuntimeLabel={matchedTarget?.runtimeLabel}
+          activeRuntimeLabel={activeRuntimeLabel}
           open={openMenu === 'runtime'}
           onOpenChange={next => setOpenMenu(next ? 'runtime' : null)}
           onSelectRuntime={runtimeId => {
-            if (runtimeId !== activeRuntimeId) {
+            if (runtimeId !== activeRuntimeId || !matchedTarget) {
               const nextTarget = pickDefaultTarget(runtimeTargets.filter(item => item.runtimeId === runtimeId))
               if (nextTarget) onSelectionChange(buildTargetSelection(nextTarget.model, false))
             }

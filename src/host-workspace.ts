@@ -1,6 +1,7 @@
-import type { CordisXCommands } from 'cordisx/contracts'
+import type { CordisXCommands, CordisXIconToken } from 'cordisx/contracts'
 import type { createElement } from 'cordisx/react'
 import * as cordisxUi from 'cordisx/ui'
+import type { GroupMode } from './organization.js'
 
 type HostElement = ReturnType<typeof createElement>
 
@@ -32,7 +33,12 @@ export type HostWorkspaceColumnsComponent = (props: HostWorkspaceColumnsProps) =
 
 export type WebChatHeaderHandlers = {
   readonly toggleSearch: () => void
-  readonly openCreate: () => void
+  readonly openCreate?: () => void
+  readonly setGroupMode?: (mode: GroupMode) => void
+  readonly toggleArchived?: () => void
+  readonly expandAllGroups?: () => void
+  readonly collapseAllGroups?: () => void
+  readonly refreshList?: () => void
 }
 
 export type WebChatHeaderBridge = {
@@ -48,6 +54,78 @@ export function resolveWorkspaceColumns(): HostWorkspaceColumnsComponent | undef
   return typeof candidate === 'function' ? (candidate as HostWorkspaceColumnsComponent) : undefined
 }
 
+const SECONDARY_HEADER_COMMANDS: readonly {
+  readonly id: string
+  readonly key: string
+  readonly fallback: string
+  readonly icon: CordisXIconToken
+  readonly invoke: (handlers: WebChatHeaderHandlers) => void
+}[] = [
+  {
+    id: 'group-mode-custom',
+    key: 'group.mode.custom',
+    fallback: 'Custom groups',
+    icon: 'host:layers',
+    invoke: h => h.setGroupMode?.('custom'),
+  },
+  {
+    id: 'group-mode-project',
+    key: 'group.mode.project',
+    fallback: 'By project',
+    icon: 'host:hierarchy',
+    invoke: h => h.setGroupMode?.('project'),
+  },
+  {
+    id: 'group-mode-runtime',
+    key: 'group.mode.runtime',
+    fallback: 'By runtime',
+    icon: 'host:settings',
+    invoke: h => h.setGroupMode?.('runtime'),
+  },
+  {
+    id: 'group-mode-model',
+    key: 'group.mode.model',
+    fallback: 'By model',
+    icon: 'host:chat',
+    invoke: h => h.setGroupMode?.('model'),
+  },
+  {
+    id: 'group-mode-tag',
+    key: 'group.mode.tag',
+    fallback: 'By tag',
+    icon: 'host:fit',
+    invoke: h => h.setGroupMode?.('tag'),
+  },
+  {
+    id: 'toggle-archived',
+    key: 'archived.toggle',
+    fallback: 'Archived chats',
+    icon: 'host:archive',
+    invoke: h => h.toggleArchived?.(),
+  },
+  {
+    id: 'expand-all-groups',
+    key: 'groups.expand.all',
+    fallback: 'Expand all sections',
+    icon: 'host:layers',
+    invoke: h => h.expandAllGroups?.(),
+  },
+  {
+    id: 'collapse-all-groups',
+    key: 'groups.collapse.all',
+    fallback: 'Collapse all sections',
+    icon: 'host:layers',
+    invoke: h => h.collapseAllGroups?.(),
+  },
+  {
+    id: 'refresh-list',
+    key: 'refresh.list',
+    fallback: 'Refresh chat list',
+    icon: 'host:refresh',
+    invoke: h => h.refreshList?.(),
+  },
+]
+
 export function createWebChatHeaderBridge(
   commands: Pick<CordisXCommands, 'register'> | undefined,
 ): WebChatHeaderBridge {
@@ -57,16 +135,23 @@ export function createWebChatHeaderBridge(
   let canCreate = false
   let disposeSearch: (() => void) | undefined
   let disposeNewChat: (() => void) | undefined
+  const secondaryDisposers = new Map<string, () => void>()
+
+  const disposeSecondaryCommands = () => {
+    for (const dispose of secondaryDisposers.values()) dispose()
+    secondaryDisposers.clear()
+  }
 
   const disposeAllCommands = () => {
     disposeSearch?.()
     disposeSearch = undefined
     disposeNewChat?.()
     disposeNewChat = undefined
+    disposeSecondaryCommands()
   }
 
   const syncNewChatCommand = () => {
-    if (disposed || !commands || !handlers || !canCreate) {
+    if (disposed || !commands || !handlers?.openCreate || !canCreate) {
       disposeNewChat?.()
       disposeNewChat = undefined
       return
@@ -80,9 +165,39 @@ export function createWebChatHeaderBridge(
       },
       () => {
         if (disposed) return
-        handlers?.openCreate()
+        handlers?.openCreate?.()
       },
     )
+  }
+
+  const syncSecondaryCommands = () => {
+    if (disposed || !commands || !handlers) {
+      disposeSecondaryCommands()
+      return
+    }
+    const hasExtendedHandlers = Boolean(
+      handlers.setGroupMode || handlers.toggleArchived || handlers.expandAllGroups
+        || handlers.collapseAllGroups || handlers.refreshList,
+    )
+    if (!hasExtendedHandlers) {
+      disposeSecondaryCommands()
+      return
+    }
+    for (const spec of SECONDARY_HEADER_COMMANDS) {
+      if (secondaryDisposers.has(spec.id)) continue
+      const dispose = commands.register(
+        {
+          id: spec.id,
+          title: { key: spec.key, fallback: spec.fallback },
+          icon: spec.icon,
+        },
+        () => {
+          if (disposed || !handlers) return
+          spec.invoke(handlers)
+        },
+      )
+      secondaryDisposers.set(spec.id, dispose)
+    }
   }
 
   return {
@@ -105,6 +220,7 @@ export function createWebChatHeaderBridge(
         )
       }
       syncNewChatCommand()
+      syncSecondaryCommands()
       return () => {
         if (activeToken !== token) return
         activeToken = undefined

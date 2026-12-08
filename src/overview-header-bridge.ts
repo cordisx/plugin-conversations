@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'cordisx/react'
 import type { ModelProvidersFacade, ProviderIconMap } from './brand-icons.js'
 import type { WebChatHeaderBridge } from './host-workspace.js'
+import type { GroupMode } from './organization.js'
 
 /** Subscribe to Host-published model provider icons while failing gracefully to neutral glyphs. */
 export function useProviderIcons(modelProviders?: ModelProvidersFacade): ProviderIconMap {
@@ -22,30 +23,56 @@ export function useProviderIcons(modelProviders?: ModelProvidersFacade): Provide
   return providerIcons
 }
 
-/** Bind Host-rendered web-chat header actions (`toggle-search` and `new-chat`) cleanly for the active mount. */
+/** Bind Host-rendered web-chat header actions (`toggle-search` and `more` menu actions) cleanly for the active mount. */
 export function useWebChatHeaderBridge({
   enabled,
   headerBridge,
   canCreate,
   busy,
   toggleSearch,
-  openCreate,
+  setGroupMode,
+  toggleArchived,
+  expandAllGroups,
+  collapseAllGroups,
+  refreshList,
 }: {
   readonly enabled: boolean
   readonly headerBridge?: WebChatHeaderBridge
   readonly canCreate: boolean
   readonly busy: boolean
   readonly toggleSearch: () => void
-  readonly openCreate: () => void
+  readonly setGroupMode: (mode: GroupMode) => void
+  readonly toggleArchived: () => void
+  readonly expandAllGroups: () => void
+  readonly collapseAllGroups: () => void
+  readonly refreshList: () => void
 }) {
-  const handlersRef = useRef({ toggleSearch, openCreate })
-  handlersRef.current = { toggleSearch, openCreate }
+  const handlersRef = useRef({
+    toggleSearch,
+    setGroupMode,
+    toggleArchived,
+    expandAllGroups,
+    collapseAllGroups,
+    refreshList,
+  })
+  handlersRef.current = {
+    toggleSearch,
+    setGroupMode,
+    toggleArchived,
+    expandAllGroups,
+    collapseAllGroups,
+    refreshList,
+  }
 
   useEffect(() => {
     if (!enabled || !headerBridge) return
     return headerBridge.bind({
       toggleSearch: () => handlersRef.current.toggleSearch(),
-      openCreate: () => handlersRef.current.openCreate(),
+      setGroupMode: mode => handlersRef.current.setGroupMode(mode),
+      toggleArchived: () => handlersRef.current.toggleArchived(),
+      expandAllGroups: () => handlersRef.current.expandAllGroups(),
+      collapseAllGroups: () => handlersRef.current.collapseAllGroups(),
+      refreshList: () => handlersRef.current.refreshList(),
     })
   }, [enabled, headerBridge])
 
