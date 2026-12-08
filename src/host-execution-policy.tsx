@@ -21,6 +21,7 @@ export type HostSessionExecutionPolicyControlProps = {
   readonly disabled?: boolean
   readonly 'aria-label'?: string
   readonly observationRecovery?: HostSessionExecutionPolicyObservationRecovery
+  readonly onPolicyUpdated?: () => void | Promise<void>
 }
 
 const EXECUTION_POLICY_CONTROL_KEY = ['SessionExecution', 'PolicyControl'].join('')

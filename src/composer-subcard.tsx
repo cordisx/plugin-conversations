@@ -255,11 +255,13 @@ export function ChatPermissionControl({
   chat,
   busy,
   policyRecovery,
+  onPolicyUpdated,
 }: {
   readonly t: Copy
   readonly chat?: CordisXSessionProjection
   readonly busy: boolean
   readonly policyRecovery?: HostSessionExecutionPolicyObservationRecovery
+  readonly onPolicyUpdated?: () => void | Promise<void>
 }) {
   const [open, setOpen] = useState(false)
   const anchorRef = useRef<HTMLSpanElement>(null)
@@ -298,6 +300,7 @@ export function ChatPermissionControl({
         locale={inferredLocale}
         disabled={busy}
         observationRecovery={policyRecovery}
+        onPolicyUpdated={onPolicyUpdated}
       />
     )
   }

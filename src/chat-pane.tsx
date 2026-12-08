@@ -946,7 +946,13 @@ export function ChatPane(
                         })}
                     />
                   )}
-                  <ChatPermissionControl t={t} chat={chat} busy={busy} policyRecovery={policyRecovery} />
+                  <ChatPermissionControl
+                    t={t}
+                    chat={chat}
+                    busy={busy}
+                    policyRecovery={policyRecovery}
+                    onPolicyUpdated={() => void read().catch(() => undefined)}
+                  />
                   {caps.includes('turns.submit') && (
                     <Button
                       variant='primary'
