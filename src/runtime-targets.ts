@@ -60,7 +60,7 @@ export function resolveCreateWorkspace(input: {
   readonly hasRuntimeCatalog: boolean
   readonly disconnectedRemoteCwd?: string
 }): ResolvedCreateWorkspace {
-  const { localCwd, target, hasRuntimeCatalog, disconnectedRemoteCwd } = input
+  const { localCwd, target, disconnectedRemoteCwd } = input
   if (hasRawWorkspace(target)) {
     const ssh = pairedSshWorkspace(target)
     if (ssh !== undefined) {
@@ -68,7 +68,7 @@ export function resolveCreateWorkspace(input: {
     }
     return { kind: 'invalid-remote', cwd: '', editable: false, valid: false }
   }
-  if (hasRuntimeCatalog && !target && disconnectedRemoteCwd?.trim()) {
+  if (!target && disconnectedRemoteCwd?.trim()) {
     return {
       kind: 'disconnected-remote',
       cwd: disconnectedRemoteCwd.trim(),

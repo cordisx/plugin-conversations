@@ -79,19 +79,22 @@ test('resolveCreateWorkspace distinguishes local, connected paired SSH, invalid 
     valid: false,
   })
 
-  // When a previously selected SSH target disconnects from runtimeTargets, do not silently fall back to local.
-  const disconnected = rt.resolveCreateWorkspace({
-    localCwd: '/Users/dev/project',
-    target: undefined,
-    hasRuntimeCatalog: true,
-    disconnectedRemoteCwd: '/srv/app',
-  })
-  assert.deepEqual(disconnected, {
-    kind: 'disconnected-remote',
-    cwd: '/srv/app',
-    editable: false,
-    valid: false,
-  })
+  // When a previously selected SSH target disconnects from runtimeTargets, do not silently fall back to local,
+  // including when it was the only target in the catalog (hasRuntimeCatalog: false).
+  for (const hasRuntimeCatalog of [true, false]) {
+    const disconnected = rt.resolveCreateWorkspace({
+      localCwd: '/Users/dev/project',
+      target: undefined,
+      hasRuntimeCatalog,
+      disconnectedRemoteCwd: '/srv/app',
+    })
+    assert.deepEqual(disconnected, {
+      kind: 'disconnected-remote',
+      cwd: '/srv/app',
+      editable: false,
+      valid: false,
+    })
+  }
 })
 
 test('collectPairedSshWorkspaces and pickInitialLocalCwd never fabricate remotes or leak remote cwds into local drafts', async () => {
