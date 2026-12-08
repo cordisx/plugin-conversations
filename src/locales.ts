@@ -581,6 +581,7 @@ const strings = {
   'card.restore': ['恢复', 'Restore'],
   'card.more': ['更多操作', 'More actions'],
   'card.move.group': ['移动到分组', 'Move to group'],
+  'card.remove.group': ['移出当前分组', 'Remove from current group'],
   'card.edit.tags': ['编辑标签', 'Edit tags'],
   'card.move.up': ['上移', 'Move up'],
   'card.move.down': ['下移', 'Move down'],
@@ -602,11 +603,7 @@ const strings = {
     'Could not save chat organization changes. Please try again.',
   ],
   'archived.toggle': ['已归档会话', 'Archived chats'],
-  'archived.scope.note': [
-    '仅显示在此界面归档的会话；外部归档会话请在原生客户端恢复。',
-    'Shows chats archived in this view; restore externally archived chats in the native app.',
-  ],
-  'archived.empty': ['暂无在此界面归档的会话。', 'No chats archived here yet.'],
+  'archived.empty': ['暂无已归档会话。', 'No archived chats yet.'],
   'archived.empty.search': ['未找到匹配的已归档会话。', 'No matching archived chats.'],
   'archived.limit.reached': [
     '已归档恢复记录已达上限（200 条）。请先恢复部分已归档会话后再归档新会话。',

@@ -518,6 +518,10 @@ export function ComposerAnnotationsBar({
                       setNewComment('')
                       setError('')
                       onClearPendingTarget()
+                      if (annotations.length === 0) {
+                        handlePopoverOpenChange(false)
+                        requestAnimationFrame(() => onFocusComposer?.())
+                      }
                       return
                     }
                     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) {

@@ -77,7 +77,7 @@ export function SessionHeaderMenu({
   const [newGroupName, setNewGroupName] = useState('')
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
   const [safeSessionUrl, setSafeSessionUrl] = useState<string | undefined>(undefined)
-  const triggerRef = useRef<HTMLButtonElement>(null)
+  const triggerWrapRef = useRef<HTMLSpanElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const aliasInputRef = useRef<HTMLInputElement>(null)
   const nativeRenameInputRef = useRef<HTMLInputElement>(null)
@@ -95,7 +95,7 @@ export function SessionHeaderMenu({
     setNewGroupName('')
     setTagDraft('')
     if (restoreFocus) {
-      requestAnimationFrame(() => triggerRef.current?.focus())
+      requestAnimationFrame(() => triggerWrapRef.current?.closest('button')?.focus())
     }
   }
 
@@ -284,7 +284,7 @@ export function SessionHeaderMenu({
               }
             }}
           >
-            <span ref={triggerRef as never} className='cx-inline-wrap'>
+            <span ref={triggerWrapRef} className='cx-inline-wrap'>
               <Icon name='host:more' className='cx-btn-icon' aria-hidden='true' />
             </span>
           </Button>
@@ -619,7 +619,10 @@ export function SessionHeaderMenu({
                     closeMenu(true)
                   }}
                 >
-                  <span className='cx-card-menu-label'>{t('group.ungrouped')}</span>
+                  {currentGroupId !== null && <Icon name='host:close' className='cx-menu-icon' aria-hidden='true' />}
+                  <span className='cx-card-menu-label'>
+                    {currentGroupId !== null ? t('card.remove.group') : t('group.ungrouped')}
+                  </span>
                   {currentGroupId === null && <SelectedCheck />}
                 </button>
                 {groups.map(group => (

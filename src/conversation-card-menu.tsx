@@ -590,7 +590,10 @@ export function ConversationCardMenu({
               onClose(true)
             }}
           >
-            <span className='cx-card-menu-label'>{t('group.ungrouped')}</span>
+            {currentGroupId !== null && <Icon name='host:close' className='cx-menu-icon' aria-hidden='true' />}
+            <span className='cx-card-menu-label'>
+              {currentGroupId !== null ? t('card.remove.group') : t('group.ungrouped')}
+            </span>
             {currentGroupId === null && <SelectedCheck />}
           </button>
           {groups.map(group => (

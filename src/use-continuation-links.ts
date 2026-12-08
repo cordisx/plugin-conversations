@@ -66,15 +66,37 @@ export function useSessionTimelineNav(input: {
   const [activeEntryId, setActiveEntryId] = useState<string | undefined>(undefined)
   const [highlightedEntryId, setHighlightedEntryId] = useState<string | undefined>(undefined)
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const jumpLockUntilRef = useRef(0)
 
   useEffect(() => () => {
     if (highlightTimerRef.current !== undefined) clearTimeout(highlightTimerRef.current)
   }, [])
 
+  useEffect(() => {
+    const el = logRef.current
+    if (!el) return
+    const releaseJumpLock = () => {
+      jumpLockUntilRef.current = 0
+    }
+    el.addEventListener('wheel', releaseJumpLock, { passive: true })
+    el.addEventListener('pointerdown', releaseJumpLock, { passive: true })
+    el.addEventListener('touchstart', releaseJumpLock, { passive: true })
+    return () => {
+      el.removeEventListener('wheel', releaseJumpLock)
+      el.removeEventListener('pointerdown', releaseJumpLock)
+      el.removeEventListener('touchstart', releaseJumpLock)
+    }
+  }, [logRef, entries.length])
+
   const hasTimeline = entries.length > 0
   const effectiveActiveEntryId = activeEntryId && entries.some(entry => entry.entryId === activeEntryId)
     ? activeEntryId
     : entries.at(-1)?.entryId
+
+  const setActiveEntryIdFromScroll = (nextId: string | undefined) => {
+    if (Date.now() < jumpLockUntilRef.current) return
+    setActiveEntryId(nextId)
+  }
 
   const jumpToEntry = (entryId: string) => {
     if (!logRef.current) return
@@ -82,7 +104,9 @@ export function useSessionTimelineNav(input: {
       logRef.current.querySelectorAll<HTMLElement>('[data-turn-id], [data-continuation-id]'),
     ).find(el => el.dataset.turnId === entryId || el.dataset.continuationId === entryId)
     if (!targetEl) return
-    stickBottom.current = false
+    const isLast = entries.at(-1)?.entryId === entryId
+    stickBottom.current = isLast
+    jumpLockUntilRef.current = Date.now() + 700
     setActiveEntryId(entryId)
     setHighlightedEntryId(entryId)
     if (highlightTimerRef.current !== undefined) clearTimeout(highlightTimerRef.current)
@@ -92,7 +116,7 @@ export function useSessionTimelineNav(input: {
     }, 1800)
     const reduceMotion = typeof window !== 'undefined'
       && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    targetEl.scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' })
+    targetEl.scrollIntoView({ block: isLast ? 'end' : 'start', behavior: reduceMotion ? 'auto' : 'smooth' })
     targetEl.focus({ preventScroll: true })
   }
 
@@ -100,7 +124,7 @@ export function useSessionTimelineNav(input: {
     hasTimeline,
     effectiveActiveEntryId,
     highlightedEntryId,
-    setActiveEntryId,
+    setActiveEntryId: setActiveEntryIdFromScroll,
     jumpToEntry,
   }
 }
