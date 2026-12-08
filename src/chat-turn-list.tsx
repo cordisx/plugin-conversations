@@ -87,10 +87,10 @@ type Props = {
   readonly busy: boolean
   readonly hasOlderTurns?: boolean
   readonly loadingOlder?: boolean
-  readonly totalTurnCount?: number
   readonly continuationView?: ResolvedContinuationView
   readonly highlightedEntryId?: string
   readonly onLoadOlderTurns?: () => void
+  readonly onClearOlderLoadFailure?: () => void
   readonly onScrollStickChange: (stickBottom: boolean) => void
   readonly onActiveEntryChange?: (entryId: string | undefined) => void
   readonly onRetryDraft: (draft: Draft) => void
@@ -115,10 +115,10 @@ export function ChatTurnList({
   busy,
   hasOlderTurns = false,
   loadingOlder = false,
-  totalTurnCount,
   continuationView,
   highlightedEntryId,
   onLoadOlderTurns,
+  onClearOlderLoadFailure,
   onScrollStickChange,
   onActiveEntryChange,
   onRetryDraft,
@@ -133,6 +133,9 @@ export function ChatTurnList({
   const [contextMenu, setContextMenu] = useState<OpenContextMenuState | undefined>(undefined)
   const scrollFrameRef = useRef<number | undefined>(undefined)
   const selectionBarRef = useRef<HTMLDivElement>(null)
+  const olderSentinelRef = useRef<HTMLDivElement>(null)
+  const onLoadOlderRef = useRef(onLoadOlderTurns)
+  onLoadOlderRef.current = onLoadOlderTurns
   const itemMetaRef = useRef(
     new Map<
       string,
@@ -153,6 +156,32 @@ export function ChatTurnList({
   useEffect(() => () => {
     if (scrollFrameRef.current !== undefined) cancelAnimationFrame(scrollFrameRef.current)
   }, [])
+
+  // Natural upward scroll pagination via top sentinel IntersectionObserver.
+  useEffect(() => {
+    if (!chat || !hasOlderTurns || loadingOlder || !onLoadOlderTurns) return
+    const sentinel = olderSentinelRef.current
+    const root = logRef.current
+    const Observer = sentinel?.ownerDocument.defaultView?.IntersectionObserver
+    if (!sentinel || !root || !Observer) return
+    const observer = new Observer(
+      entries => {
+        if (entries.some(entry => entry.isIntersecting)) {
+          onLoadOlderRef.current?.()
+        }
+      },
+      { root, rootMargin: '120px 0px 0px 0px' },
+    )
+    observer.observe(sentinel)
+    return () => observer.disconnect()
+  }, [
+    chat?.ref.providerId,
+    chat?.ref.remoteSessionId,
+    chat?.turns.length,
+    hasOlderTurns,
+    loadingOlder,
+    Boolean(onLoadOlderTurns),
+  ])
 
   const syncActiveEntry = (container: HTMLDivElement) => {
     if (!onActiveEntryChange) return
@@ -425,8 +454,11 @@ export function ChatTurnList({
         onScroll={e => {
           const el = e.currentTarget
           onScrollStickChange(el.scrollHeight - el.scrollTop - el.clientHeight < 96)
+          if (el.scrollTop > 180) {
+            onClearOlderLoadFailure?.()
+          }
           if (
-            hasOlderTurns && !loadingOlder && onLoadOlderTurns && el.scrollTop <= 18
+            hasOlderTurns && !loadingOlder && onLoadOlderTurns && el.scrollTop <= 120
             && el.scrollHeight > el.clientHeight + 24
           ) {
             onLoadOlderTurns()
@@ -439,6 +471,18 @@ export function ChatTurnList({
           }
         }}
       >
+        {chat && hasOlderTurns && onLoadOlderTurns && (
+          <div
+            ref={olderSentinelRef}
+            className='cx-older-turns-sentinel'
+            data-loading={loadingOlder ? 'true' : undefined}
+            role={loadingOlder ? 'status' : undefined}
+            aria-label={loadingOlder ? t('history.loading.older') : undefined}
+            aria-hidden={!loadingOlder || undefined}
+          >
+            {loadingOlder && <span className='cx-scroll-loading-bar' />}
+          </div>
+        )}
         <div className='cx-log-inner'>
           {!chat
             ? (!error && <p className='cx-log-empty'>{t('chat.loading')}</p>)
@@ -446,18 +490,6 @@ export function ChatTurnList({
             ? <p className='cx-log-empty'>{t('no.messages')}</p>
             : (
               <>
-                {hasOlderTurns && onLoadOlderTurns && (
-                  <div className='cx-load-older-turns'>
-                    <Button variant='secondary' disabled={loadingOlder || busy} onClick={onLoadOlderTurns}>
-                      {loadingOlder ? t('history.loading.older') : t('history.load.older')}
-                    </Button>
-                    {totalTurnCount !== undefined && totalTurnCount > chat.turns.length && (
-                      <span className='cx-load-older-count'>
-                        {chat.turns.length} / {totalTurnCount}
-                      </span>
-                    )}
-                  </div>
-                )}
                 {continuationView?.truncated && (
                   <p className='cx-notice cx-notice-subtle' role='status'>
                     {t('continuation.history.truncated')}

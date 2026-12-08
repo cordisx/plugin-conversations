@@ -803,6 +803,7 @@ export function OverviewPage({
       onFilterChange={search.handleFilterChange}
       onSearchSubmit={search.submitSearch}
       onLoadMore={() => void catalog.loadMorePage()}
+      onClearLoadMoreFailure={catalog.clearFailedMoreCursor}
       onRefreshList={() => void work(() => catalog.refresh(false))}
       onOpenCreate={openCreate}
       onSelectSession={ref => activateSession(ref)}

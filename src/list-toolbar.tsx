@@ -113,7 +113,7 @@ export function ListToolbar({
       const style = toolbar.ownerDocument.defaultView?.getComputedStyle(toolbar)
       const paddingInline = style
         ? (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0)
-        : 24
+        : 28
       const gap = style ? (Number.parseFloat(style.columnGap || style.gap) || 6) : 6
       const toolbarWidth = toolbar.getBoundingClientRect().width
       const actionsWidth = actionsRef.current?.getBoundingClientRect().width ?? 0
@@ -185,7 +185,9 @@ export function ListToolbar({
       {!headerActionsHosted && (
         <header className='cx-sidebar-header'>
           <div className='cx-sidebar-header-leading'>
-            <Icon name='host:chat' className='cx-sidebar-title-icon' aria-hidden='true' />
+            <span className='cx-sidebar-title-icon-slot' aria-hidden='true'>
+              <Icon name='host:chat' className='cx-sidebar-title-icon' aria-hidden='true' />
+            </span>
             <h2 className='cx-pane-title'>{t('sessions')}</h2>
           </div>
           <div className='cx-sidebar-header-actions'>

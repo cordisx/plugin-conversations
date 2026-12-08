@@ -1,5 +1,5 @@
 import { type Copy, diagnostic } from './locales.js'
-import { type FC, useEffect, useMemo, useRef, useState } from 'cordisx/react'
+import { type FC, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'cordisx/react'
 import {
   ChatComposerNotePanel,
   ChatComposerRunActions,
@@ -633,7 +633,7 @@ export function ChatPane(
     : undefined
   const showNote = noteOpen || !!draft.note
   const sendLabel = run ? t('enqueue') : t('send')
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (stickBottom.current && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
   }, [chat?.turns.length, chat?.turns.at(-1)?.items.length, chat?.turns.at(-1)?.state])
   return (
@@ -691,13 +691,13 @@ export function ChatPane(
           busy={busy}
           hasOlderTurns={history.hasOlderTurns}
           loadingOlder={history.loadingOlder}
-          totalTurnCount={history.totalTurnCount}
           continuationView={continuationLinks.view}
           highlightedEntryId={timelineNav.highlightedEntryId}
           onLoadOlderTurns={() => {
             stickBottom.current = false
             void history.loadOlderTurns()
           }}
+          onClearOlderLoadFailure={history.clearFailedOlderCursor}
           onScrollStickChange={stick => {
             stickBottom.current = stick
           }}
