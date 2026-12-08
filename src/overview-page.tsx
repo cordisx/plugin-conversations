@@ -743,7 +743,11 @@ export function OverviewPage({
   const notices = (
     <>
       <CreationNotices
-        t={t} error={error} pending={pending} busy={busy} documents={documents}
+        t={t}
+        error={error}
+        pending={pending}
+        busy={busy}
+        documents={documents}
         getJournal={() => journal.current}
         refresh={() => refresh()}
         work={work}
@@ -759,7 +763,11 @@ export function OverviewPage({
         onClearedPending={() => setPending(false)}
       />
       {pendingCreateMigrations.map((migration, idx) => (
-        <div key={migration.operationId ?? `${key(migration.destination)}:${idx}`} className='cx-notice cx-notice-warn' role='status'>
+        <div
+          key={migration.operationId ?? `${key(migration.destination)}:${idx}`}
+          className='cx-notice cx-notice-warn'
+          role='status'
+        >
           <span className='cx-notice-text'>{t('attach.accepted.reconcile')}</span>
           <button type='button' disabled={busy} onClick={() => activateSession(migration.destination)}>
             {t('continuation.open-destination')}
@@ -851,14 +859,21 @@ export function OverviewPage({
   const selectedFileBatches = selectedKey ? pendingFileHandoffs[selectedKey] : undefined
   const selectedMemoryFiles = selectedKey ? selectSessionPendingFiles(pendingFileHandoffs, selectedKey) : undefined
   const fileHandoffCallbacks: PendingFileHandoffCallbacks = {
-    onCompleteFileBatch: (ref, ids, id) => updatePendingFileHandoffs(cur => removePendingFileIds(cur, key(ref), ids, id)),
+    onCompleteFileBatch: (ref, ids, id) =>
+      updatePendingFileHandoffs(cur => removePendingFileIds(cur, key(ref), ids, id)),
     onRemoveMemoryFileIds: (ref, ids) => updatePendingFileHandoffs(cur => removePendingFileIds(cur, key(ref), ids)),
     onReleaseFileHandoff: (ref, id) => updatePendingFileHandoffs(cur => releasePendingFileHandoff(cur, key(ref), id)),
     onRecordFileBatch: batch => updatePendingFileHandoffs(cur => appendPendingFileHandoff(cur, batch)),
-    onAttachAcceptedFileHandoff: (ref, id, h) => updatePendingFileHandoffs(cur => attachAcceptedFileHandoff(cur, key(ref), id, h)),
+    onAttachAcceptedFileHandoff: (ref, id, h) =>
+      updatePendingFileHandoffs(cur => attachAcceptedFileHandoff(cur, key(ref), id, h)),
     onResolveCompletedFileDigests: (ref, ids) =>
-      resolveStagedFileDigests((selectSessionPendingFiles(pendingFileHandoffsRef.current, key(ref)) ?? []).filter(f => ids.includes(f.id))),
-    onReconcilePersistedDeletes: (book, ref) => { const svc = resolveDraftFilesService(platform); if (svc) void reconcilePendingDraftFileDeletes(svc, book, ref) },
+      resolveStagedFileDigests(
+        (selectSessionPendingFiles(pendingFileHandoffsRef.current, key(ref)) ?? []).filter(f => ids.includes(f.id)),
+      ),
+    onReconcilePersistedDeletes: (book, ref) => {
+      const svc = resolveDraftFilesService(platform)
+      if (svc) void reconcilePendingDraftFileDeletes(svc, book, ref)
+    },
   }
 
   const mainPane = (

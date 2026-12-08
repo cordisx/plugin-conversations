@@ -574,7 +574,9 @@ export function evaluateStagedFilesForSteer(input: {
     model,
   })
   if (!steerCapability.canSteerText) {
-    if (steerCapability.unavailableReason === 'read-only' || steerCapability.unavailableReason === 'permission-missing') {
+    if (
+      steerCapability.unavailableReason === 'read-only' || steerCapability.unavailableReason === 'permission-missing'
+    ) {
       return {
         allowed: false,
         blockReason: steerCapability.unavailableReason,

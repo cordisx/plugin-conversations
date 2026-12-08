@@ -5,16 +5,20 @@ import { makeDocsMemory, SESSION_REF } from './turn-files-fixtures.mjs'
 
 const { Notebook, observe } = await import('../src/session.ts')
 const item = (id, inputId) => ({
-  id, kind: 'user-message', text: 'synthetic',
+  id,
+  kind: 'user-message',
+  text: 'synthetic',
   inputAssociation: { contract: 'cordisx.platform-history-input-association/v1', schemaVersion: 1, inputId },
 })
 
 test('accepted steer readback requires exactly one scoped associated input', async () => {
-  for (const [items, expected] of [
-    [[item('one', 'input-one')], true],
-    [[item('one', 'input-one'), item('duplicate', 'input-one')], false],
-    [[item('same-text', 'another-input')], false],
-  ]) {
+  for (
+    const [items, expected] of [
+      [[item('one', 'input-one')], true],
+      [[item('one', 'input-one'), item('duplicate', 'input-one')], false],
+      [[item('same-text', 'another-input')], false],
+    ]
+  ) {
     const book = await Notebook.open(makeDocsMemory(), SESSION_REF)
     await book.change(d => {
       d.acceptedSteers = [{ id: 'input-one', action: 'steer', session: SESSION_REF, turn: 'turn-one', readBack: false }]

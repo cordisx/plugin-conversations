@@ -57,7 +57,9 @@ function createMemoryDraftFiles(overrides = {}) {
         return { status: 'ok', value: { file: entry.file, bytes: new Uint8Array(entry.bytes) } }
       },
       async move({ from, to, id, expectedSha256 }) {
-        if (overrides.move) return await overrides.move({ from, to, id, expectedSha256, fromMap: scopeMap(from), toMap: scopeMap(to) })
+        if (overrides.move) {
+          return await overrides.move({ from, to, id, expectedSha256, fromMap: scopeMap(from), toMap: scopeMap(to) })
+        }
         const fromMap = scopeMap(from)
         const entry = fromMap.get(id)
         if (!entry || entry.file.sha256 !== expectedSha256) return { status: 'conflict', code: 'digest-mismatch' }
@@ -191,13 +193,69 @@ test('enqueueDraftFileOp serializes concurrent operations on the same scope', as
 })
 
 test('shouldGuardUnsavedDraftFiles guards whenever any file is unconfirmed, restore is partial, or service is absent', () => {
-  assert.equal(shouldGuardUnsavedDraftFiles({ files: [], confirmedIds: new Set(), hasDraftFilesService: false, restorePartial: false }), false)
-  assert.equal(shouldGuardUnsavedDraftFiles({ files: [], confirmedIds: new Set(), hasDraftFilesService: true, restorePartial: true }), true)
-  assert.equal(shouldGuardUnsavedDraftFiles({ files: [FILE_A], confirmedIds: new Set(['file-a']), hasDraftFilesService: false, restorePartial: false }), true)
-  assert.equal(shouldGuardUnsavedDraftFiles({ files: [FILE_A], confirmedIds: new Set(), hasDraftFilesService: true, restorePartial: false }), true)
-  assert.equal(shouldGuardUnsavedDraftFiles({ files: [FILE_A], confirmedIds: new Set(['file-a']), hasDraftFilesService: true, restorePartial: true }), true)
-  assert.equal(shouldGuardUnsavedDraftFiles({ files: [FILE_A, FILE_B_SAME_NAME], confirmedIds: new Set(['file-a']), hasDraftFilesService: true, restorePartial: false }), true)
-  assert.equal(shouldGuardUnsavedDraftFiles({ files: [FILE_A, FILE_B_SAME_NAME], confirmedIds: new Set(['file-a', 'file-b']), hasDraftFilesService: true, restorePartial: false }), false)
+  assert.equal(
+    shouldGuardUnsavedDraftFiles({
+      files: [],
+      confirmedIds: new Set(),
+      hasDraftFilesService: false,
+      restorePartial: false,
+    }),
+    false,
+  )
+  assert.equal(
+    shouldGuardUnsavedDraftFiles({
+      files: [],
+      confirmedIds: new Set(),
+      hasDraftFilesService: true,
+      restorePartial: true,
+    }),
+    true,
+  )
+  assert.equal(
+    shouldGuardUnsavedDraftFiles({
+      files: [FILE_A],
+      confirmedIds: new Set(['file-a']),
+      hasDraftFilesService: false,
+      restorePartial: false,
+    }),
+    true,
+  )
+  assert.equal(
+    shouldGuardUnsavedDraftFiles({
+      files: [FILE_A],
+      confirmedIds: new Set(),
+      hasDraftFilesService: true,
+      restorePartial: false,
+    }),
+    true,
+  )
+  assert.equal(
+    shouldGuardUnsavedDraftFiles({
+      files: [FILE_A],
+      confirmedIds: new Set(['file-a']),
+      hasDraftFilesService: true,
+      restorePartial: true,
+    }),
+    true,
+  )
+  assert.equal(
+    shouldGuardUnsavedDraftFiles({
+      files: [FILE_A, FILE_B_SAME_NAME],
+      confirmedIds: new Set(['file-a']),
+      hasDraftFilesService: true,
+      restorePartial: false,
+    }),
+    true,
+  )
+  assert.equal(
+    shouldGuardUnsavedDraftFiles({
+      files: [FILE_A, FILE_B_SAME_NAME],
+      confirmedIds: new Set(['file-a', 'file-b']),
+      hasDraftFilesService: true,
+      restorePartial: false,
+    }),
+    false,
+  )
 })
 
 test('unknown move never guesses completion from destination list and same-id different metadata is rejected', async () => {
@@ -209,7 +267,9 @@ test('unknown move never guesses completion from destination list and same-id di
   })
   await putDraftFileWithReconcile(unknownMove.service, CREATE_DRAFT_FILE_SCOPE, FILE_A)
   await putDraftFileWithReconcile(unknownMove.service, sessionScope, FILE_A)
-  const moveRes = await moveDraftFilesBatchWithReconcile(unknownMove.service, CREATE_DRAFT_FILE_SCOPE, sessionScope, [FILE_A])
+  const moveRes = await moveDraftFilesBatchWithReconcile(unknownMove.service, CREATE_DRAFT_FILE_SCOPE, sessionScope, [
+    FILE_A,
+  ])
   assert.deepEqual(moveRes, [{ id: 'file-a', status: 'unknown' }])
 
   // put() returns unknown and list() has same id+sha256 but different filename -> MUST stay unknown.
@@ -650,10 +710,18 @@ test('useComposerFiles settles reading=false with recreated platform.draftFiles 
       listCalls += 1
       return service.list(arg)
     },
-    async put(arg) { return service.put(arg) },
-    async read(arg) { return service.read(arg) },
-    async move(arg) { return service.move(arg) },
-    async remove(arg) { return service.remove(arg) },
+    async put(arg) {
+      return service.put(arg)
+    },
+    async read(arg) {
+      return service.read(arg)
+    },
+    async move(arg) {
+      return service.move(arg)
+    },
+    async remove(arg) {
+      return service.remove(arg)
+    },
   })
   const model = { ref: { providerId: 'codex', modelId: 'gpt-5' }, features: [TURN_INPUT_FILES_FEATURE_V1] }
 

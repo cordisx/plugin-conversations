@@ -32,14 +32,27 @@ export type SendSessionWithFilesOutcome =
     readonly destination?: CordisXSessionProjection
     readonly destinationDraftEditVersion?: string
   }
-  | { readonly status: 'send-failed'; readonly destination: CordisXSessionProjection; readonly code: string;
-    readonly fileSendStatus: 'rejected' | 'unknown' }
-  | { readonly status: 'destination-ready'; readonly destination: CordisXSessionProjection;
-    readonly code: 'continuation.destination-ready' }
-  | { readonly status: 'destination-draft-conflict'; readonly destination: CordisXSessionProjection;
-    readonly code: 'continuation.destination-draft-conflict' }
-  | { readonly status: 'settings-unconfirmed'; readonly destination: CordisXSessionProjection;
-    readonly code: 'continuation.settings-unconfirmed' }
+  | {
+    readonly status: 'send-failed'
+    readonly destination: CordisXSessionProjection
+    readonly code: string
+    readonly fileSendStatus: 'rejected' | 'unknown'
+  }
+  | {
+    readonly status: 'destination-ready'
+    readonly destination: CordisXSessionProjection
+    readonly code: 'continuation.destination-ready'
+  }
+  | {
+    readonly status: 'destination-draft-conflict'
+    readonly destination: CordisXSessionProjection
+    readonly code: 'continuation.destination-draft-conflict'
+  }
+  | {
+    readonly status: 'settings-unconfirmed'
+    readonly destination: CordisXSessionProjection
+    readonly code: 'continuation.settings-unconfirmed'
+  }
   | { readonly status: 'rejected'; readonly code: string }
   | { readonly status: 'unknown'; readonly code: string; readonly destination?: CordisXPlatformSessionRef }
   | { readonly status: 'cancelled' }
@@ -181,21 +194,40 @@ export async function sendSessionWithFiles(input: {
       return { status: 'rejected', code: 'attach.block.continuation' }
     }
     const cont = await runConversationContinuationWithFiles({
-      platform, documents, sourceBook: book, sourceChat: c, targetModel: plan.model,
+      platform,
+      documents,
+      sourceBook: book,
+      sourceChat: c,
+      targetModel: plan.model,
       ...(plan.effort ? { requestedEffort: plan.effort } : {}),
-      runtimeTargets, draft: source, files, live,
+      runtimeTargets,
+      draft: source,
+      files,
+      live,
     })
     if (cont.status === 'destination-ready') {
       return { status: 'destination-ready', destination: cont.destination, code: 'continuation.destination-ready' }
     }
     if (cont.status === 'destination-draft-conflict') {
-      return { status: 'destination-draft-conflict', destination: cont.destination, code: 'continuation.destination-draft-conflict' }
+      return {
+        status: 'destination-draft-conflict',
+        destination: cont.destination,
+        code: 'continuation.destination-draft-conflict',
+      }
     }
     if (cont.status === 'settings-unconfirmed') {
-      return { status: 'settings-unconfirmed', destination: cont.destination, code: 'continuation.settings-unconfirmed' }
+      return {
+        status: 'settings-unconfirmed',
+        destination: cont.destination,
+        code: 'continuation.settings-unconfirmed',
+      }
     }
     if (cont.status === 'unknown') {
-      return { status: 'unknown', code: 'continuation.unknown', ...(cont.destination ? { destination: cont.destination } : {}) }
+      return {
+        status: 'unknown',
+        code: 'continuation.unknown',
+        ...(cont.destination ? { destination: cont.destination } : {}),
+      }
     }
     return cont
   }

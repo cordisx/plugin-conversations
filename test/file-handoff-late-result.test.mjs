@@ -37,7 +37,9 @@ test('late acceptance updates the existing batch without touching new files, oth
     editorDraft: { text: 'old', note: '' },
     annotations: [],
     files,
-    callbacks: makeCallbacks(() => store, next => { store = next }),
+    callbacks: makeCallbacks(() => store, next => {
+      store = next
+    }),
     recordAcceptedSend: () => {
       childCalls++
       return true
@@ -63,7 +65,9 @@ test('late acceptance never resurrects a batch or file the user fully removed', 
     editorDraft: { text: 'old', note: '' },
     annotations: [],
     files,
-    callbacks: makeCallbacks(() => store, next => { store = next }),
+    callbacks: makeCallbacks(() => store, next => {
+      store = next
+    }),
     recordAcceptedSend: () => true,
   })
   assert.equal(store[key(SESSION_REF)], undefined)
@@ -83,7 +87,9 @@ test('late acceptance after partial removal keeps only remaining files and attac
     editorDraft: { text: 'old', note: '' },
     annotations: [],
     files: twoFiles,
-    callbacks: makeCallbacks(() => store, next => { store = next }),
+    callbacks: makeCallbacks(() => store, next => {
+      store = next
+    }),
     recordAcceptedSend: () => true,
   })
   assert.deepEqual(selectSessionPendingFiles(store, key(SESSION_REF)).map(file => file.id), ['kept-file'])

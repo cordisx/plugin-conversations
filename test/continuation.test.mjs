@@ -547,7 +547,7 @@ test('unmounting mid-continuation preserves transferred draft on destination wit
   assert.equal(outcome.status, 'destination-ready')
   assert.equal(calls.submit.length, 0)
   assert.deepEqual((await Notebook.open(docs, DEST_REF)).data.draft, DRAFT)
-  assert.deepEqual(sourceBook.data.draft, { text: '', note: '' })
+  assert.deepEqual(sourceBook.data.draft, DRAFT)
   assert.equal(sourceBook.data.continuation?.phase, 'destination-ready')
 })
 

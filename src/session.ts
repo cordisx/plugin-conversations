@@ -484,15 +484,22 @@ export class Notebook {
   private draftWrite?: Promise<void>
   private readonly draftEditVersions: Map<string, string>
 
-  currentDraftEditVersion(): string { return this.draftEditVersions.get(this.id)! }
-  markComposerEdit(): void { this.draftEditVersions.set(this.id, crypto.randomUUID()) }
+  currentDraftEditVersion(): string {
+    return this.draftEditVersions.get(this.id)!
+  }
+  markComposerEdit(): void {
+    this.draftEditVersions.set(this.id, crypto.randomUUID())
+  }
   readonly docs: Context['documents']
   readonly id: string
   private constructor(docs: Context['documents'], id: string) {
     this.docs = docs
     this.id = id
     let versions = draftEditVersions.get(docs)
-    if (!versions) { versions = new Map(); draftEditVersions.set(docs, versions) }
+    if (!versions) {
+      versions = new Map()
+      draftEditVersions.set(docs, versions)
+    }
     if (!versions.has(id)) versions.set(id, crypto.randomUUID())
     this.draftEditVersions = versions
   }
@@ -549,7 +556,7 @@ export class Notebook {
   }
 
   async changeWithReceiptRetry(edit: (record: RecordData, afterConflict: boolean) => void): Promise<void> {
-    for (let attempt = 0; ; attempt++) {
+    for (let attempt = 0;; attempt++) {
       try {
         await this.change(record => edit(record, attempt > 0))
         return
@@ -655,17 +662,19 @@ export async function dispatch(
   if ('inputReceipt' in result.value && !evidence) throw Error('wrong.receipt')
   try {
     await book.changeWithReceiptRetry((d, afterConflict) => {
-    if (d.receipt?.id !== id) throw Error('receipt.conflict')
-    if (mode === 'steer' && evidence) {
-      d.acceptedSteers = [...(d.acceptedSteers ?? []), evidence].slice(-32)
-      d.receipt = null
-    } else d.receipt = { ...d.receipt, state: 'accepted', turn }
-    if (queued) {
-      d.queue = d.queue.filter(q => q.id !== id)
-      if (d.queue[0]) d.queue[0].after = turn
-    } else if (!afterConflict && live() && book.currentDraftEditVersion() === draftEditVersion && sameDraft(d.draft, draft)) {
-      d.draft = { text: '', note: '' }
-    }
+      if (d.receipt?.id !== id) throw Error('receipt.conflict')
+      if (mode === 'steer' && evidence) {
+        d.acceptedSteers = [...(d.acceptedSteers ?? []), evidence].slice(-32)
+        d.receipt = null
+      } else d.receipt = { ...d.receipt, state: 'accepted', turn }
+      if (queued) {
+        d.queue = d.queue.filter(q => q.id !== id)
+        if (d.queue[0]) d.queue[0].after = turn
+      } else if (
+        !afterConflict && live() && book.currentDraftEditVersion() === draftEditVersion && sameDraft(d.draft, draft)
+      ) {
+        d.draft = { text: '', note: '' }
+      }
     })
   } catch {
     // Native accepted the request; failure to persist the receipt must never trigger a resend.

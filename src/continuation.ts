@@ -168,8 +168,10 @@ async function completeAppliedContinuation(input: {
       } else {
         delete d.continuation.errorCode
       }
-      if (!record.preserveSourceDraft && settingsConfirmed && live() && record.draftEditVersion !== undefined
-        && sourceBook.currentDraftEditVersion() === record.draftEditVersion && sameDraft(d.draft, record.draft)) {
+      if (
+        !record.preserveSourceDraft && settingsConfirmed && live() && record.draftEditVersion !== undefined
+        && sourceBook.currentDraftEditVersion() === record.draftEditVersion && sameDraft(d.draft, record.draft)
+      ) {
         d.draft = { text: '', note: '' }
       }
     })

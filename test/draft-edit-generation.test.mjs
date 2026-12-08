@@ -27,9 +27,21 @@ async function createSendFixture() {
   let started
   let release
   let sends = 0
-  const ready = new Promise(resolve => { started = resolve })
-  const response = new Promise(resolve => { release = resolve })
-  const platform = { turns: { submit: async () => { sends++; started(); return await response } } }
+  const ready = new Promise(resolve => {
+    started = resolve
+  })
+  const response = new Promise(resolve => {
+    release = resolve
+  })
+  const platform = {
+    turns: {
+      submit: async () => {
+        sends++
+        started()
+        return await response
+      },
+    },
+  }
   const pending = dispatch(platform, book, { ref, state: 'active', turns: [] }, draft, 'send')
   await ready
   return { store, docs, ref, draft, book, pending, release, sends: () => sends }

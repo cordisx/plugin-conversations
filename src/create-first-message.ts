@@ -145,7 +145,9 @@ export async function createFirstMessage({
     if (!confirmed || unexpectedInitialTurn) d.creationUnverified = true
   })
   const destinationDraftEditVersion = destinationWasEmpty
-      && destination.currentDraftEditVersion() === initialDestinationVersion ? initialDestinationVersion : undefined
+      && destination.currentDraftEditVersion() === initialDestinationVersion
+    ? initialDestinationVersion
+    : undefined
   if (!confirmed) throw Error('settings.unconfirmed')
   if (unexpectedInitialTurn) throw Error('create.pending')
   const pendingFileMigration = hasFiles

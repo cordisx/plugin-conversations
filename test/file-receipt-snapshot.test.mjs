@@ -55,7 +55,8 @@ async function fixture(action = 'send', outcome = undefined) {
     onSyncDraft: (old, current) => synced.push({ old, current }),
     onSynced: () => {},
   })
-  const record = () =>
+  const sentEditVersion = book.currentDraftEditVersion()
+  const record = (draftEditVersion = sentEditVersion) =>
     hook.recordAcceptedSend({
       currentBook: book,
       turnId: 'turn',
@@ -65,6 +66,7 @@ async function fixture(action = 'send', outcome = undefined) {
       editorDraft: sent,
       annotations: [{ id: 'sent-annotation' }],
       fileIds: ['sent-file'],
+      draftEditVersion,
     })
   return { book, record, removed, annotations, synced, files }
 }
@@ -91,7 +93,15 @@ test('completion clears only the original snapshot and preserves a newer draft',
   assert.equal(f.book.data.draft.text, 'new draft')
   assert.deepEqual(f.removed, ['sent-file'])
   assert.deepEqual(f.files, ['new-file'])
-  assert.deepEqual(f.annotations, [{ id: 'sent-annotation' }])
+  assert.deepEqual(f.annotations, [])
+
+  const unchanged = await fixture('send', 'completed')
+  unchanged.record()
+  await flush()
+  assert.equal(unchanged.book.data.receipt, null)
+  assert.deepEqual(unchanged.book.data.draft, { text: '', note: '' })
+  assert.deepEqual(unchanged.removed, ['sent-file'])
+  assert.deepEqual(unchanged.annotations, [{ id: 'sent-annotation' }])
 })
 
 test('steer cannot clear a snapshot without a unique associated input', async () => {

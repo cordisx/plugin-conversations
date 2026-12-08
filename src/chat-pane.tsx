@@ -173,7 +173,13 @@ export function ChatPane(
   const readGateRef = useRef<ProjectedReadGate>(createProjectedReadGate(() => archiveGuardRef.current))
   const status = platform.status(), caps = status.supportedCapabilities
   const targetState = useChatTargetState({ book, chat, models, canControl: caps.includes('tasks.control') })
-  const messageAnnotations = useMessageAnnotations({ t, book, draftNote: draft.note, live: () => alive.current, onError: showError })
+  const messageAnnotations = useMessageAnnotations({
+    t,
+    book,
+    draftNote: draft.note,
+    live: () => alive.current,
+    onError: showError,
+  })
   const sync = () => {
     if (alive.current) render(n => n + 1)
   }
@@ -447,23 +453,34 @@ export function ChatPane(
       else messageAnnotations.setPendingTarget(undefined)
     },
     onClearStagedFiles: () =>
-      fileHandoffStore.clearStagedFilesWithHandoff(target, composerFiles.files, composerFiles.clearFiles, fileHandoffCallbacks),
+      fileHandoffStore.clearStagedFilesWithHandoff(
+        target,
+        composerFiles.files,
+        composerFiles.clearFiles,
+        fileHandoffCallbacks,
+      ),
     onResetRecall: recall.resetRecall,
     onFocusComposer: focusComposer,
     onError: showError,
   })
-  const matchedFileBatch = fileHandoffStore.findMatchingAcceptedFileBatch(pendingFileBatches, book?.data.receipt, target)
+  const matchedFileBatch = fileHandoffStore.findMatchingAcceptedFileBatch(
+    pendingFileBatches,
+    book?.data.receipt,
+    target,
+  )
   const fileReceiptReconciliation = useFileReceiptReconciliation({
-    book, target, initialHandoffId: matchedFileBatch?.id, initialHandoff: matchedFileBatch?.acceptedHandoff,
-    live: () => alive.current, removeSentFiles: composerFiles.removeFiles,
+    book,
+    target,
+    initialHandoffId: matchedFileBatch?.id,
+    initialHandoff: matchedFileBatch?.acceptedHandoff,
+    live: () => alive.current,
+    removeSentFiles: composerFiles.removeFiles,
     clearSentAnnotations: messageAnnotations.clearSentAnnotations,
     resolveCompletedFileDigests: fileHandoffCallbacks?.onResolveCompletedFileDigests,
     onReconcilePersistedDeletes: fileHandoffCallbacks?.onReconcilePersistedDeletes,
     onCompletedBatch: c => fileHandoffCallbacks?.onCompleteFileBatch(c.session, c.fileIds, c.handoffId),
     onSyncDraft: (snap, persisted, expectedVersion) =>
-      setDraft(cur =>
-        book?.currentDraftEditVersion() === expectedVersion && sameDraft(cur, snap) ? persisted : cur,
-      ),
+      setDraft(cur => book?.currentDraftEditVersion() === expectedVersion && sameDraft(cur, snap) ? persisted : cur),
     onSynced: sync,
   })
   const send = (mode: 'send' | 'steer' | 'queue', expectedTurnId?: string) =>
@@ -500,7 +517,7 @@ export function ChatPane(
             setDraft(current =>
               book.currentDraftEditVersion() === capturedDraftEditVersion && sameDraft(current, source)
                 ? editorDraftSnapshot
-                : current,
+                : current
             )
           }
         }
@@ -580,7 +597,9 @@ export function ChatPane(
             callbacks: fileHandoffCallbacks,
             recordAcceptedSend: args => fileReceiptReconciliation.recordAcceptedSend({ currentBook: book, ...args }),
           })
-          if (warn && alive.current) showError(t(warn === 'uncertain-warning' ? 'attach.uncertain' : 'attach.accepted.reconcile'))
+          if (warn && alive.current) {
+            showError(t(warn === 'uncertain-warning' ? 'attach.uncertain' : 'attach.accepted.reconcile'))
+          }
           return
         }
         if (!alive.current || outcome.status === 'cancelled') return await restoreUnsentDraft()
@@ -611,7 +630,7 @@ export function ChatPane(
             setDraft(current =>
               book.currentDraftEditVersion() === capturedDraftEditVersion && sameDraft(current, editorDraftSnapshot)
                 ? next
-                : current,
+                : current
             )
           },
           onSubmitted: () => {
@@ -804,7 +823,12 @@ export function ChatPane(
               reselectNotice={reselectNotice && !book.data.receipt}
               busy={busy}
               onRemoveFile={id =>
-                fileHandoffStore.removeStagedFileWithHandoff(target, id, composerFiles.removeFile, fileHandoffCallbacks)}
+                fileHandoffStore.removeStagedFileWithHandoff(
+                  target,
+                  id,
+                  composerFiles.removeFile,
+                  fileHandoffCallbacks,
+                )}
               onDismissNotices={composerFiles.dismissNotices}
               onDismissReselectNotice={() => setReselectNotice(false)}
             />
