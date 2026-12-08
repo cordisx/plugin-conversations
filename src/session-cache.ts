@@ -1,0 +1,282 @@
+import type { CordisXModelDescriptor, CordisXSessionSummary, CordisXTurnProjection } from 'cordisx/contracts'
+import type {
+  NativeGroupDescriptor,
+  NativeProjectDescriptor,
+  PaginatedSessionProjection,
+} from './native-session-metadata.js'
+import { readNativeSessionMetadata } from './native-session-metadata.js'
+import type { OrganizationState } from './organization.js'
+import type { RuntimeTarget } from './runtime-targets.js'
+import { key, type Ref } from './session.js'
+
+export const CATALOG_PAGE_LIMIT = 30
+export const CHAT_TURNS_PAGE_LIMIT = 30
+
+const CATALOG_STORAGE_PREFIX = 'cordisx.conversations.swr.catalog.v1:'
+const CHATS_STORAGE_PREFIX = 'cordisx.conversations.swr.chats.v1:'
+const MAX_CACHED_SESSIONS = 80
+const MAX_MEMORY_CHATS = 24
+const MAX_PERSISTED_CHATS = 8
+const MAX_PERSISTED_CHAT_TURNS = 30
+const MAX_PERSISTED_ITEM_CHARS = 8_000
+const MAX_PERSISTED_CHATS_JSON_CHARS = 240_000
+
+export type CachedCatalogSnapshot = {
+  readonly sessions: readonly CordisXSessionSummary[]
+  readonly archivedCatalogSessions: readonly CordisXSessionSummary[]
+  readonly nextCursor?: string
+  readonly nativeGroups: readonly NativeGroupDescriptor[]
+  readonly nativeProjects: readonly NativeProjectDescriptor[]
+  readonly models: readonly CordisXModelDescriptor[]
+  readonly runtimeTargets: readonly RuntimeTarget[]
+  readonly org?: OrganizationState
+  readonly catalogLoaded: boolean
+  readonly updatedAt: number
+}
+
+type PersistedChatRecord = {
+  readonly canonicalKey: string
+  readonly projection: PaginatedSessionProjection
+  readonly updatedAt: number
+}
+
+const memoryCatalogByHost = new Map<string, CachedCatalogSnapshot>()
+const memoryChatsByHost = new Map<string, Map<string, PersistedChatRecord>>()
+
+function safeStorage(): Storage | undefined {
+  try {
+    if (typeof globalThis === 'undefined' || !('localStorage' in globalThis)) return undefined
+    return globalThis.localStorage
+  } catch {
+    return undefined
+  }
+}
+
+function normalizeHostScope(hostId?: string): string {
+  const clean = hostId?.trim()
+  return clean && clean.length <= 128 ? clean : 'default'
+}
+
+function boundCachedSessions(
+  sessions: readonly CordisXSessionSummary[],
+  org?: OrganizationState,
+): readonly CordisXSessionSummary[] {
+  if (sessions.length <= MAX_CACHED_SESSIONS) return sessions
+  const pinned: CordisXSessionSummary[] = []
+  const regular: CordisXSessionSummary[] = []
+  for (const s of sessions) {
+    const canonical = key(s.ref)
+    const userPin = org?.sessions[canonical]?.pinned
+    const isPinned = userPin ?? readNativeSessionMetadata(s).pinned
+    if (isPinned) pinned.push(s)
+    else regular.push(s)
+  }
+  const budget = Math.max(0, MAX_CACHED_SESSIONS - pinned.length)
+  return [...pinned.slice(0, MAX_CACHED_SESSIONS), ...regular.slice(0, budget)]
+}
+
+export function readCachedCatalogSnapshot(hostId?: string): CachedCatalogSnapshot | undefined {
+  const scope = normalizeHostScope(hostId)
+  const mem = memoryCatalogByHost.get(scope)
+  if (mem) return mem
+  const storage = safeStorage()
+  if (!storage) return undefined
+  try {
+    const raw = storage.getItem(CATALOG_STORAGE_PREFIX + scope)
+    if (!raw) return undefined
+    const parsed = JSON.parse(raw) as Partial<CachedCatalogSnapshot>
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.sessions)) return undefined
+    const snapshot: CachedCatalogSnapshot = {
+      sessions: parsed.sessions,
+      archivedCatalogSessions: Array.isArray(parsed.archivedCatalogSessions) ? parsed.archivedCatalogSessions : [],
+      ...(typeof parsed.nextCursor === 'string' && parsed.nextCursor ? { nextCursor: parsed.nextCursor } : {}),
+      nativeGroups: Array.isArray(parsed.nativeGroups) ? parsed.nativeGroups : [],
+      nativeProjects: Array.isArray(parsed.nativeProjects) ? parsed.nativeProjects : [],
+      models: Array.isArray(parsed.models) ? parsed.models : [],
+      runtimeTargets: Array.isArray(parsed.runtimeTargets) ? parsed.runtimeTargets : [],
+      ...(parsed.org && typeof parsed.org === 'object' ? { org: parsed.org } : {}),
+      catalogLoaded: parsed.catalogLoaded === true,
+      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
+    }
+    memoryCatalogByHost.set(scope, snapshot)
+    return snapshot
+  } catch {
+    return undefined
+  }
+}
+
+export function writeCachedCatalogSnapshot(
+  hostId: string | undefined,
+  patch: Partial<CachedCatalogSnapshot>,
+): CachedCatalogSnapshot {
+  const scope = normalizeHostScope(hostId)
+  const current = readCachedCatalogSnapshot(scope) ?? {
+    sessions: [],
+    archivedCatalogSessions: [],
+    nativeGroups: [],
+    nativeProjects: [],
+    models: [],
+    runtimeTargets: [],
+    catalogLoaded: false,
+    updatedAt: 0,
+  }
+  const nextOrg = patch.org ?? current.org
+  const rawSessions = patch.sessions ?? current.sessions
+  const hasNextCursorKey = Object.hasOwn(patch, 'nextCursor')
+  const nextCursor = hasNextCursorKey ? patch.nextCursor : current.nextCursor
+  const next: CachedCatalogSnapshot = {
+    sessions: boundCachedSessions(rawSessions, nextOrg),
+    archivedCatalogSessions: (patch.archivedCatalogSessions ?? current.archivedCatalogSessions).slice(0, 60),
+    ...(nextCursor ? { nextCursor } : {}),
+    nativeGroups: (patch.nativeGroups ?? current.nativeGroups).slice(0, 64),
+    nativeProjects: (patch.nativeProjects ?? current.nativeProjects).slice(0, 64),
+    models: (patch.models ?? current.models).slice(0, 120),
+    runtimeTargets: (patch.runtimeTargets ?? current.runtimeTargets).slice(0, 60),
+    ...(nextOrg ? { org: nextOrg } : {}),
+    catalogLoaded: patch.catalogLoaded ?? current.catalogLoaded,
+    updatedAt: Date.now(),
+  }
+  memoryCatalogByHost.set(scope, next)
+  const storage = safeStorage()
+  if (storage) {
+    try {
+      storage.setItem(CATALOG_STORAGE_PREFIX + scope, JSON.stringify(next))
+    } catch {
+      /* Storage quota full or disabled; memory SWR cache stays warm. */
+    }
+  }
+  return next
+}
+
+function ensureHostChatMap(scope: string): Map<string, PersistedChatRecord> {
+  let map = memoryChatsByHost.get(scope)
+  if (map) return map
+  map = new Map()
+  const storage = safeStorage()
+  if (storage) {
+    try {
+      const raw = storage.getItem(CHATS_STORAGE_PREFIX + scope)
+      if (raw) {
+        const parsed = JSON.parse(raw) as PersistedChatRecord[]
+        if (Array.isArray(parsed)) {
+          for (const entry of parsed) {
+            if (
+              entry && typeof entry.canonicalKey === 'string' && entry.projection
+              && Array.isArray(entry.projection.turns)
+            ) {
+              map.set(entry.canonicalKey, entry)
+            }
+          }
+        }
+      }
+    } catch {
+      /* Ignore corrupted persisted cache. */
+    }
+  }
+  memoryChatsByHost.set(scope, map)
+  return map
+}
+
+function compactProjectionForStorage(projection: PaginatedSessionProjection): PaginatedSessionProjection {
+  const recentTurns = projection.turns.slice(-MAX_PERSISTED_CHAT_TURNS).map((turn): CordisXTurnProjection => ({
+    ...turn,
+    items: turn.items.map(item =>
+      typeof item.text === 'string' && item.text.length > MAX_PERSISTED_ITEM_CHARS
+        ? { ...item, text: item.text.slice(0, MAX_PERSISTED_ITEM_CHARS) + '…' }
+        : item
+    ),
+  }))
+  const trimmedOlder = projection.turns.length > MAX_PERSISTED_CHAT_TURNS
+  return {
+    ...projection,
+    turns: recentTurns,
+    hasOlderTurns: projection.hasOlderTurns || trimmedOlder,
+  }
+}
+
+export function readCachedSessionProjection(
+  hostId: string | undefined,
+  ref: Ref,
+): PaginatedSessionProjection | undefined {
+  const scope = normalizeHostScope(hostId)
+  const map = ensureHostChatMap(scope)
+  const canonical = key(ref)
+  const hit = map.get(canonical)
+  if (!hit) return undefined
+  if (
+    hit.projection.ref.providerId !== ref.providerId
+    || hit.projection.ref.remoteSessionId !== ref.remoteSessionId
+  ) {
+    return undefined
+  }
+  return hit.projection
+}
+
+export function writeCachedSessionProjection(
+  hostId: string | undefined,
+  projection: PaginatedSessionProjection,
+): void {
+  const scope = normalizeHostScope(hostId)
+  const map = ensureHostChatMap(scope)
+  const canonical = key(projection.ref)
+  map.delete(canonical)
+  map.set(canonical, {
+    canonicalKey: canonical,
+    projection,
+    updatedAt: Date.now(),
+  })
+  while (map.size > MAX_MEMORY_CHATS) {
+    const oldestKey = map.keys().next().value
+    if (oldestKey === undefined) break
+    map.delete(oldestKey)
+  }
+  const storage = safeStorage()
+  if (!storage) return
+  try {
+    const persistedCandidates = [...map.values()]
+      .slice(-MAX_PERSISTED_CHATS)
+      .map(entry => ({
+        ...entry,
+        projection: compactProjectionForStorage(entry.projection),
+      }))
+    while (persistedCandidates.length > 0) {
+      const serialized = JSON.stringify(persistedCandidates)
+      if (serialized.length <= MAX_PERSISTED_CHATS_JSON_CHARS || persistedCandidates.length === 1) {
+        if (serialized.length <= MAX_PERSISTED_CHATS_JSON_CHARS) {
+          storage.setItem(CHATS_STORAGE_PREFIX + scope, serialized)
+        }
+        break
+      }
+      persistedCandidates.shift()
+    }
+  } catch {
+    /* Storage quota full; memory LRU remains warm. */
+  }
+}
+
+/** Merge prepended older turns with a fresh latest-turns window without duplicating turn IDs. */
+export function mergePaginatedTurns(
+  olderTurns: readonly CordisXTurnProjection[],
+  latestTurns: readonly CordisXTurnProjection[],
+): readonly CordisXTurnProjection[] {
+  if (olderTurns.length === 0) return latestTurns
+  const latestIds = new Set(latestTurns.map(turn => turn.id))
+  const uniqueOlder = olderTurns.filter(turn => !latestIds.has(turn.id))
+  return uniqueOlder.length > 0 ? [...uniqueOlder, ...latestTurns] : latestTurns
+}
+
+export function resetConversationSwrCacheForTests(): void {
+  memoryCatalogByHost.clear()
+  memoryChatsByHost.clear()
+  const storage = safeStorage()
+  if (!storage) return
+  try {
+    for (const k of Object.keys(storage)) {
+      if (k.startsWith(CATALOG_STORAGE_PREFIX) || k.startsWith(CHATS_STORAGE_PREFIX)) {
+        storage.removeItem(k)
+      }
+    }
+  } catch {
+    /* Ignore in restricted environments. */
+  }
+}

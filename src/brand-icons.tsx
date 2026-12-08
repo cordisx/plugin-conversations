@@ -120,13 +120,60 @@ function CodexFallbackIcon({ className = 'cx-brand-icon' }: { className?: string
   )
 }
 
+function AntigravityFallbackIcon({ className = 'cx-brand-icon' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M8 1.5L9.8 6.2L14.5 8L9.8 9.8L8 14.5L6.2 9.8L1.5 8L6.2 6.2L8 1.5Z'
+        stroke='currentColor'
+        strokeWidth='1.35'
+        strokeLinejoin='round'
+      />
+      <circle cx='8' cy='8' r='1.35' fill='currentColor' />
+    </svg>
+  )
+}
+
+function ClaudeFallbackIcon({ className = 'cx-brand-icon' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M8 2V14M2 8H14M3.76 3.76L12.24 12.24M12.24 3.76L3.76 12.24'
+        stroke='currentColor'
+        strokeWidth='1.5'
+        strokeLinecap='round'
+      />
+    </svg>
+  )
+}
+
+function AidenFallbackIcon({ className = 'cx-brand-icon' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <rect x='2.25' y='3' width='11.5' height='10' rx='3' stroke='currentColor' strokeWidth='1.35' />
+      <circle cx='6' cy='8' r='1.1' fill='currentColor' />
+      <circle cx='10' cy='8' r='1.1' fill='currentColor' />
+    </svg>
+  )
+}
+
 export function RuntimeGlyph({ runtimeId, size = 14 }: { runtimeId?: string; size?: 14 | 16 | 18 | 20 }) {
-  const HostBrandIcon = resolveHostBrandIcon()
-  if (HostBrandIcon !== undefined) {
-    return <HostBrandIcon className='cx-brand-icon' kind='runtime' id={runtimeId} size={size} />
-  }
   const normalized = runtimeId?.trim().toLowerCase()
-  if (normalized === 'codex' || normalized === 'codex-ssh') return <CodexFallbackIcon />
+  const mappedId = normalized === 'antigravity' || normalized === 'agy-local'
+    ? 'agy'
+    : normalized === 'claude'
+    ? 'claude-code'
+    : normalized === 'aiden-local'
+    ? 'aiden'
+    : normalized
+  if (mappedId === 'agy') return <AntigravityFallbackIcon />
+  if (mappedId === 'aiden') return <AidenFallbackIcon />
+  const HostBrandIcon = resolveHostBrandIcon()
+  if (HostBrandIcon !== undefined && mappedId) {
+    return <HostBrandIcon className='cx-brand-icon' kind='runtime' id={mappedId} size={size} />
+  }
+  if (mappedId === 'codex' || mappedId === 'codex-ssh') return <CodexFallbackIcon />
+  if (mappedId === 'claude-code') return <ClaudeFallbackIcon />
   return <Icon name='runtime' className='cx-brand-icon' aria-hidden='true' />
 }
 
@@ -155,6 +202,18 @@ export function ModelGlyph(
   }
   if (isOpenAiModel(providerId, modelId)) return <OpenAIBrandIcon />
   return <Icon name='host:chat' className='cx-brand-icon' aria-hidden='true' />
+}
+
+export function resolveServiceDisplayLabel(
+  serviceId: string,
+  explicitLabel: string | undefined,
+  providerIcons?: ProviderIconMap,
+): string {
+  const cleanExplicit = explicitLabel?.trim()
+  if (cleanExplicit && cleanExplicit !== serviceId) return cleanExplicit
+  const fromCatalog = providerIcons?.get(serviceId)?.title?.trim()
+  if (fromCatalog) return fromCatalog
+  return cleanExplicit || serviceId
 }
 
 export function TriggerCaret() {

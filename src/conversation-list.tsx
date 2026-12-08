@@ -12,10 +12,17 @@ import { ComposerPopover } from './host-popover.js'
 import { ListToolbar } from './list-toolbar.js'
 import type { Copy } from './locales.js'
 import {
+  type NativeGroupDescriptor,
+  type NativeProjectDescriptor,
+  readNativeSessionMetadata,
+} from './native-session-metadata.js'
+import {
   buildConversationSections,
   collectAllTags,
   type ConversationSection,
   type GroupMode,
+  hasNativeBucketMetadata,
+  isSessionPinned,
   type OrganizationState,
 } from './organization.js'
 import { displayTitle } from './prefix.js'
@@ -43,6 +50,9 @@ type Props = {
   readonly t: Copy
   readonly notices?: ReactNode
   readonly sessions: readonly CordisXSessionSummary[]
+  readonly archivedCatalogSessions?: readonly CordisXSessionSummary[]
+  readonly nativeGroups?: readonly NativeGroupDescriptor[]
+  readonly nativeProjects?: readonly NativeProjectDescriptor[]
   readonly models: readonly CordisXModelDescriptor[]
   readonly runtimeTargets: readonly RuntimeTarget[]
   readonly org: OrganizationState
@@ -50,6 +60,8 @@ type Props = {
   readonly creating: boolean
   readonly filter: string
   readonly busy: boolean
+  readonly catalogLoaded?: boolean
+  readonly loadingMore?: boolean
   readonly unavailable: boolean
   readonly hasMore: boolean
   readonly canCreate: boolean
@@ -64,6 +76,7 @@ type Props = {
   readonly onFilterChange: (next: string) => void
   readonly onSearchSubmit: () => void
   readonly onLoadMore: () => void
+  readonly onRefreshList?: () => void
   readonly onOpenCreate: () => void
   readonly onSelectSession: (ref: Ref) => void
   readonly resolveSessionLink?: (ref: Ref) => Promise<string | undefined>
@@ -74,13 +87,13 @@ type Props = {
   readonly onSetSessionCustomTitle?: (ref: Ref, title: string) => void
   readonly onMenuError?: (error: unknown) => void
   readonly onGroupModeChange: (mode: GroupMode) => void
-  readonly onCreateGroup: (name: string) => void
   readonly onCreateGroupAndMove: (name: string, ref: Ref) => void
   readonly onRenameGroup: (groupId: string, name: string) => void
   readonly onDeleteGroup: (groupId: string) => void
   readonly onToggleSectionCollapsed: (sectionId: string) => void
-  readonly onTogglePin: (ref: Ref) => void
-  readonly onSetSessionGroup: (ref: Ref, groupId: string | null) => void
+  readonly onSetAllSectionsCollapsed?: (sectionIds: readonly string[], collapsed: boolean) => void
+  readonly onTogglePin: (ref: Ref, nativePinned: boolean) => void
+  readonly onSetSessionGroup: (ref: Ref, groupId: string | null, hasNativeBucket: boolean) => void
   readonly onSetSessionTags: (ref: Ref, tags: readonly string[]) => void
   readonly onMoveSession: (input: {
     readonly ref: Ref
@@ -88,6 +101,8 @@ type Props = {
     readonly targetSectionId: string
     readonly targetIndex: number
     readonly visibleKeysInTarget: readonly string[]
+    readonly nativePinned: boolean
+    readonly hasNativeBucket: boolean
   }) => void
   readonly onMoveSessionByDelta: (input: {
     readonly ref: Ref
@@ -101,6 +116,9 @@ export function ConversationList({
   t,
   notices,
   sessions,
+  archivedCatalogSessions = [],
+  nativeGroups = [],
+  nativeProjects = [],
   models,
   runtimeTargets,
   org,
@@ -108,6 +126,8 @@ export function ConversationList({
   creating,
   filter,
   busy,
+  catalogLoaded = true,
+  loadingMore = false,
   unavailable,
   hasMore,
   canCreate,
@@ -122,6 +142,7 @@ export function ConversationList({
   onFilterChange,
   onSearchSubmit,
   onLoadMore,
+  onRefreshList,
   onOpenCreate,
   onSelectSession,
   resolveSessionLink,
@@ -132,11 +153,11 @@ export function ConversationList({
   onSetSessionCustomTitle,
   onMenuError,
   onGroupModeChange,
-  onCreateGroup,
   onCreateGroupAndMove,
   onRenameGroup,
   onDeleteGroup,
   onToggleSectionCollapsed,
+  onSetAllSectionsCollapsed,
   onTogglePin,
   onSetSessionGroup,
   onSetSessionTags,
@@ -149,8 +170,6 @@ export function ConversationList({
     if (controlledSearchOpen === undefined) setUncontrolledSearchOpen(next)
     onSearchOpenChange?.(next)
   }
-  const [creatingGroup, setCreatingGroup] = useState(false)
-  const [newGroupName, setNewGroupName] = useState('')
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
   const [openGroupMenuId, setOpenGroupMenuId] = useState<string | null>(null)
@@ -161,9 +180,12 @@ export function ConversationList({
 
   const renameInputRef = useRef<HTMLInputElement>(null)
   const listScrollRef = useRef<HTMLDivElement>(null)
+  const loadMoreSentinelRef = useRef<HTMLDivElement>(null)
   const savedScrollTopRef = useRef(0)
   const activeDragRef = useRef<ActiveDrag | null>(null)
   const dragCleanupRef = useRef<(() => void) | null>(null)
+  const onLoadMoreRef = useRef(onLoadMore)
+  onLoadMoreRef.current = onLoadMore
   activeDragRef.current = activeDrag
 
   const sections = buildConversationSections({
@@ -171,6 +193,8 @@ export function ConversationList({
     org,
     models,
     runtimeTargets,
+    nativeGroups,
+    nativeProjects,
     t,
     searchTerm: filter,
   })
@@ -179,9 +203,11 @@ export function ConversationList({
 
   const allTags = collectAllTags(org)
   const archivedRecords = Object.values(org.archivedSessions)
+  const archivedKeys = new Set([
+    ...archivedRecords.map(rec => key(rec.ref)),
+    ...archivedCatalogSessions.map(s => key(s.ref)),
+  ])
   const selectedKey = !creating && selected ? key(selected) : undefined
-  const showSingleUngroupedFlat = org.groupMode === 'custom' && sections.length === 1
-    && sections[0]?.kind === 'ungrouped'
 
   useLayoutEffect(() => {
     if (archivedOpen) return
@@ -198,6 +224,25 @@ export function ConversationList({
       renameInputRef.current?.select()
     })
   }, [renamingGroupId])
+
+  // Infinite scroll cursor pagination via IntersectionObserver.
+  useEffect(() => {
+    if (archivedOpen || !hasMore || loadingMore) return
+    const sentinel = loadMoreSentinelRef.current
+    const root = listScrollRef.current
+    const Observer = sentinel?.ownerDocument.defaultView?.IntersectionObserver
+    if (!sentinel || !Observer) return
+    const observer = new Observer(
+      entries => {
+        if (entries.some(entry => entry.isIntersecting)) {
+          onLoadMoreRef.current()
+        }
+      },
+      { root, rootMargin: '160px 0px' },
+    )
+    observer.observe(sentinel)
+    return () => observer.disconnect()
+  }, [archivedOpen, hasMore, loadingMore, sections.length])
 
   const measureDropTarget = (clientY: number): DropTarget | null => {
     const container = listScrollRef.current
@@ -252,6 +297,8 @@ export function ConversationList({
       targetSectionId: current.dropTarget.sectionId,
       targetIndex: current.dropTarget.index,
       visibleKeysInTarget: targetSection.items.map(item => key(item.ref)),
+      nativePinned: readNativeSessionMetadata(current.session).pinned,
+      hasNativeBucket: hasNativeBucketMetadata(current.session),
     })
   }
 
@@ -297,15 +344,6 @@ export function ConversationList({
     })
   }
 
-  const submitNewGroup = () => {
-    const clean = newGroupName.trim()
-    if (!clean) return
-    onCreateGroup(clean)
-    if (org.groupMode !== 'custom') onGroupModeChange('custom')
-    setNewGroupName('')
-    setCreatingGroup(false)
-  }
-
   const submitRename = (groupId: string) => {
     const clean = renameDraft.trim()
     if (clean) onRenameGroup(groupId, clean)
@@ -315,7 +353,7 @@ export function ConversationList({
 
   const renderSectionIcon = (section: ConversationSection) => {
     if (section.kind === 'pinned') return <Icon name='host:pinned' className='cx-group-icon' aria-hidden='true' />
-    if (section.kind === 'custom') {
+    if (section.kind === 'custom' || section.kind === 'native-group' || section.kind === 'project') {
       return (
         <Icon
           name={section.collapsed ? 'host:folder' : 'host:folder-open'}
@@ -333,6 +371,8 @@ export function ConversationList({
   }
 
   const totalVisibleSessions = sections.reduce((sum, s) => sum + s.items.length, 0)
+  const sectionIds = sections.map(s => s.id)
+  const showInitialLoading = !unavailable && !catalogLoaded && sessions.length === 0
 
   return (
     <aside className='cx-chat-list' aria-label={t('sessions')}>
@@ -346,28 +386,47 @@ export function ConversationList({
         filter={filter}
         onFilterChange={onFilterChange}
         onSearchSubmit={onSearchSubmit}
-        archivedCount={archivedRecords.length}
+        archivedCount={archivedKeys.size}
         archivedOpen={archivedOpen}
         onArchivedOpenChange={onArchivedOpenChange}
-        creatingGroup={creatingGroup}
-        onCreatingGroupChange={setCreatingGroup}
-        newGroupName={newGroupName}
-        onNewGroupNameChange={setNewGroupName}
-        onSubmitNewGroup={submitNewGroup}
-        busy={busy}
-        canCreate={canCreate}
         canTaskControl={canTaskControl}
         headerActionsHosted={headerActionsHosted}
         showInlineCollapse={showInlineCollapse}
-        onOpenCreate={onOpenCreate}
         onCollapseList={onCollapseList}
+        onExpandAllSections={onSetAllSectionsCollapsed
+          ? () => onSetAllSectionsCollapsed(sectionIds, false)
+          : undefined}
+        onCollapseAllSections={onSetAllSectionsCollapsed
+          ? () => onSetAllSectionsCollapsed(sectionIds, true)
+          : undefined}
+        onRefreshList={onRefreshList}
       />
+
+      {!archivedOpen && canCreate && (
+        <div className='cx-new-chat-pinned-wrap'>
+          <button
+            type='button'
+            className='cx-new-chat-row'
+            disabled={busy}
+            aria-label={t('new.chat')}
+            aria-current={creating ? 'page' : undefined}
+            aria-pressed={creating}
+            onClick={onOpenCreate}
+          >
+            <span className='cx-new-chat-row-icon'>
+              <Icon name='create' className='cx-btn-icon' aria-hidden='true' />
+            </span>
+            <span className='cx-new-chat-row-label'>{t('new.chat')}</span>
+          </button>
+        </div>
+      )}
 
       {archivedOpen
         ? (
           <ArchivedList
             t={t}
             records={archivedRecords}
+            catalogArchivedSessions={archivedCatalogSessions}
             org={org}
             runtimeTargets={runtimeTargets}
             selectedKey={selectedKey}
@@ -391,7 +450,16 @@ export function ConversationList({
               if (swipedCardId) setSwipedCardId(null)
             }}
           >
-            {sections.length === 0 || (totalVisibleSessions === 0 && org.groups.length === 0)
+            {showInitialLoading
+              ? (
+                <div className='cx-list-skeleton' role='status' aria-label={t('list.loading')}>
+                  <span className='cx-list-skeleton-row' />
+                  <span className='cx-list-skeleton-row' />
+                  <span className='cx-list-skeleton-row' />
+                  <span className='cx-list-skeleton-row' />
+                </div>
+              )
+              : sections.length === 0 || (totalVisibleSessions === 0 && org.groups.length === 0)
               ? (
                 <p className='cx-list-empty'>
                   {unavailable
@@ -410,124 +478,124 @@ export function ConversationList({
                     key={section.id}
                     className='cx-group-section'
                     data-drop-section={section.id}
+                    data-section-kind={section.kind}
                     data-section-count={section.items.length}
                     data-drop-over={isDropSectionTarget && section.items.length === 0 ? 'true' : undefined}
                   >
-                    {!showSingleUngroupedFlat && (
-                      <div className='cx-group-header'>
-                        {isRenaming && section.groupId
-                          ? (
-                            <div className='cx-group-rename-row'>
-                              <input
-                                ref={renameInputRef}
-                                className='cx-inline-text-input'
-                                aria-label={t('group.rename')}
-                                maxLength={48}
-                                value={renameDraft}
-                                onChange={e => setRenameDraft(e.currentTarget.value)}
-                                onKeyDown={e => {
-                                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                                    e.preventDefault()
-                                    submitRename(section.groupId!)
-                                  } else if (e.key === 'Escape') {
-                                    e.preventDefault()
-                                    setRenamingGroupId(null)
+                    <div className='cx-group-header'>
+                      {isRenaming && section.groupId
+                        ? (
+                          <div className='cx-group-rename-row'>
+                            <input
+                              ref={renameInputRef}
+                              className='cx-inline-text-input'
+                              aria-label={t('group.rename')}
+                              maxLength={48}
+                              value={renameDraft}
+                              onChange={e => setRenameDraft(e.currentTarget.value)}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                                  e.preventDefault()
+                                  submitRename(section.groupId!)
+                                } else if (e.key === 'Escape') {
+                                  e.preventDefault()
+                                  setRenamingGroupId(null)
+                                }
+                              }}
+                            />
+                            <Button
+                              variant='secondary'
+                              disabled={!renameDraft.trim()}
+                              onClick={() => submitRename(section.groupId!)}
+                            >
+                              {t('group.save')}
+                            </Button>
+                          </div>
+                        )
+                        : (
+                          <>
+                            <button
+                              type='button'
+                              className='cx-group-toggle'
+                              aria-expanded={!section.collapsed}
+                              aria-label={`${section.label} (${section.items.length})`}
+                              title={section.projectPath ? `${section.label} · ${section.projectPath}` : section.label}
+                              onClick={() => onToggleSectionCollapsed(section.id)}
+                            >
+                              <span
+                                className='cx-group-chevron'
+                                data-collapsed={section.collapsed ? 'true' : undefined}
+                                aria-hidden='true'
+                              >
+                                ▾
+                              </span>
+                              {renderSectionIcon(section)}
+                              <span className='cx-group-title'>{section.label}</span>
+                              <span className='cx-group-count'>{section.items.length}</span>
+                            </button>
+                            {section.kind === 'custom' && section.groupId && (
+                              <div className='cx-group-header-actions'>
+                                <ComposerPopover
+                                  open={openGroupMenuId === section.groupId}
+                                  onOpenChange={open => setOpenGroupMenuId(open ? section.groupId! : null)}
+                                  placement='bottom'
+                                  align='end'
+                                  role='menu'
+                                  aria-label={t('group.actions')}
+                                  className='cx-composer-menu cx-group-actions-menu'
+                                  trigger={
+                                    <button
+                                      type='button'
+                                      className='cx-group-action-btn'
+                                      aria-label={t('group.actions')}
+                                      title={t('group.actions')}
+                                      aria-haspopup='menu'
+                                      aria-expanded={openGroupMenuId === section.groupId}
+                                      onClick={() =>
+                                        setOpenGroupMenuId(cur => cur === section.groupId ? null : section.groupId!)}
+                                    >
+                                      <Icon name='host:more' className='cx-row-action-icon' aria-hidden='true' />
+                                    </button>
                                   }
-                                }}
-                              />
-                              <Button
-                                variant='secondary'
-                                disabled={!renameDraft.trim()}
-                                onClick={() => submitRename(section.groupId!)}
-                              >
-                                {t('group.save')}
-                              </Button>
-                            </div>
-                          )
-                          : (
-                            <>
-                              <button
-                                type='button'
-                                className='cx-group-toggle'
-                                aria-expanded={!section.collapsed}
-                                aria-label={`${section.label} (${section.items.length})`}
-                                onClick={() => onToggleSectionCollapsed(section.id)}
-                              >
-                                <span
-                                  className='cx-group-chevron'
-                                  data-collapsed={section.collapsed ? 'true' : undefined}
-                                  aria-hidden='true'
-                                >
-                                  ▾
-                                </span>
-                                {renderSectionIcon(section)}
-                                <span className='cx-group-title'>{section.label}</span>
-                                <span className='cx-group-count'>{section.items.length}</span>
-                              </button>
-                              {section.kind === 'custom' && section.groupId && (
-                                <div className='cx-group-header-actions'>
-                                  <ComposerPopover
-                                    open={openGroupMenuId === section.groupId}
-                                    onOpenChange={open => setOpenGroupMenuId(open ? section.groupId! : null)}
-                                    placement='bottom'
-                                    align='end'
-                                    role='menu'
-                                    aria-label={t('group.actions')}
-                                    className='cx-composer-menu cx-group-actions-menu'
-                                    trigger={
+                                  content={
+                                    <>
                                       <button
                                         type='button'
-                                        className='cx-group-action-btn'
-                                        aria-label={t('group.actions')}
-                                        title={t('group.actions')}
-                                        aria-haspopup='menu'
-                                        aria-expanded={openGroupMenuId === section.groupId}
-                                        onClick={() =>
-                                          setOpenGroupMenuId(cur => cur === section.groupId ? null : section.groupId!)}
+                                        role='menuitem'
+                                        className='cx-composer-menu-item'
+                                        onClick={() => {
+                                          setOpenGroupMenuId(null)
+                                          setRenamingGroupId(section.groupId!)
+                                          setRenameDraft(section.label)
+                                        }}
                                       >
-                                        <Icon name='host:more' className='cx-row-action-icon' aria-hidden='true' />
+                                        <span className='cx-btn-content'>
+                                          <Icon name='host:edit' className='cx-menu-icon' aria-hidden='true' />
+                                          <span>{t('group.rename')}</span>
+                                        </span>
                                       </button>
-                                    }
-                                    content={
-                                      <>
-                                        <button
-                                          type='button'
-                                          role='menuitem'
-                                          className='cx-composer-menu-item'
-                                          onClick={() => {
-                                            setOpenGroupMenuId(null)
-                                            setRenamingGroupId(section.groupId!)
-                                            setRenameDraft(section.label)
-                                          }}
-                                        >
-                                          <span className='cx-btn-content'>
-                                            <Icon name='host:edit' className='cx-menu-icon' aria-hidden='true' />
-                                            <span>{t('group.rename')}</span>
-                                          </span>
-                                        </button>
-                                        <button
-                                          type='button'
-                                          role='menuitem'
-                                          className='cx-composer-menu-item cx-menu-item-danger'
-                                          onClick={() => {
-                                            setOpenGroupMenuId(null)
-                                            onDeleteGroup(section.groupId!)
-                                          }}
-                                        >
-                                          <span className='cx-btn-content'>
-                                            <Icon name='host:delete' className='cx-menu-icon' aria-hidden='true' />
-                                            <span>{t('group.delete')}</span>
-                                          </span>
-                                        </button>
-                                      </>
-                                    }
-                                  />
-                                </div>
-                              )}
-                            </>
-                          )}
-                      </div>
-                    )}
+                                      <button
+                                        type='button'
+                                        role='menuitem'
+                                        className='cx-composer-menu-item cx-menu-item-danger'
+                                        onClick={() => {
+                                          setOpenGroupMenuId(null)
+                                          onDeleteGroup(section.groupId!)
+                                        }}
+                                      >
+                                        <span className='cx-btn-content'>
+                                          <Icon name='host:delete' className='cx-menu-icon' aria-hidden='true' />
+                                          <span>{t('group.delete')}</span>
+                                        </span>
+                                      </button>
+                                    </>
+                                  }
+                                />
+                              </div>
+                            )}
+                          </>
+                        )}
+                    </div>
 
                     {!section.collapsed && (
                       <div className='cx-group-items'>
@@ -541,6 +609,8 @@ export function ConversationList({
                             const canonical = key(session.ref)
                             const cardInstanceId = `${section.id}::${canonical}`
                             const meta = org.sessions[canonical]
+                            const nativePinned = readNativeSessionMetadata(session).pinned
+                            const pinned = isSessionPinned(org, session)
                             const runtime = resolveSessionRuntime(runtimeTargets, session)
                             const cardControlCaps = resolveSessionControlCapabilities({
                               supportedCapabilities: canTaskControl ? ['tasks.control'] : [],
@@ -565,7 +635,7 @@ export function ConversationList({
                                 cardIndex={index}
                                 runtime={runtime}
                                 isSelected={selectedKey === canonical}
-                                isPinned={meta?.pinned === true}
+                                isPinned={pinned}
                                 tags={meta?.tags ?? []}
                                 isSwipedOpen={swipedCardId === cardInstanceId}
                                 isMenuOpen={openCardMenu !== null && key(openCardMenu.session.ref) === canonical
@@ -582,7 +652,7 @@ export function ConversationList({
                                   setSwipedCardId(null)
                                   onSelectSession(session.ref)
                                 }}
-                                onTogglePin={() => onTogglePin(session.ref)}
+                                onTogglePin={() => onTogglePin(session.ref, nativePinned)}
                                 onArchiveOrRestore={() => onArchiveOrRestore(session)}
                                 onSwipeOpenChange={open => setSwipedCardId(open ? cardInstanceId : null)}
                                 onOpenMenu={anchor =>
@@ -611,9 +681,9 @@ export function ConversationList({
               })}
 
             {hasMore && (
-              <div className='cx-list-more'>
-                <Button variant='ghost' disabled={busy} onClick={onLoadMore}>
-                  {t('more')}
+              <div ref={loadMoreSentinelRef} className='cx-list-more'>
+                <Button variant='ghost' disabled={loadingMore || busy} onClick={onLoadMore}>
+                  {loadingMore ? t('list.loading.more') : t('more')}
                 </Button>
               </div>
             )}
@@ -623,6 +693,10 @@ export function ConversationList({
       {openCardMenu && (() => {
         const canonical = key(openCardMenu.session.ref)
         const meta = org.sessions[canonical]
+        const nativePinned = readNativeSessionMetadata(openCardMenu.session).pinned
+        const pinned = isSessionPinned(org, openCardMenu.session)
+        const nativeBucket = hasNativeBucketMetadata(openCardMenu.session)
+        const hasActiveNativeBucket = nativeBucket && !meta?.groupId && !meta?.unassignedGroup
         const idx = openCardMenu.orderedSectionKeys.indexOf(canonical)
         const menuControlCaps = resolveSessionControlCapabilities({
           supportedCapabilities: canTaskControl ? ['tasks.control'] : [],
@@ -636,7 +710,8 @@ export function ConversationList({
             customTitle={meta?.customTitle}
             groups={org.groups}
             currentGroupId={meta?.groupId ?? null}
-            isPinned={meta?.pinned === true}
+            hasActiveNativeBucket={hasActiveNativeBucket}
+            isPinned={pinned}
             tags={meta?.tags ?? []}
             allTags={allTags}
             canMoveUp={idx > 0}
@@ -650,12 +725,15 @@ export function ConversationList({
               setOpenCardMenu(null)
               if (restoreFocus) requestAnimationFrame(() => restore?.())
             }}
-            onTogglePin={() => onTogglePin(openCardMenu.session.ref)}
+            onTogglePin={() => onTogglePin(openCardMenu.session.ref, nativePinned)}
             onSetCustomTitle={onSetSessionCustomTitle
               ? title => onSetSessionCustomTitle(openCardMenu.session.ref, title)
               : undefined}
-            onSetGroup={groupId => onSetSessionGroup(openCardMenu.session.ref, groupId)}
-            onCreateGroupAndMove={name => onCreateGroupAndMove(name, openCardMenu.session.ref)}
+            onSetGroup={groupId => onSetSessionGroup(openCardMenu.session.ref, groupId, nativeBucket)}
+            onCreateGroupAndMove={name => {
+              onCreateGroupAndMove(name, openCardMenu.session.ref)
+              if (org.groupMode !== 'custom') onGroupModeChange('custom')
+            }}
             onSetTags={nextTags => onSetSessionTags(openCardMenu.session.ref, nextTags)}
             onMoveDelta={delta =>
               onMoveSessionByDelta({

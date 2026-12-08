@@ -81,6 +81,32 @@ test('manages generation-scoped header commands, availability, unmount cleanup, 
   unbindSecond()
   assert.equal(active.size, 0)
 
+  // Secondary overflow header commands register and invoke cleanly when handlers are provided.
+  const observedModes = []
+  let archivedToggles = 0
+  let refreshes = 0
+  const unbindExtended = bridge.bind({
+    toggleSearch: () => {},
+    setGroupMode: mode => observedModes.push(mode),
+    toggleArchived: () => {
+      archivedToggles += 1
+    },
+    refreshList: () => {
+      refreshes += 1
+    },
+  })
+  assert.ok(active.has('group-mode-project'))
+  assert.ok(active.has('toggle-archived'))
+  assert.ok(active.has('refresh-list'))
+  active.get('group-mode-project').handler()
+  active.get('toggle-archived').handler()
+  active.get('refresh-list').handler()
+  assert.deepEqual(observedModes, ['project'])
+  assert.equal(archivedToggles, 1)
+  assert.equal(refreshes, 1)
+  unbindExtended()
+  assert.equal(active.size, 0)
+
   // Generation disposal cleans up any live commands and blocks subsequent binds.
   bridge.bind({ toggleSearch: () => {}, openCreate: () => {} })
   bridge.setCanCreate(true)
@@ -92,11 +118,14 @@ test('manages generation-scoped header commands, availability, unmount cleanup, 
   assert.equal(active.size, 0)
 })
 
-test('list toolbar exposes responsive group tabs, icon-only archive toggle, and search close paths without touching Host DOM', async () => {
+test('list toolbar exposes 2-row standard header, 5 responsive group tabs, active search toggle without close-search button, and zero Host DOM piercing', async () => {
   const source = await readFile(new URL('../src/list-toolbar.tsx', import.meta.url), 'utf8')
   const css = await readFile(new URL('../src/list-toolbar.css', import.meta.url), 'utf8')
   assert.match(source, /event\.key === 'Escape'/u)
-  assert.match(source, /aria-label=\{t\('search\.close'\)\}/u)
+  assert.doesNotMatch(source, /aria-label=\{t\('search\.close'\)\}/u)
+  assert.match(source, /aria-pressed=\{searchOpen \|\| hasActiveFilter\}/u)
+  assert.match(source, /cx-list-active-filter/u)
+  assert.match(source, /cx-archived-banner/u)
   assert.match(source, /role='tablist'/u)
   assert.match(source, /handleGroupTabsKeyDown/u)
   assert.match(source, /ResizeObserver/u)

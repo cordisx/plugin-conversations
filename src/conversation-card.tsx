@@ -8,16 +8,19 @@ import {
 } from 'cordisx/react'
 import type { CordisXSessionSummary } from 'cordisx/contracts'
 import { Icon, StatusBadge } from 'cordisx/ui'
-import { ModelGlyph, RuntimeGlyph } from './brand-icons.js'
+import { RuntimeGlyph } from './brand-icons.js'
 import { attachCardGestureController, type CardGestureController } from './card-gesture-controller.js'
 import type { CardMenuAnchor } from './conversation-card-menu.js'
 import { type Copy, stateLabel } from './locales.js'
+import { readNativeSessionMetadata } from './native-session-metadata.js'
+import { PINNED_SECTION_ID } from './organization.js'
 import { displayTitle } from './prefix.js'
+import { workspaceDisplayName } from './runtime-targets.js'
 
 type DivPointerEvent = Parameters<NonNullable<DOMAttributes<HTMLDivElement>['onPointerDown']>>[0]
 
-const ACTION_BUTTON_WIDTH = 30
-const ACTION_TRAY_PADDING = 10
+const ACTION_BUTTON_WIDTH = 28
+const ACTION_TRAY_PADDING = 8
 
 type Props = {
   readonly t: Copy
@@ -179,11 +182,24 @@ export function ConversationCard({
     }
   }
 
+  const native = readNativeSessionMetadata(session)
   const title = customTitle || displayTitle(session.title, session.ref.remoteSessionId)
-  const runtimeLabel = runtime ? `${t('runtime.short')}: ${runtime.runtimeLabel}` : t('runtime.short')
-  const visibleTags = tags.slice(0, 2)
-  const extraTagCount = tags.length - visibleTags.length
+  const effectiveRuntimeId = runtime?.runtimeId ?? native.runtimeId
+  const effectiveRuntimeName = runtime?.runtimeLabel ?? native.runtimeLabel
+  const runtimeLabel = effectiveRuntimeName
+    ? `${t('runtime.short')}: ${effectiveRuntimeName}`
+    : t('runtime.short')
+  const projectHint = native.projectName || workspaceDisplayName(session.cwd)
+  const rowTooltip = [
+    title,
+    effectiveRuntimeName,
+    projectHint,
+    session.model.modelId,
+  ].filter(Boolean).join(' · ')
+  const firstTag = tags[0]
+  const extraTagCount = tags.length > 1 ? tags.length - 1 : 0
   const archiveLabel = session.state === 'archived' ? t('card.restore') : t('card.archive')
+  const showPinMark = isPinned && sectionId !== PINNED_SECTION_ID
 
   return (
     <div
@@ -197,6 +213,7 @@ export function ConversationCard({
       data-drop-card='true'
       data-section-id={sectionId}
       data-card-index={cardIndex}
+      data-action-count={actionCount}
       onContextMenu={handleContextMenu}
     >
       {dropIndicator === 'before' && <div className='cx-drop-indicator cx-drop-indicator-before' aria-hidden='true' />}
@@ -213,46 +230,39 @@ export function ConversationCard({
           className='cx-conversation-row'
           draggable={false}
           aria-pressed={isSelected}
+          aria-current={isSelected ? 'page' : undefined}
+          title={rowTooltip}
           onClick={handleRowClick}
           onKeyDown={handleRowKeyDown}
         >
-          <span className='cx-row-top'>
-            <span className='cx-row-title-wrap'>
-              {isPinned && (
-                <Icon
-                  name='host:pinned'
-                  className='cx-row-pin-mark'
-                  aria-label={t('group.pinned')}
-                />
-              )}
-              <strong className='cx-row-title' title={title}>{title}</strong>
-            </span>
-            {session.state !== 'active' && (
-              <StatusBadge tone={session.state === 'archived' ? 'neutral' : 'warning'}>
-                {stateLabel(session.state, t)}
-              </StatusBadge>
+          <span className='cx-row-runtime-icon' role='img' aria-label={runtimeLabel}>
+            <RuntimeGlyph runtimeId={effectiveRuntimeId} size={16} />
+          </span>
+          <span className='cx-row-title-wrap'>
+            <span className='cx-row-title'>{title}</span>
+            {showPinMark && (
+              <Icon
+                name='host:pinned'
+                className='cx-row-pin-mark'
+                aria-label={t('group.pinned')}
+              />
             )}
           </span>
-          <small
-            className='cx-row-meta cx-option-identity'
-            title={`${runtime ? `${runtime.runtimeLabel} · ` : ''}${session.ref.providerId} · ${session.model.modelId}`}
-          >
-            <span className='cx-row-runtime-icon' role='img' aria-label={runtimeLabel} title={runtimeLabel}>
-              <RuntimeGlyph runtimeId={runtime?.runtimeId} />
+          {(firstTag || session.state !== 'active') && (
+            <span className='cx-row-trailing'>
+              {firstTag && (
+                <span className='cx-row-tags' aria-label={t('tags.heading')}>
+                  <span className='cx-row-tag-pill'>{firstTag}</span>
+                  {extraTagCount > 0 && <span className='cx-row-tag-pill'>+{extraTagCount}</span>}
+                </span>
+              )}
+              {session.state !== 'active' && (
+                <StatusBadge tone={session.state === 'archived' ? 'neutral' : 'warning'}>
+                  {stateLabel(session.state, t)}
+                </StatusBadge>
+              )}
             </span>
-            <ModelGlyph providerId={session.ref.providerId} modelId={session.model.modelId} />
-            <span className='cx-model-option-name'>{session.model.modelId}</span>
-            {visibleTags.length > 0 && (
-              <span className='cx-row-tags' aria-label={t('tags.heading')}>
-                {visibleTags.map(tag => (
-                  <span key={tag} className='cx-row-tag-pill'>
-                    {tag}
-                  </span>
-                ))}
-                {extraTagCount > 0 && <span className='cx-row-tag-pill'>+{extraTagCount}</span>}
-              </span>
-            )}
-          </small>
+          )}
         </button>
       </div>
 

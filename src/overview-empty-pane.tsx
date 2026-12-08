@@ -7,6 +7,7 @@ type Props = {
   readonly t: Copy
   readonly showExpandListButton: boolean
   readonly unavailable: boolean
+  readonly catalogLoaded?: boolean
   readonly hasSessions: boolean
   readonly canCreate: boolean
   readonly busy: boolean
@@ -18,6 +19,7 @@ export function OverviewEmptyPane({
   t,
   showExpandListButton,
   unavailable,
+  catalogLoaded = true,
   hasSessions,
   canCreate,
   busy,
@@ -44,23 +46,31 @@ export function OverviewEmptyPane({
         </header>
       )}
       <div className='cx-empty-state'>
-        <EmptyState
-          title={unavailable
-            ? t('no.connection')
-            : hasSessions
-            ? t('select.chat')
-            : t('empty')}
-          action={!unavailable && !hasSessions && canCreate
-            ? (
-              <Button variant='secondary' disabled={busy} onClick={onOpenCreate}>
-                <span className='cx-btn-content'>
-                  <Icon name='create' className='cx-btn-icon' aria-hidden='true' />
-                  <span>{t('new.chat')}</span>
-                </span>
-              </Button>
-            )
-            : undefined}
-        />
+        {!unavailable && !catalogLoaded && !hasSessions
+          ? (
+            <p className='cx-empty-text' role='status'>
+              {t('list.loading')}
+            </p>
+          )
+          : (
+            <EmptyState
+              title={unavailable
+                ? t('no.connection')
+                : hasSessions
+                ? t('select.chat')
+                : t('empty')}
+              action={!unavailable && !hasSessions && canCreate
+                ? (
+                  <Button variant='secondary' disabled={busy} onClick={onOpenCreate}>
+                    <span className='cx-btn-content'>
+                      <Icon name='create' className='cx-btn-icon' aria-hidden='true' />
+                      <span>{t('new.chat')}</span>
+                    </span>
+                  </Button>
+                )
+                : undefined}
+            />
+          )}
       </div>
     </section>
   )

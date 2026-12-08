@@ -1,13 +1,20 @@
 import type { CordisXModelDescriptor, CordisXSessionSummary } from 'cordisx/contracts'
 import type { ArchivedSessionRecord } from './archived-sessions.js'
 import type { Copy } from './locales.js'
+import {
+  type NativeGroupDescriptor,
+  type NativeProjectDescriptor,
+  readNativeSessionMetadata,
+} from './native-session-metadata.js'
+import { extractSessionIdFromSearchUri } from './overview-search.js'
 import { displayTitle } from './prefix.js'
-import { resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
+import { resolveSessionRuntime, type RuntimeTarget, workspaceDisplayName } from './runtime-targets.js'
 import { key, normalizeSessionRef, type PersistedSessionRef, type Ref } from './session.js'
 
 export const ORGANIZATION_DOC_ID = 'conversations-org-v1'
 export const PINNED_SECTION_ID = '__pinned__'
 export const CUSTOM_UNGROUPED_SECTION_ID = 'custom:'
+export const PROJECT_UNASSIGNED_SECTION_ID = 'project:'
 export const TAG_UNTAGGED_SECTION_ID = 'tag:'
 
 const MAX_GROUP_NAME_LENGTH = 48
@@ -16,7 +23,7 @@ const MAX_TAG_LENGTH = 32
 const MAX_TAGS_PER_SESSION = 12
 const MAX_CUSTOM_TITLE_LENGTH = 80
 
-export type GroupMode = 'custom' | 'model' | 'runtime' | 'tag'
+export type GroupMode = 'custom' | 'project' | 'model' | 'runtime' | 'tag'
 
 export type UserGroup = {
   readonly id: string
@@ -27,6 +34,9 @@ export type UserGroup = {
 export type SessionOrgRecord = {
   readonly ref: PersistedSessionRef
   readonly groupId?: string | null
+  /** Explicit opt-out from native folder/project grouping in default view. */
+  readonly unassignedGroup?: boolean
+  /** `true` = pinned in CordisX; `false` = explicitly unpinned overriding native pin. */
   readonly pinned?: boolean
   readonly tags?: readonly string[]
   /** Plugin-held display title for this view only; never mutates the native session title. */
@@ -45,10 +55,20 @@ export type OrganizationState = {
 
 export type ConversationSection = {
   readonly id: string
-  readonly kind: 'pinned' | 'custom' | 'ungrouped' | 'model' | 'runtime' | 'tag' | 'untagged'
+  readonly kind:
+    | 'pinned'
+    | 'custom'
+    | 'native-group'
+    | 'project'
+    | 'ungrouped'
+    | 'model'
+    | 'runtime'
+    | 'tag'
+    | 'untagged'
   readonly label: string
   readonly groupId?: string
   readonly runtimeId?: string
+  readonly projectPath?: string
   readonly modelIdentity?: { readonly providerId: string; readonly modelId: string }
   readonly tagName?: string
   readonly collapsed: boolean
@@ -70,6 +90,14 @@ export function emptyOrganizationState(): OrganizationState {
 
 export function customGroupSectionId(groupId: string): string {
   return `custom:${groupId}`
+}
+
+export function nativeGroupSectionId(groupKey: string): string {
+  return `native-group:${groupKey}`
+}
+
+export function projectSectionId(projectKey: string): string {
+  return `project:${projectKey}`
 }
 
 export function modelSectionId(providerId: string, modelId: string): string {
@@ -111,6 +139,18 @@ export function normalizeTags(rawTags: readonly string[]): readonly string[] {
   return result
 }
 
+export function isSessionPinned(state: OrganizationState, session: CordisXSessionSummary): boolean {
+  const meta = state.sessions[key(session.ref)]
+  if (meta?.pinned === true) return true
+  if (meta?.pinned === false) return false
+  return readNativeSessionMetadata(session).pinned
+}
+
+export function hasNativeBucketMetadata(session: CordisXSessionSummary): boolean {
+  const native = readNativeSessionMetadata(session)
+  return Boolean(native.groupName || native.projectName)
+}
+
 export function setGroupMode(state: OrganizationState, groupMode: GroupMode): OrganizationState {
   if (state.groupMode === groupMode) return state
   return { ...state, groupMode }
@@ -119,6 +159,21 @@ export function setGroupMode(state: OrganizationState, groupMode: GroupMode): Or
 export function setListCollapsed(state: OrganizationState, listCollapsed: boolean): OrganizationState {
   if (state.listCollapsed === listCollapsed) return state
   return { ...state, listCollapsed }
+}
+
+export function setAllSectionsCollapsed(
+  state: OrganizationState,
+  sectionIds: readonly string[],
+  collapsed: boolean,
+): OrganizationState {
+  const groups = state.groups.map(group => ({ ...group, collapsed }))
+  const collapsedSections = { ...state.collapsedSections }
+  for (const id of sectionIds) {
+    if (id.startsWith('custom:') && id !== CUSTOM_UNGROUPED_SECTION_ID) continue
+    if (collapsed) collapsedSections[id] = true
+    else delete collapsedSections[id]
+  }
+  return { ...state, groups, collapsedSections }
 }
 
 export function createGroup(
@@ -242,13 +297,18 @@ export function setSessionCustomTitle(state: OrganizationState, ref: Ref, rawTit
   return { ...state, sessions }
 }
 
-export function toggleSessionPin(state: OrganizationState, ref: Ref): OrganizationState {
+export function toggleSessionPin(
+  state: OrganizationState,
+  ref: Ref,
+  nativePinned = false,
+): OrganizationState {
   const canonical = key(ref)
-  const wasPinned = state.sessions[canonical]?.pinned === true
+  const currentPin = state.sessions[canonical]?.pinned
+  const wasPinned = currentPin ?? nativePinned
   const sessions = upsertSession(state, ref, entry => {
     if (wasPinned) {
       const { pinned: _removed, ...rest } = entry
-      return rest
+      return nativePinned ? { ...rest, pinned: false } : rest
     }
     return { ...entry, pinned: true }
   })
@@ -261,16 +321,21 @@ export function toggleSessionPin(state: OrganizationState, ref: Ref): Organizati
   return { ...state, sessions, order }
 }
 
-export function setSessionGroup(state: OrganizationState, ref: Ref, groupId: string | null): OrganizationState {
+export function setSessionGroup(
+  state: OrganizationState,
+  ref: Ref,
+  groupId: string | null,
+  hasNativeBucket = false,
+): OrganizationState {
   if (groupId !== null && !state.groups.some(g => g.id === groupId)) return state
   const canonical = key(ref)
   const previousGroupId = state.sessions[canonical]?.groupId ?? null
   const sessions = upsertSession(state, ref, entry => {
+    const { groupId: _removedGroup, unassignedGroup: _removedUnassigned, ...rest } = entry
     if (groupId === null) {
-      const { groupId: _removed, ...rest } = entry
-      return rest
+      return hasNativeBucket ? { ...rest, unassignedGroup: true } : rest
     }
-    return { ...entry, groupId }
+    return { ...rest, groupId }
   })
   const prevBucket = previousGroupId ? customGroupSectionId(previousGroupId) : CUSTOM_UNGROUPED_SECTION_ID
   const nextBucket = groupId ? customGroupSectionId(groupId) : CUSTOM_UNGROUPED_SECTION_ID
@@ -305,10 +370,20 @@ export function moveSession(
     readonly targetIndex: number
     readonly visibleKeysInTarget: readonly string[]
     readonly mode: GroupMode
+    readonly nativePinned?: boolean
+    readonly hasNativeBucket?: boolean
   },
 ): OrganizationState {
   const canonical = key(input.ref)
-  const { sourceSectionId, targetSectionId, targetIndex, visibleKeysInTarget, mode } = input
+  const {
+    sourceSectionId,
+    targetSectionId,
+    targetIndex,
+    visibleKeysInTarget,
+    mode,
+    nativePinned = false,
+    hasNativeBucket = false,
+  } = input
 
   if (targetSectionId === PINNED_SECTION_ID) {
     const sessions = upsertSession(state, input.ref, entry => ({ ...entry, pinned: true }))
@@ -316,18 +391,41 @@ export function moveSession(
     return { ...state, sessions, order }
   }
 
+  const clearPinEntry = (entry: SessionOrgRecord): SessionOrgRecord => {
+    const keepExplicitUnpin = nativePinned
+      || entry.pinned === false
+      || (sourceSectionId === PINNED_SECTION_ID && entry.pinned !== true)
+    const { pinned: _removed, ...rest } = entry
+    return keepExplicitUnpin ? { ...rest, pinned: false } : rest
+  }
+
   if (mode === 'custom') {
-    if (targetSectionId !== CUSTOM_UNGROUPED_SECTION_ID && !targetSectionId.startsWith('custom:')) return state
+    const leavingPinned = sourceSectionId === PINNED_SECTION_ID && targetSectionId !== PINNED_SECTION_ID
+    const isCustomTarget = targetSectionId === CUSTOM_UNGROUPED_SECTION_ID || targetSectionId.startsWith('custom:')
+    if (!isCustomTarget) {
+      if (sourceSectionId !== targetSectionId && !leavingPinned) return state
+      const sessions = leavingPinned ? upsertSession(state, input.ref, clearPinEntry) : state.sessions
+      let order = leavingPinned ? removeFromBucketOrder(state.order, PINNED_SECTION_ID, canonical) : state.order
+      order = insertIntoBucketOrder(order, targetSectionId, canonical, visibleKeysInTarget, targetIndex)
+      return { ...state, sessions, order }
+    }
     const targetGroupId = targetSectionId === CUSTOM_UNGROUPED_SECTION_ID
       ? null
       : targetSectionId.slice('custom:'.length)
     if (targetGroupId !== null && !state.groups.some(g => g.id === targetGroupId)) return state
 
-    const sessions = upsertSession(state, input.ref, entry => ({
-      ref: entry.ref,
-      ...(targetGroupId ? { groupId: targetGroupId } : {}),
-      ...(entry.tags?.length ? { tags: entry.tags } : {}),
-    }))
+    const movingOutOfNative = targetGroupId === null
+      && (hasNativeBucket || sourceSectionId.startsWith('native-group:') || sourceSectionId.startsWith('project:'))
+
+    const sessions = upsertSession(state, input.ref, entry => {
+      const unpinned = clearPinEntry(entry)
+      const { groupId: _removedGroup, unassignedGroup: _removedUnassigned, ...rest } = unpinned
+      return {
+        ...rest,
+        ...(targetGroupId ? { groupId: targetGroupId } : {}),
+        ...(movingOutOfNative ? { unassignedGroup: true } : {}),
+      }
+    })
     let order = removeFromBucketOrder(state.order, PINNED_SECTION_ID, canonical)
     if (sourceSectionId !== targetSectionId) {
       order = removeFromBucketOrder(order, sourceSectionId, canonical)
@@ -343,7 +441,8 @@ export function moveSession(
       ? sourceSectionId.slice('tag:'.length)
       : null
     const sessions = upsertSession(state, input.ref, entry => {
-      const existingTags = entry.tags ?? []
+      const unpinned = clearPinEntry(entry)
+      const existingTags = unpinned.tags ?? []
       let nextTags: readonly string[]
       if (targetTag === null) {
         nextTags = []
@@ -353,9 +452,9 @@ export function moveSession(
           : existingTags
         nextTags = normalizeTags([...filtered, targetTag])
       }
+      const { tags: _removedTags, ...rest } = unpinned
       return {
-        ref: entry.ref,
-        ...(entry.groupId ? { groupId: entry.groupId } : {}),
+        ...rest,
         ...(nextTags.length > 0 ? { tags: nextTags } : {}),
       }
     })
@@ -370,10 +469,7 @@ export function moveSession(
   const leavingPinned = sourceSectionId === PINNED_SECTION_ID && targetSectionId !== PINNED_SECTION_ID
   if (sourceSectionId !== targetSectionId && !leavingPinned) return state
   const sessions = leavingPinned
-    ? upsertSession(state, input.ref, entry => {
-      const { pinned: _removed, ...rest } = entry
-      return rest
-    })
+    ? upsertSession(state, input.ref, clearPinEntry)
     : state.sessions
   let order = leavingPinned ? removeFromBucketOrder(state.order, PINNED_SECTION_ID, canonical) : state.order
   order = insertIntoBucketOrder(order, targetSectionId, canonical, visibleKeysInTarget, targetIndex)
@@ -423,17 +519,31 @@ export function collectAllTags(state: OrganizationState): readonly string[] {
 function sortByManualOrder(
   items: readonly CordisXSessionSummary[],
   manualOrder: readonly string[] | undefined,
+  fallbackOrder?: (item: CordisXSessionSummary) => number | undefined,
 ): readonly CordisXSessionSummary[] {
-  if (!manualOrder?.length || items.length <= 1) return items
-  const rank = new Map(manualOrder.map((k, index) => [k, index]))
+  if (items.length <= 1) return items
+  const rank = manualOrder?.length ? new Map(manualOrder.map((k, index) => [k, index])) : undefined
+  if (!rank && !fallbackOrder) return items
   return [...items].sort((a, b) => {
-    const rankA = rank.get(key(a.ref))
-    const rankB = rank.get(key(b.ref))
+    const rankA = rank?.get(key(a.ref))
+    const rankB = rank?.get(key(b.ref))
     if (rankA !== undefined && rankB !== undefined) return rankA - rankB
     if (rankA !== undefined) return -1
     if (rankB !== undefined) return 1
+    if (fallbackOrder) {
+      const orderA = fallbackOrder(a)
+      const orderB = fallbackOrder(b)
+      if (orderA !== undefined && orderB !== undefined && orderA !== orderB) return orderA - orderB
+      if (orderA !== undefined && orderB === undefined) return -1
+      if (orderA === undefined && orderB !== undefined) return 1
+    }
     return 0
   })
+}
+
+function isPinnedSectionLabel(name: string): boolean {
+  const lower = name.trim().toLocaleLowerCase()
+  return lower === 'pinned' || lower === '置顶' || lower === 'starred'
 }
 
 export function matchesSessionSearch(
@@ -442,16 +552,27 @@ export function matchesSessionSearch(
   state: OrganizationState,
   runtimeTargets: readonly RuntimeTarget[],
 ): boolean {
-  const needle = query.trim().toLocaleLowerCase()
-  if (!needle) return true
+  const trimmed = query.trim()
+  if (!trimmed) return true
+  const needle = trimmed.toLocaleLowerCase()
+  const extractedId = extractSessionIdFromSearchUri(trimmed)?.toLocaleLowerCase()
+  const sessionIdLower = session.ref.remoteSessionId.toLocaleLowerCase()
+  if (extractedId && sessionIdLower.includes(extractedId)) return true
+  if (sessionIdLower.includes(needle)) return true
+
   const canonical = key(session.ref)
   const meta = state.sessions[canonical]
+  const native = readNativeSessionMetadata(session)
   const title = displayTitle(session.title, session.ref.remoteSessionId).toLocaleLowerCase()
   if (title.includes(needle)) return true
   if (meta?.customTitle?.toLocaleLowerCase().includes(needle)) return true
-  if (session.ref.remoteSessionId.toLocaleLowerCase().includes(needle)) return true
+  if (native.preview?.toLocaleLowerCase().includes(needle)) return true
+  if (native.projectName?.toLocaleLowerCase().includes(needle)) return true
+  if (native.groupName?.toLocaleLowerCase().includes(needle)) return true
+  if (session.cwd?.toLocaleLowerCase().includes(needle)) return true
   if (session.model.modelId.toLocaleLowerCase().includes(needle)) return true
   if (session.model.providerId.toLocaleLowerCase().includes(needle)) return true
+  if (session.ref.providerId.toLocaleLowerCase().includes(needle)) return true
   const runtime = resolveSessionRuntime(runtimeTargets, session)
   if (runtime?.runtimeLabel.toLocaleLowerCase().includes(needle)) return true
   if (runtime?.runtimeId.toLocaleLowerCase().includes(needle)) return true
@@ -468,10 +589,21 @@ export function buildConversationSections(input: {
   readonly org: OrganizationState
   readonly models: readonly CordisXModelDescriptor[]
   readonly runtimeTargets: readonly RuntimeTarget[]
+  readonly nativeGroups?: readonly NativeGroupDescriptor[]
+  readonly nativeProjects?: readonly NativeProjectDescriptor[]
   readonly t: Copy
   readonly searchTerm?: string
 }): readonly ConversationSection[] {
-  const { sessions, org, models, runtimeTargets, t, searchTerm = '' } = input
+  const {
+    sessions,
+    org,
+    models,
+    runtimeTargets,
+    nativeGroups = [],
+    nativeProjects = [],
+    t,
+    searchTerm = '',
+  } = input
   const trimmedSearch = searchTerm.trim()
   const filtered = trimmedSearch
     ? sessions.filter(s => matchesSessionSearch(s, trimmedSearch, org, runtimeTargets))
@@ -480,8 +612,7 @@ export function buildConversationSections(input: {
   const pinnedItems: CordisXSessionSummary[] = []
   const regularItems: CordisXSessionSummary[] = []
   for (const session of filtered) {
-    const meta = org.sessions[key(session.ref)]
-    if (meta?.pinned) pinnedItems.push(session)
+    if (isSessionPinned(org, session)) pinnedItems.push(session)
     else regularItems.push(session)
   }
 
@@ -492,23 +623,120 @@ export function buildConversationSections(input: {
       kind: 'pinned',
       label: t('group.pinned'),
       collapsed: org.collapsedSections[PINNED_SECTION_ID] === true,
-      items: sortByManualOrder(pinnedItems, org.order[PINNED_SECTION_ID]),
+      items: sortByManualOrder(
+        pinnedItems,
+        org.order[PINNED_SECTION_ID],
+        item => readNativeSessionMetadata(item).pinnedOrder,
+      ),
       emptyDroppable: false,
     })
   }
 
   if (org.groupMode === 'custom') {
-    const byGroup = new Map<string, CordisXSessionSummary[]>(org.groups.map(group => [group.id, []]))
+    const byCustomGroup = new Map<string, CordisXSessionSummary[]>(org.groups.map(group => [group.id, []]))
+    const customGroupByLowerName = new Map<string, string>()
+    for (const group of org.groups) {
+      customGroupByLowerName.set(group.name.toLocaleLowerCase(), group.id)
+    }
+
+    const nativeGroupBuckets = new Map<
+      string,
+      { key: string; label: string; position?: number; items: CordisXSessionSummary[] }
+    >()
+    for (const descriptor of nativeGroups) {
+      if (isPinnedSectionLabel(descriptor.name)) continue
+      const lower = descriptor.name.toLocaleLowerCase()
+      if (customGroupByLowerName.has(lower) || nativeGroupBuckets.has(lower)) continue
+      nativeGroupBuckets.set(lower, {
+        key: lower,
+        label: descriptor.name,
+        ...(descriptor.position !== undefined ? { position: descriptor.position } : {}),
+        items: [],
+      })
+    }
+
+    const nativeProjectBuckets = new Map<
+      string,
+      { key: string; label: string; rootPath?: string; position?: number; items: CordisXSessionSummary[] }
+    >()
+    for (const descriptor of nativeProjects) {
+      const lower = descriptor.name.toLocaleLowerCase()
+      if (customGroupByLowerName.has(lower) || nativeGroupBuckets.has(lower) || nativeProjectBuckets.has(lower)) {
+        continue
+      }
+      nativeProjectBuckets.set(lower, {
+        key: lower,
+        label: descriptor.name,
+        ...(descriptor.rootPath ? { rootPath: descriptor.rootPath } : {}),
+        ...(descriptor.position !== undefined ? { position: descriptor.position } : {}),
+        items: [],
+      })
+    }
+
     const ungrouped: CordisXSessionSummary[] = []
+
     for (const session of regularItems) {
-      const groupId = org.sessions[key(session.ref)]?.groupId
-      const bucket = groupId ? byGroup.get(groupId) : undefined
-      if (bucket) bucket.push(session)
-      else ungrouped.push(session)
+      const meta = org.sessions[key(session.ref)]
+      const customBucket = meta?.groupId ? byCustomGroup.get(meta.groupId) : undefined
+      if (customBucket) {
+        customBucket.push(session)
+        continue
+      }
+      if (meta?.unassignedGroup) {
+        ungrouped.push(session)
+        continue
+      }
+      const native = readNativeSessionMetadata(session)
+      if (native.groupName && !isPinnedSectionLabel(native.groupName)) {
+        const lower = native.groupName.toLocaleLowerCase()
+        const matchingCustomId = customGroupByLowerName.get(lower)
+        if (matchingCustomId) {
+          byCustomGroup.get(matchingCustomId)!.push(session)
+          continue
+        }
+        let bucket = nativeGroupBuckets.get(lower)
+        if (!bucket) {
+          bucket = {
+            key: lower,
+            label: native.groupName,
+            ...(native.groupOrder !== undefined ? { position: native.groupOrder } : {}),
+            items: [],
+          }
+          nativeGroupBuckets.set(lower, bucket)
+        }
+        bucket.items.push(session)
+        continue
+      }
+      if (native.projectName) {
+        const lower = native.projectName.toLocaleLowerCase()
+        const matchingCustomId = customGroupByLowerName.get(lower)
+        if (matchingCustomId) {
+          byCustomGroup.get(matchingCustomId)!.push(session)
+          continue
+        }
+        const matchingNativeGroup = nativeGroupBuckets.get(lower)
+        if (matchingNativeGroup) {
+          matchingNativeGroup.items.push(session)
+          continue
+        }
+        let bucket = nativeProjectBuckets.get(lower)
+        if (!bucket) {
+          bucket = {
+            key: lower,
+            label: native.projectName,
+            ...(session.cwd ? { rootPath: session.cwd } : {}),
+            items: [],
+          }
+          nativeProjectBuckets.set(lower, bucket)
+        }
+        bucket.items.push(session)
+        continue
+      }
+      ungrouped.push(session)
     }
 
     for (const group of org.groups) {
-      const groupItems = byGroup.get(group.id) ?? []
+      const groupItems = byCustomGroup.get(group.id) ?? []
       const matchesGroupName = trimmedSearch
         ? group.name.toLocaleLowerCase().includes(trimmedSearch.toLocaleLowerCase())
         : false
@@ -525,7 +753,57 @@ export function buildConversationSections(input: {
       })
     }
 
-    if (ungrouped.length > 0 || (org.groups.length > 0 && !trimmedSearch)) {
+    const orderedNativeGroups = [...nativeGroupBuckets.values()]
+      .filter(bucket => bucket.items.length > 0)
+      .sort((a, b) => {
+        if (a.position !== undefined && b.position !== undefined && a.position !== b.position) {
+          return a.position - b.position
+        }
+        return 0
+      })
+
+    for (const bucket of orderedNativeGroups) {
+      const sectionId = nativeGroupSectionId(bucket.key)
+      sections.push({
+        id: sectionId,
+        kind: 'native-group',
+        label: bucket.label,
+        collapsed: org.collapsedSections[sectionId] === true,
+        items: sortByManualOrder(
+          bucket.items,
+          org.order[sectionId],
+          item => readNativeSessionMetadata(item).groupOrder,
+        ),
+        emptyDroppable: false,
+      })
+    }
+
+    const orderedNativeProjects = [...nativeProjectBuckets.values()]
+      .filter(bucket => bucket.items.length > 0)
+      .sort((a, b) => {
+        if (a.position !== undefined && b.position !== undefined && a.position !== b.position) {
+          return a.position - b.position
+        }
+        return 0
+      })
+
+    for (const bucket of orderedNativeProjects) {
+      const sectionId = projectSectionId(bucket.key)
+      sections.push({
+        id: sectionId,
+        kind: 'project',
+        label: bucket.label,
+        ...(bucket.rootPath ? { projectPath: bucket.rootPath } : {}),
+        collapsed: org.collapsedSections[sectionId] === true,
+        items: sortByManualOrder(bucket.items, org.order[sectionId]),
+        emptyDroppable: false,
+      })
+    }
+
+    const hasPriorSections = org.groups.length > 0
+      || orderedNativeGroups.length > 0
+      || orderedNativeProjects.length > 0
+    if (ungrouped.length > 0 || (hasPriorSections && !trimmedSearch)) {
       sections.push({
         id: CUSTOM_UNGROUPED_SECTION_ID,
         kind: 'ungrouped',
@@ -533,6 +811,44 @@ export function buildConversationSections(input: {
         collapsed: org.collapsedSections[CUSTOM_UNGROUPED_SECTION_ID] === true,
         items: sortByManualOrder(ungrouped, org.order[CUSTOM_UNGROUPED_SECTION_ID]),
         emptyDroppable: true,
+      })
+    }
+    return sections
+  }
+
+  if (org.groupMode === 'project') {
+    const buckets = new Map<
+      string,
+      { id: string; label: string; rootPath?: string; items: CordisXSessionSummary[] }
+    >()
+    for (const session of regularItems) {
+      const native = readNativeSessionMetadata(session)
+      const label = native.projectName || workspaceDisplayName(session.cwd) || t('group.unknown.project')
+      const lower = label.toLocaleLowerCase()
+      const id = native.projectName || workspaceDisplayName(session.cwd)
+        ? projectSectionId(lower)
+        : PROJECT_UNASSIGNED_SECTION_ID
+      let bucket = buckets.get(id)
+      if (!bucket) {
+        bucket = {
+          id,
+          label,
+          ...(session.cwd ? { rootPath: session.cwd } : {}),
+          items: [],
+        }
+        buckets.set(id, bucket)
+      }
+      bucket.items.push(session)
+    }
+    for (const [id, bucket] of buckets) {
+      sections.push({
+        id,
+        kind: 'project',
+        label: bucket.label,
+        ...(bucket.rootPath ? { projectPath: bucket.rootPath } : {}),
+        collapsed: org.collapsedSections[id] === true,
+        items: sortByManualOrder(bucket.items, org.order[id]),
+        emptyDroppable: false,
       })
     }
     return sections

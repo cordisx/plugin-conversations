@@ -1,9 +1,16 @@
 import type { CordisXModelDescriptor, CordisXSessionProjection } from 'cordisx/contracts'
 import { type ReactNode, useEffect, useRef, useState } from 'cordisx/react'
 import { Button } from 'cordisx/ui'
-import { ModelGlyph, PlusGlyph, ProviderGlyph, type ProviderIconMap, TriggerCaret } from './brand-icons.js'
+import {
+  ModelGlyph,
+  PlusGlyph,
+  ProviderGlyph,
+  type ProviderIconMap,
+  resolveServiceDisplayLabel,
+  TriggerCaret,
+} from './brand-icons.js'
 import { ComposerPopover, hasHostPopover } from './host-popover.js'
-import { findTargetForModel, pickDefaultTarget, type RuntimeTarget } from './runtime-targets.js'
+import { findTargetForModel, pickDefaultTarget, resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
 import {
   modelTriggerDisplay,
   preserveCompatibleEffort,
@@ -156,7 +163,11 @@ export function ChatToolbar({
       selection.hostId,
     )
     : undefined
+  const fallbackSessionRuntime = !matchedTarget && chat ? resolveSessionRuntime(runtimeTargets, chat) : undefined
   const activeRuntimeId = matchedTarget?.runtimeId
+    ?? (fallbackSessionRuntime && runtimeTargets.some(rt => rt.runtimeId === fallbackSessionRuntime.runtimeId)
+      ? fallbackSessionRuntime.runtimeId
+      : pickDefaultTarget(runtimeTargets)?.runtimeId)
   const runtimeScopedTargets = activeRuntimeId
     ? runtimeTargets.filter(rt => rt.runtimeId === activeRuntimeId)
     : runtimeTargets
@@ -166,19 +177,26 @@ export function ChatToolbar({
       label,
     }))
     : []
+  const fallbackServiceTarget = !matchedTarget && selection?.providerId
+    ? runtimeScopedTargets.find(
+      rt => rt.serviceId === selection.providerId || rt.model.ref.providerId === selection.providerId,
+    )
+    : undefined
   const activeServiceId = matchedTarget?.serviceId
+    ?? fallbackServiceTarget?.serviceId
+    ?? pickDefaultTarget(runtimeScopedTargets)?.serviceId
   const currentProvider = selection?.providerId ?? ''
   const baseProviders = [...new Set(models.map(m => m.ref.providerId))]
   const providers = currentProvider && !baseProviders.includes(currentProvider)
     ? [...baseProviders, currentProvider]
     : baseProviders
-  const activeProviderKey = hasRuntimeCatalog ? (matchedTarget?.serviceId ?? '') : currentProvider
+  const activeProviderKey = hasRuntimeCatalog ? (activeServiceId ?? currentProvider) : currentProvider
   const currentProviderModels = hasRuntimeCatalog
-    ? (activeRuntimeId && activeServiceId
-      ? runtimeTargets
-        .filter(rt => rt.runtimeId === activeRuntimeId && rt.serviceId === activeServiceId)
+    ? (activeServiceId
+      ? runtimeScopedTargets
+        .filter(rt => rt.serviceId === activeServiceId)
         .map(rt => rt.model)
-      : [])
+      : runtimeScopedTargets.map(rt => rt.model))
     : (currentProvider ? models.filter(m => m.ref.providerId === currentProvider) : models)
   const selectedModel = selection?.modelId
     ? (currentProviderModels.find(m =>
@@ -233,20 +251,26 @@ export function ChatToolbar({
   }
 
   const providerMenuItems: readonly SearchableMenuItem[] = hasRuntimeCatalog
-    ? services.map(svc => ({
-      id: svc.id,
-      label: svc.label,
-      searchText: [svc.id, svc.label],
-      selected: svc.id === activeServiceId,
-      leading: <ProviderGlyph providerId={svc.id} icon={providerIcons?.get(svc.id)?.icon} size={16} />,
-    }))
-    : providers.map(id => ({
-      id,
-      label: id,
-      searchText: [id],
-      selected: id === currentProvider,
-      leading: <ProviderGlyph providerId={id} icon={providerIcons?.get(id)?.icon} size={16} />,
-    }))
+    ? services.map(svc => {
+      const displayLabel = resolveServiceDisplayLabel(svc.id, svc.label, providerIcons)
+      return {
+        id: svc.id,
+        label: displayLabel,
+        searchText: [svc.id, svc.label, displayLabel],
+        selected: svc.id === activeServiceId,
+        leading: <ProviderGlyph providerId={svc.id} icon={providerIcons?.get(svc.id)?.icon} size={16} />,
+      }
+    })
+    : providers.map(id => {
+      const displayLabel = resolveServiceDisplayLabel(id, undefined, providerIcons)
+      return {
+        id,
+        label: displayLabel,
+        searchText: [id, displayLabel],
+        selected: id === currentProvider,
+        leading: <ProviderGlyph providerId={id} icon={providerIcons?.get(id)?.icon} size={16} />,
+      }
+    })
 
   const modelChoiceByKey = new Map(
     currentProviderModels.map(m => [JSON.stringify([m.hostId, m.ref]), m] as const),
@@ -274,9 +298,18 @@ export function ChatToolbar({
     }
   })
 
+  const activeServiceEntry = activeServiceId ? services.find(s => s.id === activeServiceId) : undefined
   const providerLabelText = hasRuntimeCatalog
-    ? (matchedTarget?.serviceLabel ?? t('choose'))
-    : (currentProvider || t('choose'))
+    ? (matchedTarget
+      ? resolveServiceDisplayLabel(matchedTarget.serviceId, matchedTarget.serviceLabel, providerIcons)
+      : fallbackServiceTarget
+      ? resolveServiceDisplayLabel(fallbackServiceTarget.serviceId, fallbackServiceTarget.serviceLabel, providerIcons)
+      : currentProvider
+      ? resolveServiceDisplayLabel(currentProvider, undefined, providerIcons)
+      : activeServiceEntry
+      ? resolveServiceDisplayLabel(activeServiceEntry.id, activeServiceEntry.label, providerIcons)
+      : t('choose'))
+    : (currentProvider ? resolveServiceDisplayLabel(currentProvider, undefined, providerIcons) : t('choose'))
 
   return (
     <div className='cx-composer-bar'>
@@ -377,13 +410,11 @@ export function ChatToolbar({
           items={providerMenuItems}
           onSelect={selectedId => {
             if (hasRuntimeCatalog) {
-              if (selectedId !== activeServiceId) {
-                const nextTarget = pickDefaultTarget(
-                  runtimeScopedTargets.filter(item => item.serviceId === selectedId),
-                )
-                if (nextTarget) {
-                  onSelectionChange(buildTargetSelection(nextTarget.model, false))
-                }
+              const nextTarget = pickDefaultTarget(
+                runtimeScopedTargets.filter(item => item.serviceId === selectedId),
+              )
+              if (nextTarget && (selectedId !== activeServiceId || !matchedTarget)) {
+                onSelectionChange(buildTargetSelection(nextTarget.model, false))
               }
             } else if (selectedId !== currentProvider) {
               onSelectionChange({ providerId: selectedId, modelId: '' })

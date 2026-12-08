@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import ts from 'typescript'
-import { messages } from '../src/locales.ts'
+import './source-imports.mjs'
+
+const { messages } = await import('../src/locales.ts')
 
 async function loadListToolbarHelpers() {
   const source = await readFile(new URL('../src/list-toolbar.tsx', import.meta.url), 'utf8')
@@ -22,13 +24,14 @@ async function loadListToolbarHelpers() {
 
 const { GROUP_MODES, nextGroupTabIndex, shouldUseCompactGroupTabs } = await loadListToolbarHelpers()
 
-test('GROUP_MODES exposes all four grouping tabs with short visible labels, full accessible labels, and typed public cordisx/ui icon tokens', async () => {
+test('GROUP_MODES exposes all five grouping tabs with short visible labels, full accessible labels, and typed public cordisx/ui icon tokens', async () => {
   assert.deepEqual(
     GROUP_MODES.map(item => [item.mode, item.icon, item.labelKey, item.shortLabelKey]),
     [
       ['custom', 'host:layers', 'group.mode.custom', 'group.mode.custom.short'],
-      ['model', 'host:chat', 'group.mode.model', 'group.mode.model.short'],
+      ['project', 'host:folder', 'group.mode.project', 'group.mode.project.short'],
       ['runtime', 'runtime', 'group.mode.runtime', 'group.mode.runtime.short'],
+      ['model', 'host:chat', 'group.mode.model', 'group.mode.model.short'],
       ['tag', 'host:tags', 'group.mode.tag', 'group.mode.tag.short'],
     ],
   )
@@ -36,15 +39,15 @@ test('GROUP_MODES exposes all four grouping tabs with short visible labels, full
   const en = messages(1)
   assert.deepEqual(
     GROUP_MODES.map(item => zh[item.shortLabelKey]),
-    ['自定义', '模型', '运行时', '标签'],
+    ['自定义', '项目', '运行时', '模型', '标签'],
   )
   assert.deepEqual(
     GROUP_MODES.map(item => zh[item.labelKey]),
-    ['自定义分组', '按模型', '按运行时', '按标签'],
+    ['自定义分组', '按项目', '按运行时', '按模型', '按标签'],
   )
   assert.deepEqual(
     GROUP_MODES.map(item => en[item.shortLabelKey]),
-    ['Custom', 'Model', 'Runtime', 'Tag'],
+    ['Custom', 'Project', 'Runtime', 'Model', 'Tag'],
   )
   const source = await readFile(new URL('../src/list-toolbar.tsx', import.meta.url), 'utf8')
   assert.match(source, /readonly icon: IconProps\['name'\]/u)
@@ -114,10 +117,10 @@ test('shouldUseCompactGroupTabs switches all tabs uniformly based on real toolba
 })
 
 test('nextGroupTabIndex supports wrapping ArrowLeft, ArrowRight, Home, and End navigation', () => {
-  assert.equal(nextGroupTabIndex(0, 'ArrowRight', 4), 1)
-  assert.equal(nextGroupTabIndex(3, 'ArrowRight', 4), 0)
-  assert.equal(nextGroupTabIndex(0, 'ArrowLeft', 4), 3)
-  assert.equal(nextGroupTabIndex(2, 'Home', 4), 0)
-  assert.equal(nextGroupTabIndex(0, 'End', 4), 3)
-  assert.equal(nextGroupTabIndex(1, 'Enter', 4), undefined)
+  assert.equal(nextGroupTabIndex(0, 'ArrowRight', 5), 1)
+  assert.equal(nextGroupTabIndex(4, 'ArrowRight', 5), 0)
+  assert.equal(nextGroupTabIndex(0, 'ArrowLeft', 5), 4)
+  assert.equal(nextGroupTabIndex(2, 'Home', 5), 0)
+  assert.equal(nextGroupTabIndex(0, 'End', 5), 4)
+  assert.equal(nextGroupTabIndex(1, 'Enter', 5), undefined)
 })

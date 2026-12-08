@@ -28,6 +28,7 @@ type Props = {
   readonly customTitle?: string
   readonly groups: readonly UserGroup[]
   readonly currentGroupId: string | null
+  readonly hasActiveNativeBucket?: boolean
   readonly isPinned: boolean
   readonly tags: readonly string[]
   readonly allTags: readonly string[]
@@ -58,6 +59,7 @@ export function ConversationCardMenu({
   customTitle,
   groups,
   currentGroupId,
+  hasActiveNativeBucket = false,
   isPinned,
   tags,
   allTags,
@@ -301,6 +303,19 @@ export function ConversationCardMenu({
             <Icon name='host:folder' className='cx-menu-icon' aria-hidden='true' />
             <span className='cx-card-menu-label'>{t('card.move.group')}</span>
             <span className='cx-card-menu-chevron' aria-hidden='true'>›</span>
+          </button>
+
+          <button
+            type='button'
+            role='menuitem'
+            className='cx-card-menu-item'
+            onClick={() => {
+              setMode('groups')
+              setCreatingGroup(true)
+            }}
+          >
+            <Icon name='host:new' className='cx-menu-icon' aria-hidden='true' />
+            <span className='cx-card-menu-label'>{t('group.new')}</span>
           </button>
 
           <button
@@ -590,11 +605,15 @@ export function ConversationCardMenu({
               onClose(true)
             }}
           >
-            {currentGroupId !== null && <Icon name='host:close' className='cx-menu-icon' aria-hidden='true' />}
+            {(currentGroupId !== null || hasActiveNativeBucket) && (
+              <Icon name='host:close' className='cx-menu-icon' aria-hidden='true' />
+            )}
             <span className='cx-card-menu-label'>
-              {currentGroupId !== null ? t('card.remove.group') : t('group.ungrouped')}
+              {hasActiveNativeBucket
+                ? t('card.remove.group')
+                : (currentGroupId !== null ? t('card.remove.group') : t('group.ungrouped'))}
             </span>
-            {currentGroupId === null && <SelectedCheck />}
+            {currentGroupId === null && !hasActiveNativeBucket && <SelectedCheck />}
           </button>
           {groups.map(group => (
             <button

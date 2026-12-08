@@ -23,12 +23,7 @@ import { ChatStatusTray } from './chat-status-tray.js'
 import { useExecutionPolicyRecovery } from './use-execution-policy-recovery.js'
 import { readNativeFastMode } from './reasoning-effort.js'
 import { readInBackground } from './background-read.js'
-import {
-  type ArchivedMutationTracker,
-  createProjectedReadGate,
-  type ProjectedReadGate,
-  type ReconcileSnapshotToken,
-} from './archived-sessions.js'
+import { useChatHistory } from './use-chat-history.js'
 import { resolveContinuationService } from './continuation.js'
 import { buildUnifiedSessionTimeline } from './continuation-history.js'
 import { ChatTurnList } from './chat-turn-list.js'
@@ -50,9 +45,8 @@ import { useFileReceiptReconciliation } from './use-file-receipt-reconciliation.
 import * as fileHandoffStore from './file-handoff-store.js'
 import type { PendingFileHandoffBatch, PendingFileHandoffCallbacks } from './file-handoff-store.js'
 import { useMessageAnnotations } from './use-message-annotations.js'
-import type { RuntimeTarget } from './runtime-targets.js'
 import { resolvePendingTargetInfo, useChatTargetState } from './pending-target-bar.js'
-import { type ProviderIconMap, SendArrow } from './brand-icons.js'
+import { SendArrow } from './brand-icons.js'
 import { Button, MarkdownEditor, type MarkdownEditorHandle, type MarkdownEditorProps } from 'cordisx/ui'
 import { hasHostPopover } from './host-popover.js'
 
@@ -60,26 +54,8 @@ const ComposerMarkdownEditor = MarkdownEditor as unknown as FC<
   MarkdownEditorProps & { readonly maxLength?: number; readonly embedded?: boolean }
 >
 import { writeTextToClipboard } from './session-menu-actions.js'
-import type { OrganizationState } from './organization.js'
-import type { Context } from '@deepseek-ai/cordis'
-import type {
-  CordisXModelDescriptor,
-  CordisXPlatform,
-  CordisXSessionProjection,
-  CordisXSessionSummary,
-} from 'cordisx/contracts'
-import {
-  active,
-  dispatch,
-  type Draft,
-  key,
-  nextQueued,
-  Notebook,
-  observe,
-  type Ref,
-  same,
-  sameDraft,
-} from './session.js'
+import type { CordisXSessionProjection } from 'cordisx/contracts'
+import { active, dispatch, type Draft, key, nextQueued, Notebook, observe, same, sameDraft } from './session.js'
 
 export function ChatPane(
   {
@@ -117,7 +93,7 @@ export function ChatPane(
     onOpenLinkedSession,
   }: ChatPaneProps,
 ) {
-  const [chat, showChat] = useState<CordisXSessionProjection>(), [book, setBook] = useState<Notebook>()
+  const [book, setBook] = useState<Notebook>()
   const [restoredDraft, showRestoredDraft] = useState(false),
     [noteOpen, setNoteOpen] = useState(false),
     [reselectNotice, setReselectNotice] = useState(false)
@@ -142,11 +118,29 @@ export function ChatPane(
   const logRef = useRef<HTMLDivElement>(null), stickBottom = useRef(true)
   const editorRef = useRef<MarkdownEditorHandle>(null), textareaRef = useRef<HTMLTextAreaElement>(null)
   const noteRef = useRef<HTMLTextAreaElement>(null)
-  const archiveGuardRef = useRef(archiveGuard)
-  archiveGuardRef.current = archiveGuard
-  const readGateRef = useRef<ProjectedReadGate>(createProjectedReadGate(() => archiveGuardRef.current))
   const status = platform.status(), caps = status.supportedCapabilities
-  const targetState = useChatTargetState({ book, chat, models, canControl: caps.includes('tasks.control') })
+  const observeAcceptedRef = useRef<(accepted: CordisXSessionProjection) => void>(undefined)
+  const history = useChatHistory({
+    t,
+    platform,
+    hostId: status.hostId,
+    target,
+    archiveGuard,
+    logRef,
+    aliveRef: alive,
+    onObserveAccepted: accepted => observeAcceptedRef.current?.(accepted),
+    updateSummary,
+    showError,
+  })
+  const { chat, read } = history
+  const targetState = useChatTargetState({
+    book,
+    chat,
+    models,
+    runtimeTargets,
+    canControl: caps.includes('tasks.control'),
+  })
+  observeAcceptedRef.current = targetState.observeRead
   const messageAnnotations = useMessageAnnotations({
     t,
     book,
@@ -156,20 +150,6 @@ export function ChatPane(
   })
   const sync = () => {
     if (alive.current) render(n => n + 1)
-  }
-  const acceptRead = (projected: CordisXSessionProjection, ticket: ReturnType<ProjectedReadGate['beginRead']>) =>
-    readGateRef.current.accept(projected, ticket, (accepted, token) => {
-      targetState.observeRead(accepted)
-      showChat(accepted)
-      updateSummary(accepted, token)
-    })
-  async function read() {
-    const ticket = readGateRef.current.beginRead()
-    const r = await platform.tasks.read({ session: target })
-    if (!r.ok) throw Error(r.error.code)
-    if (!same(target, r.value.ref)) throw Error('wrong.ref')
-    if (alive.current) acceptRead(r.value, ticket)
-    return r.value
   }
   useEffect(() => {
     let current = true
@@ -313,7 +293,7 @@ export function ChatPane(
     const tick = async () => {
       if (ended || !alive.current || document.visibilityState === 'hidden') return
       try {
-        const ticket = readGateRef.current.beginRead()
+        const ticket = history.beginReadTicket()
         const result = await readInBackground(platform, target)
         if (result.status !== 'read') {
           clearInterval(poll)
@@ -329,7 +309,7 @@ export function ChatPane(
         const c = result.chat
         if (!same(target, c.ref)) throw Error('wrong.ref')
         if (ended || !alive.current) return
-        if (!acceptRead(c, ticket)) return
+        if (!history.acceptRead(c, ticket)) return
         await observe(book, c)
         const queued = nextQueued(book, c)
         if (queued && !ended && alive.current && !actions.current.pending) {
@@ -709,8 +689,15 @@ export function ChatPane(
           logRef={logRef}
           retryDisabled={busy || !!draft.text || !!draft.note || !!book?.data.receipt || !!continuation}
           busy={busy}
+          hasOlderTurns={history.hasOlderTurns}
+          loadingOlder={history.loadingOlder}
+          totalTurnCount={history.totalTurnCount}
           continuationView={continuationLinks.view}
           highlightedEntryId={timelineNav.highlightedEntryId}
+          onLoadOlderTurns={() => {
+            stickBottom.current = false
+            void history.loadOlderTurns()
+          }}
           onScrollStickChange={stick => {
             stickBottom.current = stick
           }}

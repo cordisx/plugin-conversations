@@ -1,6 +1,12 @@
 import type { CordisXModelDescriptor } from 'cordisx/contracts'
 import type { RefObject } from 'cordisx/react'
-import { ModelGlyph, ProviderGlyph, type ProviderIconMap, TriggerCaret } from './brand-icons.js'
+import {
+  ModelGlyph,
+  ProviderGlyph,
+  type ProviderIconMap,
+  resolveServiceDisplayLabel,
+  TriggerCaret,
+} from './brand-icons.js'
 import { type Choices, defaults } from './create-settings.js'
 import type { Copy } from './locales.js'
 import { modelTriggerDisplay, ReasoningEffortSection, resolveCreateFastPolicy } from './reasoning-effort.js'
@@ -79,18 +85,28 @@ export function CreateTargetMenus({
     ? modelTriggerDisplay(selectedModel.label, choices.effort || undefined, t)
     : t('choose')
   const fastPolicy = resolveCreateFastPolicy(selectedModel)
+  const activeServiceEntry = activeServiceId ? services.find(s => s.id === activeServiceId) : undefined
   const providerLabelText = hasRuntimeCatalog
-    ? (matchedTarget?.serviceLabel ?? t('choose'))
-    : (providerFilter || t('all.providers'))
+    ? (activeServiceId
+      ? resolveServiceDisplayLabel(
+        activeServiceId,
+        matchedTarget?.serviceLabel ?? activeServiceEntry?.label,
+        providerIcons,
+      )
+      : t('choose'))
+    : (providerFilter ? resolveServiceDisplayLabel(providerFilter, undefined, providerIcons) : t('all.providers'))
 
   const providerMenuItems: readonly SearchableMenuItem[] = hasRuntimeCatalog
-    ? services.map(svc => ({
-      id: svc.id,
-      label: svc.label,
-      searchText: [svc.id, svc.label],
-      selected: svc.id === activeServiceId,
-      leading: <ProviderGlyph providerId={svc.id} icon={providerIcons?.get(svc.id)?.icon} size={16} />,
-    }))
+    ? services.map(svc => {
+      const displayLabel = resolveServiceDisplayLabel(svc.id, svc.label, providerIcons)
+      return {
+        id: svc.id,
+        label: displayLabel,
+        searchText: [svc.id, svc.label, displayLabel],
+        selected: svc.id === activeServiceId,
+        leading: <ProviderGlyph providerId={svc.id} icon={providerIcons?.get(svc.id)?.icon} size={16} />,
+      }
+    })
     : [
       {
         id: '',
@@ -99,13 +115,16 @@ export function CreateTargetMenus({
         selected: providerFilter === '',
         leading: <ProviderGlyph providerId='' size={16} />,
       },
-      ...providers.map(id => ({
-        id,
-        label: id,
-        searchText: [id],
-        selected: providerFilter === id,
-        leading: <ProviderGlyph providerId={id} icon={providerIcons?.get(id)?.icon} size={16} />,
-      })),
+      ...providers.map(id => {
+        const displayLabel = resolveServiceDisplayLabel(id, undefined, providerIcons)
+        return {
+          id,
+          label: displayLabel,
+          searchText: [id, displayLabel],
+          selected: providerFilter === id,
+          leading: <ProviderGlyph providerId={id} icon={providerIcons?.get(id)?.icon} size={16} />,
+        }
+      }),
     ]
 
   const modelByKey = new Map(filteredModels.map(m => [selectionKey(m), m] as const))

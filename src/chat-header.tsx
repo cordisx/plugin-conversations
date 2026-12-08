@@ -6,7 +6,7 @@ import type {
 } from 'cordisx/contracts'
 import { Button, Icon } from 'cordisx/ui'
 import { type Copy, diagnostic, stateLabel } from './locales.js'
-import { collectAllTags, type OrganizationState } from './organization.js'
+import { collectAllTags, isSessionPinned, type OrganizationState } from './organization.js'
 import { displayTitle } from './prefix.js'
 import { SessionHeaderMenu } from './session-header-menu.js'
 import {
@@ -221,7 +221,7 @@ export function ChatHeader({
               customTitle={customTitle}
               groups={org?.groups ?? []}
               currentGroupId={targetOrg?.groupId ?? null}
-              isPinned={targetOrg?.pinned === true}
+              isPinned={org ? isSessionPinned(org, chat) : false}
               tags={targetOrg?.tags ?? []}
               allTags={allTags}
               busy={busy}

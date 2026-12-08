@@ -1,4 +1,108 @@
-/* Middle-column list toolbar, responsive group-mode tabs, icon-only archived toggle, and search panel. */
+/* Standard two-row conversation sidebar header, collapsible search panel, and grouping sub-bar. */
+
+.cx-sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: var(--cx-header-height, 53px);
+  min-height: var(--cx-header-height, 53px);
+  box-sizing: border-box;
+  padding: var(--cx-header-padding-block, 10px) var(--cx-column-inset, 12px);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 55%, transparent);
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.cx-sidebar-header-leading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.cx-sidebar-title-icon {
+  font-size: 16px;
+  color: var(--cx-muted, inherit);
+  flex-shrink: 0;
+}
+
+.cx-sidebar-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.cx-sidebar-icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--cx-header-control-size, 32px);
+  min-width: var(--cx-header-control-size, 32px);
+  height: var(--cx-header-control-size, 32px);
+  min-height: var(--cx-header-control-size, 32px);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cx-muted, inherit);
+  font: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.cx-sidebar-icon-btn:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+  color: var(--cx-text, inherit);
+}
+
+.cx-sidebar-icon-btn[aria-pressed="true"],
+.cx-sidebar-icon-btn[aria-expanded="true"] {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-border, currentColor) 75%,
+    transparent
+  );
+  background: var(
+    --cx-surface-raised,
+    var(--cx-hover, color-mix(in srgb, currentColor 10%, transparent))
+  );
+  color: var(--cx-text, inherit);
+}
+
+.cx-sidebar-icon-btn[data-filter-active="true"]::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline-end: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cx-primary, currentColor);
+  pointer-events: none;
+}
+
+.cx-sidebar-icon-btn:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 1px;
+}
+
+.cx-sidebar-more-menu {
+  min-width: 12.5rem;
+}
+
+.cx-sidebar-more-item {
+  justify-content: space-between;
+}
 
 .cx-list-toolbar {
   position: relative;
@@ -6,11 +110,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  height: var(--cx-header-height, 53px);
+  min-height: 38px;
   box-sizing: border-box;
-  padding: var(--cx-header-padding-block, 10px) var(--cx-column-inset, 12px);
+  padding: 4px var(--cx-column-inset, 12px);
   border-bottom: 1px solid
-    color-mix(in srgb, var(--cx-border, currentColor) 55%, transparent);
+    color-mix(in srgb, var(--cx-border, currentColor) 40%, transparent);
   flex-shrink: 0;
   min-width: 0;
   overflow: visible;
@@ -43,14 +147,14 @@
   align-items: center;
   justify-content: center;
   gap: 4px;
-  height: var(--cx-header-control-size, 32px);
+  height: 28px;
   padding: 0 7px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 7px;
   background: transparent;
   color: var(--cx-muted, inherit);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -64,7 +168,7 @@
 }
 
 .cx-group-tab[data-compact="true"] {
-  width: var(--cx-header-control-size, 32px);
+  width: 28px;
   padding: 0;
   gap: 0;
 }
@@ -85,7 +189,7 @@
 .cx-group-tab[aria-selected="true"] {
   border-color: color-mix(
     in srgb,
-    var(--cx-border, currentColor) 80%,
+    var(--cx-border, currentColor) 75%,
     transparent
   );
   background: var(
@@ -142,27 +246,18 @@
   flex-shrink: 0;
 }
 
-.cx-list-action-btn {
-  width: var(--cx-header-control-size, 32px);
-  min-width: var(--cx-header-control-size, 32px);
-  height: var(--cx-header-control-size, 32px);
-  min-height: var(--cx-header-control-size, 32px);
-  border-radius: 8px;
-  padding: 0;
-}
-
 .cx-archived-toggle-btn {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--cx-header-control-size, 32px);
-  min-width: var(--cx-header-control-size, 32px);
-  height: var(--cx-header-control-size, 32px);
-  min-height: var(--cx-header-control-size, 32px);
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 7px;
   background: transparent;
   color: var(--cx-muted, inherit);
   font: inherit;
@@ -183,7 +278,7 @@
 .cx-archived-toggle-btn[aria-pressed="true"] {
   border-color: color-mix(
     in srgb,
-    var(--cx-border, currentColor) 80%,
+    var(--cx-border, currentColor) 75%,
     transparent
   );
   background: var(
@@ -199,15 +294,16 @@
 }
 
 .cx-toolbar-icon {
-  font-size: 16px;
+  font-size: 15px;
   flex-shrink: 0;
 }
 
 .cx-list-search-panel {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 6px var(--cx-column-inset, 12px) 4px;
+  padding: 6px var(--cx-column-inset, 12px);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 35%, transparent);
   flex-shrink: 0;
 }
 
@@ -216,7 +312,113 @@
   min-width: 0;
 }
 
+.cx-list-active-filter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 5px var(--cx-column-inset, 12px);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 35%, transparent);
+  background: color-mix(in srgb, currentColor 3.5%, transparent);
+  flex-shrink: 0;
+}
+
+.cx-active-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cx-text, inherit);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: start;
+  cursor: pointer;
+}
+
+.cx-active-filter-pill:hover,
+.cx-active-filter-clear:hover,
+.cx-archived-banner-back:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+}
+
+.cx-active-filter-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.cx-active-filter-clear {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cx-muted, inherit);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.cx-active-filter-icon {
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.cx-archived-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px var(--cx-column-inset, 12px);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 40%, transparent);
+  background: color-mix(in srgb, currentColor 3%, transparent);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.cx-archived-banner-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 600;
+  color: var(--cx-text, inherit);
+}
+
+.cx-archived-banner-back {
+  padding: 2px 8px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 65%, transparent);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cx-text, inherit);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.cx-active-filter-pill:focus-visible,
+.cx-active-filter-clear:focus-visible,
+.cx-archived-banner-back:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 1px;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .cx-sidebar-icon-btn,
   .cx-group-tab,
   .cx-archived-toggle-btn {
     transition: none;

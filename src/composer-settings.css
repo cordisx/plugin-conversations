@@ -329,8 +329,8 @@
 }
 @media (pointer: coarse) {
   .cx-subcard-runtime-btn {
-    width: 34px;
-    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
   }
   .cx-subcard-trigger {
     min-height: 34px;

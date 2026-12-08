@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'cordisx/react'
 import { Button } from 'cordisx/ui'
 import type { Copy } from './locales.js'
 import { effortDisplayLabel, modelTargetKey } from './reasoning-effort.js'
-import { findTargetForModel, type RuntimeTarget } from './runtime-targets.js'
+import { findTargetForModel, isLocalRuntimeTarget, pickDefaultTarget, type RuntimeTarget } from './runtime-targets.js'
 import type { Notebook } from './session.js'
 import {
   type AppliedEffortRecord,
@@ -92,13 +92,50 @@ function omitEffortKey(
   return Object.fromEntries(Object.entries(targetEfforts).filter(([k]) => k !== targetKey))
 }
 
+export function resolveDefaultExternalTarget(input: {
+  readonly chat?: CordisXSessionProjection
+  readonly models: readonly CordisXModelDescriptor[]
+  readonly runtimeTargets?: readonly RuntimeTarget[]
+}): TargetSelection | undefined {
+  const { chat, models, runtimeTargets = [] } = input
+  if (!chat || models.length === 0) return undefined
+  const hasExactInPlaceModel = models.some(
+    m =>
+      m.hostId === chat.hostId
+      && m.ref.providerId === chat.model.providerId
+      && m.ref.modelId === chat.model.modelId,
+  )
+  if (hasExactInPlaceModel) return undefined
+  const isRawTranscript = (chat as { readonly historySource?: unknown }).historySource === 'raw-transcript'
+  if (!isRawTranscript && runtimeTargets.length === 0) return undefined
+  if (runtimeTargets.some(rt => !isLocalRuntimeTarget(rt) && rt.model.hostId === chat.hostId)) return undefined
+
+  const localTargets = runtimeTargets.filter(isLocalRuntimeTarget)
+  const sameServiceDefault = pickDefaultTarget(
+    localTargets.filter(
+      rt => rt.model.hostId === chat.hostId && rt.model.ref.providerId === chat.model.providerId,
+    ),
+  )?.model
+  const fallbackModel = sameServiceDefault
+    ?? pickDefaultTarget(localTargets)?.model
+    ?? models.find(m => m.isDefault)
+    ?? models[0]
+  if (!fallbackModel) return undefined
+  return {
+    providerId: fallbackModel.ref.providerId,
+    modelId: fallbackModel.ref.modelId,
+    hostId: fallbackModel.hostId,
+  }
+}
+
 export function useChatTargetState(input: {
   readonly book?: Notebook
   readonly chat?: CordisXSessionProjection
   readonly models: readonly CordisXModelDescriptor[]
+  readonly runtimeTargets?: readonly RuntimeTarget[]
   readonly canControl: boolean
 }) {
-  const { book, chat, models, canControl } = input
+  const { book, chat, models, runtimeTargets = [], canControl } = input
   const [selection, setSelection] = useState<TargetSelection>()
   const [targetEfforts, setTargetEfforts] = useState<Record<string, string>>({})
   const [confirmedApplied, setConfirmedApplied] = useState<AppliedEffortRecord>()
@@ -181,7 +218,9 @@ export function useChatTargetState(input: {
     })
     return {
       latestAppliedEffort,
-      activeChoice: selectionRef.current ?? currentTarget(freshChat, latestAppliedEffort),
+      activeChoice: selectionRef.current
+        ?? resolveDefaultExternalTarget({ chat: freshChat, models, runtimeTargets })
+        ?? currentTarget(freshChat, latestAppliedEffort),
     }
   }
 
@@ -279,8 +318,13 @@ export function useChatTargetState(input: {
     })
   }
 
+  const defaultExternalTarget = selection
+    ? undefined
+    : resolveDefaultExternalTarget({ chat, models, runtimeTargets })
+
   return {
-    activeSelection: selection ?? (chat ? currentTarget(chat, effectiveAppliedEffort) : undefined),
+    activeSelection: selection ?? defaultExternalTarget
+      ?? (chat ? currentTarget(chat, effectiveAppliedEffort) : undefined),
     effectiveAppliedEffort,
     targetEfforts,
     loadFromBook,

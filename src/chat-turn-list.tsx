@@ -85,8 +85,12 @@ type Props = {
   readonly logRef: RefObject<HTMLDivElement | null>
   readonly retryDisabled: boolean
   readonly busy: boolean
+  readonly hasOlderTurns?: boolean
+  readonly loadingOlder?: boolean
+  readonly totalTurnCount?: number
   readonly continuationView?: ResolvedContinuationView
   readonly highlightedEntryId?: string
+  readonly onLoadOlderTurns?: () => void
   readonly onScrollStickChange: (stickBottom: boolean) => void
   readonly onActiveEntryChange?: (entryId: string | undefined) => void
   readonly onRetryDraft: (draft: Draft) => void
@@ -109,8 +113,12 @@ export function ChatTurnList({
   logRef,
   retryDisabled,
   busy,
+  hasOlderTurns = false,
+  loadingOlder = false,
+  totalTurnCount,
   continuationView,
   highlightedEntryId,
+  onLoadOlderTurns,
   onScrollStickChange,
   onActiveEntryChange,
   onRetryDraft,
@@ -417,6 +425,12 @@ export function ChatTurnList({
         onScroll={e => {
           const el = e.currentTarget
           onScrollStickChange(el.scrollHeight - el.scrollTop - el.clientHeight < 96)
+          if (
+            hasOlderTurns && !loadingOlder && onLoadOlderTurns && el.scrollTop <= 18
+            && el.scrollHeight > el.clientHeight + 24
+          ) {
+            onLoadOlderTurns()
+          }
           if (onActiveEntryChange && scrollFrameRef.current === undefined) {
             scrollFrameRef.current = requestAnimationFrame(() => {
               scrollFrameRef.current = undefined
@@ -432,6 +446,18 @@ export function ChatTurnList({
             ? <p className='cx-log-empty'>{t('no.messages')}</p>
             : (
               <>
+                {hasOlderTurns && onLoadOlderTurns && (
+                  <div className='cx-load-older-turns'>
+                    <Button variant='secondary' disabled={loadingOlder || busy} onClick={onLoadOlderTurns}>
+                      {loadingOlder ? t('history.loading.older') : t('history.load.older')}
+                    </Button>
+                    {totalTurnCount !== undefined && totalTurnCount > chat.turns.length && (
+                      <span className='cx-load-older-count'>
+                        {chat.turns.length} / {totalTurnCount}
+                      </span>
+                    )}
+                  </div>
+                )}
                 {continuationView?.truncated && (
                   <p className='cx-notice cx-notice-subtle' role='status'>
                     {t('continuation.history.truncated')}
