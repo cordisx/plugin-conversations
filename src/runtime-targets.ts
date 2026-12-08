@@ -23,6 +23,12 @@ export type ResolvedCreateWorkspace =
     readonly editable: false
     readonly valid: false
   }
+  | {
+    readonly kind: 'disconnected-remote'
+    readonly cwd: string
+    readonly editable: false
+    readonly valid: false
+  }
 
 export function isAbsoluteCwd(value: string) {
   const trimmed = value.trim()
@@ -52,14 +58,23 @@ export function resolveCreateWorkspace(input: {
   readonly localCwd: string
   readonly target?: RuntimeTarget
   readonly hasRuntimeCatalog: boolean
+  readonly disconnectedRemoteCwd?: string
 }): ResolvedCreateWorkspace {
-  const { localCwd, target } = input
+  const { localCwd, target, hasRuntimeCatalog, disconnectedRemoteCwd } = input
   if (hasRawWorkspace(target)) {
     const ssh = pairedSshWorkspace(target)
     if (ssh !== undefined) {
       return { kind: 'ssh', cwd: ssh.cwd, editable: false, valid: true }
     }
     return { kind: 'invalid-remote', cwd: '', editable: false, valid: false }
+  }
+  if (hasRuntimeCatalog && !target && disconnectedRemoteCwd?.trim()) {
+    return {
+      kind: 'disconnected-remote',
+      cwd: disconnectedRemoteCwd.trim(),
+      editable: false,
+      valid: false,
+    }
   }
   return {
     kind: 'local',

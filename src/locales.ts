@@ -484,6 +484,11 @@ const strings = {
     '当前配对远端目标未提供有效的 SSH 工作目录',
     'This paired remote target did not provide a valid SSH working directory',
   ],
+  'workspace.ssh.disconnected.badge': ['SSH 已断开', 'SSH disconnected'],
+  'workspace.ssh.disconnected': [
+    '所选 SSH 远程工作目录已断开或不可达，请重新连接或切换工作目录',
+    'The selected paired SSH workspace disconnected or is unreachable; reconnect it or choose another workspace',
+  ],
   'workspace.choose': ['选择工作目录', 'Choose workspace'],
   'workspace.local.section': ['本地目录', 'Local directories'],
   'workspace.ssh.section': ['已配对 SSH 远端', 'Paired SSH remotes'],

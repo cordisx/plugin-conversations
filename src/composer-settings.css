@@ -170,6 +170,11 @@
   opacity: 0.75;
   flex-shrink: 0;
 }
+.cx-workspace-trigger[data-workspace-kind="invalid-remote"] .cx-cwd-icon,
+.cx-workspace-trigger[data-workspace-kind="disconnected-remote"] .cx-cwd-icon {
+  color: var(--cx-danger, currentColor);
+  opacity: 1;
+}
 .cx-workspace-menu {
   width: min(24rem, calc(100vw - 24px));
   padding: 6px;

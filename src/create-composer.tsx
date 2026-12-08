@@ -105,6 +105,7 @@ export function CreateComposer({
   const customPathInputRef = useRef<HTMLInputElement>(null)
   const noteRef = useRef<HTMLTextAreaElement>(null)
   const lastLocalTargetKeyRef = useRef<string | undefined>(undefined)
+  const lastRemoteSelectionRef = useRef<{ readonly selectionKey: string; readonly cwd: string } | undefined>(undefined)
   const targetEffortsRef = useRef<Record<string, string>>({})
 
   const closeMenu = (restoreFocus: boolean) => {
@@ -230,10 +231,14 @@ export function CreateComposer({
     return preserveCompatibleEffort(nextModel, choices.effort || undefined) ?? ''
   }
 
+  const disconnectedRemoteCwd = !matchedTarget && lastRemoteSelectionRef.current?.selectionKey === chosen
+    ? lastRemoteSelectionRef.current.cwd
+    : undefined
   const workspace = resolveCreateWorkspace({
     localCwd: cwd,
     target: matchedTarget,
     hasRuntimeCatalog,
+    disconnectedRemoteCwd,
   })
   const localTargets = hasRuntimeCatalog ? runtimeTargets.filter(isLocalRuntimeTarget) : []
   const canUseLocalWorkspace = !hasRuntimeCatalog || localTargets.length > 0
@@ -245,6 +250,12 @@ export function CreateComposer({
 
   if (workspace.kind === 'local' && matchedTarget) {
     lastLocalTargetKeyRef.current = modelSelectionKey(matchedTarget.model)
+    lastRemoteSelectionRef.current = undefined
+  } else if (workspace.kind === 'ssh' && matchedTarget) {
+    lastRemoteSelectionRef.current = {
+      selectionKey: modelSelectionKey(matchedTarget.model),
+      cwd: workspace.cwd,
+    }
   }
 
   const applyTargetSelection = (nextTarget: RuntimeTarget) => {
@@ -256,6 +267,7 @@ export function CreateComposer({
   const selectLocalDirectory = (nextPath: string) => {
     const trimmed = nextPath.trim()
     if (!isAbsoluteCwd(trimmed)) return
+    lastRemoteSelectionRef.current = undefined
     setCwd(trimmed)
     if (hasRuntimeCatalog && workspace.kind !== 'local') {
       const nextLocal = pickTargetForLocalWorkspace(runtimeTargets, lastLocalTargetKeyRef.current, {
@@ -613,7 +625,11 @@ export function CreateComposer({
         </div>
         {!cwdValid && (
           <p className='cx-cwd-hint' role='status'>
-            {workspace.kind === 'invalid-remote' ? t('workspace.ssh.invalid') : t('cwd.required')}
+            {workspace.kind === 'disconnected-remote'
+              ? t('workspace.ssh.disconnected')
+              : workspace.kind === 'invalid-remote'
+              ? t('workspace.ssh.invalid')
+              : t('cwd.required')}
           </p>
         )}
       </div>

@@ -70,21 +70,34 @@ export function WorkspacePicker({
 }: Props) {
   const workspaceTriggerName = workspace.kind === 'ssh'
     ? workspaceDisplayName(workspace.cwd)
+    : workspace.kind === 'disconnected-remote'
+    ? (workspaceDisplayName(workspace.cwd) || t('workspace.ssh.disconnected.badge'))
     : workspace.kind === 'invalid-remote'
     ? t('workspace.ssh.badge')
     : (cwd.trim() ? workspaceDisplayName(cwd) : t('workspace.choose'))
-  const workspaceTriggerPath = workspace.kind === 'ssh'
+  const workspaceTriggerPath = workspace.kind === 'ssh' || workspace.kind === 'disconnected-remote'
     ? workspace.cwd
     : workspace.kind === 'local' && cwd.trim()
     ? cwd.trim()
     : ''
   const workspaceKindLabel = workspace.kind === 'ssh'
     ? t('workspace.ssh.badge')
+    : workspace.kind === 'disconnected-remote'
+    ? t('workspace.ssh.disconnected.badge')
     : workspace.kind === 'invalid-remote'
     ? t('workspace.ssh.invalid')
     : t('workspace.local.badge')
+  const workspaceIconName = workspace.kind === 'local'
+    ? 'folder'
+    : workspace.kind === 'ssh'
+    ? 'host:link'
+    : 'host:warning'
   const workspaceTriggerAria = workspace.kind === 'ssh'
     ? `${t('workspace.ssh.directory')}: ${workspace.cwd}`
+    : workspace.kind === 'disconnected-remote'
+    ? `${t('workspace.ssh.disconnected')}: ${workspace.cwd}`
+    : workspace.kind === 'invalid-remote'
+    ? t('workspace.ssh.invalid')
     : workspaceTriggerPath
     ? `${t('directory')}: ${workspaceTriggerPath}`
     : t('workspace.choose')
@@ -122,7 +135,7 @@ export function WorkspacePicker({
             title={workspaceKindLabel}
           >
             <Icon
-              name={workspace.kind === 'local' ? 'folder' : 'host:link'}
+              name={workspaceIconName}
               className='cx-cwd-icon'
               aria-hidden='true'
             />
