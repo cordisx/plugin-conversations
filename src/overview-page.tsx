@@ -702,6 +702,7 @@ export function OverviewPage({
       runtimeTargets,
       nativeGroups: catalog.nativeGroups,
       nativeProjects: catalog.nativeProjects,
+      ungroupedCount: catalog.ungroupedCount,
       t,
       searchTerm: search.filter,
     }).map(s => s.id)
@@ -769,6 +770,7 @@ export function OverviewPage({
       archivedCatalogSessions={catalog.archivedCatalogSessions}
       nativeGroups={catalog.nativeGroups}
       nativeProjects={catalog.nativeProjects}
+      ungroupedCount={catalog.ungroupedCount}
       models={models}
       runtimeTargets={runtimeTargets}
       org={org}
@@ -778,6 +780,8 @@ export function OverviewPage({
       busy={busy}
       catalogLoaded={catalog.catalogLoaded}
       loadingMore={catalog.loadingMore}
+      loadingSections={catalog.loadingSections}
+      exhaustedSections={catalog.exhaustedSections}
       unavailable={status.mode === 'unavailable'}
       hasMore={!!catalog.cursor && !search.filter.trim()}
       canCreate={canCreate}
@@ -793,6 +797,7 @@ export function OverviewPage({
       onFilterChange={search.handleFilterChange}
       onSearchSubmit={search.submitSearch}
       onLoadMore={() => void catalog.loadMorePage()}
+      onLoadSection={(sectionId, sectionFilter) => void catalog.loadSectionSessions(sectionId, sectionFilter)}
       onClearLoadMoreFailure={catalog.clearFailedMoreCursor}
       onRefreshList={() => void work(() => catalog.refresh(false))}
       onOpenCreate={openCreate}

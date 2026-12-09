@@ -4,12 +4,13 @@ import { type ArchivedMutationTracker, mergeSessionLists, reconcileArchivedWithC
 import { modelSelectionKey } from './create-composer.js'
 import { type Copy, diagnostic } from './locales.js'
 import {
+  type ExtendedTasksListInput,
   listTasksPaginated,
   type NativeGroupDescriptor,
   type NativeProjectDescriptor,
   readNativeSessionMetadata,
 } from './native-session-metadata.js'
-import type { OrganizationState } from './organization.js'
+import type { NativeSectionFilter, OrganizationState } from './organization.js'
 import type { OrganizationStore } from './organization-store.js'
 import { readCatalogRuntimeDefaultPolicies, type RuntimeDefaultPolicyMap } from './execution-policy-preference.js'
 import {
@@ -67,6 +68,7 @@ export function useOverviewCatalog({
     () => initialCache?.archivedCatalogSessions ?? [],
   )
   const [cursor, setCursor] = useState<string | undefined>(() => initialCache?.nextCursor)
+  const [ungroupedCount, setUngroupedCount] = useState<number | undefined>(() => initialCache?.ungroupedCount)
   const [nativeGroups, setNativeGroups] = useState<readonly NativeGroupDescriptor[]>(
     () => initialCache?.nativeGroups ?? [],
   )
@@ -77,6 +79,8 @@ export function useOverviewCatalog({
     () => Boolean(initialCache && (initialCache.catalogLoaded || initialCache.sessions.length > 0)),
   )
   const [loadingMore, setLoadingMore] = useState(false)
+  const [loadingSections, setLoadingSections] = useState<ReadonlySet<string>>(() => new Set())
+  const [exhaustedSections, setExhaustedSections] = useState<ReadonlySet<string>>(() => new Set())
 
   const legacyModelsRef = useRef<readonly CordisXModelDescriptor[]>(initialCache?.models ?? [])
   const runtimeTargetsRef = useRef<readonly RuntimeTarget[]>(initialCache?.runtimeTargets ?? [])
@@ -87,6 +91,8 @@ export function useOverviewCatalog({
   cursorRef.current = cursor
   const loadingMoreRef = useRef(false)
   const failedMoreCursorRef = useRef<string | undefined>(undefined)
+  const sectionCursorsRef = useRef<Map<string, { cursor?: string; exhausted: boolean }>>(new Map())
+  const sectionInFlightRef = useRef<Set<string>>(new Set())
   const refreshSeq = useRef(0)
 
   // Seed default model synchronously on mount if cached models/targets exist.
@@ -111,9 +117,11 @@ export function useOverviewCatalog({
     pageMeta: {
       readonly nativeGroups: readonly NativeGroupDescriptor[]
       readonly nativeProjects: readonly NativeProjectDescriptor[]
+      readonly ungroupedCount?: number
     },
     append: boolean,
     catalogToken: ReturnType<ArchivedMutationTracker['captureSnapshot']>,
+    preserveMainCursor = false,
   ) => {
     const store = orgStoreRef.current
     const archivedNow = store?.state.archivedSessions
@@ -142,15 +150,21 @@ export function useOverviewCatalog({
       const next = computeMergedSessions(old)
       return areSessionListsEquivalent(old, next) ? old : next
     })
-    setCursor(nextCursor)
-    cursorRef.current = nextCursor
-    failedMoreCursorRef.current = undefined
+    if (!preserveMainCursor) {
+      setCursor(nextCursor)
+      cursorRef.current = nextCursor
+      failedMoreCursorRef.current = undefined
+    }
     if (!append) {
+      sectionCursorsRef.current.clear()
+      setExhaustedSections(old => (old.size === 0 ? old : new Set()))
+      setUngroupedCount(pageMeta.ungroupedCount)
       setNativeGroups(old => (areJsonValuesEqual(old, pageMeta.nativeGroups) ? old : pageMeta.nativeGroups))
       setNativeProjects(old => (areJsonValuesEqual(old, pageMeta.nativeProjects) ? old : pageMeta.nativeProjects))
       writeCachedCatalogSnapshot(hostId, {
         sessions: nextMergedSessions,
         nextCursor,
+        ungroupedCount: pageMeta.ungroupedCount,
         nativeGroups: pageMeta.nativeGroups,
         nativeProjects: pageMeta.nativeProjects,
         catalogLoaded: true,
@@ -235,6 +249,7 @@ export function useOverviewCatalog({
         {
           nativeGroups: list.value.nativeGroups,
           nativeProjects: list.value.nativeProjects,
+          ungroupedCount: list.value.ungroupedCount,
         },
         append,
         catalogToken,
@@ -289,6 +304,72 @@ export function useOverviewCatalog({
     }
   }
 
+  const loadSectionSessions = async (sectionId: string, filter: NativeSectionFilter) => {
+    if (!caps.includes('tasks.catalog.read')) return
+    if (sectionInFlightRef.current.has(sectionId)) return
+    const existing = sectionCursorsRef.current.get(sectionId)
+    if (existing?.exhausted) return
+
+    sectionInFlightRef.current.add(sectionId)
+    setLoadingSections(new Set(sectionInFlightRef.current))
+    const startSeq = refreshSeq.current
+    try {
+      const catalogToken = archiveGuardRef.current.captureSnapshot()
+      const filterParams: ExtendedTasksListInput = filter.kind === 'native-group'
+        ? { groupName: filter.groupName }
+        : filter.kind === 'project'
+        ? {
+          projectName: filter.projectName,
+          ...(filter.excludeNativeGroups ? { ungroupedOnly: true } : {}),
+        }
+        : { ungroupedOnly: true }
+      const requestInput: ExtendedTasksListInput = {
+        limit: CATALOG_PAGE_LIMIT,
+        includePinned: false,
+        ...filterParams,
+        ...(existing?.cursor ? { cursor: existing.cursor } : {}),
+      }
+      let list
+      try {
+        list = await listTasksPaginated(platform, requestInput)
+      } catch {
+        // Older Host rejected new filter parameters; fall back to chronological page fetch.
+        await loadMorePage()
+        return
+      }
+      if (!liveRef.current || refreshSeq.current !== startSeq) return
+      if (!list.ok) {
+        if (!existing?.cursor && (list.error.code === 'invalid-request' || list.error.code === 'adapter-unavailable')) {
+          await loadMorePage()
+          return
+        }
+        setError(diagnostic(Error(list.error.code), t))
+        return
+      }
+      applyCatalogPage(
+        list.value.sessions,
+        cursorRef.current,
+        { nativeGroups, nativeProjects, ungroupedCount },
+        true,
+        catalogToken,
+        true,
+      )
+      if (list.value.nextCursor) {
+        sectionCursorsRef.current.set(sectionId, { cursor: list.value.nextCursor, exhausted: false })
+      } else {
+        sectionCursorsRef.current.set(sectionId, { exhausted: true })
+        setExhaustedSections(prev => {
+          const next = new Set(prev)
+          next.add(sectionId)
+          return next
+        })
+      }
+    } finally {
+      sectionInFlightRef.current.delete(sectionId)
+      if (liveRef.current) setLoadingSections(new Set(sectionInFlightRef.current))
+    }
+  }
+
   const refreshArchivedCatalog = async () => {
     if (!caps.includes('tasks.catalog.read')) return
     try {
@@ -311,12 +392,16 @@ export function useOverviewCatalog({
     setSessions,
     archivedCatalogSessions,
     cursor,
+    ungroupedCount,
     nativeGroups,
     nativeProjects,
     catalogLoaded,
     loadingMore,
+    loadingSections,
+    exhaustedSections,
     refresh,
     loadMorePage,
+    loadSectionSessions,
     clearFailedMoreCursor: () => {
       failedMoreCursorRef.current = undefined
     },

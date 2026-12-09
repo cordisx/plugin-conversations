@@ -56,6 +56,7 @@ const {
   emptyOrganizationState,
   PINNED_SECTION_ID,
   PROJECTS_ROOT_SECTION_ID,
+  setAllSectionsCollapsed,
   setGroupMode,
   setSessionGroup,
   setSessionTags,
@@ -67,7 +68,6 @@ const {
   GROUP_VISIBLE_STEP,
   isSectionCapped,
   resolveVisibleSlice,
-  shouldShowListLoadMoreFooter,
 } = await import('../src/sidebar-group-pagination.ts')
 
 function makeT(lang = 0) {
@@ -286,6 +286,101 @@ test('置顶 (pinned) is NEVER capped at 10 while every non-pinned group caps in
   assert.match(miniappBlock, /data-expand-more="group"[\s\S]*?展开更多/u)
   assert.doesNotMatch(miniappBlock, /MiniappItem-10/u)
 
+  // Zero root-level 展开更多 button under `.cx-list-scroll` across ALL grouping modes (expanded OR collapsed)!
+  assert.doesNotMatch(html, /data-expand-more="list"/u, 'must never render root-level list 展开更多 button')
+  assert.doesNotMatch(html, /__list_footer__/u, 'must never render __list_footer__ button')
+  const collapsedAllOrg = setAllSectionsCollapsed(org, [], true)
+  for (const mode of ['custom', 'project', 'runtime', 'model', 'tag']) {
+    const collapsedHtml = renderSidebar({
+      sessions: allSessions,
+      org: setGroupMode(collapsedAllOrg, mode),
+      hasMore: true,
+    })
+    assert.doesNotMatch(
+      collapsedHtml,
+      /data-expand-more="list"/u,
+      `mode=${mode} collapsed sidebar must never render root-level 展开更多`,
+    )
+    assert.doesNotMatch(
+      collapsedHtml,
+      /cx-group-expand-more/u,
+      `mode=${mode} fully-collapsed sidebar must have zero visible 展开更多 buttons`,
+    )
+  }
+
+  // Complete first-level nativeGroups & nativeProjects appear immediately on Page 1 without pulling all sessions!
+  const page1OnlyHtml = renderSidebar({
+    sessions: [
+      makeSession('pin-only', { pinned: true, title: 'Pinned Top' }),
+      makeSession('recent-only', { title: 'Recent One' }),
+    ],
+    nativeGroups: [
+      { id: 'codex-section:game', name: 'Game', runtime: 'codex', position: 0, sessionCount: 6 },
+      { id: 'codex-section:empty', name: 'EmptyNativeGroup', runtime: 'codex', position: 1, sessionCount: 0 },
+    ],
+    nativeProjects: [
+      {
+        id: 'proj:legacy',
+        name: 'legacy-repo',
+        rootPath: '/Users/dev/legacy-repo',
+        position: 0,
+        sessionCount: 9,
+        totalSessionCount: 9,
+      },
+      {
+        id: 'proj:empty',
+        name: 'empty-repo',
+        rootPath: '/Users/dev/empty-repo',
+        position: 1,
+        sessionCount: 0,
+        totalSessionCount: 0,
+      },
+    ],
+    ungroupedCount: 25,
+    org: emptyOrganizationState(),
+    hasMore: true,
+  })
+  assert.doesNotMatch(page1OnlyHtml, /data-expand-more="list"/u, 'page 1 must never render root-level 展开更多')
+  assert.match(page1OnlyHtml, /<span class="cx-group-title">置顶<\/span>/u)
+  assert.match(page1OnlyHtml, /<span class="cx-group-title">Game<\/span>/u)
+  assert.doesNotMatch(page1OnlyHtml, /EmptyNativeGroup/u, 'truly empty native group (sessionCount=0) stays hidden')
+  assert.match(page1OnlyHtml, /<span class="cx-group-title">最近<\/span>/u)
+  assert.match(page1OnlyHtml, /<span class="cx-group-title">项目<\/span>/u)
+  assert.match(page1OnlyHtml, /<span class="cx-group-title">legacy-repo<\/span>/u)
+  assert.doesNotMatch(page1OnlyHtml, /empty-repo/u, 'truly empty native project (sessionCount=0) stays hidden')
+  // Non-empty metadata-backed group (`Game`, `legacy-repo`) renders per-group 展开更多 inside itself, NOT bogus "暂无会话".
+  const gameSectionHtml = extractSectionBlock(page1OnlyHtml, 'native-group', 'Game')
+  assert.ok(gameSectionHtml, 'Game native group must render on Page 1')
+  assert.match(gameSectionHtml, /data-expand-more="group"[\s\S]*?展开更多/u)
+  assert.doesNotMatch(gameSectionHtml, /cx-group-empty-drop/u)
+  const page1ProjectTree = page1OnlyHtml.slice(page1OnlyHtml.indexOf('<div class="cx-project-tree-children">'))
+  const legacyProjHtml = extractSectionBlock(page1ProjectTree, 'project', 'legacy-repo')
+  assert.ok(legacyProjHtml, 'legacy-repo project subfolder must render on Page 1')
+  assert.match(legacyProjHtml, /data-expand-more="group"[\s\S]*?展开更多/u)
+  assert.doesNotMatch(legacyProjHtml, /cx-group-empty-drop/u)
+  // `最近` with ungroupedCount=25 (> 1 loaded) shows per-group 展开更多 inside `最近`.
+  const recentOnlyBlock = extractSectionBlock(page1OnlyHtml, 'ungrouped', '最近')
+  assert.ok(recentOnlyBlock)
+  assert.match(recentOnlyBlock, /data-expand-more="group"[\s\S]*?展开更多/u)
+
+  // Project grouping mode also shows all non-empty first-level projects immediately on Page 1!
+  const projectModePage1Html = renderSidebar({
+    sessions: [makeSession('recent-only', { title: 'Recent One' })],
+    nativeProjects: [
+      {
+        id: 'proj:legacy',
+        name: 'legacy-repo',
+        rootPath: '/Users/dev/legacy-repo',
+        sessionCount: 0,
+        totalSessionCount: 4,
+      },
+    ],
+    org: setGroupMode(emptyOrganizationState(), 'project'),
+    hasMore: true,
+  })
+  assert.doesNotMatch(projectModePage1Html, /data-expand-more="list"/u)
+  assert.match(projectModePage1Html, /<span class="cx-group-title">legacy-repo<\/span>/u)
+
   // 5. Active search bypasses the 10-item cap so search matches are never hidden.
   const searchHtml = renderSidebar({
     sessions: allSessions,
@@ -423,40 +518,64 @@ test('sidebar pagination helpers enforce 10-item initial cap, +20 expand steps, 
   assert.equal(clickServerOnly.nextVisibleLimit, 30)
   assert.equal(clickServerOnly.shouldLoadMore, true)
 
-  // List-bottom fallback avoids duplicating 展开更多 when the last expanded section already shows one.
-  const sectionWithExpandMore = {
-    id: PROJECTS_ROOT_SECTION_ID,
-    kind: 'project-root',
-    label: '项目',
-    collapsed: false,
+  // Complete project metadata on Page 1 means `项目` root reveals local projects (+20) with ZERO server fetch,
+  // and does not show `展开更多` when <= 10 projects exist!
+  const completeProjectRootSmall = resolveVisibleSlice({
+    sectionId: PROJECTS_ROOT_SECTION_ID,
+    sectionKind: 'project-root',
+    items: items10,
+    expandedLimits: {},
+    hasMore: true,
+    searchActive: false,
+    completeMetadata: true,
+  })
+  assert.equal(completeProjectRootSmall.showExpandMore, false)
+  const completeProjectRootAction = computeExpandGroupAction({
+    sectionId: PROJECTS_ROOT_SECTION_ID,
+    sectionKind: 'project-root',
+    totalLoaded: 12,
+    expandedLimits: {},
+    hasMore: true,
+    loadingMore: false,
+    completeMetadata: true,
+  })
+  assert.equal(completeProjectRootAction.nextVisibleLimit, 30)
+  assert.equal(completeProjectRootAction.shouldLoadMore, false)
+
+  // Metadata-backed group with expectedTotal > loaded shows 展开更多 and triggers targeted fetch even when 0 loaded!
+  const metadataUnloadedSlice = resolveVisibleSlice({
+    sectionId: 'project:legacy-repo',
+    sectionKind: 'project',
     items: [],
-    children: Array.from({ length: 12 }, (_, i) => ({
-      id: `project:p-${i}`,
-      kind: 'project',
-      label: `p-${i}`,
-      collapsed: false,
-      items: [],
-      emptyDroppable: false,
-    })),
-    emptyDroppable: false,
-  }
+    expandedLimits: {},
+    hasMore: false,
+    searchActive: false,
+    expectedTotal: 8,
+  })
+  assert.equal(metadataUnloadedSlice.showExpandMore, true)
+  const metadataUnloadedAction = computeExpandGroupAction({
+    sectionId: 'project:legacy-repo',
+    sectionKind: 'project',
+    totalLoaded: 0,
+    expandedLimits: {},
+    hasMore: false,
+    loadingMore: false,
+    expectedTotal: 8,
+    hasDedicatedLoader: true,
+  })
+  assert.equal(metadataUnloadedAction.shouldLoadMore, true)
+  // Once all expected items are loaded, 展开更多 disappears cleanly.
   assert.equal(
-    shouldShowListLoadMoreFooter({
-      sections: [sectionWithExpandMore],
+    resolveVisibleSlice({
+      sectionId: 'project:legacy-repo',
+      sectionKind: 'project',
+      items: items6,
       expandedLimits: {},
       hasMore: true,
       searchActive: false,
-    }),
+      expectedTotal: 6,
+    }).showExpandMore,
     false,
-  )
-  assert.equal(
-    shouldShowListLoadMoreFooter({
-      sections: [{ ...sectionWithExpandMore, collapsed: true }],
-      expandedLimits: {},
-      hasMore: true,
-      searchActive: false,
-    }),
-    true,
   )
 })
 
@@ -468,11 +587,15 @@ test('initial open eliminates runaway auto-pagination flicker and stabilizes SWR
     readFile(new URL('../src/overview-page.tsx', import.meta.url), 'utf8'),
   ])
 
-  // 1. Zero eager auto-pagination loops on initial open or scroll.
+  // 1. Zero eager auto-pagination loops AND zero root-level list footer 展开更多 button.
   assert.doesNotMatch(listSrc, /IntersectionObserver/u)
   assert.doesNotMatch(listSrc, /cx-list-scroll-sentinel/u)
   assert.doesNotMatch(listSrc, /distanceFromBottom/u)
-  assert.doesNotMatch(listCss, /\.cx-list-scroll-sentinel\b|\.cx-list-loading-bar\b/u)
+  assert.doesNotMatch(listSrc, /shouldShowListLoadMoreFooter|__list_footer__|kind='list'/u)
+  assert.doesNotMatch(
+    listCss,
+    /\.cx-list-scroll-sentinel\b|\.cx-list-loading-bar\b|\.cx-list-scroll\s*>\s*\.cx-group-expand-more/u,
+  )
 
   // 2. Initial catalog load requests includePinned and stabilizes SWR updates without overwriting cache on append.
   assert.match(catalogSrc, /includePinned:\s*true/u)

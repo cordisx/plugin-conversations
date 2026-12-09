@@ -16,6 +16,7 @@ export type NativeGroupDescriptor = {
   readonly name: string
   readonly runtime?: string
   readonly position?: number
+  readonly sessionCount?: number
 }
 
 export type NativeProjectDescriptor = {
@@ -24,6 +25,8 @@ export type NativeProjectDescriptor = {
   readonly rootPath?: string
   readonly pinned?: boolean
   readonly position?: number
+  readonly sessionCount?: number
+  readonly totalSessionCount?: number
 }
 
 export type NativeSessionMetadata = {
@@ -42,6 +45,7 @@ export type NativeSessionMetadata = {
 
 export type PaginatedSessionPage = CordisXSessionPage & {
   readonly totalCount?: number
+  readonly ungroupedCount?: number
   readonly nativeGroups: readonly NativeGroupDescriptor[]
   readonly nativeProjects: readonly NativeProjectDescriptor[]
 }
@@ -56,6 +60,9 @@ export type PaginatedSessionProjection = CordisXSessionProjection & {
 export type ExtendedTasksListInput = CordisXTasksListInput & {
   readonly includeArchived?: boolean
   readonly includePinned?: boolean
+  readonly groupName?: string
+  readonly projectName?: string
+  readonly ungroupedOnly?: boolean
 }
 
 export type ExtendedTaskReadInput = {
@@ -133,11 +140,14 @@ export function parseNativeGroups(raw: unknown): readonly NativeGroupDescriptor[
     seen.add(id)
     const runtime = canonicalRuntimeId(nonEmptyString(rec.runtime, 128))
     const position = finiteNumber(rec.position)
+    const rawCount = finiteNumber(rec.sessionCount)
+    const sessionCount = rawCount !== undefined && rawCount >= 0 ? Math.floor(rawCount) : undefined
     result.push({
       id,
       name,
       ...(runtime ? { runtime } : {}),
       ...(position !== undefined ? { position } : {}),
+      ...(sessionCount !== undefined ? { sessionCount } : {}),
     })
   }
   return result
@@ -156,12 +166,18 @@ export function parseNativeProjects(raw: unknown): readonly NativeProjectDescrip
     seen.add(id)
     const rootPath = nonEmptyString(rec.rootPath, 1024)
     const position = finiteNumber(rec.position)
+    const rawCount = finiteNumber(rec.sessionCount)
+    const sessionCount = rawCount !== undefined && rawCount >= 0 ? Math.floor(rawCount) : undefined
+    const rawTotalCount = finiteNumber(rec.totalSessionCount)
+    const totalSessionCount = rawTotalCount !== undefined && rawTotalCount >= 0 ? Math.floor(rawTotalCount) : undefined
     result.push({
       id,
       name,
       ...(rootPath ? { rootPath } : {}),
       ...(rec.pinned === true ? { pinned: true } : {}),
       ...(position !== undefined ? { position } : {}),
+      ...(sessionCount !== undefined ? { sessionCount } : {}),
+      ...(totalSessionCount !== undefined ? { totalSessionCount } : {}),
     })
   }
   return result
@@ -176,11 +192,14 @@ export async function listTasksPaginated(
   if (!res.ok) return res
   const record = res.value as unknown as Record<string, unknown>
   const totalCount = finiteNumber(record.totalCount)
+  const rawUngrouped = finiteNumber(record.ungroupedCount)
+  const ungroupedCount = rawUngrouped !== undefined && rawUngrouped >= 0 ? Math.floor(rawUngrouped) : undefined
   return {
     ok: true,
     value: {
       ...res.value,
       ...(totalCount !== undefined ? { totalCount } : {}),
+      ...(ungroupedCount !== undefined ? { ungroupedCount } : {}),
       nativeGroups: parseNativeGroups(record.nativeGroups),
       nativeProjects: parseNativeProjects(record.nativeProjects),
     },
