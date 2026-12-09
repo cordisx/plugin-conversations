@@ -291,11 +291,14 @@ export function ChatPane(
     stickBottom,
     live: () => alive.current,
   })
+  const targetSessionKey = key(target)
   const tracePanel = useTracePanel({
     t,
+    sessionKey: targetSessionKey,
     chat: displayedChat,
-    customTitle: org?.sessions[key(target)]?.customTitle,
+    customTitle: org?.sessions[targetSessionKey]?.customTitle,
     logRef,
+    stickBottom,
     jumpToTurn: timelineNav.jumpToEntry,
     live: () => alive.current,
     onFeedback: setTransientFeedback,
@@ -549,7 +552,6 @@ export function ChatPane(
     if (stickBottom.current && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
   }, [scrollSig])
   const showTraceStage = tracePanel.open && !!displayedChat
-  const targetSessionKey = key(target)
   const multiSelect = useMessageMultiSelect(targetSessionKey)
   const resolvedRuntime = displayedChat ? resolveSessionRuntime(runtimeTargets, displayedChat) : undefined
   const sessionDisplayTitle = org?.sessions[targetSessionKey]?.customTitle
@@ -668,13 +670,12 @@ export function ChatPane(
                 highlightedEntryId={timelineNav.highlightedEntryId}
                 highlightedStepId={tracePanel.highlightedStepId}
                 onLoadOlderTurns={() => {
+                  if (tracePanel.isScrollRestoreActive()) return
                   stickBottom.current = false
                   void history.loadOlderTurns()
                 }}
                 onClearOlderLoadFailure={history.clearFailedOlderCursor}
-                onScrollStickChange={stick => {
-                  stickBottom.current = stick
-                }}
+                onScrollStickChange={tracePanel.handleScrollStickChange}
                 onActiveEntryChange={timelineNav.setActiveEntryId}
                 onCopyMessage={handleCopyMessage}
                 onQuoteMessage={composerQuotes.handleQuoteMessage}

@@ -5,26 +5,38 @@ import { writeTextToClipboard } from './session-menu-actions.js'
 import { analyzeSessionTrace } from './trace-analytics.js'
 import { TraceAnalyticsPanel, type TracePanelTab } from './trace-analytics-panel.js'
 import { buildTraceWaterfall } from './trace-waterfall-model.js'
+import { useTraceScrollRestore } from './use-trace-scroll-restore.js'
 
 /** Manage Trace Analytics panel state, step/turn cross-highlighting, and summary/JSON export. */
 export function useTracePanel(input: {
   readonly t: Copy
+  readonly sessionKey: string
   readonly chat: CordisXSessionProjection | undefined
   readonly customTitle?: string
   readonly logRef: RefObject<HTMLDivElement | null>
+  readonly stickBottom: { current: boolean }
   readonly jumpToTurn: (turnId: string) => void
   readonly live: () => boolean
   readonly onFeedback: (message: string) => void
   readonly onError: (message: string) => void
 }) {
-  const { t, chat, customTitle, logRef, jumpToTurn, live, onFeedback, onError } = input
+  const { t, sessionKey, chat, customTitle, logRef, stickBottom, jumpToTurn, live, onFeedback, onError } = input
   const [open, setOpen] = useState(false)
+  const openRef = useRef(open)
+  openRef.current = open
   const [activeTab, setActiveTab] = useState<TracePanelTab>('overview')
   const [selectedTurnId, setSelectedTurnId] = useState<string | undefined>(undefined)
   const [selectedStepId, setSelectedStepId] = useState<string | undefined>(undefined)
   const [selectedToolFilter, setSelectedToolFilter] = useState<string | undefined>(undefined)
   const [highlightedStepId, setHighlightedStepId] = useState<string | undefined>(undefined)
   const stepHighlightTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const scrollRestore = useTraceScrollRestore({
+    sessionKey,
+    traceOpen: open && !!chat,
+    logRef,
+    stickBottom,
+    live,
+  })
 
   useEffect(() => () => {
     if (stepHighlightTimerRef.current !== undefined) clearTimeout(stepHighlightTimerRef.current)
@@ -55,15 +67,31 @@ export function useTracePanel(input: {
     [chat, t],
   )
 
-  const inspectTurnInTrace = (turnId: string) => {
+  const openPanel = () => {
+    if (!openRef.current) scrollRestore.captureBeforeOpen()
+    openRef.current = true
     setOpen(true)
+  }
+
+  const closePanel = () => {
+    openRef.current = false
+    setOpen(false)
+  }
+
+  const toggleOpen = () => {
+    if (openRef.current) closePanel()
+    else openPanel()
+  }
+
+  const inspectTurnInTrace = (turnId: string) => {
+    openPanel()
     setActiveTab('overview')
     setSelectedTurnId(turnId)
     setSelectedStepId(undefined)
   }
 
   const locateStepInTrace = (turnId: string, stepId: string) => {
-    setOpen(true)
+    openPanel()
     setActiveTab('timeline')
     setSelectedTurnId(turnId)
     setSelectedStepId(stepId)
@@ -73,6 +101,8 @@ export function useTracePanel(input: {
   const selectTurnInChat = (turnId: string) => {
     setSelectedTurnId(turnId)
     setOpen(false)
+    openRef.current = false
+    scrollRestore.skipNextRestore()
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         if (!live()) return
@@ -86,6 +116,8 @@ export function useTracePanel(input: {
     setSelectedStepId(stepId)
     setHighlightedStepId(stepId)
     setOpen(false)
+    openRef.current = false
+    scrollRestore.skipNextRestore()
     if (stepHighlightTimerRef.current !== undefined) clearTimeout(stepHighlightTimerRef.current)
     stepHighlightTimerRef.current = setTimeout(() => {
       stepHighlightTimerRef.current = undefined
@@ -171,10 +203,12 @@ export function useTracePanel(input: {
     open,
     highlightedStepId,
     issueCount: analytics?.issueCount ?? 0,
-    toggleOpen: () => setOpen(current => !current),
-    close: () => setOpen(false),
+    toggleOpen,
+    close: closePanel,
     inspectTurnInTrace,
     locateStepInTrace,
+    handleScrollStickChange: scrollRestore.handleScrollStickChange,
+    isScrollRestoreActive: scrollRestore.isScrollRestoreActive,
     renderPanel,
   }
 }
