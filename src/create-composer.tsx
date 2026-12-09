@@ -1,16 +1,10 @@
 import type { CordisXModelDescriptor, CordisXPlatform, CordisXSessionSummary } from 'cordisx/contracts'
-import {
-  type ComponentProps,
-  type ComponentType,
-  type KeyboardEvent as ReactKeyboardEvent,
-  useEffect,
-  useRef,
-  useState,
-} from 'cordisx/react'
-import { Button, MarkdownEditor, type MarkdownEditorHandle } from 'cordisx/ui'
+import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from 'cordisx/react'
+import { Button, type MarkdownEditorHandle } from 'cordisx/ui'
 import { PlusGlyph, type ProviderIconMap, SendArrow } from './brand-icons.js'
 import { attachUnavailableNoteKey, ComposerFileTray } from './composer-file-tray.js'
-import { ComposerQuoteChips } from './composer-quote-chips.js'
+import { ComposerMarkdownEditor } from './composer-markdown-editor.js'
+import { InlineQuotePreviewPopover, useCreateInlineQuotes } from './composer-quote-chips.js'
 import { ComposerSubcard, RuntimeIconSwitcher } from './composer-subcard.js'
 import type { QuoteChip } from './quote-attachment.js'
 import { ComposerStagedAttachments } from './staged-attachment-chips.js'
@@ -58,10 +52,6 @@ import {
   pickTargetForCloudWorkspace,
 } from './workspace-picker-model.js'
 
-const ComposerMarkdownEditor = MarkdownEditor as ComponentType<
-  ComponentProps<typeof MarkdownEditor> & { readonly maxLength?: number; readonly embedded?: boolean }
->
-
 export { isAbsoluteCwd }
 
 export function modelSelectionKey(model: Pick<CordisXModelDescriptor, 'hostId' | 'ref'>) {
@@ -88,6 +78,7 @@ type Props = {
   draft: Draft
   onDraftChange: (draft: Draft) => void
   quotes?: readonly QuoteChip[]
+  onQuotesChange?: (next: readonly QuoteChip[]) => void
   onRemoveQuote?: (id: string) => void
   fileReferences?: readonly WorkspaceFileReference[]
   onFileReferencesChange?: (next: readonly WorkspaceFileReference[]) => void
@@ -118,6 +109,7 @@ export function CreateComposer({
   draft,
   onDraftChange,
   quotes = [],
+  onQuotesChange,
   onRemoveQuote,
   fileReferences,
   onFileReferencesChange,
@@ -140,6 +132,7 @@ export function CreateComposer({
   const workspaceBtnRef = useRef<HTMLButtonElement>(null)
   const permissionBtnRef = useRef<HTMLButtonElement>(null)
   const customPathInputRef = useRef<HTMLInputElement>(null)
+  const composerBoxRef = useRef<HTMLDivElement>(null)
   const editorRef = useRef<MarkdownEditorHandle>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const noteRef = useRef<HTMLTextAreaElement>(null)
@@ -388,6 +381,27 @@ export function CreateComposer({
       else textareaRef.current?.focus()
     })
   }
+  const createInlineQuotes = useCreateInlineQuotes({
+    draftText: draft.text,
+    quotes,
+    onReplaceDraftText: (nextText, nextCaret) => {
+      onDraftChange({ ...draft, text: nextText })
+      if (nextCaret !== undefined) {
+        requestAnimationFrame(() => {
+          if (hasHostPopover()) {
+            editorRef.current?.focus()
+            editorRef.current?.setSelection(nextCaret, nextCaret)
+          } else if (textareaRef.current) {
+            textareaRef.current.focus()
+            textareaRef.current.setSelectionRange(nextCaret, nextCaret)
+          }
+        })
+      }
+    },
+    onQuotesChange,
+    onRemoveQuote,
+    onFocusComposer: focusComposer,
+  })
   const mentionCwd = !isCloudSelected && workspace.kind === 'local' && workspace.valid && workspace.cwd.trim()
     ? workspace.cwd
     : undefined
@@ -439,20 +453,18 @@ export function CreateComposer({
         />
         <div className='cx-composer-stack'>
           <div
+            ref={composerBoxRef}
             className='cx-composer-box'
             onPaste={filesController.handlePaste}
             {...(filesController.dropZoneProps ?? {})}
           >
             <WorkspaceMentionOverlay t={t} controller={workspaceMentions} disabled={busy} />
             <ComposerStagedAttachments t={t} controller={filesController} busy={busy} />
-            {quotes.length > 0 && onRemoveQuote && (
-              <ComposerQuoteChips
-                t={t}
-                quotes={quotes}
-                disabled={busy}
-                onRemove={onRemoveQuote}
-              />
-            )}
+            <InlineQuotePreviewPopover
+              t={t}
+              preview={createInlineQuotes.preview}
+              anchorContainerRef={composerBoxRef}
+            />
             <input
               ref={filesController.inputRef}
               type='file'
@@ -474,7 +486,12 @@ export function CreateComposer({
                   disabled={busy}
                   maxLength={24000}
                   value={draft.text}
+                  inlineReplacements={createInlineQuotes.inlineReplacements}
+                  onInlineReplacementHover={createInlineQuotes.preview.onInlineReplacementHover}
+                  onInlineReplacementClick={createInlineQuotes.preview.onInlineReplacementClick}
+                  onInlineReplacementRemove={createInlineQuotes.handleRemoveInlineQuote}
                   onValueChange={text => {
+                    createInlineQuotes.syncWithDraftText(text)
                     onDraftChange({ ...draft, text })
                     workspaceMentions.handleTextChange(text)
                   }}
@@ -496,7 +513,9 @@ export function CreateComposer({
                   value={draft.text}
                   maxLength={24000}
                   onChange={e => {
-                    onDraftChange({ ...draft, text: e.currentTarget.value })
+                    const nextText = e.currentTarget.value
+                    createInlineQuotes.syncWithDraftText(nextText)
+                    onDraftChange({ ...draft, text: nextText })
                     workspaceMentions.handleTextareaChange(e)
                   }}
                   onSelect={workspaceMentions.handleTextareaSelect}

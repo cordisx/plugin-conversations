@@ -1,3 +1,4 @@
+import { serializeInlineDraftWithQuotes } from './inline-quote-tokens.js'
 import { formatQuotedExcerpt } from './message-interactions.js'
 import type { Draft } from './session.js'
 
@@ -42,6 +43,7 @@ export type QuoteChip = {
   readonly snippet: string
   readonly fullText: string
   readonly turnId?: string
+  readonly messageId?: string
   readonly originSummary?: string
 }
 
@@ -50,6 +52,7 @@ export type QuoteChipInput = {
   readonly roleLabel: string
   readonly originSummary?: string
   readonly turnId?: string
+  readonly messageId?: string
   readonly id?: string
 }
 
@@ -72,9 +75,19 @@ export type ParsedSentQuote = {
   readonly snippet: string
 }
 
+export type SentQuoteSegment =
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'quote'; readonly quote: ParsedSentQuote }
+
 export type ParsedSentQuoteEnvelope = {
   readonly quotes: readonly ParsedSentQuote[]
   readonly bodyText: string
+}
+
+export type ParsedSentQuoteMessage = {
+  readonly quotes: readonly ParsedSentQuote[]
+  readonly bodyText: string
+  readonly segments: readonly SentQuoteSegment[]
 }
 
 function nonEmptyBoundedText(value: unknown, max: number): value is string {
@@ -90,6 +103,7 @@ export function quoteChipIs(value: unknown): value is QuoteChip {
     && nonEmptyBoundedText(candidate.snippet, MAX_QUOTE_SNIPPET_CHARS + 4)
     && nonEmptyBoundedText(candidate.fullText, MAX_QUOTE_FULL_TEXT_CHARS)
     && (candidate.turnId === undefined || nonEmptyBoundedText(candidate.turnId, MAX_QUOTE_TURN_ID_CHARS))
+    && (candidate.messageId === undefined || nonEmptyBoundedText(candidate.messageId, MAX_QUOTE_TURN_ID_CHARS))
     && (candidate.originSummary === undefined
       || nonEmptyBoundedText(candidate.originSummary, MAX_QUOTE_ORIGIN_CHARS))
 }
@@ -140,6 +154,10 @@ export function createQuoteChip(input: QuoteChipInput): QuoteChip | undefined {
     : undefined
   const normalizedTurnId = input.turnId?.trim()
   const turnId = normalizedTurnId ? sliceWellFormedUtf16(normalizedTurnId, MAX_QUOTE_TURN_ID_CHARS) : undefined
+  const normalizedMessageId = input.messageId?.trim()
+  const messageId = normalizedMessageId
+    ? sliceWellFormedUtf16(normalizedMessageId, MAX_QUOTE_TURN_ID_CHARS)
+    : undefined
   const snippet = buildQuoteSnippet(fullText)
   if (!snippet) return undefined
   return {
@@ -148,14 +166,21 @@ export function createQuoteChip(input: QuoteChipInput): QuoteChip | undefined {
     snippet,
     fullText,
     ...(turnId ? { turnId } : {}),
+    ...(messageId ? { messageId } : {}),
     ...(originSummary ? { originSummary } : {}),
   }
 }
 
 export function quoteChipIdentityKey(
-  chip: Pick<QuoteChip, 'roleLabel' | 'fullText' | 'turnId' | 'originSummary'>,
+  chip: Pick<QuoteChip, 'roleLabel' | 'fullText' | 'turnId' | 'messageId' | 'originSummary'>,
 ): string {
-  return JSON.stringify([chip.roleLabel, chip.originSummary ?? '', chip.turnId ?? '', chip.fullText])
+  return JSON.stringify([
+    chip.roleLabel,
+    chip.originSummary ?? '',
+    chip.turnId ?? '',
+    chip.messageId ?? '',
+    chip.fullText,
+  ])
 }
 
 export function sameQuoteChip(a: QuoteChip, b: QuoteChip): boolean {
@@ -164,6 +189,7 @@ export function sameQuoteChip(a: QuoteChip, b: QuoteChip): boolean {
     && a.snippet === b.snippet
     && a.fullText === b.fullText
     && a.turnId === b.turnId
+    && a.messageId === b.messageId
     && a.originSummary === b.originSummary
 }
 
@@ -253,8 +279,9 @@ export function serializeQuoteChips(quotes: readonly QuoteChip[]): string {
 }
 
 /**
- * Compose an outgoing submit/steer draft by prepending serialized immutable quote chips ahead of
- * the user's message text at submit time without ever mutating the composer editor's draft text.
+ * Compose an outgoing submit/steer draft by serializing inline quote tokens at their exact
+ * before/after document positions (and prepending any untokenized context chips) without mutating
+ * the composer editor's draft object.
  */
 export function composeOutgoingDraftWithQuotes(input: {
   readonly draft: Draft
@@ -262,10 +289,7 @@ export function composeOutgoingDraftWithQuotes(input: {
 }): OutgoingQuoteComposition {
   const { draft, quotes } = input
   if (quotes.length === 0) return { ok: true, source: draft }
-  const serialized = serializeQuoteChips(quotes)
-  if (!serialized) return { ok: true, source: draft }
-  const userText = draft.text
-  const combined = userText.trim().length > 0 ? `${serialized}\n\n${userText}` : serialized
+  const combined = serializeInlineDraftWithQuotes(draft.text, quotes)
   if (combined.length > MAX_OUTGOING_TEXT_CHARS) {
     return { ok: false, reason: 'too-long' }
   }
@@ -278,46 +302,120 @@ export function composeOutgoingDraftWithQuotes(input: {
   }
 }
 
+function trimEdgeBlankLines(lines: readonly string[]): string {
+  let start = 0
+  let end = lines.length
+  while (start < end && lines[start]!.trim() === '') start += 1
+  while (end > start && lines[end - 1]!.trim() === '') end -= 1
+  return lines.slice(start, end).join('\n')
+}
+
 /**
- * Parse leading serialized `> [Label]\n> ...` quote envelopes produced by `serializeQuoteChips`
- * from a sent user message so callers can render compact quote chips cleanly without altering
- * plain user messages or non-matching Markdown blockquotes.
+ * Parse serialized `> [Label]\n> ...` quote blocks anywhere inside a sent user message
+ * (leading, inline between text before/after, or trailing), preserving exact user text order
+ * while ignoring fenced code blocks and standard non-labeled Markdown blockquotes.
  */
-export function parseSentQuoteEnvelope(rawText: string): ParsedSentQuoteEnvelope {
+export function parseSentQuoteMessage(rawText: string): ParsedSentQuoteMessage {
   const normalized = rawText.replace(/\r\n/gu, '\n')
   const lines = normalized.split('\n')
   const quotes: ParsedSentQuote[] = []
+  const segments: SentQuoteSegment[] = []
+  const textParts: string[] = []
+  let textBuffer: string[] = []
+  let fenceChar: '`' | '~' | null = null
+  let fenceLen = 0
   let cursor = 0
 
-  while (cursor < lines.length) {
-    while (cursor < lines.length && lines[cursor]!.trim() === '') cursor += 1
-    if (cursor >= lines.length) break
-    const headerMatch = /^>\s*\[([^\]]+)\]\s*$/u.exec(lines[cursor]!)
-    if (!headerMatch) break
-    const roleLabel = headerMatch[1]!.trim()
-    let next = cursor + 1
-    const bodyLines: string[] = []
-    while (next < lines.length && lines[next]!.startsWith('>')) {
-      const line = lines[next]!
-      bodyLines.push(line.startsWith('> ') ? line.slice(2) : line.slice(1))
-      next += 1
+  const flushText = () => {
+    const trimmed = trimEdgeBlankLines(textBuffer)
+    textBuffer = []
+    if (trimmed) {
+      textParts.push(trimmed)
+      segments.push({ kind: 'text', text: trimmed })
     }
-    const fullText = bodyLines.join('\n').trim()
-    if (!roleLabel || !fullText) break
-    quotes.push({
-      roleLabel,
-      fullText,
-      snippet: buildQuoteSnippet(fullText),
-    })
-    cursor = next
+  }
+
+  while (cursor < lines.length) {
+    const line = lines[cursor]!
+    const trimmed = line.replace(/^[ ]{0,3}/u, '')
+    if (fenceChar !== null) {
+      textBuffer.push(line)
+      const closeRe = fenceChar === '`'
+        ? new RegExp(`^\`{${fenceLen},}[ \\t]*$`, 'u')
+        : new RegExp(`^~{${fenceLen},}[ \\t]*$`, 'u')
+      if (closeRe.test(trimmed)) {
+        fenceChar = null
+        fenceLen = 0
+      }
+      cursor += 1
+      continue
+    }
+
+    const fenceOpen = /^(`{3,}|~{3,})([^\n]*)$/u.exec(trimmed)
+    if (fenceOpen) {
+      const marker = fenceOpen[1]!
+      const info = fenceOpen[2] ?? ''
+      if (marker[0] === '~' || !info.includes('`')) {
+        fenceChar = marker[0] as '`' | '~'
+        fenceLen = marker.length
+        textBuffer.push(line)
+        cursor += 1
+        continue
+      }
+    }
+
+    const headerMatch = /^>\s*\[([^\]]+)\]\s*$/u.exec(line)
+    if (headerMatch) {
+      const roleLabel = headerMatch[1]!.trim()
+      let next = cursor + 1
+      const bodyLines: string[] = []
+      while (next < lines.length && lines[next]!.startsWith('>')) {
+        const bodyLine = lines[next]!
+        bodyLines.push(bodyLine.startsWith('> ') ? bodyLine.slice(2) : bodyLine.slice(1))
+        next += 1
+      }
+      const fullText = bodyLines.join('\n').trim()
+      if (roleLabel && fullText) {
+        flushText()
+        const quote: ParsedSentQuote = {
+          roleLabel,
+          fullText,
+          snippet: buildQuoteSnippet(fullText),
+        }
+        quotes.push(quote)
+        segments.push({ kind: 'quote', quote })
+        cursor = next
+        continue
+      }
+    }
+
+    textBuffer.push(line)
+    cursor += 1
   }
 
   if (quotes.length === 0) {
-    return { quotes: [], bodyText: normalized }
+    return {
+      quotes: [],
+      bodyText: normalized,
+      segments: normalized ? [{ kind: 'text', text: normalized }] : [],
+    }
   }
-  while (cursor < lines.length && lines[cursor]!.trim() === '') cursor += 1
+  flushText()
   return {
     quotes,
-    bodyText: lines.slice(cursor).join('\n'),
+    bodyText: textParts.join('\n\n'),
+    segments,
+  }
+}
+
+/**
+ * Parse serialized `> [Label]\n> ...` quote envelopes produced by `serializeQuoteChips` or
+ * `serializeInlineDraftWithQuotes` from a sent user message.
+ */
+export function parseSentQuoteEnvelope(rawText: string): ParsedSentQuoteEnvelope {
+  const parsed = parseSentQuoteMessage(rawText)
+  return {
+    quotes: parsed.quotes,
+    bodyText: parsed.bodyText,
   }
 }

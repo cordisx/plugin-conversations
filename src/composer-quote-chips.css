@@ -152,6 +152,10 @@
   user-select: text;
 }
 
+.cx-quote-preview-popover[data-inline-anchor="true"] {
+  max-width: min(26rem, 100%);
+}
+
 .cx-quote-preview-header {
   display: flex;
   align-items: center;

@@ -88,6 +88,8 @@ type Props = {
     readonly excerpt: string
     readonly role: 'user-message' | 'assistant-message'
     readonly originSummary?: string
+    readonly turnId?: string
+    readonly messageId?: string
   }) => void
   readonly onCommentMessage: (target: MessageCommentTarget) => void
   readonly onAddAnnotation?: (target: MessageCommentTarget, comment: string) => string | undefined
@@ -819,6 +821,8 @@ export function ChatTurnList({
                                       excerpt,
                                       role: messageRole,
                                       originSummary,
+                                      turnId: turn.id,
+                                      messageId: item.id,
                                     })}
                                   onComment={excerpt =>
                                     onCommentMessage(

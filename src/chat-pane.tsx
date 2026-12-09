@@ -1,5 +1,5 @@
 import { type Copy, diagnostic } from './locales.js'
-import { type FC, type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'cordisx/react'
+import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'cordisx/react'
 import {
   ChatComposerNotePanel,
   ChatComposerPrimaryAction,
@@ -30,10 +30,13 @@ import { createMcpAppChatHandlers } from './mcp-app-composer.js'
 import { ComposerAnnotationsBar } from './message-action-bar.js'
 import { extractUserMessageHistory, type MessageCommentTarget } from './message-interactions.js'
 import { MessageMultiSelectBar } from './message-multiselect-bar.js'
-import { buildBatchQuoteDrafts, type SelectableChatMessage } from './message-batch-export.js'
-import { ComposerQuoteChips } from './composer-quote-chips.js'
-import { addQuoteChip, type QuoteChip } from './quote-attachment.js'
-import { composeOutgoingDraftForSend, useComposerQuotes } from './use-composer-quotes.js'
+import type { SelectableChatMessage } from './message-batch-export.js'
+import { ChatComposerQuoteSurface, useInlineQuotePreview } from './composer-quote-chips.js'
+import {
+  buildNewChatQuotesFromSelected,
+  composeOutgoingDraftForSend,
+  useComposerQuotes,
+} from './use-composer-quotes.js'
 import { useSessionWorkspaceMentions, WorkspaceMentionOverlay } from './workspace-mention-picker.js'
 import { dispatchComposedChatSend } from './use-chat-send.js'
 import { SessionTimeline } from './session-timeline.js'
@@ -50,15 +53,12 @@ import { collectSelectableChatMessages, useMessageMultiSelect } from './use-mess
 import { useTracePanel } from './use-trace-panel.js'
 import { resolveSessionRuntime } from './runtime-targets.js'
 import { resolvePendingTargetInfo, useChatTargetState } from './pending-target-bar.js'
-import { MarkdownEditor, type MarkdownEditorHandle, type MarkdownEditorProps } from 'cordisx/ui'
+import type { MarkdownEditorHandle } from 'cordisx/ui'
+import { ComposerMarkdownEditor } from './composer-markdown-editor.js'
 import { hasHostPopover } from './host-popover.js'
 import { writeTextToClipboard } from './session-menu-actions.js'
 import type { CordisXSessionProjection } from 'cordisx/contracts'
 import { active, type Draft, key, Notebook, observe, sameDraft } from './session.js'
-
-const ComposerMarkdownEditor = MarkdownEditor as unknown as FC<
-  MarkdownEditorProps & { readonly maxLength?: number; readonly embedded?: boolean }
->
 
 export function ChatPane(
   {
@@ -109,6 +109,8 @@ export function ChatPane(
   const [, render] = useState(0), actions = useRef(new SessionActions()), alive = useRef(false)
   const [feedback, setTransientFeedback] = useTransientFeedback(() => alive.current)
   const logRef = useRef<HTMLDivElement>(null), stickBottom = useRef(true)
+  const composerBoxRef = useRef<HTMLDivElement>(null), draftRef = useRef(draft)
+  draftRef.current = draft
   const editorRef = useRef<MarkdownEditorHandle>(null), textareaRef = useRef<HTMLTextAreaElement>(null)
   const noteRef = useRef<HTMLTextAreaElement>(null)
   const status = platform.status(), caps = status.supportedCapabilities
@@ -147,6 +149,15 @@ export function ChatPane(
       else textareaRef.current?.focus()
     })
   }
+  const saveDraftState = (d: Draft) => {
+    draftRef.current = d
+    setDraft(d)
+    if (book) {
+      void book.saveDraft(d).catch(e => {
+        if (alive.current) showError(diagnostic(e, t))
+      })
+    }
+  }
   const composerQuotes = useComposerQuotes({
     t,
     book,
@@ -154,8 +165,12 @@ export function ChatPane(
     disabled: busy,
     live: () => alive.current,
     onError: showError,
+    onEditDraftText: nextText => saveDraftState({ ...draftRef.current, text: nextText }),
+    editorRef,
+    textareaRef,
     onFocusComposer: focusComposer,
   })
+  const quotePreview = useInlineQuotePreview({ quotes: composerQuotes.quotes })
   const sync = () => {
     if (alive.current) render(n => n + 1)
   }
@@ -174,7 +189,8 @@ export function ChatPane(
       setBook(b)
       setDraft(b.data.draft)
       messageAnnotations.loadFromBook(b)
-      composerQuotes.loadFromBook(b)
+      const { hydratedDraftText } = composerQuotes.loadFromBook(b)
+      if (hydratedDraftText !== undefined) setDraft({ ...b.data.draft, text: hydratedDraftText })
       targetState.loadFromBook(b)
       const c = await read()
       if (current) {
@@ -226,14 +242,6 @@ export function ChatPane(
       }
     }
   }
-  const saveDraftState = (d: Draft) => {
-    setDraft(d)
-    if (book) {
-      void book.saveDraft(d).catch(e => {
-        if (alive.current) showError(diagnostic(e, t))
-      })
-    }
-  }
   const continuationLinks = useContinuationLinks({
     t,
     platform,
@@ -283,10 +291,14 @@ export function ChatPane(
     userHistory,
     draftText: draft.text,
     disabled: busy,
-    onReplaceDraftText: nextText => saveDraftState({ ...draft, text: nextText }),
+    onReplaceDraftText: nextText => {
+      composerQuotes.syncWithDraftText(nextText)
+      saveDraftState({ ...draftRef.current, text: nextText })
+    },
   })
   const edit = (d: Draft) => {
     recall.resetRecall()
+    composerQuotes.syncWithDraftText(d.text)
     saveDraftState(d)
   }
   const workspaceMentions = useSessionWorkspaceMentions(
@@ -356,6 +368,7 @@ export function ChatPane(
     busy,
     live: () => alive.current,
     onApplyDraft: nextDraft => {
+      composerQuotes.syncWithDraftText(nextDraft.text)
       setDraft(nextDraft)
     },
     onRestoreCommentTarget: nextTarget => {
@@ -552,35 +565,14 @@ export function ChatPane(
     [sessionDisplayTitle, resolvedRuntime?.runtimeLabel, displayedChat?.model.modelId],
   )
   const handleQuoteSelectedMessages = (picked: readonly SelectableChatMessage[]) => {
-    const drafts = buildBatchQuoteDrafts(picked)
-    if (drafts.length === 0) return
-    const result = composerQuotes.addQuotes(
-      drafts.map(item => ({
-        excerpt: item.text,
-        role: item.role === 'user' ? 'user-message' : 'assistant-message',
-        turnId: item.turnId,
-      })),
-    )
+    const outcome = composerQuotes.quoteSelectedMessages(picked)
     multiSelect.exit()
-    if (result.capped) setTransientFeedback(t('multiselect.quote.capped'))
-    else if (result.added > 0) setTransientFeedback(t('multiselect.quote.added'))
-    focusComposer()
+    if (outcome === 'capped') setTransientFeedback(t('multiselect.quote.capped'))
+    else if (outcome === 'added') setTransientFeedback(t('multiselect.quote.added'))
   }
   const handleNewChatFromSelectedMessages = onStartNewChatWithQuotes
     ? (picked: readonly SelectableChatMessage[]) => {
-      const drafts = buildBatchQuoteDrafts(picked)
-      if (drafts.length === 0) return
-      let chips: readonly QuoteChip[] = []
-      for (const item of drafts) {
-        const res = addQuoteChip(chips, {
-          excerpt: item.text,
-          roleLabel: item.role === 'user' ? t('user') : t('assistant'),
-          turnId: item.turnId,
-          originSummary: sessionDisplayTitle,
-        })
-        if (!res.ok) break
-        if (!res.deduplicated) chips = res.quotes
-      }
+      const chips = buildNewChatQuotesFromSelected(picked, sessionDisplayTitle, t)
       multiSelect.exit()
       if (chips.length > 0) onStartNewChatWithQuotes(chips)
     }
@@ -790,15 +782,18 @@ export function ChatPane(
                         />
                         <div className='cx-composer-stack'>
                           <div
+                            ref={composerBoxRef}
                             className='cx-composer-box'
                             onPaste={composerFiles.handlePaste}
                             {...composerFiles.dropZoneProps}
                           >
                             <WorkspaceMentionOverlay t={t} controller={workspaceMentions} disabled={busy} />
                             <ComposerStagedAttachments t={t} controller={composerFiles} busy={busy} />
-                            <ComposerQuoteChips
+                            <ChatComposerQuoteSurface
                               t={t}
-                              quotes={composerQuotes.quotes}
+                              appContextChips={composerQuotes.appContextChips}
+                              preview={quotePreview}
+                              anchorContainerRef={composerBoxRef}
                               disabled={busy}
                               onRemove={composerQuotes.handleRemoveQuote}
                             />
@@ -838,6 +833,10 @@ export function ChatPane(
                                   disabled={busy}
                                   maxLength={24000}
                                   value={draft.text}
+                                  inlineReplacements={composerQuotes.inlineReplacements}
+                                  onInlineReplacementHover={quotePreview.onInlineReplacementHover}
+                                  onInlineReplacementClick={quotePreview.onInlineReplacementClick}
+                                  onInlineReplacementRemove={composerQuotes.handleRemoveQuote}
                                   {...workspaceMentions.editorHandlers}
                                   onKeyDown={e =>
                                     handleComposerKeyDown(

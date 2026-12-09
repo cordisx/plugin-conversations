@@ -64,6 +64,7 @@ type Props = {
   readonly draft: Draft
   readonly onDraftChange: (next: Draft) => void
   readonly quotes?: readonly QuoteChip[]
+  readonly onQuotesChange?: (next: readonly QuoteChip[]) => void
   readonly onRemoveQuote?: (id: string) => void
   readonly fileReferences?: readonly WorkspaceFileReference[]
   readonly onFileReferencesChange?: (next: readonly WorkspaceFileReference[]) => void
@@ -98,6 +99,7 @@ export function OverviewCreatePane({
   draft,
   onDraftChange,
   quotes,
+  onQuotesChange,
   onRemoveQuote,
   fileReferences,
   onFileReferencesChange,
@@ -173,6 +175,7 @@ export function OverviewCreatePane({
         draft={draft}
         onDraftChange={onDraftChange}
         quotes={quotes}
+        onQuotesChange={onQuotesChange}
         onRemoveQuote={onRemoveQuote}
         fileReferences={fileReferences}
         onFileReferencesChange={onFileReferencesChange}

@@ -465,7 +465,7 @@ test('Notebook persists quotes per session, preserves chips on send failure, and
   assert.equal(activeQuotes.length, 0)
 })
 
-test('source contract: ChatPane uses immutable ComposerQuoteChips with zero raw > insertion and clean CSS boundaries', async () => {
+test('source contract: ChatPane wires inline atomic quote pills with zero raw > insertion and clean CSS boundaries', async () => {
   const [chatPaneSrc, chipsSrc, chipsCss, quotesHookSrc] = await Promise.all([
     readFile(new URL('../src/chat-pane.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/composer-quote-chips.tsx', import.meta.url), 'utf8'),
@@ -473,25 +473,31 @@ test('source contract: ChatPane uses immutable ComposerQuoteChips with zero raw 
     readFile(new URL('../src/use-composer-quotes.ts', import.meta.url), 'utf8'),
   ])
 
-  // Zero raw markdown `>` quote text insertion in ChatPane.
+  // Zero raw markdown `>` quote text insertion in ChatPane; user quotes live inline inside MarkdownEditor.
   assert.doesNotMatch(chatPaneSrc, /\bappendQuoteToDraft\b|\bformatQuotedExcerpt\b/u)
-  assert.match(chatPaneSrc, /<ComposerQuoteChips\b/u)
+  assert.doesNotMatch(chatPaneSrc, /<ComposerQuoteChips\b/u)
+  assert.match(chatPaneSrc, /<ChatComposerQuoteSurface\b/u)
+  assert.match(chatPaneSrc, /inlineReplacements=\{composerQuotes\.inlineReplacements\}/u)
+  assert.match(chatPaneSrc, /onInlineReplacementRemove=\{composerQuotes\.handleRemoveQuote\}/u)
   assert.match(chatPaneSrc, /onQuoteMessage=\{composerQuotes\.handleQuoteMessage\}/u)
   assert.match(chatPaneSrc, /composerQuotes\.handleBackspaceKeyDown\(/u)
   assert.match(chatPaneSrc, /composeOutgoingDraftForSend\(/u)
   assert.match(chatPaneSrc, /composerQuotes\.clearSentQuotes\(quotesSnapshot\)/u)
   assert.match(quotesHookSrc, /composeOutgoingDraftWithQuotes\(/u)
   assert.match(quotesHookSrc, /addQuoteChip\(/u)
+  assert.match(quotesHookSrc, /buildQuoteInlineReplacements\(/u)
+  assert.match(quotesHookSrc, /syncQuotesWithDraftText\(/u)
 
-  // Immutable collapsed chip DOM contract: contentEditable={false}, read-only hover/click preview, no inputs/textareas.
+  // Immutable collapsed chip & inline preview DOM contract: contentEditable={false}, read-only hover/click preview, no inputs/textareas.
   assert.match(chipsSrc, /import '\.\/composer-quote-chips\.css'/u)
   assert.match(chipsSrc, /contentEditable=\{false\}/u)
+  assert.match(chipsSrc, /InlineQuotePreviewPopover/u)
   assert.match(chipsSrc, /onMouseEnter=\{\(\) => openHover\(chip\.id\)\}/u)
   assert.match(chipsSrc, /cx-quote-preview-popover/u)
   assert.match(chipsSrc, /cx-quote-chip-remove/u)
   assert.doesNotMatch(chipsSrc, /<input\b|<textarea\b|contentEditable=\{true\}/u)
 
-  // Hook persists quotes to Notebook without mutating draft.text.
+  // Hook persists quotes to Notebook and syncs inline quote tokens cleanly.
   assert.match(quotesHookSrc, /d\.quotes = \[\.\.\.next\]/u)
   assert.match(quotesHookSrc, /shouldRemoveLastQuoteOnBackspace\(/u)
 

@@ -98,6 +98,7 @@ export type DraftQuote = {
   readonly snippet: string
   readonly fullText: string
   readonly turnId?: string
+  readonly messageId?: string
   readonly originSummary?: string
 }
 export type ViewMode = 'create' | 'session'
@@ -394,6 +395,7 @@ export const draftQuoteIs = (v: unknown): v is DraftQuote => {
     && nonEmptyText(q.snippet, 100)
     && nonEmptyText(q.fullText, 4_000)
     && (q.turnId === undefined || nonEmptyText(q.turnId, 256))
+    && (q.messageId === undefined || nonEmptyText(q.messageId, 256))
     && (q.originSummary === undefined || nonEmptyText(q.originSummary, 256))
 }
 
