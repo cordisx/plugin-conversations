@@ -57,6 +57,7 @@ export function useChatHistory({
   const hasOlderRef = useRef<boolean>(initialCached?.hasOlderTurns === true)
   hasOlderRef.current = hasOlderTurns
   const loadingOlderRef = useRef(false)
+  const failedBeforeCursorRef = useRef<string | undefined>(undefined)
   const pendingScrollRestoreRef = useRef<{ readonly prevHeight: number; readonly prevTop: number } | undefined>(
     undefined,
   )
@@ -68,10 +69,10 @@ export function useChatHistory({
     const el = logRef.current
     if (!el) return
     const delta = el.scrollHeight - restore.prevHeight
-    if (delta > 0) {
-      el.scrollTop = restore.prevTop + delta
+    if (delta !== 0) {
+      el.scrollTop = Math.max(0, restore.prevTop + delta)
     }
-  }, [chat?.turns.length])
+  }, [chat?.turns.length, loadingOlder])
 
   const mergeWithPrepended = (incoming: CordisXSessionProjection): PaginatedSessionProjection => {
     const record = incoming as unknown as Partial<PaginatedSessionProjection>
@@ -120,12 +121,17 @@ export function useChatHistory({
   }
 
   const loadOlderTurns = async () => {
-    if (loadingOlderRef.current || !hasOlderRef.current || !beforeCursorRef.current) return
+    if (
+      loadingOlderRef.current
+      || !hasOlderRef.current
+      || !beforeCursorRef.current
+      || failedBeforeCursorRef.current === beforeCursorRef.current
+    ) {
+      return
+    }
     const cursorToFetch = beforeCursorRef.current
     loadingOlderRef.current = true
     setLoadingOlder(true)
-    const el = logRef.current
-    const scrollSnapshot = el ? { prevHeight: el.scrollHeight, prevTop: el.scrollTop } : undefined
     try {
       const r = await readTaskPaginated(platform, {
         session: target,
@@ -134,22 +140,28 @@ export function useChatHistory({
       })
       if (!aliveRef.current || beforeCursorRef.current !== cursorToFetch) return
       if (!r.ok) {
+        failedBeforeCursorRef.current = cursorToFetch
         showError(diagnostic(Error(r.error.code), t))
         return
       }
       if (!same(target, r.value.ref)) {
+        failedBeforeCursorRef.current = cursorToFetch
         showError(t('wrong.ref'))
         return
       }
+      failedBeforeCursorRef.current = undefined
       prependedTurnsRef.current = mergePaginatedTurns(r.value.turns, prependedTurnsRef.current)
       const nextCursor = r.value.nextBeforeCursor
       const nextHasOlder = r.value.hasOlderTurns && Boolean(nextCursor) && r.value.turns.length > 0
       beforeCursorRef.current = nextCursor
       hasOlderRef.current = nextHasOlder
+      const liveEl = logRef.current
+      pendingScrollRestoreRef.current = liveEl
+        ? { prevHeight: liveEl.scrollHeight, prevTop: liveEl.scrollTop }
+        : undefined
       setBeforeCursor(nextCursor)
       setHasOlderTurns(nextHasOlder)
       if (r.value.totalTurnCount !== undefined) setTotalTurnCount(r.value.totalTurnCount)
-      pendingScrollRestoreRef.current = scrollSnapshot
       showChat(current => {
         const base = current ?? r.value
         const mergedTurns = mergePaginatedTurns(r.value.turns, base.turns)
@@ -164,6 +176,7 @@ export function useChatHistory({
         return updated
       })
     } catch (err) {
+      failedBeforeCursorRef.current = cursorToFetch
       if (aliveRef.current) showError(diagnostic(err, t))
     } finally {
       loadingOlderRef.current = false
@@ -180,5 +193,8 @@ export function useChatHistory({
     acceptRead,
     read,
     loadOlderTurns,
+    clearFailedOlderCursor: () => {
+      failedBeforeCursorRef.current = undefined
+    },
   }
 }

@@ -59,6 +59,17 @@
   min-width: 0;
 }
 .cx-chat-list {
+  --cx-sidebar-icon-size: 16px;
+  --cx-sidebar-icon-gap: 8px;
+  --cx-sidebar-row-inset: 8px;
+  --cx-sidebar-axis-start: calc(
+    var(--cx-column-inset, 12px) +
+      (var(--cx-header-control-size, 32px) - var(--cx-sidebar-icon-size)) / 2
+  );
+  --cx-sidebar-label-start: calc(
+    var(--cx-sidebar-axis-start) + var(--cx-sidebar-icon-size) +
+      var(--cx-sidebar-icon-gap)
+  );
   flex: 1;
   background: color-mix(in srgb, currentColor 1.8%, transparent);
 }

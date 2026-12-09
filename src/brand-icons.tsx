@@ -230,6 +230,26 @@ export function TriggerCaret() {
   )
 }
 
+export function SectionChevron({ collapsed }: { readonly collapsed: boolean }) {
+  return (
+    <span
+      className='cx-group-chevron'
+      data-collapsed={collapsed ? 'true' : undefined}
+      aria-hidden='true'
+    >
+      <svg className='cx-group-chevron-svg' viewBox='0 0 12 12' fill='none' aria-hidden='true'>
+        <path
+          d='M4.5 2.75L8 6L4.5 9.25'
+          stroke='currentColor'
+          strokeWidth='1.5'
+          strokeLinecap='round'
+          strokeLinejoin='round'
+        />
+      </svg>
+    </span>
+  )
+}
+
 export function SelectedCheck() {
   return <Icon name='host:review' className='cx-option-check' aria-hidden='true' />
 }

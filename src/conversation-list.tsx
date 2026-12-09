@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'cordisx/react'
 import type { CordisXModelDescriptor, CordisXSessionSummary } from 'cordisx/contracts'
 import { Button, Icon } from 'cordisx/ui'
-import { ModelGlyph, RuntimeGlyph } from './brand-icons.js'
+import { ModelGlyph, RuntimeGlyph, SectionChevron } from './brand-icons.js'
 import { computeDropTarget, type DropCardMetric, type DropSectionMetric, type DropTarget } from './card-gestures.js'
 import { attachListDragController } from './card-gesture-controller.js'
 import { ArchivedList } from './archived-list.js'
@@ -76,6 +76,7 @@ type Props = {
   readonly onFilterChange: (next: string) => void
   readonly onSearchSubmit: () => void
   readonly onLoadMore: () => void
+  readonly onClearLoadMoreFailure?: () => void
   readonly onRefreshList?: () => void
   readonly onOpenCreate: () => void
   readonly onSelectSession: (ref: Ref) => void
@@ -142,6 +143,7 @@ export function ConversationList({
   onFilterChange,
   onSearchSubmit,
   onLoadMore,
+  onClearLoadMoreFailure,
   onRefreshList,
   onOpenCreate,
   onSelectSession,
@@ -238,11 +240,11 @@ export function ConversationList({
           onLoadMoreRef.current()
         }
       },
-      { root, rootMargin: '160px 0px' },
+      { root, rootMargin: '180px 0px' },
     )
     observer.observe(sentinel)
     return () => observer.disconnect()
-  }, [archivedOpen, hasMore, loadingMore, sections.length])
+  }, [archivedOpen, hasMore, loadingMore, sessions.length, sections.length])
 
   const measureDropTarget = (clientY: number): DropTarget | null => {
     const container = listScrollRef.current
@@ -362,12 +364,16 @@ export function ConversationList({
         />
       )
     }
-    if (section.kind === 'runtime') return <RuntimeGlyph runtimeId={section.runtimeId} size={14} />
-    if (section.kind === 'model' && section.modelIdentity) {
-      return <ModelGlyph providerId={section.modelIdentity.providerId} modelId={section.modelIdentity.modelId} />
+    if (section.kind === 'ungrouped') {
+      return <Icon name='host:clock' className='cx-group-icon' aria-hidden='true' />
     }
-    if (section.kind === 'tag') return <Icon name='host:tags' className='cx-group-icon' aria-hidden='true' />
-    return null
+    if (section.kind === 'runtime') return <RuntimeGlyph runtimeId={section.runtimeId} size={16} />
+    if (section.kind === 'model') {
+      return section.modelIdentity
+        ? <ModelGlyph providerId={section.modelIdentity.providerId} modelId={section.modelIdentity.modelId} size={16} />
+        : <Icon name='host:chat' className='cx-group-icon' aria-hidden='true' />
+    }
+    return <Icon name='host:tags' className='cx-group-icon' aria-hidden='true' />
   }
 
   const totalVisibleSessions = sections.reduce((sum, s) => sum + s.items.length, 0)
@@ -445,6 +451,14 @@ export function ConversationList({
             data-dragging={activeDrag ? 'true' : undefined}
             onScroll={event => {
               savedScrollTopRef.current = event.currentTarget.scrollTop
+              const el = event.currentTarget
+              const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+              if (distanceFromBottom > 240) {
+                onClearLoadMoreFailure?.()
+              }
+              if (hasMore && !loadingMore && distanceFromBottom <= 180) {
+                onLoadMoreRef.current()
+              }
             }}
             onClick={() => {
               if (swipedCardId) setSwipedCardId(null)
@@ -522,16 +536,14 @@ export function ConversationList({
                               title={section.projectPath ? `${section.label} · ${section.projectPath}` : section.label}
                               onClick={() => onToggleSectionCollapsed(section.id)}
                             >
-                              <span
-                                className='cx-group-chevron'
-                                data-collapsed={section.collapsed ? 'true' : undefined}
-                                aria-hidden='true'
-                              >
-                                ▾
+                              <span className='cx-group-icon-slot' aria-hidden='true'>
+                                {renderSectionIcon(section)}
                               </span>
-                              {renderSectionIcon(section)}
-                              <span className='cx-group-title'>{section.label}</span>
-                              <span className='cx-group-count'>{section.items.length}</span>
+                              <span className='cx-group-heading'>
+                                <span className='cx-group-title'>{section.label}</span>
+                                <span className='cx-group-count'>{section.items.length}</span>
+                                <SectionChevron collapsed={section.collapsed} />
+                              </span>
                             </button>
                             {section.kind === 'custom' && section.groupId && (
                               <div className='cx-group-header-actions'>
@@ -681,10 +693,15 @@ export function ConversationList({
               })}
 
             {hasMore && (
-              <div ref={loadMoreSentinelRef} className='cx-list-more'>
-                <Button variant='ghost' disabled={loadingMore || busy} onClick={onLoadMore}>
-                  {loadingMore ? t('list.loading.more') : t('more')}
-                </Button>
+              <div
+                ref={loadMoreSentinelRef}
+                className='cx-list-scroll-sentinel'
+                data-loading={loadingMore ? 'true' : undefined}
+                role={loadingMore ? 'status' : undefined}
+                aria-label={loadingMore ? t('list.loading.more') : undefined}
+                aria-hidden={!loadingMore || undefined}
+              >
+                {loadingMore && <span className='cx-list-loading-bar' />}
               </div>
             )}
           </div>

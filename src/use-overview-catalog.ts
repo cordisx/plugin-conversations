@@ -76,6 +76,7 @@ export function useOverviewCatalog({
   const cursorRef = useRef<string | undefined>(cursor)
   cursorRef.current = cursor
   const loadingMoreRef = useRef(false)
+  const failedMoreCursorRef = useRef<string | undefined>(undefined)
   const refreshSeq = useRef(0)
 
   // Seed default model synchronously on mount if cached models/targets exist.
@@ -128,6 +129,7 @@ export function useOverviewCatalog({
     })
     setCursor(nextCursor)
     cursorRef.current = nextCursor
+    failedMoreCursorRef.current = undefined
     if (!append) {
       setNativeGroups(pageMeta.nativeGroups)
       setNativeProjects(pageMeta.nativeProjects)
@@ -234,7 +236,14 @@ export function useOverviewCatalog({
   }
 
   const loadMorePage = async () => {
-    if (loadingMoreRef.current || !cursorRef.current || !caps.includes('tasks.catalog.read')) return
+    if (
+      loadingMoreRef.current
+      || !cursorRef.current
+      || failedMoreCursorRef.current === cursorRef.current
+      || !caps.includes('tasks.catalog.read')
+    ) {
+      return
+    }
     const requestedCursor = cursorRef.current
     loadingMoreRef.current = true
     setLoadingMore(true)
@@ -254,9 +263,11 @@ export function useOverviewCatalog({
           catalogToken,
         )
       } else {
+        failedMoreCursorRef.current = requestedCursor
         setError(diagnostic(Error(list.error.code), t))
       }
     } catch (e) {
+      failedMoreCursorRef.current = requestedCursor
       if (liveRef.current) setError(diagnostic(e, t))
     } finally {
       loadingMoreRef.current = false
@@ -291,6 +302,9 @@ export function useOverviewCatalog({
     loadingMore,
     refresh,
     loadMorePage,
+    clearFailedMoreCursor: () => {
+      failedMoreCursorRef.current = undefined
+    },
     refreshArchivedCatalog,
   }
 }
