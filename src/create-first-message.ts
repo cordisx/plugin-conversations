@@ -15,7 +15,8 @@ import { buildPendingCreateFileMigration } from './draft-files-client.js'
 import { dispatchFilesWithReceipt } from './file-receipt.js'
 import { dispatch, type Draft, Notebook, outgoing, same, sameDraft } from './session.js'
 
-type CreateTaskInput = Omit<Parameters<CordisXPlatform['tasks']['create']>[0], 'settings'> & {
+type CreateTaskInput = Omit<Parameters<CordisXPlatform['tasks']['create']>[0], 'settings' | 'cwd'> & {
+  readonly cwd?: string
   readonly settings?: CreateSettingsPayload
 }
 type PlatformTasksCreateCompat = {
@@ -65,7 +66,7 @@ export async function createFirstMessage({
   platform: CordisXPlatform
   journal: Notebook
   model: CordisXModelDescriptor
-  cwd: string
+  cwd?: string
   settings?: CreateSettingsPayload
   draft: Draft
   files?: readonly StagedTurnFile[]
@@ -106,7 +107,12 @@ export async function createFirstMessage({
   }
 
   const tasks = platform.tasks as unknown as PlatformTasksCreateCompat
-  const result = await tasks.create({ model: model.ref, cwd, ...(settings ? { settings } : {}) })
+  const trimmedCwd = cwd?.trim()
+  const result = await tasks.create({
+    model: model.ref,
+    ...(trimmedCwd ? { cwd: trimmedCwd } : {}),
+    ...(settings ? { settings } : {}),
+  })
   if (!result.ok) {
     if (definiteCreationFailure.has(result.error.code)) {
       await journal.change(d => {

@@ -79,6 +79,7 @@ import { OverviewWorkspaceLayout } from './overview-workspace-layout.js'
 import { useProviderIcons, useWebChatHeaderBridge } from './overview-header-bridge.js'
 import { useOverviewSearch } from './overview-search.js'
 import { useOverviewSessionLifecycle } from './overview-session-lifecycle.js'
+import { isCloudRuntimeTarget } from './workspace-picker-model.js'
 import './conversation.css'
 import './conversation-list.css'
 import './conversation-menus.css'
@@ -490,8 +491,11 @@ export function OverviewPage({
         setError(t('attach.accepted.reconcile'))
         return
       }
+      const workspaceAllowed = workspace.valid
+        || (workspace.kind === 'local' && !workspace.cwd)
+        || (matchedTarget !== undefined && isCloudRuntimeTarget(matchedTarget))
       if (
-        !book || !model || (hasRuntimeCatalog && !matchedTarget) || !workspace.valid || !hasCreateContent
+        !book || !model || (hasRuntimeCatalog && !matchedTarget) || !workspaceAllowed || !hasCreateContent
         || createFiles.reading || createFiles.pasteRejectionBlocked
         || (hasCreateFiles && !createFiles.sendEvaluation.allowed)
         || !caps.includes('tasks.create') || !caps.includes('turns.submit') || pending || !live.current
@@ -517,7 +521,7 @@ export function OverviewPage({
           platform,
           journal: book,
           model,
-          cwd: workspace.cwd,
+          cwd: workspace.cwd || undefined,
           settings,
           draft,
           files: filesToSend,
