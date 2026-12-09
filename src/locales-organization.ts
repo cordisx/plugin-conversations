@@ -39,6 +39,8 @@ export const organizationStrings = {
   'card.pin': ['置顶', 'Pin'],
   'card.unpin': ['取消置顶', 'Unpin'],
   'card.archive': ['归档', 'Archive'],
+  'card.archive.confirm': ['确认', 'Confirm'],
+  'card.archive.confirm.aria': ['确认归档', 'Confirm archive'],
   'card.restore': ['恢复', 'Restore'],
   'card.more': ['更多操作', 'More actions'],
   'card.move.group': ['移动到分组', 'Move to group'],

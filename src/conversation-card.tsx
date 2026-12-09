@@ -10,6 +10,7 @@ import type { CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/co
 import { Icon, StatusBadge } from 'cordisx/ui'
 import { attachCardGestureController, type CardGestureController } from './card-gesture-controller.js'
 import type { CardMenuAnchor } from './conversation-card-menu.js'
+import { createInlineArchiveConfirmController, type InlineArchiveConfirmController } from './inline-archive-confirm.js'
 import { type Copy, stateLabel } from './locales.js'
 import { readNativeSessionMetadata } from './native-session-metadata.js'
 import { PINNED_SECTION_ID } from './organization.js'
@@ -22,6 +23,7 @@ type DivPointerEvent = Parameters<NonNullable<DOMAttributes<HTMLDivElement>['onP
 
 const ACTION_BUTTON_WIDTH = 28
 const ACTION_TRAY_PADDING = 8
+const ARCHIVE_CONFIRM_EXTRA_WIDTH = 48
 
 type Props = {
   readonly t: Copy
@@ -82,16 +84,21 @@ export function ConversationCard({
 }: Props) {
   const surfaceRef = useRef<HTMLDivElement>(null)
   const rowBtnRef = useRef<HTMLButtonElement>(null)
+  const archiveBtnRef = useRef<HTMLButtonElement>(null)
   const moreBtnRef = useRef<HTMLButtonElement>(null)
   const controllerRef = useRef<CardGestureController | null>(null)
+  const archiveConfirmRef = useRef<InlineArchiveConfirmController | null>(null)
   const suppressClickUntilRef = useRef(0)
-
-  const showArchiveAction = canTaskControl && (session.state === 'active' || session.state === 'archived')
-  const actionCount = showArchiveAction ? 3 : 2
-  const maxSwipeOffset = actionCount * ACTION_BUTTON_WIDTH + ACTION_TRAY_PADDING
 
   const [dragSwipeOffset, setDragSwipeOffset] = useState<number | null>(null)
   const [longPressArmed, setLongPressArmed] = useState(false)
+  const [confirmingArchive, setConfirmingArchive] = useState(false)
+
+  const showArchiveAction = canTaskControl && (session.state === 'active' || session.state === 'archived')
+  const requiresArchiveConfirm = session.state === 'active'
+  const actionCount = showArchiveAction ? 3 : 2
+  const maxSwipeOffset = actionCount * ACTION_BUTTON_WIDTH + ACTION_TRAY_PADDING
+    + (confirmingArchive ? ARCHIVE_CONFIRM_EXTRA_WIDTH : 0)
 
   const activeSwipeOffset = dragSwipeOffset !== null ? dragSwipeOffset : (isSwipedOpen ? maxSwipeOffset : 0)
 
@@ -99,6 +106,7 @@ export function ConversationCard({
     canDrag,
     isSwipedOpen,
     maxSwipeOffset,
+    onArchiveOrRestore,
     onSwipeOpenChange,
     onOpenMenu,
     onStartDrag,
@@ -107,10 +115,58 @@ export function ConversationCard({
     canDrag,
     isSwipedOpen,
     maxSwipeOffset,
+    onArchiveOrRestore,
     onSwipeOpenChange,
     onOpenMenu,
     onStartDrag,
   }
+
+  if (!archiveConfirmRef.current) {
+    archiveConfirmRef.current = createInlineArchiveConfirmController({
+      onArmedChange: setConfirmingArchive,
+      onConfirm: () => {
+        latestRef.current.onSwipeOpenChange(false)
+        latestRef.current.onArchiveOrRestore()
+      },
+    })
+  }
+
+  useEffect(() => () => {
+    archiveConfirmRef.current?.dispose()
+  }, [])
+
+  const sessionIdentity = `${session.ref.providerId}:${session.ref.remoteSessionId}`
+  useEffect(() => {
+    archiveConfirmRef.current?.disarm()
+  }, [sessionIdentity])
+
+  useEffect(() => {
+    if (busy || !showArchiveAction || !requiresArchiveConfirm || isMenuOpen || isDraggingSource) {
+      archiveConfirmRef.current?.disarm()
+    }
+  }, [busy, showArchiveAction, requiresArchiveConfirm, isMenuOpen, isDraggingSource])
+
+  useEffect(() => {
+    if (!confirmingArchive || typeof document === 'undefined') return
+    const handleDocumentKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (archiveConfirmRef.current?.handleEscape()) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    }
+    const handleDocumentPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null
+      const inside = Boolean(target && archiveBtnRef.current?.contains(target))
+      archiveConfirmRef.current?.handleOutsidePointerDown(inside)
+    }
+    document.addEventListener('keydown', handleDocumentKeyDown, true)
+    document.addEventListener('pointerdown', handleDocumentPointerDown, true)
+    return () => {
+      document.removeEventListener('keydown', handleDocumentKeyDown, true)
+      document.removeEventListener('pointerdown', handleDocumentPointerDown, true)
+    }
+  }, [confirmingArchive])
 
   useEffect(() => {
     const surface = surfaceRef.current
@@ -151,6 +207,7 @@ export function ConversationCard({
   }
 
   const handleRowClick = () => {
+    archiveConfirmRef.current?.disarm()
     if (Date.now() < suppressClickUntilRef.current) return
     if (isSwipedOpen) {
       onSwipeOpenChange(false)
@@ -215,6 +272,7 @@ export function ConversationCard({
       data-swiped={activeSwipeOffset > 0 ? 'true' : undefined}
       data-swiping={dragSwipeOffset !== null ? 'true' : undefined}
       data-menu-open={isMenuOpen ? 'true' : undefined}
+      data-confirming-archive={confirmingArchive ? 'true' : undefined}
       data-long-press={longPressArmed ? 'true' : undefined}
       data-dragging-source={isDraggingSource ? 'true' : undefined}
       data-drop-card='true'
@@ -222,6 +280,8 @@ export function ConversationCard({
       data-card-index={cardIndex}
       data-action-count={actionCount}
       onContextMenu={handleContextMenu}
+      onMouseEnter={() => archiveConfirmRef.current?.handleRowMouseEnter()}
+      onMouseLeave={() => archiveConfirmRef.current?.handleRowMouseLeave()}
     >
       {dropIndicator === 'before' && <div className='cx-drop-indicator cx-drop-indicator-before' aria-hidden='true' />}
       <div
@@ -282,7 +342,8 @@ export function ConversationCard({
         className='cx-row-actions'
         role='group'
         aria-label={t('card.actions')}
-        data-open={activeSwipeOffset > 0 || isMenuOpen ? 'true' : undefined}
+        data-open={activeSwipeOffset > 0 || isMenuOpen || confirmingArchive ? 'true' : undefined}
+        data-confirming={confirmingArchive ? 'true' : undefined}
       >
         <button
           type='button'
@@ -292,6 +353,7 @@ export function ConversationCard({
           aria-pressed={isPinned}
           onClick={event => {
             event.stopPropagation()
+            archiveConfirmRef.current?.disarm()
             onSwipeOpenChange(false)
             onTogglePin()
           }}
@@ -300,15 +362,24 @@ export function ConversationCard({
         </button>
         {showArchiveAction && (
           <button
+            ref={archiveBtnRef}
             type='button'
-            className='cx-row-action-btn'
+            className='cx-row-action-btn cx-row-action-archive'
             disabled={busy}
-            aria-label={archiveLabel}
-            title={archiveLabel}
+            data-confirming={confirmingArchive ? 'true' : undefined}
+            aria-label={confirmingArchive ? t('card.archive.confirm.aria') : archiveLabel}
+            title={confirmingArchive ? t('card.archive.confirm.aria') : archiveLabel}
             onClick={event => {
               event.stopPropagation()
-              onSwipeOpenChange(false)
-              onArchiveOrRestore()
+              archiveConfirmRef.current?.press({
+                requiresConfirmation: requiresArchiveConfirm,
+                disabled: busy,
+              })
+            }}
+            onBlur={event => {
+              const related = event.relatedTarget as Node | null
+              const inside = Boolean(related && event.currentTarget.contains(related))
+              archiveConfirmRef.current?.handleButtonBlur(inside)
             }}
           >
             <Icon
@@ -316,6 +387,7 @@ export function ConversationCard({
               className='cx-row-action-icon'
               aria-hidden='true'
             />
+            {confirmingArchive && <span className='cx-row-action-confirm-label'>{t('card.archive.confirm')}</span>}
           </button>
         )}
         <button
@@ -328,6 +400,7 @@ export function ConversationCard({
           aria-expanded={isMenuOpen}
           onClick={event => {
             event.stopPropagation()
+            archiveConfirmRef.current?.disarm()
             const rect = event.currentTarget.getBoundingClientRect()
             onSwipeOpenChange(false)
             onOpenMenu({
