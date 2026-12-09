@@ -216,7 +216,7 @@ export function CreateTargetMenus({
           const m = modelByKey.get(selectedKey)
           if (!m) return
           setChosen(selectedKey)
-          if (!providerFilter) setProviderFilter(m.ref.providerId)
+          setProviderFilter(m.ref.providerId)
           const nextFast = resolveCreateFastPolicy(m).writable ? choices.fastMode : undefined
           setChoices({
             ...defaults,
@@ -265,6 +265,7 @@ export function CreateTargetMenus({
                 providerId={selectedModel.ref.providerId}
                 modelId={selectedModel.ref.modelId}
                 label={selectedModel.label}
+                size={16}
               />
             )}
             <span className='cx-model-trigger-label'>{modelButtonText}</span>

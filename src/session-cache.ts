@@ -16,6 +16,8 @@ export const CHAT_TURNS_PAGE_LIMIT = 30
 const CATALOG_STORAGE_PREFIX = 'cordisx.conversations.swr.catalog.v1:'
 const CHATS_STORAGE_PREFIX = 'cordisx.conversations.swr.chats.v1:'
 const MAX_CACHED_SESSIONS = 80
+const MAX_PERSISTED_RUNTIME_TARGETS = 120
+const MAX_PERSISTED_MODELS = 160
 const MAX_MEMORY_CHATS = 24
 const MAX_PERSISTED_CHATS = 8
 const MAX_PERSISTED_CHAT_TURNS = 30
@@ -111,6 +113,67 @@ export function readCachedCatalogSnapshot(hostId?: string): CachedCatalogSnapsho
   }
 }
 
+/**
+ * Bound persisted runtime targets without dropping any runtime: round-robin across
+ * distinct `runtimeId` buckets (default models first per runtime) so cold SWR
+ * hydration always surfaces every ready runtime rather than only the first one.
+ */
+export function boundPersistedRuntimeTargets(
+  targets: readonly RuntimeTarget[],
+  max = MAX_PERSISTED_RUNTIME_TARGETS,
+): readonly RuntimeTarget[] {
+  if (targets.length <= max) return targets
+  const buckets = new Map<string, RuntimeTarget[]>()
+  for (const target of targets) {
+    const id = target.runtimeId || 'unknown'
+    let list = buckets.get(id)
+    if (!list) {
+      list = []
+      buckets.set(id, list)
+    }
+    if (target.model.isDefault) list.unshift(target)
+    else list.push(target)
+  }
+  const queues = [...buckets.values()]
+  const selected: RuntimeTarget[] = []
+  let index = 0
+  while (selected.length < max) {
+    let progressed = false
+    for (const queue of queues) {
+      if (index < queue.length) {
+        selected.push(queue[index]!)
+        progressed = true
+        if (selected.length >= max) break
+      }
+    }
+    if (!progressed) break
+    index += 1
+  }
+  return selected
+}
+
+function boundPersistedModels(
+  models: readonly CordisXModelDescriptor[],
+  persistedTargets: readonly RuntimeTarget[],
+  max = MAX_PERSISTED_MODELS,
+): readonly CordisXModelDescriptor[] {
+  if (models.length <= max) return models
+  const seen = new Set<string>()
+  const result: CordisXModelDescriptor[] = []
+  const pushModel = (model: CordisXModelDescriptor) => {
+    const k = JSON.stringify([model.hostId, model.ref.providerId, model.ref.modelId])
+    if (seen.has(k) || result.length >= max) return
+    seen.add(k)
+    result.push(model)
+  }
+  for (const target of persistedTargets) pushModel(target.model)
+  for (const model of models) {
+    if (result.length >= max) break
+    pushModel(model)
+  }
+  return result
+}
+
 export function writeCachedCatalogSnapshot(
   hostId: string | undefined,
   patch: Partial<CachedCatalogSnapshot>,
@@ -132,6 +195,8 @@ export function writeCachedCatalogSnapshot(
   const nextCursor = hasNextCursorKey ? patch.nextCursor : current.nextCursor
   const hasUngroupedKey = Object.hasOwn(patch, 'ungroupedCount')
   const ungroupedCount = hasUngroupedKey ? patch.ungroupedCount : current.ungroupedCount
+  const allModels = patch.models ?? current.models
+  const allRuntimeTargets = patch.runtimeTargets ?? current.runtimeTargets
   const next: CachedCatalogSnapshot = {
     sessions: boundCachedSessions(rawSessions, nextOrg),
     archivedCatalogSessions: (patch.archivedCatalogSessions ?? current.archivedCatalogSessions).slice(0, 60),
@@ -139,8 +204,8 @@ export function writeCachedCatalogSnapshot(
     ...(ungroupedCount !== undefined ? { ungroupedCount } : {}),
     nativeGroups: (patch.nativeGroups ?? current.nativeGroups).slice(0, 256),
     nativeProjects: (patch.nativeProjects ?? current.nativeProjects).slice(0, 256),
-    models: (patch.models ?? current.models).slice(0, 120),
-    runtimeTargets: (patch.runtimeTargets ?? current.runtimeTargets).slice(0, 60),
+    models: allModels,
+    runtimeTargets: allRuntimeTargets,
     ...(nextOrg ? { org: nextOrg } : {}),
     catalogLoaded: patch.catalogLoaded ?? current.catalogLoaded,
     updatedAt: Date.now(),
@@ -148,8 +213,15 @@ export function writeCachedCatalogSnapshot(
   memoryCatalogByHost.set(scope, next)
   const storage = safeStorage()
   if (storage) {
+    const persistedTargets = boundPersistedRuntimeTargets(allRuntimeTargets)
+    const persistedModels = boundPersistedModels(allModels, persistedTargets)
+    const persistedSnapshot: CachedCatalogSnapshot = {
+      ...next,
+      models: persistedModels,
+      runtimeTargets: persistedTargets,
+    }
     try {
-      storage.setItem(CATALOG_STORAGE_PREFIX + scope, JSON.stringify(next))
+      storage.setItem(CATALOG_STORAGE_PREFIX + scope, JSON.stringify(persistedSnapshot))
     } catch {
       /* Storage quota full or disabled; memory SWR cache stays warm. */
     }

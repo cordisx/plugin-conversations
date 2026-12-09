@@ -236,9 +236,10 @@ export function CreateComposer({
   }
 
   const selectRuntime = (runtimeId: string) => {
-    if (runtimeId !== activeRuntimeId) {
+    if (runtimeId !== activeRuntimeId || !matchedTarget) {
       const nextTarget = pickDefaultTarget(runtimeTargets.filter(item => item.runtimeId === runtimeId))
       if (nextTarget) {
+        if (isLocalRuntimeTarget(nextTarget)) lastRemoteSelectionRef.current = undefined
         setChosen(modelSelectionKey(nextTarget.model))
         setProviderFilter(nextTarget.model.ref.providerId)
         setChoices({ ...defaults, effort: resolveNextEffort(nextTarget.model, false) })

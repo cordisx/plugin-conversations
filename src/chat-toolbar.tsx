@@ -466,7 +466,7 @@ export function ChatToolbar({
                   onClick={() => setOpenMenu(current => current === 'model' ? null : 'model')}
                 >
                   {selection?.modelId && (
-                    <ModelGlyph providerId={currentProvider} modelId={selection.modelId} label={modelLabel} />
+                    <ModelGlyph providerId={currentProvider} modelId={selection.modelId} label={modelLabel} size={16} />
                   )}
                   <span className='cx-model-trigger-label'>{modelDisplay}</span>
                 </button>
@@ -548,7 +548,7 @@ export function ChatToolbar({
                   onClick={() => setOpenMenu(current => current === 'model' ? null : 'model')}
                 >
                   {selection?.modelId && (
-                    <ModelGlyph providerId={currentProvider} modelId={selection.modelId} label={modelLabel} />
+                    <ModelGlyph providerId={currentProvider} modelId={selection.modelId} label={modelLabel} size={16} />
                   )}
                   <span className='cx-model-trigger-label'>{modelDisplay}</span>
                 </button>
