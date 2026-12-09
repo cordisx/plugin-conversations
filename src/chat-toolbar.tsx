@@ -22,6 +22,7 @@ import type { Copy } from './locales.js'
 import { SearchableMenu, type SearchableMenuItem } from './searchable-menu.js'
 import type { Notebook } from './session.js'
 import type { TargetSelection } from './target-selection.js'
+import { WorkspaceMentionMenuItem } from './workspace-mention-picker.js'
 
 export function buildChatTargetSelection(input: {
   readonly nextModel: CordisXModelDescriptor
@@ -83,6 +84,9 @@ type Props = {
   attachHint?: string
   attachDisabledReason?: string
   onAttachFiles?: () => void
+  canReferenceWorkspace?: boolean
+  referenceWorkspaceDisabledReason?: string
+  onOpenWorkspaceMentions?: () => void
   read: () => Promise<CordisXSessionProjection>
   work: (run: () => Promise<void>) => Promise<void>
   children: ReactNode
@@ -113,6 +117,9 @@ export function ChatToolbar({
   attachHint,
   attachDisabledReason,
   onAttachFiles,
+  canReferenceWorkspace = false,
+  referenceWorkspaceDisabledReason,
+  onOpenWorkspaceMentions,
   read,
   work,
   children,
@@ -361,6 +368,18 @@ export function ChatToolbar({
                   >
                     <span>{t('composer.recall.previous')}</span>
                   </button>
+                )}
+                {onOpenWorkspaceMentions && (
+                  <WorkspaceMentionMenuItem
+                    t={t}
+                    hasWorkspace={canReferenceWorkspace}
+                    disabled={busy}
+                    disabledReason={referenceWorkspaceDisabledReason}
+                    onSelect={() => {
+                      setOpenMenu(null)
+                      onOpenWorkspaceMentions()
+                    }}
+                  />
                 )}
                 {canAttachFiles && onAttachFiles
                   ? (

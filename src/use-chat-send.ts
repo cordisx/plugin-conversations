@@ -14,6 +14,7 @@ import type { ComposerFilesController } from './use-composer-files.js'
 import { restoreComposedUnsentDraft, type useComposerQuotes } from './use-composer-quotes.js'
 import type { useFileReceiptReconciliation } from './use-file-receipt-reconciliation.js'
 import type { useMessageAnnotations } from './use-message-annotations.js'
+import type { HostFileReferencePayload } from './workspace-mentions.js'
 
 export async function dispatchComposedChatSend(input: {
   readonly t: Copy
@@ -31,6 +32,7 @@ export async function dispatchComposedChatSend(input: {
   readonly stagedAttachments?: readonly CordisXStagedAttachment[]
   readonly quotesSnapshot: readonly QuoteChip[]
   readonly annotationsSnapshot: readonly DraftAnnotation[]
+  readonly fileReferences?: readonly HostFileReferencePayload[]
   readonly models: readonly CordisXModelDescriptor[]
   readonly runtimeTargets: readonly RuntimeTarget[]
   readonly targetState: ReturnType<typeof useChatTargetState>
@@ -47,6 +49,7 @@ export async function dispatchComposedChatSend(input: {
   readonly setDraft: (next: Draft | ((current: Draft) => Draft)) => void
   readonly showError: (message: string) => void
   readonly onClearSentMeta: () => void
+  readonly onClearSentFileReferences?: () => void
   readonly onContinuedSession?: (destination: CordisXSessionProjection, notice?: string) => void
 }): Promise<void> {
   const {
@@ -65,6 +68,7 @@ export async function dispatchComposedChatSend(input: {
     stagedAttachments,
     quotesSnapshot,
     annotationsSnapshot,
+    fileReferences,
     models,
     runtimeTargets,
     targetState,
@@ -80,12 +84,14 @@ export async function dispatchComposedChatSend(input: {
     setDraft,
     showError,
     onClearSentMeta,
+    onClearSentFileReferences,
     onContinuedSession,
   } = input
 
   const editorDraftSnapshot: Draft = { ...draft }
   const capturedDraftEditVersion = book.currentDraftEditVersion()
   const hasComposedMeta = overrideText !== undefined || annotationsSnapshot.length > 0 || quotesSnapshot.length > 0
+    || Boolean(fileReferences?.length) || !sameDraft(editorDraftSnapshot, source)
   const restoreUnsentDraft = () =>
     restoreComposedUnsentDraft({
       hasComposedMeta,
@@ -119,7 +125,10 @@ export async function dispatchComposedChatSend(input: {
     })
     if (outcome.status === 'accepted' && outcome.destination) {
       const unchangedDraftVersion = book.currentDraftEditVersion() === capturedDraftEditVersion
-      if (unchangedDraftVersion) composerQuotes.clearSentQuotes(quotesSnapshot)
+      if (unchangedDraftVersion) {
+        composerQuotes.clearSentQuotes(quotesSnapshot)
+        onClearSentFileReferences?.()
+      }
       const res = fileHandoffStore.recordAcceptedContinuationWithFiles({
         destination: outcome.destination.ref,
         turnId: outcome.turnId,
@@ -166,6 +175,7 @@ export async function dispatchComposedChatSend(input: {
         recordAcceptedSend: args => fileReceiptReconciliation.recordAcceptedSend({ currentBook: book, ...args }),
       })
       if (live() && outcome.status === 'accepted') {
+        onClearSentFileReferences?.()
         liveTurn.markSubmittedTurn({
           mode,
           turnId: outcome.turnId,
@@ -194,6 +204,7 @@ export async function dispatchComposedChatSend(input: {
       target,
       source,
       ...(stagedSnapshot.length ? { stagedAttachments: stagedSnapshot } : {}),
+      ...(fileReferences?.length ? { fileReferences } : {}),
       mode,
       models,
       runtimeTargets,

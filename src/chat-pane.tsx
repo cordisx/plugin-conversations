@@ -34,6 +34,7 @@ import { buildBatchQuoteDrafts, type SelectableChatMessage } from './message-bat
 import { ComposerQuoteChips } from './composer-quote-chips.js'
 import { addQuoteChip, type QuoteChip } from './quote-attachment.js'
 import { composeOutgoingDraftForSend, useComposerQuotes } from './use-composer-quotes.js'
+import { useSessionWorkspaceMentions, WorkspaceMentionOverlay } from './workspace-mention-picker.js'
 import { dispatchComposedChatSend } from './use-chat-send.js'
 import { SessionTimeline } from './session-timeline.js'
 import { ComposerStagedAttachments } from './staged-attachment-chips.js'
@@ -288,6 +289,10 @@ export function ChatPane(
     recall.resetRecall()
     saveDraftState(d)
   }
+  const workspaceMentions = useSessionWorkspaceMentions(
+    { t, platform, chat, catalogSessions, target, runtimeTargets },
+    { draft, edit, busy, focusComposer, editorRef, textareaRef },
+  )
   const handleCopyMessage = (text: string) => {
     void writeTextToClipboard(text).then(
       () => {
@@ -405,18 +410,20 @@ export function ChatPane(
       const hasStaged = overrideText === undefined && composerFiles.readyStagedAttachments.length > 0
       const quotesSnapshot = overrideText === undefined ? [...composerQuotes.quotes] : []
       const annotationsSnapshot = overrideText === undefined ? [...messageAnnotations.annotations] : []
+      const fileRefsSnapshot = overrideText === undefined ? [...workspaceMentions.references] : []
       const composed = composeOutgoingDraftForSend({
         draft: overrideText !== undefined ? { text: overrideText, note: '' } : draft,
         quotes: quotesSnapshot,
         annotations: annotationsSnapshot,
         hasFiles: hasFiles || hasStaged,
+        hasLegacyFiles: hasFiles,
         annotationLabels: messageAnnotations.labels,
+        fileReferences: fileRefsSnapshot,
+        platform,
         t,
       })
-      if (!composed.ok) {
-        showError(composed.error)
-        return
-      }
+      if (!composed.ok) return showError(composed.error)
+      const clearSentRefs = () => void (fileRefsSnapshot.length && workspaceMentions.clearReferences())
       await dispatchComposedChatSend({
         t,
         platform,
@@ -432,6 +439,7 @@ export function ChatPane(
         hasFiles,
         quotesSnapshot,
         annotationsSnapshot,
+        fileReferences: composed.fileReferences,
         models,
         runtimeTargets,
         targetState,
@@ -450,7 +458,9 @@ export function ChatPane(
         onClearSentMeta: () => {
           messageAnnotations.clearSentAnnotations(annotationsSnapshot)
           composerQuotes.clearSentQuotes(quotesSnapshot)
+          clearSentRefs()
         },
+        onClearSentFileReferences: clearSentRefs,
         onContinuedSession,
       })
     })
@@ -480,7 +490,7 @@ export function ChatPane(
     || (hasFiles && !composerFiles.steerEvaluation.allowed)
   const hasOutgoingContent = Boolean(
     draft.text.trim() || composerQuotes.quotes.length > 0 || messageAnnotations.annotations.length > 0 || hasFiles
-      || hasPathAttachments,
+      || hasPathAttachments || workspaceMentions.references.length > 0,
   )
   const submitDisabled = busy || !!book?.data.creationUnverified || !hasOutgoingContent || !!book?.data.modelChange
     || !!continuation
@@ -505,6 +515,7 @@ export function ChatPane(
     e: KeyboardEvent<HTMLTextAreaElement>,
     readSel?: () => { readonly start: number; readonly end: number },
   ) => {
+    if (workspaceMentions.handleComposerKeyDown(e, readSel)) return
     if (composerQuotes.handleBackspaceKeyDown(e, readSel)) return
     if (recall.handleRecallKeyDown(e, readSel)) return
     triggerSubmitShortcut(e, caps.includes('turns.submit') && !submitDisabled, () => void send(run ? 'queue' : 'send'))
@@ -785,6 +796,7 @@ export function ChatPane(
                             onPaste={composerFiles.handlePaste}
                             {...composerFiles.dropZoneProps}
                           >
+                            <WorkspaceMentionOverlay t={t} controller={workspaceMentions} disabled={busy} />
                             <ComposerStagedAttachments t={t} controller={composerFiles} busy={busy} />
                             <ComposerQuoteChips
                               t={t}
@@ -828,7 +840,7 @@ export function ChatPane(
                                   disabled={busy}
                                   maxLength={24000}
                                   value={draft.text}
-                                  onValueChange={text => edit({ ...draft, text })}
+                                  {...workspaceMentions.editorHandlers}
                                   onKeyDown={e =>
                                     handleComposerKeyDown(
                                       e,
@@ -845,7 +857,7 @@ export function ChatPane(
                                   disabled={busy}
                                   value={draft.text}
                                   maxLength={24000}
-                                  onChange={e => edit({ ...draft, text: e.currentTarget.value })}
+                                  {...workspaceMentions.textareaHandlers}
                                   onKeyDown={e => handleComposerKeyDown(e)}
                                 />
                               )}
@@ -910,6 +922,7 @@ export function ChatPane(
                                 ? t('outstanding')
                                 : t(attachUnavailableNoteKey(composerFiles.capability.unavailableReason))}
                               onAttachFiles={composerFiles.openFilePicker}
+                              {...workspaceMentions.toolbarProps}
                               work={work}
                               read={read}
                             >

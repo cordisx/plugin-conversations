@@ -15,6 +15,7 @@ import { buildPendingCreateFileMigration } from './draft-files-client.js'
 import { dispatchFilesWithReceipt } from './file-receipt.js'
 import { dispatch, type Draft, Notebook, outgoing, same, sameDraft } from './session.js'
 import type { CordisXStagedAttachment } from './staged-attachments.js'
+import type { HostFileReferencePayload } from './workspace-mentions.js'
 
 type CreateTaskInput = Omit<Parameters<CordisXPlatform['tasks']['create']>[0], 'settings' | 'cwd'> & {
   readonly cwd?: string
@@ -63,6 +64,7 @@ export async function createFirstMessage({
   draft,
   files,
   stagedAttachments,
+  fileReferences,
   live,
 }: {
   platform: CordisXPlatform
@@ -73,11 +75,13 @@ export async function createFirstMessage({
   draft: Draft
   files?: readonly StagedTurnFile[]
   stagedAttachments?: readonly CordisXStagedAttachment[]
+  fileReferences?: readonly HostFileReferencePayload[]
   live: () => boolean
 }): Promise<CreateFirstMessageResult> {
   const draftEditVersion = journal.currentDraftEditVersion()
   const hasFiles = !!files && files.length > 0
   const hasStaged = !!stagedAttachments && stagedAttachments.length > 0
+  const hasFileRefs = Boolean(fileReferences && fileReferences.length > 0)
   let fileMessage = ''
   if (hasFiles) {
     const status = platform.status()
@@ -95,7 +99,7 @@ export async function createFirstMessage({
   } else if (hasStaged) {
     formatTurnMessageWithFiles(draft)
   } else {
-    outgoing(draft)
+    outgoing(draft, { allowEmptyText: hasFileRefs })
   }
 
   // Persist only text/note draft metadata — never persist base64 file bytes to durable documents.
@@ -275,6 +279,7 @@ export async function createFirstMessage({
       live,
       undefined,
       hasStaged ? stagedAttachments : undefined,
+      hasFileRefs ? fileReferences : undefined,
     )
     const turnId = destination.data.receipt?.turn
     return {

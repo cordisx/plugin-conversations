@@ -44,7 +44,9 @@ import {
   selectSessionPendingFiles,
 } from './file-handoff-store.js'
 import { findTargetForModel, pickInitialLocalCwd, resolveCreateWorkspace } from './runtime-targets.js'
-import { composeOutgoingDraftWithQuotes, type QuoteChip, removeQuoteChip } from './quote-attachment.js'
+import { type QuoteChip, removeQuoteChip } from './quote-attachment.js'
+import { composeCreateDraft } from './use-composer-quotes.js'
+import type { WorkspaceFileReference } from './workspace-mentions.js'
 import { ArchivedMutationTracker, mergeSessionLists, projectionToSummary } from './archived-sessions.js'
 import type { ModelProvidersFacade } from './brand-icons.js'
 import { resolveWorkspaceColumns, type WebChatHeaderBridge } from './host-workspace.js'
@@ -197,6 +199,7 @@ export function OverviewPage({
     [creating, createMode] = useState(initialView.creating),
     [createDraft, setCreateDraft] = useState<Draft>({ text: '', note: '' }),
     [createQuotes, setCreateQuotes] = useState<readonly QuoteChip[]>([]),
+    [createFileRefs, setCreateFileRefs] = useState<readonly WorkspaceFileReference[]>([]),
     [mobileList, setMobileList] = useState(initialView.mobileList),
     [narrow, setNarrow] = useState(false)
   if (route && routeKey !== syncedRouteKey) {
@@ -487,8 +490,8 @@ export function OverviewPage({
       })
       const hasCreateFiles = createFiles.files.length > 0
       const stagedToSend = createFiles.readyStagedAttachments
-      const hasCreateContent = Boolean(
-        createDraft.text.trim() || createQuotes.length > 0 || hasCreateFiles || stagedToSend.length > 0,
+      const hasCreateContent = !!(
+        createDraft.text.trim() || createQuotes.length || createFileRefs.length || hasCreateFiles || stagedToSend.length
       )
       if (hasBlockedCreateMigrationFiles(pendingCreateMigrations, createFiles.files)) {
         setError(t('attach.accepted.reconcile'))
@@ -507,16 +510,9 @@ export function OverviewPage({
       const createDraftEditVersion = book.currentDraftEditVersion()
       const initialCreateDraft: Draft = { text: createDraft.text, note: createDraft.note }
       const startRouteKey = latestRef.current.routeKey
-      const quotedCreate = composeOutgoingDraftWithQuotes({ draft: createDraft, quotes: createQuotes })
-      if (!quotedCreate.ok) {
-        setError(t('invalid.text'))
-        return
-      }
-      const draft: Draft = {
-        text: quotedCreate.source.text,
-        note: quotedCreate.source.note,
-        ...(quotedCreate.source.note ? { noteLabel: t('annotation.heading') } : {}),
-      }
+      const prepared = composeCreateDraft(createDraft, createQuotes, createFileRefs, hasCreateFiles, platform, t)
+      if (!prepared.ok) return setError(t('invalid.text'))
+      const { draft, fileReferences: createFileRefsPayload } = prepared
       const filesToSend = hasCreateFiles ? [...createFiles.files] : undefined
       setPending(true)
       try {
@@ -529,6 +525,7 @@ export function OverviewPage({
           draft,
           files: filesToSend,
           stagedAttachments: stagedToSend,
+          fileReferences: createFileRefsPayload,
           live: () => live.current,
         })
         if (outcome.status === 'cancelled') return
@@ -560,6 +557,7 @@ export function OverviewPage({
         }
         if (allFilesMoved) {
           setCreateQuotes([])
+          setCreateFileRefs([])
           setCreateDraft(current =>
             book.currentDraftEditVersion() === createDraftEditVersion && sameDraft(current, initialCreateDraft)
               ? { text: '', note: '' }
@@ -858,6 +856,7 @@ export function OverviewPage({
         ? (
           <OverviewCreatePane
             t={t}
+            platform={platform}
             showExpandListButton={showExpandListButton}
             models={models}
             sessions={sessions}
@@ -877,6 +876,8 @@ export function OverviewPage({
             onDraftChange={editCreateDraft}
             quotes={createQuotes}
             onRemoveQuote={id => setCreateQuotes(current => removeQuoteChip(current, id))}
+            fileReferences={createFileRefs}
+            onFileReferencesChange={setCreateFileRefs}
             filesController={createFiles}
             busy={busy}
             pending={pending}

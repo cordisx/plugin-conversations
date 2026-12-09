@@ -15,20 +15,43 @@ import {
 } from './quote-attachment.js'
 import { type Draft, type DraftAnnotation, type Notebook, sameDraft } from './session.js'
 import type { SelectionReader } from './use-composer-recall.js'
+import {
+  composeOutgoingDraftWithFileReferences,
+  type HostFileReferencePayload,
+  supportsStructuredFileReferences,
+  toHostFileReferencesPayload,
+  type WorkspaceFileReference,
+} from './workspace-mentions.js'
 
-/** Compose quotes + annotations into one outgoing submit/steer draft without mutating editor text. */
+/** Compose quotes + file-reference fallback + annotations into one outgoing draft without mutating editor text. */
 export function composeOutgoingDraftForSend(input: {
   readonly draft: Draft
   readonly quotes: readonly QuoteChip[]
   readonly annotations: readonly DraftAnnotation[]
   readonly hasFiles: boolean
+  readonly hasLegacyFiles?: boolean
   readonly annotationLabels: AnnotationNoteLabels
+  readonly fileReferences?: readonly WorkspaceFileReference[]
+  readonly platform?: Parameters<typeof supportsStructuredFileReferences>[0]
   readonly t: Copy
-}): { readonly ok: true; readonly source: Draft } | { readonly ok: false; readonly error: string } {
+}): {
+  readonly ok: true
+  readonly source: Draft
+  readonly fileReferences?: readonly HostFileReferencePayload[]
+} | { readonly ok: false; readonly error: string } {
   const quoted = composeOutgoingDraftWithQuotes({ draft: input.draft, quotes: input.quotes })
   if (!quoted.ok) return { ok: false, error: input.t('invalid.text') }
-  const composed = composeOutgoingDraftWithAnnotations({
+  const refs = input.fileReferences ?? []
+  const legacyFiles = input.hasLegacyFiles ?? input.hasFiles
+  const structuredSupported = supportsStructuredFileReferences(input.platform) && !legacyFiles
+  const withRefs = composeOutgoingDraftWithFileReferences({
     draft: quoted.source,
+    references: refs,
+    structuredSupported,
+  })
+  if (!withRefs.ok) return { ok: false, error: input.t('invalid.text') }
+  const composed = composeOutgoingDraftWithAnnotations({
+    draft: withRefs.source,
     annotations: input.annotations,
     hasFiles: input.hasFiles,
     labels: input.annotationLabels,
@@ -41,7 +64,47 @@ export function composeOutgoingDraftForSend(input: {
         : input.t('annotations.limit'),
     }
   }
-  return { ok: true, source: composed.source }
+  return {
+    ok: true,
+    source: composed.source,
+    ...(structuredSupported && refs.length > 0 ? { fileReferences: toHostFileReferencesPayload(refs) } : {}),
+  }
+}
+
+/** Compose quotes + file-reference fallback/payload for New Chat creation without expanding overview-page.tsx. */
+export function composeCreateDraft(
+  draft: Draft,
+  quotes: readonly QuoteChip[],
+  fileReferences: readonly WorkspaceFileReference[],
+  hasFiles: boolean,
+  platform: Parameters<typeof supportsStructuredFileReferences>[0],
+  t: Copy,
+): {
+  readonly ok: true
+  readonly draft: Draft
+  readonly fileReferences?: readonly HostFileReferencePayload[]
+} | { readonly ok: false } {
+  const quoted = composeOutgoingDraftWithQuotes({ draft, quotes })
+  if (!quoted.ok) return { ok: false }
+  const structuredSupported = supportsStructuredFileReferences(platform) && !hasFiles
+  const withRefs = composeOutgoingDraftWithFileReferences({
+    draft: quoted.source,
+    references: fileReferences,
+    structuredSupported,
+  })
+  if (!withRefs.ok) return { ok: false }
+  const nextDraft: Draft = {
+    text: withRefs.source.text,
+    note: withRefs.source.note,
+    ...(withRefs.source.note ? { noteLabel: t('annotation.heading') } : {}),
+  }
+  return {
+    ok: true,
+    draft: nextDraft,
+    ...(structuredSupported && fileReferences.length > 0
+      ? { fileReferences: toHostFileReferencesPayload(fileReferences) }
+      : {}),
+  }
 }
 
 /** Restore the unmutated editor draft if a composed quote/annotation send was rejected or cancelled. */
