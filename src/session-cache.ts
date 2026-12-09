@@ -377,6 +377,7 @@ function sessionFingerprint(session: CordisXSessionSummary): string {
     session.model.modelId,
     rec.activeTurn === true,
     rec.pendingApproval === true,
+    rec.runState ?? '',
     rec.lastTurnState ?? '',
     rec.connectionState ?? '',
     native.runtimeId ?? '',

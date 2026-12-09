@@ -10,6 +10,7 @@ import { CHAT_TURNS_PAGE_LIMIT } from './session-cache.js'
 import { active, dispatch, type Draft, nextQueued, type Notebook, observe, type Ref, same } from './session.js'
 import {
   applyOptimisticPendingTurn,
+  buildOptimisticPendingTurn,
   isOptimisticTurnReconciled,
   type OptimisticPendingTurn,
 } from './turn-reconciliation.js'
@@ -132,6 +133,7 @@ export function useLiveSessionPoll(input: {
   readonly running: boolean
   readonly awaitingInitialTurnReadback: boolean
   readonly allowAuthorizedReadFallback: boolean
+  readonly streamConnected?: boolean
   readonly actionsRef: RefObject<SessionActions>
   readonly aliveRef: RefObject<boolean>
   readonly beginReadTicket: () => ReturnType<ProjectedReadGate['beginRead']>
@@ -152,6 +154,7 @@ export function useLiveSessionPoll(input: {
     running,
     awaitingInitialTurnReadback,
     allowAuthorizedReadFallback,
+    streamConnected = false,
     actionsRef,
     aliveRef,
     beginReadTicket,
@@ -169,7 +172,7 @@ export function useLiveSessionPoll(input: {
   }, [target.providerId, target.remoteSessionId])
 
   useEffect(() => {
-    if (!book || (!chat && !awaitingInitialTurnReadback)) return
+    if (streamConnected || !book || (!chat && !awaitingInitialTurnReadback)) return
     let ended = false
     let stopped = false
     const tick = async () => {
@@ -242,17 +245,19 @@ export function useLiveSessionPoll(input: {
     running,
     awaitingInitialTurnReadback,
     allowAuthorizedReadFallback,
+    streamConnected,
   ])
 }
 
-/** Combine optimistic turn display, reconciliation, and foreground live polling in one hook. */
-export function useLiveSessionTurn(input: {
+export type UseLiveSessionTurnInput = {
   readonly t: Copy
   readonly platform: CordisXPlatform
   readonly target: Ref
   readonly book: Notebook | undefined
   readonly chat: PaginatedSessionProjection | undefined
   readonly initialLiveTurn?: InitialLiveTurnHandoff
+  readonly streamConnected?: boolean
+  readonly streamedChat?: PaginatedSessionProjection
   readonly actionsRef: RefObject<SessionActions>
   readonly aliveRef: RefObject<boolean>
   readonly beginReadTicket: () => ReturnType<ProjectedReadGate['beginRead']>
@@ -262,8 +267,68 @@ export function useLiveSessionTurn(input: {
   ) => boolean
   readonly showError: (message: string | ((prev: string) => string)) => void
   readonly sync: () => void
-}) {
-  const { t, platform, target, book, chat, initialLiveTurn, actionsRef, aliveRef, showError, sync } = input
+}
+
+function projectDisplayedChatWithStream<T extends CordisXSessionProjection>(
+  base: T | undefined,
+  pending: OptimisticPendingTurn | undefined,
+  fallbackProjection?: T,
+): T | undefined {
+  const resolvedBase = base ?? fallbackProjection
+  if (!resolvedBase || !pending) return resolvedBase
+  const optimistic = buildOptimisticPendingTurn(pending)
+  const optimisticUser = optimistic.items[0]
+  if (!optimisticUser) return resolvedBase
+
+  const matchedTurnIdx = pending.turnId
+    ? resolvedBase.turns.findIndex(turn => turn.id === pending.turnId)
+    : -1
+  if (matchedTurnIdx !== -1) {
+    const matched = resolvedBase.turns[matchedTurnIdx]!
+    if (matched.items.some(item => item.kind === 'user-message')) return resolvedBase
+    const nextTurns = [...resolvedBase.turns]
+    nextTurns[matchedTurnIdx] = {
+      ...matched,
+      items: [optimisticUser, ...matched.items],
+    }
+    return { ...resolvedBase, turns: nextTurns }
+  }
+
+  const lastIdx = resolvedBase.turns.length - 1
+  const lastTurn = lastIdx >= 0 ? resolvedBase.turns[lastIdx] : undefined
+  if (
+    lastTurn
+    && lastTurn.state === 'in-progress'
+    && lastTurn.id.startsWith('stream-turn:')
+    && !lastTurn.items.some(item => item.kind === 'user-message')
+  ) {
+    const nextTurns = [...resolvedBase.turns]
+    nextTurns[lastIdx] = {
+      ...lastTurn,
+      items: [optimisticUser, ...lastTurn.items],
+    }
+    return { ...resolvedBase, turns: nextTurns }
+  }
+
+  return applyOptimisticPendingTurn(resolvedBase, pending)
+}
+
+/** Combine optimistic turn display, reconciliation, and foreground live polling in one hook. */
+export function useLiveSessionTurn(input: UseLiveSessionTurnInput) {
+  const {
+    t,
+    platform,
+    target,
+    book,
+    chat,
+    initialLiveTurn,
+    streamConnected = false,
+    streamedChat,
+    actionsRef,
+    aliveRef,
+    showError,
+    sync,
+  } = input
   const isFreshLiveTurn = Boolean(initialLiveTurn && Date.now() - initialLiveTurn.createdAt < 120_000)
   const [initialReadOk, setInitialReadOk] = useState<boolean>(() =>
     Boolean(isFreshLiveTurn && initialLiveTurn?.initialProjection)
@@ -297,19 +362,26 @@ export function useLiveSessionTurn(input: {
     return candidate
   }, [receiptPendingTurn, localPendingTurn, chat])
 
+  useEffect(() => {
+    if (localPendingTurn && chat && isOptimisticTurnReconciled(chat.turns, localPendingTurn)) {
+      setLocalPendingTurn(undefined)
+    }
+  }, [chat, localPendingTurn])
+
+  const effectiveBaseChat = streamedChat ?? chat
   const fallbackProjection = initialLiveTurn?.initialProjection as PaginatedSessionProjection | undefined
   const displayedChat = useMemo(
-    () => applyOptimisticPendingTurn(chat, effectivePendingTurn, fallbackProjection),
-    [chat, effectivePendingTurn, fallbackProjection],
+    () => projectDisplayedChatWithStream(effectiveBaseChat, effectivePendingTurn, fallbackProjection),
+    [effectiveBaseChat, effectivePendingTurn, fallbackProjection],
   )
 
-  const pollRunning = !!(chat && active(chat))
+  const pollRunning = !!(effectiveBaseChat && active(effectiveBaseChat))
     || (book?.data.receipt?.state === 'accepted' && !book.data.receipt.turnOutcome)
     || (book?.data.queue.length ?? 0) > 0
     || Boolean(effectivePendingTurn)
   const awaitingInitialTurnReadback = Boolean(effectivePendingTurn)
     || (book?.data.receipt?.state === 'accepted' && !book.data.receipt.turnOutcome
-      && (!chat || chat.turns.length === 0))
+      && (!effectiveBaseChat || effectiveBaseChat.turns.length === 0))
 
   useLiveSessionPoll({
     t,
@@ -320,6 +392,7 @@ export function useLiveSessionTurn(input: {
     running: pollRunning,
     awaitingInitialTurnReadback,
     allowAuthorizedReadFallback: initialReadOk,
+    streamConnected,
     actionsRef,
     aliveRef,
     beginReadTicket: input.beginReadTicket,

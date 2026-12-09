@@ -27,6 +27,7 @@ import {
   writeCachedCatalogSnapshot,
 } from './session-cache.js'
 import { key } from './session.js'
+import { useLiveSidebarStatusStream } from './live-session-stream.js'
 
 type Params = {
   readonly t: Copy
@@ -94,6 +95,13 @@ export function useOverviewCatalog({
   const sectionCursorsRef = useRef<Map<string, { cursor?: string; exhausted: boolean }>>(new Map())
   const sectionInFlightRef = useRef<Set<string>>(new Set())
   const refreshSeq = useRef(0)
+
+  useLiveSidebarStatusStream({
+    platform,
+    liveRef,
+    setSessions,
+    sessionsRef,
+  })
 
   // Seed default model synchronously on mount if cached models/targets exist.
   useEffect(() => {

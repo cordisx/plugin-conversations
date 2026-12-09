@@ -1,0 +1,512 @@
+import type {
+  CordisXPlatform,
+  CordisXSessionProjection,
+  CordisXSessionSummary,
+  CordisXTaskContentItem,
+  CordisXTurnProjection,
+} from 'cordisx/contracts'
+
+export type CordisXTaskStreamDeltaChannel = 'text' | 'reasoning' | 'tool-input' | 'tool-output'
+export type CordisXTaskStreamItemType = 'message' | 'reasoning' | 'tool'
+export type CordisXTaskStreamItemStatus = 'in-progress' | 'completed' | 'failed'
+export type CordisXTaskStreamTurnStatus =
+  | 'running'
+  | 'idle'
+  | 'completed'
+  | 'interrupted'
+  | 'failed'
+  | 'awaiting-approval'
+export type CordisXTaskStreamSessionStatus = 'running' | 'idle' | 'awaiting-approval' | 'error'
+export type CordisXTaskStreamResyncReason = 'gap' | 'reconnected' | 'snapshot-refresh'
+
+export type CordisXTaskStreamEvent =
+  | {
+    readonly kind: 'delta'
+    readonly sessionId: string
+    readonly providerId: string
+    readonly turnId?: string
+    readonly itemId?: string
+    readonly channel: CordisXTaskStreamDeltaChannel
+    readonly delta: string
+    readonly ts: number
+  }
+  | {
+    readonly kind: 'item'
+    readonly sessionId: string
+    readonly providerId: string
+    readonly turnId?: string
+    readonly itemId: string
+    readonly itemType: CordisXTaskStreamItemType
+    readonly status: CordisXTaskStreamItemStatus
+    readonly toolName?: string
+    readonly text?: string
+    readonly ts: number
+  }
+  | {
+    readonly kind: 'turn'
+    readonly sessionId: string
+    readonly providerId: string
+    readonly turnId?: string
+    readonly status: CordisXTaskStreamTurnStatus
+    readonly ts: number
+  }
+  | {
+    readonly kind: 'snapshot'
+    readonly sessionId: string
+    readonly providerId: string
+    readonly chat: CordisXSessionProjection
+    readonly ts: number
+  }
+  | {
+    readonly kind: 'session-status'
+    readonly sessionId: string
+    readonly providerId: string
+    readonly status: CordisXTaskStreamSessionStatus
+    readonly updatedAt: number
+  }
+  | {
+    readonly kind: 'resync'
+    readonly reason: CordisXTaskStreamResyncReason
+    readonly ts?: number
+  }
+
+export type CordisXTaskStreamSubscribeRequest =
+  | {
+    readonly kind: 'session'
+    readonly session: { readonly providerId: string; readonly sessionId: string }
+  }
+  | { readonly kind: 'status' }
+
+export type CordisXTaskStreamSubscribeResult =
+  | { readonly ok: true; readonly value: { readonly unsubscribe: () => void } }
+  | { readonly ok: false; readonly error: { readonly code: string; readonly message?: string } }
+
+export type CordisXTaskStreamSubscribeFn = (
+  request: CordisXTaskStreamSubscribeRequest,
+  listener: (event: CordisXTaskStreamEvent) => void,
+) => Promise<CordisXTaskStreamSubscribeResult>
+
+export type CordisXSessionStatusStreamEvent = Extract<CordisXTaskStreamEvent, { readonly kind: 'session-status' }>
+
+export type StreamingTaskContentItem = CordisXTaskContentItem & {
+  readonly streaming?: boolean
+  readonly status?: CordisXTaskStreamItemStatus
+  readonly toolName?: string
+  readonly input?: string
+  readonly output?: string
+  readonly activity?: {
+    readonly contract: 'cordisx.platform-history-activity/v1'
+    readonly schemaVersion: 1
+    readonly kind: 'tool'
+    readonly state: CordisXTaskStreamItemStatus
+    readonly name?: string
+  }
+}
+
+const VALID_ACTIVITY_NAME_RE = /^[A-Za-z0-9_.:-]{1,128}(?: \/ [A-Za-z0-9_.:-]{1,128})?$/u
+const STREAM_TURN_PREFIX = 'stream-turn:'
+const STREAM_ITEM_PREFIX = 'stream-item:'
+
+/** Safely feature-detect `platform.tasks.subscribe` on modern Hosts without breaking older Hosts. */
+export function getPlatformTasksSubscribe(
+  platform: CordisXPlatform | undefined,
+): CordisXTaskStreamSubscribeFn | undefined {
+  const tasks = platform?.tasks as { readonly subscribe?: unknown } | undefined
+  if (!tasks || typeof tasks.subscribe !== 'function') return undefined
+  return (request, listener) => (tasks.subscribe as CordisXTaskStreamSubscribeFn).call(tasks, request, listener)
+}
+
+export function isTerminalTurnStatus(status: CordisXTaskStreamTurnStatus): boolean {
+  return status === 'completed' || status === 'interrupted' || status === 'failed' || status === 'idle'
+}
+
+/** Compact scroll-anchor signature covering turn count, item count, streaming text length, and turn state. */
+export function streamScrollSignature(chat: CordisXSessionProjection | undefined): string {
+  if (!chat) return ''
+  const lastTurn = chat.turns.at(-1)
+  const lastItem = lastTurn?.items.at(-1)
+  return `${chat.turns.length}:${lastTurn?.items.length ?? 0}:${lastItem?.text?.length ?? 0}:${lastTurn?.state ?? ''}`
+}
+
+function mapTurnStatusToState(status: CordisXTaskStreamTurnStatus): CordisXTurnProjection['state'] {
+  if (status === 'running' || status === 'awaiting-approval') return 'in-progress'
+  if (status === 'interrupted') return 'interrupted'
+  if (status === 'failed') return 'failed'
+  return 'completed'
+}
+
+function mapItemTypeToKind(itemType: CordisXTaskStreamItemType): CordisXTaskContentItem['kind'] {
+  if (itemType === 'message') return 'assistant-message'
+  if (itemType === 'reasoning') return 'reasoning'
+  return 'tool'
+}
+
+function mapDeltaChannelToKind(channel: CordisXTaskStreamDeltaChannel): CordisXTaskContentItem['kind'] {
+  if (channel === 'text') return 'assistant-message'
+  if (channel === 'reasoning') return 'reasoning'
+  return 'tool'
+}
+
+function buildToolActivity(
+  status: CordisXTaskStreamItemStatus,
+  toolName?: string,
+): NonNullable<StreamingTaskContentItem['activity']> {
+  const validName = toolName && toolName.length <= 260 && VALID_ACTIVITY_NAME_RE.test(toolName)
+    ? toolName
+    : undefined
+  return {
+    contract: 'cordisx.platform-history-activity/v1',
+    schemaVersion: 1,
+    kind: 'tool',
+    state: status,
+    ...(validName ? { name: validName } : {}),
+  }
+}
+
+function composeToolText(input: string | undefined, output: string | undefined): string {
+  if (input && output) return `${input}\n\noutput:\n${output}`
+  if (output) return `output:\n${output}`
+  return input ?? ''
+}
+
+function readExistingToolName(item: StreamingTaskContentItem | undefined): string | undefined {
+  if (!item) return undefined
+  if (typeof item.toolName === 'string' && item.toolName.trim()) return item.toolName
+  if (item.activity && typeof item.activity.name === 'string' && item.activity.name.trim()) {
+    return item.activity.name
+  }
+  return undefined
+}
+
+function buildFallbackProjection(providerId: string, sessionId: string): CordisXSessionProjection {
+  return {
+    contract: 'cordisx.platform-session/v1',
+    schemaVersion: 1,
+    ref: { providerId, remoteSessionId: sessionId },
+    hostId: '',
+    model: { providerId, modelId: '' },
+    cwd: '',
+    state: 'active',
+    turns: [],
+  }
+}
+
+function findOrCreateTurnIndex(
+  turns: CordisXTurnProjection[],
+  input: {
+    readonly turnId?: string
+    readonly sessionId: string
+    readonly ts: number
+    readonly initialState: CordisXTurnProjection['state']
+    readonly createIfMissing: boolean
+  },
+): number {
+  const { turnId, sessionId, ts, initialState, createIfMissing } = input
+  if (turnId) {
+    const exactIdx = turns.findIndex(turn => turn.id === turnId)
+    if (exactIdx !== -1) return exactIdx
+    const lastIdx = turns.length - 1
+    const last = lastIdx >= 0 ? turns[lastIdx] : undefined
+    if (last && last.state === 'in-progress' && last.id.startsWith(STREAM_TURN_PREFIX)) {
+      turns[lastIdx] = { ...last, id: turnId }
+      return lastIdx
+    }
+    if (!createIfMissing) return -1
+    turns.push({ id: turnId, state: initialState, items: [] })
+    return turns.length - 1
+  }
+
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    if (turns[i]!.state === 'in-progress') return i
+  }
+  if (!createIfMissing) return -1
+  turns.push({
+    id: `${STREAM_TURN_PREFIX}${sessionId}:${ts}`,
+    state: initialState,
+    items: [],
+  })
+  return turns.length - 1
+}
+
+function findTargetItemIndex(
+  items: readonly StreamingTaskContentItem[],
+  itemId: string | undefined,
+  kind: CordisXTaskContentItem['kind'],
+): number {
+  if (itemId) {
+    const exactIdx = items.findIndex(item => item.id === itemId)
+    if (exactIdx !== -1) return exactIdx
+    const lastIdx = items.length - 1
+    const last = lastIdx >= 0 ? items[lastIdx] : undefined
+    if (last && last.kind === kind && last.streaming === true && last.id.startsWith(STREAM_ITEM_PREFIX)) {
+      return lastIdx
+    }
+    return -1
+  }
+  const lastIdx = items.length - 1
+  const last = lastIdx >= 0 ? items[lastIdx] : undefined
+  if (last && last.kind === kind) return lastIdx
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const candidate = items[i]!
+    if (candidate.kind === kind && candidate.streaming === true) return i
+  }
+  return -1
+}
+
+function finalizeStreamingItems(
+  items: readonly StreamingTaskContentItem[],
+  terminalItemStatus: 'completed' | 'failed',
+): readonly StreamingTaskContentItem[] {
+  let changed = false
+  const next = items.map(item => {
+    const isActiveItem = item.streaming === true
+      || item.status === 'in-progress'
+      || item.activity?.state === 'in-progress'
+    if (!isActiveItem) return item
+    changed = true
+    const toolName = readExistingToolName(item)
+    return {
+      ...item,
+      streaming: false,
+      status: terminalItemStatus,
+      ...(item.kind === 'tool' ? { activity: buildToolActivity(terminalItemStatus, toolName) } : {}),
+    }
+  })
+  return changed ? next : items
+}
+
+/**
+ * Pure incremental projection reducer for Host WebSocket `CordisXTaskStreamEvent` frames.
+ * Safely ignores cross-session events and preserves pagination/metadata fields on `chat`.
+ */
+export function applyStreamEventToProjection<T extends CordisXSessionProjection>(
+  chat: T | undefined,
+  event: CordisXTaskStreamEvent,
+): T | undefined {
+  if (event.kind === 'resync' || event.kind === 'session-status') {
+    return chat
+  }
+
+  if (event.kind === 'snapshot') {
+    if (!event.chat || typeof event.chat !== 'object' || !Array.isArray(event.chat.turns)) {
+      return chat
+    }
+    if (
+      chat
+      && (chat.ref.providerId !== event.providerId || chat.ref.remoteSessionId !== event.sessionId)
+    ) {
+      return chat
+    }
+    return event.chat as T
+  }
+
+  if (
+    chat
+    && (chat.ref.providerId !== event.providerId || chat.ref.remoteSessionId !== event.sessionId)
+  ) {
+    return chat
+  }
+
+  const base = (chat ?? buildFallbackProjection(event.providerId, event.sessionId)) as T
+  const turns = [...base.turns]
+
+  if (event.kind === 'delta') {
+    const turnIdx = findOrCreateTurnIndex(turns, {
+      turnId: event.turnId,
+      sessionId: event.sessionId,
+      ts: event.ts,
+      initialState: 'in-progress',
+      createIfMissing: true,
+    })
+    const turn = turns[turnIdx]!
+    const items = [...(turn.items as readonly StreamingTaskContentItem[])]
+    const itemKind = mapDeltaChannelToKind(event.channel)
+    const itemIdx = findTargetItemIndex(items, event.itemId, itemKind)
+    const existing = itemIdx !== -1 ? items[itemIdx] : undefined
+    const resolvedId = event.itemId
+      ?? existing?.id
+      ?? `${STREAM_ITEM_PREFIX}${itemKind}:${turn.id}:${items.length}`
+
+    let updatedItem: StreamingTaskContentItem
+    if (event.channel === 'tool-input' || event.channel === 'tool-output') {
+      const existingToolName = readExistingToolName(existing)
+      const prevInput = typeof existing?.input === 'string'
+        ? existing.input
+        : (existing?.text && !existing.output ? existing.text : undefined)
+      const prevOutput = typeof existing?.output === 'string' ? existing.output : undefined
+      const nextInput = event.channel === 'tool-input'
+        ? `${prevInput ?? ''}${event.delta}`
+        : prevInput
+      const nextOutput = event.channel === 'tool-output'
+        ? `${prevOutput ?? ''}${event.delta}`
+        : prevOutput
+      updatedItem = {
+        ...(existing ?? {}),
+        id: resolvedId,
+        kind: 'tool',
+        text: composeToolText(nextInput, nextOutput),
+        streaming: true,
+        status: 'in-progress',
+        ...(existingToolName ? { toolName: existingToolName } : {}),
+        ...(nextInput !== undefined ? { input: nextInput } : {}),
+        ...(nextOutput !== undefined ? { output: nextOutput } : {}),
+        activity: buildToolActivity('in-progress', existingToolName),
+      }
+    } else {
+      updatedItem = {
+        ...(existing ?? {}),
+        id: resolvedId,
+        kind: itemKind,
+        text: `${existing?.text ?? ''}${event.delta}`,
+        streaming: true,
+        status: 'in-progress',
+      }
+    }
+
+    if (itemIdx !== -1) items[itemIdx] = updatedItem
+    else items.push(updatedItem)
+
+    turns[turnIdx] = {
+      ...turn,
+      state: 'in-progress',
+      items,
+    }
+    return { ...base, turns }
+  }
+
+  if (event.kind === 'item') {
+    const turnIdx = findOrCreateTurnIndex(turns, {
+      turnId: event.turnId,
+      sessionId: event.sessionId,
+      ts: event.ts,
+      initialState: 'in-progress',
+      createIfMissing: true,
+    })
+    const turn = turns[turnIdx]!
+    const items = [...(turn.items as readonly StreamingTaskContentItem[])]
+    const itemKind = mapItemTypeToKind(event.itemType)
+    const itemIdx = findTargetItemIndex(items, event.itemId, itemKind)
+    const existing = itemIdx !== -1 ? items[itemIdx] : undefined
+    const effectiveToolName = event.toolName ?? readExistingToolName(existing)
+    const nextText = event.text !== undefined
+      ? (event.text.length > 0 || !existing?.text ? event.text : existing.text)
+      : existing?.text
+
+    const updatedItem: StreamingTaskContentItem = {
+      ...(existing ?? {}),
+      id: event.itemId,
+      kind: itemKind,
+      ...(nextText !== undefined ? { text: nextText } : {}),
+      streaming: event.status === 'in-progress',
+      status: event.status,
+      ...(effectiveToolName ? { toolName: effectiveToolName } : {}),
+      ...(itemKind === 'tool' ? { activity: buildToolActivity(event.status, effectiveToolName) } : {}),
+    }
+
+    if (itemIdx !== -1) items[itemIdx] = updatedItem
+    else items.push(updatedItem)
+
+    turns[turnIdx] = {
+      ...turn,
+      state: event.status === 'in-progress' ? 'in-progress' : turn.state,
+      items,
+    }
+    return { ...base, turns }
+  }
+
+  // event.kind === 'turn'
+  const mappedState = mapTurnStatusToState(event.status)
+  const isTerminal = isTerminalTurnStatus(event.status)
+  const turnIdx = findOrCreateTurnIndex(turns, {
+    turnId: event.turnId,
+    sessionId: event.sessionId,
+    ts: event.ts,
+    initialState: mappedState,
+    createIfMissing: !isTerminal || Boolean(event.turnId),
+  })
+  if (turnIdx === -1) {
+    return chat ? base : undefined
+  }
+  const turn = turns[turnIdx]!
+  if (event.status === 'idle' && turn.state !== 'in-progress') {
+    return base
+  }
+  const nextItems = isTerminal
+    ? finalizeStreamingItems(
+      turn.items as readonly StreamingTaskContentItem[],
+      event.status === 'failed' ? 'failed' : 'completed',
+    )
+    : turn.items
+  turns[turnIdx] = {
+    ...turn,
+    state: mappedState,
+    items: nextItems,
+  }
+  return { ...base, turns }
+}
+
+/**
+ * Pure helper to apply a live `session-status` WebSocket event onto the sidebar session list
+ * without requiring full-list polling.
+ */
+export function applySessionStatusEventToList(
+  sessions: readonly CordisXSessionSummary[],
+  event: CordisXSessionStatusStreamEvent,
+): readonly CordisXSessionSummary[] {
+  const index = sessions.findIndex(
+    s => s.ref.providerId === event.providerId && s.ref.remoteSessionId === event.sessionId,
+  )
+  if (index === -1) return sessions
+  const current = sessions[index]!
+  if (current.state === 'archived' || current.state === 'deleted') return sessions
+
+  const rec = current as unknown as Record<string, unknown>
+  const isRunning = event.status === 'running' || event.status === 'awaiting-approval'
+  const isWaiting = event.status === 'awaiting-approval'
+  const nextRunState = event.status
+  const nextLastTurnState = isRunning
+    ? 'in-progress'
+    : event.status === 'error'
+    ? 'failed'
+    : 'completed'
+
+  let nextUpdatedAt = current.updatedAt
+  if (Number.isFinite(event.updatedAt) && event.updatedAt > 0) {
+    const incomingIso = new Date(event.updatedAt).toISOString()
+    const currentMs = current.updatedAt ? Date.parse(current.updatedAt) : Number.NaN
+    if (!Number.isFinite(currentMs) || event.updatedAt >= currentMs) {
+      nextUpdatedAt = incomingIso
+    }
+  }
+
+  if (
+    rec.runState === nextRunState
+    && rec.activeTurn === isRunning
+    && rec.isRunning === isRunning
+    && rec.running === isRunning
+    && rec.pendingApproval === isWaiting
+    && rec.waitingForApproval === isWaiting
+    && rec.hasPendingApproval === isWaiting
+    && rec.lastTurnState === nextLastTurnState
+    && current.updatedAt === nextUpdatedAt
+  ) {
+    return sessions
+  }
+
+  const updated = {
+    ...current,
+    ...(nextUpdatedAt ? { updatedAt: nextUpdatedAt } : {}),
+    runState: nextRunState,
+    activeTurn: isRunning,
+    isRunning,
+    running: isRunning,
+    pendingApproval: isWaiting,
+    waitingForApproval: isWaiting,
+    hasPendingApproval: isWaiting,
+    lastTurnState: nextLastTurnState,
+  } as CordisXSessionSummary
+
+  const next = [...sessions]
+  next[index] = updated
+  return next
+}
