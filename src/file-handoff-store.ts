@@ -1,4 +1,5 @@
 import type { StagedTurnFile } from './composer-attachments.js'
+import type { QuoteChip } from './quote-attachment.js'
 import { type Draft, type DraftAnnotation, key, type Notebook, type Receipt, type Ref, same } from './session.js'
 import type { AcceptedFileSendHandoff } from './use-file-receipt-reconciliation.js'
 
@@ -179,6 +180,7 @@ export function buildAcceptedFileBatch(input: {
   readonly sourceDraft: Draft
   readonly editorDraft: Draft
   readonly annotations: readonly DraftAnnotation[]
+  readonly quotes?: readonly QuoteChip[]
   readonly files: readonly StagedTurnFile[]
   readonly draftEditVersion?: string
 }): PendingFileHandoffBatch & { readonly acceptedHandoff: AcceptedFileSendHandoff } {
@@ -190,6 +192,7 @@ export function buildAcceptedFileBatch(input: {
     sourceDraft: input.sourceDraft,
     editorDraft: input.editorDraft,
     annotations: input.annotations,
+    ...(input.quotes?.length ? { quotes: input.quotes } : {}),
     fileIds: input.files.map(file => file.id),
     ...(input.draftEditVersion !== undefined ? { draftEditVersion: input.draftEditVersion } : {}),
   }
@@ -224,6 +227,7 @@ export function recordFileSendHandoffOutcome(input: {
   readonly sourceDraft: Draft
   readonly editorDraft: Draft
   readonly annotations: readonly DraftAnnotation[]
+  readonly quotes?: readonly QuoteChip[]
   readonly files: readonly StagedTurnFile[]
   readonly draftEditVersion?: string
   readonly callbacks?: PendingFileHandoffCallbacks
@@ -241,6 +245,7 @@ export function recordFileSendHandoffOutcome(input: {
       sourceDraft: input.sourceDraft,
       editorDraft: input.editorDraft,
       annotations: input.annotations,
+      ...(input.quotes?.length ? { quotes: input.quotes } : {}),
       files: input.files,
       ...(input.draftEditVersion !== undefined ? { draftEditVersion: input.draftEditVersion } : {}),
     })
@@ -249,6 +254,49 @@ export function recordFileSendHandoffOutcome(input: {
     if (input.alive) input.recordAcceptedSend({ handoffId: batch.id, ...batch.acceptedHandoff })
   }
   return undefined
+}
+
+export function recordAcceptedContinuationWithFiles(input: {
+  readonly destination: Ref
+  readonly turnId: string
+  readonly persistedAccepted: boolean
+  readonly destinationDraftEditVersion?: string
+  readonly sourceDraft: Draft
+  readonly callbacks?: PendingFileHandoffCallbacks
+  readonly sentSelection?: {
+    readonly providerId?: string
+    readonly modelId?: string
+    readonly hostId?: string
+    readonly effort?: string
+  }
+  readonly latestSelection?: {
+    readonly providerId?: string
+    readonly modelId?: string
+    readonly hostId?: string
+    readonly effort?: string
+  }
+  readonly unchangedDraftVersion: boolean
+}): { readonly shouldNavigate: boolean; readonly reconcileWarning: boolean } {
+  if (input.persistedAccepted && input.destinationDraftEditVersion !== undefined) {
+    input.callbacks?.onRecordFileBatch(buildAcceptedFileBatch({
+      target: input.destination,
+      action: 'send',
+      turnId: input.turnId,
+      sourceDraft: input.sourceDraft,
+      editorDraft: input.sourceDraft,
+      annotations: [],
+      files: [],
+      draftEditVersion: input.destinationDraftEditVersion,
+    }))
+  }
+  const unchangedTarget = input.latestSelection?.providerId === input.sentSelection?.providerId
+    && input.latestSelection?.modelId === input.sentSelection?.modelId
+    && input.latestSelection?.hostId === input.sentSelection?.hostId
+    && input.latestSelection?.effort === input.sentSelection?.effort
+  return {
+    shouldNavigate: input.unchangedDraftVersion && unchangedTarget,
+    reconcileWarning: !input.persistedAccepted,
+  }
 }
 
 export function clearStagedFilesWithHandoff(

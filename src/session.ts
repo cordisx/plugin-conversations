@@ -90,6 +90,14 @@ export type DraftAnnotation = {
   readonly comment: string
   readonly target?: DraftAnnotationTarget
 }
+export type DraftQuote = {
+  readonly id: string
+  readonly roleLabel: string
+  readonly snippet: string
+  readonly fullText: string
+  readonly turnId?: string
+  readonly originSummary?: string
+}
 export type ViewMode = 'create' | 'session'
 export type ContinuationPhase = 'starting' | 'unknown' | 'transferring' | 'destination-ready' | 'send-failed'
 export type ContinuationHistoryCategory = 'user-text' | 'assistant-text'
@@ -173,6 +181,7 @@ export type PendingDraftFileDeleteRecord = {
 export type RecordData = {
   draft: Draft
   annotations?: DraftAnnotation[]
+  quotes?: DraftQuote[]
   queue: Entry[]
   receipt: Receipt | null
   pendingCreateFileMigration?: PendingCreateFileMigrationRecord
@@ -375,6 +384,17 @@ export const draftAnnotationIs = (v: unknown): v is DraftAnnotation => {
     && (a.target === undefined || draftAnnotationTargetIs(a.target))
 }
 
+export const draftQuoteIs = (v: unknown): v is DraftQuote => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const q = v as Partial<DraftQuote>
+  return nonEmptyText(q.id, 128)
+    && nonEmptyText(q.roleLabel, 80)
+    && nonEmptyText(q.snippet, 100)
+    && nonEmptyText(q.fullText, 4_000)
+    && (q.turnId === undefined || nonEmptyText(q.turnId, 256))
+    && (q.originSummary === undefined || nonEmptyText(q.originSummary, 256))
+}
+
 const pendingCreateFileMigrationIs = (v: unknown): v is PendingCreateFileMigrationRecord => {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false
   const m = v as Partial<PendingCreateFileMigrationRecord>
@@ -423,6 +443,8 @@ const valid = (v: unknown): v is RecordData => {
         && d.pendingDraftFileDeletes.every(pendingDraftFileDeleteIs)))
     && (d.annotations === undefined
       || (Array.isArray(d.annotations) && d.annotations.length <= 20 && d.annotations.every(draftAnnotationIs)))
+    && (d.quotes === undefined
+      || (Array.isArray(d.quotes) && d.quotes.length <= 12 && d.quotes.every(draftQuoteIs)))
     && Array.isArray(d.queue)
     && d.queue.every(q => q && typeof q.id === 'string' && typeof q.after === 'string' && draftIs(q.draft))
     && (d.selectedSession === undefined || d.selectedSession === null || refIs(d.selectedSession))

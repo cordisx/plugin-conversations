@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'cordisx/react'
+import type { QuoteChip } from './quote-attachment.js'
 import {
   type Draft,
   type DraftAnnotation,
@@ -21,6 +22,7 @@ export type PendingFileSendSnapshot = {
   readonly sourceDraft: Draft
   readonly editorDraft: Draft
   readonly annotations: readonly DraftAnnotation[]
+  readonly quotes?: readonly QuoteChip[]
   readonly fileIds: readonly string[]
   readonly draftEditVersion?: string
 }
@@ -33,6 +35,7 @@ export type AcceptedFileSendHandoff = {
   readonly sourceDraft: Draft
   readonly editorDraft: Draft
   readonly annotations: readonly DraftAnnotation[]
+  readonly quotes?: readonly QuoteChip[]
   readonly fileIds: readonly string[]
   readonly draftEditVersion?: string
 }
@@ -60,6 +63,7 @@ export function useFileReceiptReconciliation(input: {
   readonly live: () => boolean
   readonly removeSentFiles: (ids: readonly string[]) => void
   readonly clearSentAnnotations: (sent: readonly DraftAnnotation[]) => void
+  readonly clearSentQuotes?: (sent: readonly QuoteChip[]) => void
   readonly resolveCompletedFileDigests?: (
     session: Ref,
     fileIds: readonly string[],
@@ -77,6 +81,7 @@ export function useFileReceiptReconciliation(input: {
     live,
     removeSentFiles,
     clearSentAnnotations,
+    clearSentQuotes,
     resolveCompletedFileDigests,
     onReconcilePersistedDeletes,
     onCompletedBatch,
@@ -187,6 +192,7 @@ export function useFileReceiptReconciliation(input: {
         && currentBook.currentDraftEditVersion() === snap.draftEditVersion
       if (sameEditVersion) {
         clearSentAnnotations(snap.annotations)
+        if (snap.quotes?.length) clearSentQuotes?.(snap.quotes)
         if (draftCleared) {
           onSyncDraft(snap.editorDraft, currentBook.data.draft, snap.draftEditVersion)
         }
@@ -208,6 +214,7 @@ export function useFileReceiptReconciliation(input: {
     readonly sourceDraft: Draft
     readonly editorDraft: Draft
     readonly annotations: readonly DraftAnnotation[]
+    readonly quotes?: readonly QuoteChip[]
     readonly fileIds: readonly string[]
     readonly draftEditVersion?: string
   }) => {
@@ -230,6 +237,7 @@ export function useFileReceiptReconciliation(input: {
       sourceDraft: args.sourceDraft,
       editorDraft: args.editorDraft,
       annotations: args.annotations,
+      ...(args.quotes?.length ? { quotes: args.quotes } : {}),
       fileIds: args.fileIds,
       ...(args.draftEditVersion !== undefined ? { draftEditVersion: args.draftEditVersion } : {}),
     }
@@ -259,6 +267,7 @@ export function useFileReceiptReconciliation(input: {
         sourceDraft: initialHandoff.sourceDraft,
         editorDraft: initialHandoff.editorDraft,
         annotations: initialHandoff.annotations,
+        ...(initialHandoff.quotes?.length ? { quotes: initialHandoff.quotes } : {}),
         fileIds: initialHandoff.fileIds,
         ...(initialHandoff.draftEditVersion !== undefined ? { draftEditVersion: initialHandoff.draftEditVersion } : {}),
       })
