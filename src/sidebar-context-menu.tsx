@@ -255,7 +255,21 @@ export function SidebarContextMenu({
                   onRefreshList()
                 }}
               >
-                <Icon name='reset' className='cx-menu-icon' aria-hidden='true' />
+                <svg
+                  className='cx-menu-icon'
+                  width='16'
+                  height='16'
+                  viewBox='0 0 16 16'
+                  fill='none'
+                  stroke='currentColor'
+                  strokeWidth='1.5'
+                  strokeLinecap='round'
+                  strokeLinejoin='round'
+                  aria-hidden='true'
+                >
+                  <path d='M13.5 8a5.5 5.5 0 1 1-1.35-3.6' />
+                  <path d='M13.5 2.75v2.75h-2.75' />
+                </svg>
                 <span className='cx-card-menu-label'>{t('refresh.list')}</span>
               </button>
             )}

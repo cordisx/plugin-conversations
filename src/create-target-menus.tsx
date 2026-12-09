@@ -1,12 +1,6 @@
 import type { CordisXModelDescriptor } from 'cordisx/contracts'
 import type { RefObject } from 'cordisx/react'
-import {
-  ModelGlyph,
-  ProviderGlyph,
-  type ProviderIconMap,
-  resolveServiceDisplayLabel,
-  TriggerCaret,
-} from './brand-icons.js'
+import { ModelGlyph, ProviderGlyph, type ProviderIconMap, resolveServiceDisplayLabel } from './brand-icons.js'
 import { type Choices, defaults } from './create-settings.js'
 import type { Copy } from './locales.js'
 import { modelTriggerDisplay, ReasoningEffortSection, resolveCreateFastPolicy } from './reasoning-effort.js'
@@ -204,7 +198,6 @@ export function CreateTargetMenus({
               icon={providerIcons?.get(activeProviderKey)?.icon}
               size={16}
             />
-            <TriggerCaret />
           </button>
         }
       />
@@ -278,7 +271,6 @@ export function CreateTargetMenus({
               />
             )}
             <span className='cx-model-trigger-label'>{modelButtonText}</span>
-            <TriggerCaret />
           </button>
         }
       />

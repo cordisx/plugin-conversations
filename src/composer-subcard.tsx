@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from 'cordisx/react'
-import { RuntimeGlyph, SelectedCheck, TriggerCaret } from './brand-icons.js'
+import { RuntimeGlyph, SelectedCheck } from './brand-icons.js'
 import { ExecutionPermissionMenu, readObservedExecutionPolicy } from './execution-permission-menu.js'
 import {
   lookupRuntimeDefaultPolicy,
@@ -210,7 +210,6 @@ export function RuntimeIconSwitcher({
             }}
           >
             <RuntimeGlyph runtimeId={activeRuntimeId} size={16} />
-            <TriggerCaret />
           </button>
         }
         content={

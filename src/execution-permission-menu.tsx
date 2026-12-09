@@ -1,7 +1,7 @@
 import type { PlatformExecutionPolicyV1 } from '@cordisx/protocol/platform-execution-policy/v1'
 import type { RefObject } from 'cordisx/react'
 import { Icon, type IconProps } from 'cordisx/ui'
-import { SelectedCheck, TriggerCaret } from './brand-icons.js'
+import { SelectedCheck } from './brand-icons.js'
 import {
   CODEX_EXECUTION_PRESETS,
   resolveEffectiveExecutionPolicy,
@@ -253,7 +253,6 @@ export function ExecutionPermissionMenu({
         >
           <Icon name={triggerIcon} className='cx-subcard-icon' aria-hidden='true' />
           <span className='cx-subcard-trigger-label'>{triggerLabel}</span>
-          <TriggerCaret />
         </button>
       }
       content={
