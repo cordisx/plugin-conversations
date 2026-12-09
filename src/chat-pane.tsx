@@ -940,6 +940,8 @@ export function ChatPane(
                           <ChatComposerSubcard
                             t={t}
                             chat={chat}
+                            catalogSessions={catalogSessions}
+                            target={target}
                             runtimeTargets={runtimeTargets}
                             selection={activeSelection}
                             busy={busy}
