@@ -276,137 +276,141 @@ export function MessageMultiSelectBar({
         </div>
 
         <div className='cx-ms-actions' role='toolbar' aria-label={t('multiselect.bar.label')}>
-          <button
-            type='button'
-            className='cx-ms-action-btn'
-            data-multiselect-action='copy'
-            data-copied={copiedText ? 'true' : undefined}
-            disabled={!hasSelection}
-            title={hasSelection ? t('multiselect.copy') : t('multiselect.empty.hint')}
-            onClick={() => void handleCopyMarkdown()}
-          >
-            <span className='cx-ms-action-icon' aria-hidden='true'>
-              {copiedText ? <SelectedCheck /> : <CopyIcon />}
-            </span>
-            <span className='cx-ms-action-label'>
-              {copiedText ? t('multiselect.copied') : t('multiselect.copy')}
-            </span>
-          </button>
-
-          <ComposerPopover
-            open={exportMenuOpen}
-            onOpenChange={setExportMenuOpen}
-            placement='top'
-            align='start'
-            role='menu'
-            aria-label={t('multiselect.export.menu')}
-            className='cx-ms-export-menu'
-            trigger={
-              <button
-                ref={exportBtnRef}
-                type='button'
-                className='cx-ms-action-btn'
-                data-multiselect-action='export'
-                disabled={!hasSelection}
-                aria-haspopup='menu'
-                aria-expanded={exportMenuOpen}
-                title={hasSelection ? t('multiselect.export') : t('multiselect.empty.hint')}
-                onClick={() => setExportMenuOpen(current => !current)}
-              >
-                <span className='cx-ms-action-icon' aria-hidden='true'>
-                  <ExportFileIcon />
-                </span>
-                <span className='cx-ms-action-label'>{t('multiselect.export')}</span>
-                <TriggerCaret />
-              </button>
-            }
-            content={
-              <div className='cx-ms-export-list' onKeyDown={handleExportMenuKeyDown}>
-                <button
-                  type='button'
-                  role='menuitem'
-                  className='cx-context-menu-item'
-                  data-export-format='md'
-                  onClick={() => handleExport('md')}
-                >
-                  <span className='cx-context-menu-icon' aria-hidden='true'>
-                    <MarkdownIcon />
-                  </span>
-                  <span className='cx-context-menu-label'>{t('multiselect.export.md')}</span>
-                </button>
-                <button
-                  type='button'
-                  role='menuitem'
-                  className='cx-context-menu-item'
-                  data-export-format='json'
-                  onClick={() => handleExport('json')}
-                >
-                  <span className='cx-context-menu-icon' aria-hidden='true'>
-                    <CodeIcon />
-                  </span>
-                  <span className='cx-context-menu-label'>{t('multiselect.export.json')}</span>
-                </button>
-                <button
-                  type='button'
-                  role='menuitem'
-                  className='cx-context-menu-item'
-                  data-export-format='html'
-                  onClick={() => handleExport('html')}
-                >
-                  <span className='cx-context-menu-icon' aria-hidden='true'>
-                    <ExportFileIcon />
-                  </span>
-                  <span className='cx-context-menu-label'>{t('multiselect.export.html')}</span>
-                </button>
-              </div>
-            }
-          />
-
-          <button
-            type='button'
-            className='cx-ms-action-btn'
-            data-multiselect-action='share-image'
-            disabled={!hasSelection || shareRendering}
-            title={hasSelection ? t('multiselect.share.image') : t('multiselect.empty.hint')}
-            onClick={handleOpenShareImage}
-          >
-            <span className='cx-ms-action-icon' aria-hidden='true'>
-              <ShareImageIcon />
-            </span>
-            <span className='cx-ms-action-label'>
-              {shareRendering ? t('multiselect.share.generating') : t('multiselect.share.image')}
-            </span>
-          </button>
-
-          <button
-            type='button'
-            className='cx-ms-action-btn cx-ms-action-btn-accent'
-            data-multiselect-action='quote-followup'
-            disabled={!hasSelection || disabled}
-            title={hasSelection ? t('multiselect.quote.followup') : t('multiselect.empty.hint')}
-            onClick={() => onQuoteFollowup(selectedMessages)}
-          >
-            <span className='cx-ms-action-icon' aria-hidden='true'>
-              <QuoteIcon />
-            </span>
-            <span className='cx-ms-action-label'>{t('multiselect.quote.followup')}</span>
-          </button>
-
-          {onStartNewChat && (
+          <div className='cx-ms-actions-group cx-ms-actions-secondary' data-multiselect-group='secondary'>
             <button
               type='button'
-              className='cx-ms-action-btn cx-ms-action-btn-primary'
-              data-multiselect-action='new-chat'
-              disabled={!hasSelection || !canStartNewChat || disabled}
-              title={hasSelection ? t('multiselect.new.chat') : t('multiselect.empty.hint')}
-              onClick={() => onStartNewChat(selectedMessages)}
+              className='cx-ms-action-btn'
+              data-multiselect-action='copy'
+              data-copied={copiedText ? 'true' : undefined}
+              disabled={!hasSelection}
+              title={hasSelection ? t('multiselect.copy') : t('multiselect.empty.hint')}
+              onClick={() => void handleCopyMarkdown()}
             >
               <span className='cx-ms-action-icon' aria-hidden='true'>
-                <NewChatBranchIcon />
+                {copiedText ? <SelectedCheck /> : <CopyIcon />}
               </span>
-              <span className='cx-ms-action-label'>{t('multiselect.new.chat')}</span>
+              <span className='cx-ms-action-label'>
+                {copiedText ? t('multiselect.copied') : t('multiselect.copy')}
+              </span>
             </button>
-          )}
+
+            <ComposerPopover
+              open={exportMenuOpen}
+              onOpenChange={setExportMenuOpen}
+              placement='top'
+              align='start'
+              role='menu'
+              aria-label={t('multiselect.export.menu')}
+              className='cx-ms-export-menu'
+              trigger={
+                <button
+                  ref={exportBtnRef}
+                  type='button'
+                  className='cx-ms-action-btn'
+                  data-multiselect-action='export'
+                  disabled={!hasSelection}
+                  aria-haspopup='menu'
+                  aria-expanded={exportMenuOpen}
+                  title={hasSelection ? t('multiselect.export') : t('multiselect.empty.hint')}
+                  onClick={() => setExportMenuOpen(current => !current)}
+                >
+                  <span className='cx-ms-action-icon' aria-hidden='true'>
+                    <ExportFileIcon />
+                  </span>
+                  <span className='cx-ms-action-label'>{t('multiselect.export')}</span>
+                  <TriggerCaret />
+                </button>
+              }
+              content={
+                <div className='cx-ms-export-list' onKeyDown={handleExportMenuKeyDown}>
+                  <button
+                    type='button'
+                    role='menuitem'
+                    className='cx-context-menu-item'
+                    data-export-format='md'
+                    onClick={() => handleExport('md')}
+                  >
+                    <span className='cx-context-menu-icon' aria-hidden='true'>
+                      <MarkdownIcon />
+                    </span>
+                    <span className='cx-context-menu-label'>{t('multiselect.export.md')}</span>
+                  </button>
+                  <button
+                    type='button'
+                    role='menuitem'
+                    className='cx-context-menu-item'
+                    data-export-format='json'
+                    onClick={() => handleExport('json')}
+                  >
+                    <span className='cx-context-menu-icon' aria-hidden='true'>
+                      <CodeIcon />
+                    </span>
+                    <span className='cx-context-menu-label'>{t('multiselect.export.json')}</span>
+                  </button>
+                  <button
+                    type='button'
+                    role='menuitem'
+                    className='cx-context-menu-item'
+                    data-export-format='html'
+                    onClick={() => handleExport('html')}
+                  >
+                    <span className='cx-context-menu-icon' aria-hidden='true'>
+                      <ExportFileIcon />
+                    </span>
+                    <span className='cx-context-menu-label'>{t('multiselect.export.html')}</span>
+                  </button>
+                </div>
+              }
+            />
+
+            <button
+              type='button'
+              className='cx-ms-action-btn'
+              data-multiselect-action='share-image'
+              disabled={!hasSelection || shareRendering}
+              title={hasSelection ? t('multiselect.share.image') : t('multiselect.empty.hint')}
+              onClick={handleOpenShareImage}
+            >
+              <span className='cx-ms-action-icon' aria-hidden='true'>
+                <ShareImageIcon />
+              </span>
+              <span className='cx-ms-action-label'>
+                {shareRendering ? t('multiselect.share.generating') : t('multiselect.share.image')}
+              </span>
+            </button>
+          </div>
+
+          <div className='cx-ms-actions-group cx-ms-actions-primary' data-multiselect-group='primary'>
+            <button
+              type='button'
+              className='cx-ms-action-btn cx-ms-action-btn-accent'
+              data-multiselect-action='quote-followup'
+              disabled={!hasSelection || disabled}
+              title={hasSelection ? t('multiselect.quote.followup') : t('multiselect.empty.hint')}
+              onClick={() => onQuoteFollowup(selectedMessages)}
+            >
+              <span className='cx-ms-action-icon' aria-hidden='true'>
+                <QuoteIcon />
+              </span>
+              <span className='cx-ms-action-label'>{t('multiselect.quote.followup')}</span>
+            </button>
+
+            {onStartNewChat && (
+              <button
+                type='button'
+                className='cx-ms-action-btn cx-ms-action-btn-primary'
+                data-multiselect-action='new-chat'
+                disabled={!hasSelection || !canStartNewChat || disabled}
+                title={hasSelection ? t('multiselect.new.chat') : t('multiselect.empty.hint')}
+                onClick={() => onStartNewChat(selectedMessages)}
+              >
+                <span className='cx-ms-action-icon' aria-hidden='true'>
+                  <NewChatBranchIcon />
+                </span>
+                <span className='cx-ms-action-label'>{t('multiselect.new.chat')}</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

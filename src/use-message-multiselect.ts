@@ -1,9 +1,9 @@
 import type { CordisXSessionProjection } from 'cordisx/contracts'
 import { useCallback, useEffect, useState } from 'cordisx/react'
-import { resolveTurnCodexStructuredItems } from './codex-structured-comments.js'
+import { type ResolvedTurnCodexUserItem, resolveTurnCodexStructuredItems } from './codex-structured-comments.js'
 import { extractMessageCopyBody } from './message-interactions.js'
 import type { SelectableChatMessage } from './message-batch-export.js'
-import { foldFinishedTurnSegments } from './turn-process-folding.js'
+import { type FoldedTurnSegment, foldFinishedTurnSegments } from './turn-process-folding.js'
 import type { TurnFoldingRule } from './turn-folding-rules.js'
 
 export const LONG_PRESS_DELAY_MS = 450
@@ -236,6 +236,119 @@ export function collectSelectableChatMessages(
     }
   }
   return result
+}
+
+export type MultiSelectJoinState = {
+  readonly top: boolean
+  readonly bottom: boolean
+}
+
+export type MultiSelectRenderedSlot =
+  | { readonly kind: 'selectable'; readonly id: string }
+  | { readonly kind: 'barrier' }
+
+/** Map a single turn's rendered display segments into visual slots (selectable messages vs visible barriers). */
+export function buildTurnMultiSelectSlots(
+  segments: readonly FoldedTurnSegment[],
+  codexUserViews: ReadonlyMap<string, ResolvedTurnCodexUserItem>,
+  hasVisibleFooter: boolean,
+): readonly MultiSelectRenderedSlot[] {
+  const slots: MultiSelectRenderedSlot[] = []
+  for (const segment of segments) {
+    if (segment.kind !== 'message') {
+      slots.push({ kind: 'barrier' })
+      continue
+    }
+    const item = segment.item
+    const codexUserView = item.kind === 'user-message' ? codexUserViews.get(item.id) : undefined
+    if (codexUserView?.suppressed) continue
+    const { body } = extractMessageCopyBody(item.text)
+    if (body.trim().length > 0) {
+      slots.push({ kind: 'selectable', id: item.id })
+    } else {
+      slots.push({ kind: 'barrier' })
+    }
+  }
+  if (hasVisibleFooter) {
+    slots.push({ kind: 'barrier' })
+  }
+  return slots
+}
+
+/**
+ * Compute per-message vertical join edges across ALL rendered turns.
+ * Adjacent selected messages join seamlessly both within a turn and across consecutive turns
+ * when no visible non-selectable element (activity run, tool card, images-only row, or turn footer) sits between them.
+ */
+export function computeMultiSelectJoinMap(
+  renderedTurns: readonly (readonly MultiSelectRenderedSlot[])[],
+  selectedIds: ReadonlySet<string>,
+): ReadonlyMap<string, MultiSelectJoinState> {
+  const joinMap = new Map<string, MultiSelectJoinState>()
+  if (selectedIds.size < 2 || renderedTurns.length === 0) return joinMap
+
+  const flatSlots: MultiSelectRenderedSlot[] = []
+  for (const turnSlots of renderedTurns) {
+    if (turnSlots.length === 0) {
+      flatSlots.push({ kind: 'barrier' })
+      continue
+    }
+    for (const slot of turnSlots) {
+      flatSlots.push(slot)
+    }
+  }
+
+  for (let i = 0; i < flatSlots.length; i += 1) {
+    const current = flatSlots[i]
+    if (!current || current.kind !== 'selectable' || !selectedIds.has(current.id)) continue
+    const prev = flatSlots[i - 1]
+    const next = flatSlots[i + 1]
+    const top = prev?.kind === 'selectable' && selectedIds.has(prev.id)
+    const bottom = next?.kind === 'selectable' && selectedIds.has(next.id)
+    if (top || bottom) {
+      joinMap.set(current.id, { top, bottom })
+    }
+  }
+
+  return joinMap
+}
+
+export type PreparedChatTurn = {
+  readonly turn: CordisXSessionProjection['turns'][number]
+  readonly showFooter: boolean
+  readonly segments: readonly FoldedTurnSegment[]
+  readonly codexUserViews: ReadonlyMap<string, ResolvedTurnCodexUserItem>
+}
+
+/** Fold turn segments once and compute seamless multi-select join edges across consecutive turns. */
+export function prepareChatTurnsWithMultiSelect(input: {
+  readonly turns: readonly CordisXSessionProjection['turns'][number][] | undefined
+  readonly foldingRules?: readonly TurnFoldingRule[]
+  readonly mcpAppItemIds?: ReadonlySet<string>
+  readonly foldTurn?: (turn: CordisXSessionProjection['turns'][number]) => readonly FoldedTurnSegment[]
+  readonly multiSelectActive: boolean
+  readonly selectedIds?: ReadonlySet<string>
+}): {
+  readonly preparedTurns: readonly PreparedChatTurn[]
+  readonly multiSelectJoinMap: ReadonlyMap<string, MultiSelectJoinState> | undefined
+} {
+  const foldTurn = input.foldTurn
+    ?? (turn => foldFinishedTurnSegments(turn.items, turn.state, input.foldingRules, input.mcpAppItemIds))
+  const preparedTurns = (input.turns ?? []).map(turn => ({
+    turn,
+    showFooter: turn.state !== 'completed',
+    segments: foldTurn(turn),
+    codexUserViews: resolveTurnCodexStructuredItems(turn.items),
+  }))
+  const multiSelectJoinMap = input.multiSelectActive && input.selectedIds && input.selectedIds.size >= 2
+    ? computeMultiSelectJoinMap(
+      preparedTurns.map(({ segments, codexUserViews, showFooter }) =>
+        buildTurnMultiSelectSlots(segments, codexUserViews, showFooter)
+      ),
+      input.selectedIds,
+    )
+    : undefined
+  return { preparedTurns, multiSelectJoinMap }
 }
 
 /**
