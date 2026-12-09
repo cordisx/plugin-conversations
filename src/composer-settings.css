@@ -131,12 +131,14 @@
   line-height: 1.35;
 }
 .cx-workspace-trigger {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 28px;
+  height: var(--cx-composer-control-size, 28px);
+  min-height: var(--cx-composer-control-size, 28px);
   max-width: min(13.5rem, 100%);
-  padding: 2px 6px;
+  padding: 0 8px 0 var(--cx-composer-subcard-trigger-pad-start, 6px);
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
@@ -181,10 +183,14 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
+  width: var(--cx-composer-subcard-icon-size, 14px);
+  height: var(--cx-composer-subcard-icon-size, 14px);
+  flex: 0 0 var(--cx-composer-subcard-icon-size, 14px);
 }
 .cx-cwd-icon {
-  font-size: 0.9rem;
+  width: var(--cx-composer-subcard-icon-size, 14px);
+  height: var(--cx-composer-subcard-icon-size, 14px);
+  font-size: var(--cx-composer-subcard-icon-size, 14px);
   opacity: 0.75;
   flex-shrink: 0;
 }
@@ -198,10 +204,6 @@
   padding-inline: 4px;
   font-size: 0.75rem;
   opacity: 0.75;
-}
-.cx-conversations[data-narrow="true"] .cx-composer-subcard {
-  margin-inline: 6px;
-  padding: 16px 6px 5px 8px;
 }
 .cx-conversations[data-narrow="true"] .cx-workspace-trigger {
   flex: 0 1 auto;
@@ -232,10 +234,6 @@
   }
 }
 @media (max-width: 760px) {
-  .cx-composer-subcard {
-    margin-inline: 6px;
-    padding: 16px 6px 5px 8px;
-  }
   .cx-workspace-trigger {
     flex: 0 1 auto;
     max-width: min(11.5rem, 100%);
@@ -257,10 +255,14 @@
 }
 @media (pointer: coarse) {
   .cx-subcard-runtime-btn {
+    width: 34px;
     min-width: 34px;
+    height: 34px;
     min-height: 34px;
   }
-  .cx-subcard-trigger {
+  .cx-subcard-trigger,
+  .cx-workspace-trigger {
+    height: 34px;
     min-height: 34px;
   }
 }

@@ -2,13 +2,13 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 28px;
-  min-height: 28px;
+  height: var(--cx-composer-control-size, 28px);
+  min-height: var(--cx-composer-control-size, 28px);
   max-width: min(100%, 24rem);
   min-width: 0;
-  padding: 0 6px;
+  padding: 0 8px 0 var(--cx-composer-subcard-trigger-pad-start, 6px);
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
   color: var(--cx-muted, inherit);
   font: inherit;
