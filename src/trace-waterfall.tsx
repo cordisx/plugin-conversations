@@ -72,7 +72,7 @@ function statusLabel(status: WaterfallEntryStatus, exitCode: number | undefined,
   }
   if (status === 'declined') return t('trace.waterfall.status.declined')
   if (status === 'retry') return t('trace.waterfall.status.retry')
-  if (status === 'in-progress') return t('trace.waterfall.status.inProgress')
+  if (status === 'in-progress') return t('trace.waterfall.status.in-progress')
   return t('trace.waterfall.status.completed')
 }
 
@@ -567,7 +567,7 @@ export function TraceWaterfall({
                       </div>
                       {selectedEntry.exitCode !== undefined && (
                         <div className='cx-wf-meta-row'>
-                          <dt>{t('trace.waterfall.inspector.exitCode')}</dt>
+                          <dt>{t('trace.waterfall.inspector.exit-code')}</dt>
                           <dd>{selectedEntry.exitCode}</dd>
                         </div>
                       )}
@@ -621,7 +621,7 @@ export function TraceWaterfall({
                         <pre className='cx-wf-code-block'>{selectedEntry.responseText}</pre>
                       </div>
                     )
-                    : <p className='cx-wf-empty'>{t('trace.waterfall.inspector.noOutput')}</p>
+                    : <p className='cx-wf-empty'>{t('trace.waterfall.inspector.no-output')}</p>
                 )
                 : (
                   <div className='cx-wf-code-section'>

@@ -61,7 +61,7 @@ const FOLDING_FIELD_KEYS: readonly {
   readonly value: TurnFoldingRuleField
   readonly labelKey: Parameters<Copy>[0]
 }[] = [
-  { value: 'toolName', labelKey: 'rules.folding.field.toolName' },
+  { value: 'toolName', labelKey: 'rules.folding.field.tool-name' },
   { value: 'command', labelKey: 'rules.folding.field.command' },
   { value: 'summary', labelKey: 'rules.folding.field.summary' },
 ]
@@ -449,7 +449,7 @@ export function DisplayRulesDialog({
                 >
                   <div className='cx-rules-add-selects'>
                     <Select
-                      aria-label={t('rules.folding.field.toolName')}
+                      aria-label={t('rules.folding.field.tool-name')}
                       density='compact'
                       value={foldingField}
                       options={foldingFieldOptions}
