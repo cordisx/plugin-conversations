@@ -13,8 +13,9 @@ import {
 import type { CreateSettingsPayload } from './create-settings.js'
 import { buildPendingCreateFileMigration } from './draft-files-client.js'
 import { dispatchFilesWithReceipt } from './file-receipt.js'
-import { dispatch, type Draft, Notebook, outgoing, same, sameDraft } from './session.js'
+import { dispatch, type Draft, key, Notebook, outgoing, same, sameDraft } from './session.js'
 import type { CordisXStagedAttachment } from './staged-attachments.js'
+import { isHydratingSessionModel, registerCreatedSessionTarget } from './target-selection.js'
 import type { HostFileReferencePayload } from './workspace-mentions.js'
 
 type CreateTaskInput = Omit<Parameters<CordisXPlatform['tasks']['create']>[0], 'settings' | 'cwd'> & {
@@ -30,6 +31,7 @@ export type CreateFirstMessageResult =
   | {
     readonly status: 'created'
     readonly session: CordisXSessionSummary
+    readonly destinationBookId?: string
     readonly sendError?: unknown
     readonly fileSendStatus?: 'accepted' | 'rejected' | 'unknown' | 'cancelled'
     readonly turnId?: string
@@ -48,6 +50,10 @@ const definiteCreationFailure = new Set([
   'adapter-read-only',
   'permission-undeclared',
 ])
+
+export function isDefiniteCreationFailure(error: unknown): boolean {
+  return error instanceof Error && definiteCreationFailure.has(error.message)
+}
 
 /**
  * Preserve the creation journal and session receipt across session creation and first message submission.
@@ -131,18 +137,23 @@ export async function createFirstMessage({
     }
     throw Error(result.error.code)
   }
-  const session = result.value.session
+  const rawSession = result.value.session
+  const sessionModelHydrating = isHydratingSessionModel(rawSession.model.modelId)
   if (
-    session.ref.providerId !== model.ref.providerId || session.model.providerId !== model.ref.providerId
-    || session.model.modelId !== model.ref.modelId || session.hostId !== model.hostId
+    rawSession.ref.providerId !== model.ref.providerId || rawSession.model.providerId !== model.ref.providerId
+    || (!sessionModelHydrating && rawSession.model.modelId !== model.ref.modelId)
+    || rawSession.hostId !== model.hostId
   ) {
     await journal.change(d => {
       if (d.receipt?.id !== id) throw Error('receipt.conflict')
-      d.receipt.createdSession = session.ref
+      d.receipt.createdSession = rawSession.ref
       d.receipt.creationStatus = 'unconfirmed'
     })
     throw Error('wrong.model')
   }
+  const session: CordisXSessionSummary = sessionModelHydrating
+    ? { ...rawSession, model: { ...model.ref } }
+    : rawSession
   const confirmed = !settings || ('settingsStatus' in result.value && result.value.settingsStatus === 'applied')
   const unexpectedInitialTurn = result.value.status !== 'created' || !!result.value.initialTurn
   await journal.change(d => {
@@ -152,6 +163,16 @@ export async function createFirstMessage({
   })
 
   const destination = await Notebook.open(journal.docs, session.ref)
+  registerCreatedSessionTarget({
+    sessionKey: key(session.ref),
+    bookId: destination.id,
+    target: {
+      providerId: model.ref.providerId,
+      modelId: model.ref.modelId,
+      hostId: model.hostId,
+      ...(settings?.reasoningEffort ? { effort: settings.reasoningEffort } : {}),
+    },
+  })
   const destinationWasEmpty = !destination.data.draft.text && !destination.data.draft.note
   const initialDestinationVersion = destination.currentDraftEditVersion()
   await destination.change(d => {
@@ -194,6 +215,7 @@ export async function createFirstMessage({
     return {
       status: 'created',
       session,
+      destinationBookId: destination.id,
       ...(hasFiles ? { fileSendStatus: 'cancelled' as const, migrationOperationId: id } : {}),
     }
   }
@@ -203,16 +225,23 @@ export async function createFirstMessage({
     const read = await platform.tasks.read({ session: session.ref })
     if (!read.ok) throw Error(read.error.code)
     if (!same(read.value.ref, session.ref)) throw Error('wrong.ref')
+    const readModelHydrating = isHydratingSessionModel(read.value.model.modelId)
     if (
       read.value.hostId !== model.hostId || read.value.model.providerId !== model.ref.providerId
-      || read.value.model.modelId !== model.ref.modelId
+      || (!readModelHydrating && read.value.model.modelId !== model.ref.modelId)
     ) throw Error('wrong.model')
     if ('connectionState' in read.value && read.value.connectionState === 'resume-required') {
       throw Error('resume.needed')
     }
-    readChat = read.value
+    readChat = readModelHydrating ? { ...read.value, model: { ...model.ref } } : read.value
   } catch (sendError) {
-    return { status: 'created', session, sendError, ...(hasFiles ? { fileSendStatus: 'rejected' as const } : {}) }
+    return {
+      status: 'created',
+      session,
+      destinationBookId: destination.id,
+      sendError,
+      ...(hasFiles ? { fileSendStatus: 'rejected' as const } : {}),
+    }
   }
 
   if (hasFiles) {
@@ -248,6 +277,7 @@ export async function createFirstMessage({
       return {
         status: 'created',
         session,
+        destinationBookId: destination.id,
         fileSendStatus: 'accepted',
         turnId: outcome.turnId,
         initialProjection: readChat,
@@ -257,11 +287,18 @@ export async function createFirstMessage({
       }
     }
     if (outcome.status === 'cancelled') {
-      return { status: 'created', session, fileSendStatus: 'cancelled', migrationOperationId: id }
+      return {
+        status: 'created',
+        session,
+        destinationBookId: destination.id,
+        fileSendStatus: 'cancelled',
+        migrationOperationId: id,
+      }
     }
     return {
       status: 'created',
       session,
+      destinationBookId: destination.id,
       sendError: Error(outcome.code),
       fileSendStatus: outcome.status,
       migrationOperationId: id,
@@ -285,10 +322,11 @@ export async function createFirstMessage({
     return {
       status: 'created',
       session,
+      destinationBookId: destination.id,
       initialProjection: readChat,
       ...(turnId ? { turnId } : {}),
     }
   } catch (sendError) {
-    return { status: 'created', session, sendError }
+    return { status: 'created', session, destinationBookId: destination.id, sendError }
   }
 }

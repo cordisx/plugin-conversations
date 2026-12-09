@@ -3,6 +3,7 @@ import { Button } from 'cordisx/ui'
 import type { CordisXModelDescriptor, CordisXPlatform, CordisXSessionProjection } from 'cordisx/contracts'
 import type { Copy } from './locales.js'
 import { active, type Draft, Notebook, same } from './session.js'
+import { isHydratingSessionModel } from './target-selection.js'
 
 import type { PlatformModelChangeV1 as Request } from '@cordisx/protocol/platform-model-change/v1'
 type Outcome = { ok: false; error: { code: string } } | {
@@ -79,7 +80,9 @@ export async function applyIdleModelChange({
     || effort && r.value.effort !== effort
   ) throw Error('wrong.model')
   const observed = await read()
-  if (observed.model.modelId !== request.modelId) throw Error('wrong.model')
+  if (!isHydratingSessionModel(observed.model.modelId) && observed.model.modelId !== request.modelId) {
+    throw Error('wrong.model')
+  }
   await book.change(d => {
     delete d.modelChange
   })

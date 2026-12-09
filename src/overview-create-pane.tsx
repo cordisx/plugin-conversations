@@ -5,6 +5,7 @@ import { CreateComposer } from './create-composer.js'
 import type { Choices } from './create-settings.js'
 import type { RuntimeDefaultPolicyMap } from './execution-policy-preference.js'
 import type { Copy } from './locales.js'
+import { OptimisticCreateChatPane, type OptimisticCreateSession } from './optimistic-create.js'
 import type { QuoteChip } from './quote-attachment.js'
 import { pickDefaultTarget, pickInitialLocalCwd, type RuntimeTarget } from './runtime-targets.js'
 import type { Draft, Ref } from './session.js'
@@ -72,6 +73,7 @@ type Props = {
   readonly busy: boolean
   readonly pending: boolean
   readonly canCreateAndSend: boolean
+  readonly optimisticSession?: OptimisticCreateSession
   readonly onExpandList: () => void
   readonly onReturnToList: () => void
   readonly onCancel: () => void
@@ -107,11 +109,25 @@ export function OverviewCreatePane({
   busy,
   pending,
   canCreateAndSend,
+  optimisticSession,
   onExpandList,
   onReturnToList,
   onCancel,
   onSend,
 }: Props) {
+  if (optimisticSession) {
+    return (
+      <OptimisticCreateChatPane
+        t={t}
+        optimistic={optimisticSession}
+        runtimeTargets={runtimeTargets}
+        providerIcons={providerIcons}
+        showExpandListButton={showExpandListButton}
+        onExpandList={onExpandList}
+        onReturnToList={onReturnToList}
+      />
+    )
+  }
   return (
     <section className='cx-create-pane'>
       <header className='cx-pane-header'>
