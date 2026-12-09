@@ -1,0 +1,392 @@
+import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'cordisx/react'
+import { Button, Icon } from 'cordisx/ui'
+import type { Copy } from './locales.js'
+import type { ConversationSection } from './organization.js'
+import { nextMenuItemIndex } from './sidebar-more-menu.js'
+
+const VIEWPORT_EDGE = 8
+
+export type SidebarContextMenuState =
+  | {
+    readonly kind: 'blank'
+    readonly x: number
+    readonly y: number
+  }
+  | {
+    readonly kind: 'group'
+    readonly x: number
+    readonly y: number
+    readonly section: ConversationSection
+  }
+
+type Props = {
+  readonly t: Copy
+  readonly state: SidebarContextMenuState
+  readonly canCreate: boolean
+  readonly busy: boolean
+  readonly onClose: () => void
+  readonly onOpenCreate: () => void
+  readonly onCreateGroup?: (name: string) => void
+  readonly onToggleSectionCollapsed: (sectionId: string) => void
+  readonly onStartRenameGroup?: (groupId: string, currentLabel: string) => void
+  readonly onDeleteGroup?: (groupId: string) => void
+  readonly onHideGroup: (groupLabel: string) => void
+  readonly onExpandAllSections?: () => void
+  readonly onCollapseAllSections?: () => void
+  readonly onOpenDisplayRules: () => void
+  readonly onRefreshList?: () => void
+}
+
+export function SidebarContextMenu({
+  t,
+  state,
+  canCreate,
+  busy,
+  onClose,
+  onOpenCreate,
+  onCreateGroup,
+  onToggleSectionCollapsed,
+  onStartRenameGroup,
+  onDeleteGroup,
+  onHideGroup,
+  onExpandAllSections,
+  onCollapseAllSections,
+  onOpenDisplayRules,
+  onRefreshList,
+}: Props) {
+  const panelRef = useRef<HTMLDivElement>(null)
+  const newGroupInputRef = useRef<HTMLInputElement>(null)
+  const [creatingGroup, setCreatingGroup] = useState(false)
+  const [groupDraft, setGroupDraft] = useState('')
+
+  useLayoutEffect(() => {
+    const panel = panelRef.current
+    if (!panel) return
+    const position = () => {
+      const rect = panel.getBoundingClientRect()
+      const vw = window.innerWidth || document.documentElement.clientWidth
+      const vh = window.innerHeight || document.documentElement.clientHeight
+      const left = Math.min(Math.max(VIEWPORT_EDGE, state.x), Math.max(VIEWPORT_EDGE, vw - rect.width - VIEWPORT_EDGE))
+      const top = Math.min(Math.max(VIEWPORT_EDGE, state.y), Math.max(VIEWPORT_EDGE, vh - rect.height - VIEWPORT_EDGE))
+      panel.style.left = `${Math.round(left)}px`
+      panel.style.top = `${Math.round(top)}px`
+      panel.style.visibility = 'visible'
+    }
+    position()
+    window.addEventListener('resize', position)
+    return () => window.removeEventListener('resize', position)
+  }, [state.x, state.y, state.kind, creatingGroup])
+
+  useEffect(() => {
+    if (creatingGroup) {
+      requestAnimationFrame(() => newGroupInputRef.current?.focus())
+      return
+    }
+    requestAnimationFrame(() => {
+      panelRef.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus()
+    })
+  }, [creatingGroup, state.kind])
+
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      if (panelRef.current && !panelRef.current.contains(event.target as Node)) {
+        onClose()
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      if (creatingGroup) {
+        setCreatingGroup(false)
+        setGroupDraft('')
+        return
+      }
+      onClose()
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [creatingGroup, onClose])
+
+  const submitCreateGroup = () => {
+    const clean = groupDraft.trim()
+    if (!clean || !onCreateGroup) return
+    onCreateGroup(clean)
+    onClose()
+  }
+
+  const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (creatingGroup) return
+    const items = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'),
+    )
+    const idx = items.indexOf(document.activeElement as HTMLButtonElement)
+    const nextIdx = nextMenuItemIndex(idx >= 0 ? idx : 0, event.key, items.length)
+    if (nextIdx !== undefined) {
+      event.preventDefault()
+      items[nextIdx]?.focus()
+    }
+  }
+
+  return (
+    <div
+      ref={panelRef}
+      className='cx-card-menu cx-sidebar-context-menu'
+      role='menu'
+      aria-label={t('sidebar.context.menu')}
+      data-sidebar-context-menu={state.kind}
+      onKeyDown={handleMenuKeyDown}
+    >
+      {creatingGroup
+        ? (
+          <form
+            className='cx-menu-inline-form'
+            style={{ padding: '4px' }}
+            onSubmit={event => {
+              event.preventDefault()
+              submitCreateGroup()
+            }}
+          >
+            <input
+              ref={newGroupInputRef}
+              type='text'
+              className='cx-inline-text-input'
+              maxLength={48}
+              placeholder={t('group.name.placeholder')}
+              aria-label={t('group.name.placeholder')}
+              value={groupDraft}
+              onChange={e => setGroupDraft(e.currentTarget.value)}
+            />
+            <Button type='submit' variant='primary' disabled={!groupDraft.trim()}>
+              {t('group.create.confirm')}
+            </Button>
+          </form>
+        )
+        : state.kind === 'blank'
+        ? (
+          <>
+            {canCreate && (
+              <button
+                type='button'
+                role='menuitem'
+                className='cx-card-menu-item'
+                data-context-action='new-chat'
+                disabled={busy}
+                onClick={() => {
+                  onClose()
+                  onOpenCreate()
+                }}
+              >
+                <Icon name='create' className='cx-menu-icon' aria-hidden='true' />
+                <span className='cx-card-menu-label'>{t('new.chat')}</span>
+              </button>
+            )}
+            {onCreateGroup && (
+              <button
+                type='button'
+                role='menuitem'
+                className='cx-card-menu-item'
+                data-context-action='new-group'
+                onClick={() => setCreatingGroup(true)}
+              >
+                <Icon name='host:folder' className='cx-menu-icon' aria-hidden='true' />
+                <span className='cx-card-menu-label'>{t('group.new')}</span>
+              </button>
+            )}
+            {(canCreate || onCreateGroup) && (onExpandAllSections || onCollapseAllSections) && (
+              <div className='cx-card-menu-sep' role='separator' />
+            )}
+            {onExpandAllSections && (
+              <button
+                type='button'
+                role='menuitem'
+                className='cx-card-menu-item'
+                data-context-action='expand-all'
+                onClick={() => {
+                  onClose()
+                  onExpandAllSections()
+                }}
+              >
+                <Icon name='host:folder-open' className='cx-menu-icon' aria-hidden='true' />
+                <span className='cx-card-menu-label'>{t('groups.expand.all')}</span>
+              </button>
+            )}
+            {onCollapseAllSections && (
+              <button
+                type='button'
+                role='menuitem'
+                className='cx-card-menu-item'
+                data-context-action='collapse-all'
+                onClick={() => {
+                  onClose()
+                  onCollapseAllSections()
+                }}
+              >
+                <Icon name='host:folder' className='cx-menu-icon' aria-hidden='true' />
+                <span className='cx-card-menu-label'>{t('groups.collapse.all')}</span>
+              </button>
+            )}
+            <div className='cx-card-menu-sep' role='separator' />
+            <button
+              type='button'
+              role='menuitem'
+              className='cx-card-menu-item'
+              data-context-action='display-rules'
+              onClick={() => {
+                onClose()
+                onOpenDisplayRules()
+              }}
+            >
+              <Icon name='host:settings' className='cx-menu-icon' aria-hidden='true' />
+              <span className='cx-card-menu-label'>{t('rules.open')}</span>
+            </button>
+            {onRefreshList && (
+              <button
+                type='button'
+                role='menuitem'
+                className='cx-card-menu-item'
+                data-context-action='refresh'
+                onClick={() => {
+                  onClose()
+                  onRefreshList()
+                }}
+              >
+                <Icon name='reset' className='cx-menu-icon' aria-hidden='true' />
+                <span className='cx-card-menu-label'>{t('refresh.list')}</span>
+              </button>
+            )}
+          </>
+        )
+        : (
+          <>
+            <button
+              type='button'
+              role='menuitem'
+              className='cx-card-menu-item'
+              data-context-action='toggle-group'
+              onClick={() => {
+                onClose()
+                onToggleSectionCollapsed(state.section.id)
+              }}
+            >
+              <Icon
+                name={state.section.collapsed ? 'host:folder-open' : 'host:folder'}
+                className='cx-menu-icon'
+                aria-hidden='true'
+              />
+              <span className='cx-card-menu-label'>
+                {state.section.collapsed ? t('group.expand.one') : t('group.collapse.one')}
+              </span>
+            </button>
+            {onCreateGroup && (
+              <button
+                type='button'
+                role='menuitem'
+                className='cx-card-menu-item'
+                data-context-action='new-group'
+                onClick={() => setCreatingGroup(true)}
+              >
+                <Icon name='host:layers' className='cx-menu-icon' aria-hidden='true' />
+                <span className='cx-card-menu-label'>{t('group.new')}</span>
+              </button>
+            )}
+            {state.section.kind === 'custom' && state.section.groupId && onStartRenameGroup && (
+              <button
+                type='button'
+                role='menuitem'
+                className='cx-card-menu-item'
+                data-context-action='rename-group'
+                onClick={() => {
+                  const groupId = state.section.groupId!
+                  const label = state.section.label
+                  onClose()
+                  onStartRenameGroup(groupId, label)
+                }}
+              >
+                <Icon name='host:edit' className='cx-menu-icon' aria-hidden='true' />
+                <span className='cx-card-menu-label'>{t('group.rename')}</span>
+              </button>
+            )}
+            {state.section.kind === 'custom' && state.section.groupId && onDeleteGroup && (
+              <button
+                type='button'
+                role='menuitem'
+                className='cx-card-menu-item cx-menu-item-danger'
+                data-context-action='delete-group'
+                onClick={() => {
+                  const groupId = state.section.groupId!
+                  onClose()
+                  onDeleteGroup(groupId)
+                }}
+              >
+                <Icon name='host:delete' className='cx-menu-icon' aria-hidden='true' />
+                <span className='cx-card-menu-label'>{t('group.delete')}</span>
+              </button>
+            )}
+            <button
+              type='button'
+              role='menuitem'
+              className='cx-card-menu-item'
+              data-context-action='hide-group'
+              onClick={() => {
+                onClose()
+                onHideGroup(state.section.label)
+              }}
+            >
+              <Icon name='host:close' className='cx-menu-icon' aria-hidden='true' />
+              <span className='cx-card-menu-label'>{t('group.hide.one')}</span>
+            </button>
+            {(onExpandAllSections || onCollapseAllSections) && <div className='cx-card-menu-sep' role='separator' />}
+            {onExpandAllSections && (
+              <button
+                type='button'
+                role='menuitem'
+                className='cx-card-menu-item'
+                data-context-action='expand-all'
+                onClick={() => {
+                  onClose()
+                  onExpandAllSections()
+                }}
+              >
+                <Icon name='host:folder-open' className='cx-menu-icon' aria-hidden='true' />
+                <span className='cx-card-menu-label'>{t('groups.expand.all')}</span>
+              </button>
+            )}
+            {onCollapseAllSections && (
+              <button
+                type='button'
+                role='menuitem'
+                className='cx-card-menu-item'
+                data-context-action='collapse-all'
+                onClick={() => {
+                  onClose()
+                  onCollapseAllSections()
+                }}
+              >
+                <Icon name='host:folder' className='cx-menu-icon' aria-hidden='true' />
+                <span className='cx-card-menu-label'>{t('groups.collapse.all')}</span>
+              </button>
+            )}
+            <div className='cx-card-menu-sep' role='separator' />
+            <button
+              type='button'
+              role='menuitem'
+              className='cx-card-menu-item'
+              data-context-action='display-rules'
+              onClick={() => {
+                onClose()
+                onOpenDisplayRules()
+              }}
+            >
+              <Icon name='host:settings' className='cx-menu-icon' aria-hidden='true' />
+              <span className='cx-card-menu-label'>{t('rules.open')}</span>
+            </button>
+          </>
+        )}
+    </div>
+  )
+}

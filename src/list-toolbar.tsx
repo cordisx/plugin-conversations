@@ -1,47 +1,11 @@
-import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'cordisx/react'
-import { Icon, type IconProps, SearchField } from 'cordisx/ui'
-import { SelectedCheck } from './brand-icons.js'
-import { ComposerPopover } from './host-popover.js'
+import { type RefObject, useEffect, useRef, useState } from 'cordisx/react'
+import { Icon, SearchField } from 'cordisx/ui'
 import type { Copy } from './locales.js'
 import type { GroupMode } from './organization.js'
+import { GROUP_MODES, type MoreMenuAnchor, SidebarMoreMenu } from './sidebar-more-menu.js'
 import './list-toolbar.css'
 
-export const GROUP_MODES = [
-  { mode: 'custom', labelKey: 'group.mode.custom', shortLabelKey: 'group.mode.custom.short', icon: 'host:layers' },
-  { mode: 'project', labelKey: 'group.mode.project', shortLabelKey: 'group.mode.project.short', icon: 'host:folder' },
-  { mode: 'runtime', labelKey: 'group.mode.runtime', shortLabelKey: 'group.mode.runtime.short', icon: 'runtime' },
-  { mode: 'model', labelKey: 'group.mode.model', shortLabelKey: 'group.mode.model.short', icon: 'host:chat' },
-  { mode: 'tag', labelKey: 'group.mode.tag', shortLabelKey: 'group.mode.tag.short', icon: 'host:tags' },
-] as const satisfies readonly {
-  readonly mode: GroupMode
-  readonly labelKey: Parameters<Copy>[0]
-  readonly shortLabelKey: Parameters<Copy>[0]
-  readonly icon: IconProps['name']
-}[]
-
-/** Decide uniformly whether all group tabs must switch to icon-only mode based on real container geometry. */
-export function shouldUseCompactGroupTabs(input: {
-  readonly toolbarWidth: number
-  readonly paddingInline: number
-  readonly actionsWidth: number
-  readonly tabsFullWidth: number
-  readonly gap: number
-}): boolean {
-  const { toolbarWidth, paddingInline, actionsWidth, tabsFullWidth, gap } = input
-  if (toolbarWidth <= 0 || tabsFullWidth <= 0) return true
-  const available = toolbarWidth - paddingInline - actionsWidth - gap
-  return Math.ceil(tabsFullWidth) > Math.floor(available)
-}
-
-/** Resolve next group mode index for roving tablist keyboard navigation. */
-export function nextGroupTabIndex(currentIndex: number, key: string, count: number): number | undefined {
-  if (count <= 0) return undefined
-  if (key === 'Home') return 0
-  if (key === 'End') return count - 1
-  if (key === 'ArrowRight') return (currentIndex + 1) % count
-  if (key === 'ArrowLeft') return (currentIndex - 1 + count) % count
-  return undefined
-}
+export { GROUP_MODES }
 
 type Props = {
   readonly t: Copy
@@ -57,11 +21,42 @@ type Props = {
   readonly onArchivedOpenChange: (open: boolean) => void
   readonly canTaskControl: boolean
   readonly headerActionsHosted?: boolean
+  readonly moreMenuToggleSeq?: number
+  readonly sidebarContainerRef?: RefObject<HTMLElement | null>
   readonly showInlineCollapse: boolean
   readonly onCollapseList?: () => void
   readonly onExpandAllSections?: () => void
   readonly onCollapseAllSections?: () => void
+  readonly onOpenDisplayRules?: () => void
   readonly onRefreshList?: () => void
+}
+
+function resolveHostedMoreAnchor(sidebarEl: HTMLElement | null): MoreMenuAnchor {
+  const listRect = sidebarEl?.getBoundingClientRect()
+  const activeEl = typeof document !== 'undefined' && document.activeElement instanceof HTMLButtonElement
+    ? document.activeElement
+    : null
+  if (activeEl) {
+    const rect = activeEl.getBoundingClientRect()
+    const inHeaderBand = rect.width > 0 && rect.height > 0
+      && (!listRect
+        || (rect.bottom <= listRect.top + 12 && rect.right >= listRect.left && rect.left <= listRect.right + 16))
+    if (inHeaderBand) {
+      return {
+        right: rect.right,
+        top: rect.bottom + 4,
+        triggerEl: activeEl,
+        restoreFocus: () => activeEl.focus(),
+      }
+    }
+  }
+  if (listRect && listRect.width > 0) {
+    return {
+      right: Math.max(listRect.left + 160, listRect.right - 36),
+      top: Math.max(8, listRect.top + 4),
+    }
+  }
+  return { right: 260, top: 57 }
 }
 
 export function ListToolbar({
@@ -78,20 +73,21 @@ export function ListToolbar({
   onArchivedOpenChange,
   canTaskControl,
   headerActionsHosted = false,
+  moreMenuToggleSeq = 0,
+  sidebarContainerRef,
   showInlineCollapse,
   onCollapseList,
   onExpandAllSections,
   onCollapseAllSections,
+  onOpenDisplayRules,
   onRefreshList,
 }: Props) {
-  const toolbarRef = useRef<HTMLDivElement>(null)
-  const tabsRef = useRef<HTMLDivElement>(null)
-  const measureTabsRef = useRef<HTMLDivElement>(null)
-  const actionsRef = useRef<HTMLDivElement>(null)
   const searchPanelRef = useRef<HTMLDivElement>(null)
   const searchToggleRef = useRef<HTMLButtonElement>(null)
-  const [compactTabs, setCompactTabs] = useState(true)
-  const [moreOpen, setMoreOpen] = useState(false)
+  const moreBtnRef = useRef<HTMLButtonElement>(null)
+  const lastHandledToggleSeqRef = useRef(moreMenuToggleSeq)
+  const suppressedToggleUntilRef = useRef(0)
+  const [moreAnchor, setMoreAnchor] = useState<MoreMenuAnchor | null>(null)
 
   useEffect(() => {
     if (!searchOpen) return
@@ -100,85 +96,50 @@ export function ListToolbar({
     })
   }, [searchOpen])
 
+  useEffect(() => {
+    if (moreMenuToggleSeq === lastHandledToggleSeqRef.current) return
+    lastHandledToggleSeqRef.current = moreMenuToggleSeq
+    if (Date.now() < suppressedToggleUntilRef.current) return
+    setMoreAnchor(current => (current ? null : resolveHostedMoreAnchor(sidebarContainerRef?.current ?? null)))
+  }, [moreMenuToggleSeq, sidebarContainerRef])
+
   const trimmedFilter = filter.trim()
   const hasActiveFilter = trimmedFilter.length > 0
   const showArchivedAction = canTaskControl || archivedCount > 0 || archivedOpen
-  const visibleLabelsKey = GROUP_MODES.map(item => t(item.shortLabelKey)).join('\0')
-
-  useLayoutEffect(() => {
-    const toolbar = toolbarRef.current
-    const measureTabs = measureTabsRef.current
-    if (!toolbar || !measureTabs) return
-    const measure = () => {
-      const style = toolbar.ownerDocument.defaultView?.getComputedStyle(toolbar)
-      const paddingInline = style
-        ? (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0)
-        : 28
-      const gap = style ? (Number.parseFloat(style.columnGap || style.gap) || 6) : 6
-      const toolbarWidth = toolbar.getBoundingClientRect().width
-      const actionsWidth = actionsRef.current?.getBoundingClientRect().width ?? 0
-      const tabsFullWidth = measureTabs.getBoundingClientRect().width
-      const nextCompact = shouldUseCompactGroupTabs({
-        toolbarWidth,
-        paddingInline,
-        actionsWidth,
-        tabsFullWidth,
-        gap,
-      })
-      setCompactTabs(current => (current === nextCompact ? current : nextCompact))
-    }
-    measure()
-    const Observer = toolbar.ownerDocument.defaultView?.ResizeObserver
-    const observer = Observer ? new Observer(measure) : undefined
-    observer?.observe(toolbar)
-    if (actionsRef.current) observer?.observe(actionsRef.current)
-    let alive = true
-    void toolbar.ownerDocument.fonts?.ready.then(() => {
-      if (alive) measure()
-    })
-    return () => {
-      alive = false
-      observer?.disconnect()
-    }
-  }, [showArchivedAction, visibleLabelsKey])
 
   /** Collapse search panel while preserving any typed filter text. */
   const collapseSearchPanel = (restoreFocus: boolean) => {
     onSearchOpenChange(false)
     if (restoreFocus) {
       requestAnimationFrame(() => {
-        if (headerActionsHosted) {
-          tabsRef.current?.querySelector<HTMLButtonElement>('[role="tab"][tabindex="0"]')?.focus()
-        } else {
+        if (!headerActionsHosted) {
           searchToggleRef.current?.focus()
         }
       })
     }
   }
 
-  const handleGroupTabsKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'))
-    if (!tabs.length) return
-    const currentIndex = tabs.indexOf(document.activeElement as HTMLButtonElement)
-    const fallbackIndex = GROUP_MODES.findIndex(item => item.mode === groupMode)
-    const nextIndex = nextGroupTabIndex(
-      currentIndex >= 0 ? currentIndex : Math.max(0, fallbackIndex),
-      event.key,
-      tabs.length,
-    )
-    if (nextIndex === undefined) return
-    event.preventDefault()
-    const nextItem = GROUP_MODES[nextIndex]
-    if (nextItem) {
-      onGroupModeChange(nextItem.mode)
-      if (archivedOpen) onArchivedOpenChange(false)
-    }
-    tabs[nextIndex]?.focus()
+  const toggleInlineMoreMenu = () => {
+    if (Date.now() < suppressedToggleUntilRef.current) return
+    setMoreAnchor(current => {
+      if (current) return null
+      const btn = moreBtnRef.current
+      const rect = btn?.getBoundingClientRect()
+      if (btn && rect && rect.width > 0) {
+        return {
+          right: rect.right,
+          top: rect.bottom + 4,
+          triggerEl: btn,
+          restoreFocus: () => btn.focus(),
+        }
+      }
+      return resolveHostedMoreAnchor(sidebarContainerRef?.current ?? null)
+    })
   }
 
   const archivedLabel = archivedCount > 0
-    ? `${t('archived.toggle')} (${archivedCount})`
-    : t('archived.toggle')
+    ? `${t('archived.list')} (${archivedCount})`
+    : t('archived.list')
 
   return (
     <>
@@ -208,123 +169,19 @@ export function ListToolbar({
               <Icon name='search' className='cx-toolbar-icon' aria-hidden='true' />
             </button>
 
-            <ComposerPopover
-              open={moreOpen}
-              onOpenChange={setMoreOpen}
-              placement='bottom'
-              align='end'
-              role='menu'
+            <button
+              ref={moreBtnRef}
+              type='button'
+              className='cx-sidebar-icon-btn'
+              data-sidebar-more-trigger='true'
               aria-label={t('more.actions')}
-              className='cx-composer-menu cx-sidebar-more-menu'
-              trigger={
-                <button
-                  type='button'
-                  className='cx-sidebar-icon-btn'
-                  aria-label={t('more.actions')}
-                  title={t('more.actions')}
-                  aria-haspopup='menu'
-                  aria-expanded={moreOpen}
-                  onClick={() => setMoreOpen(cur => !cur)}
-                >
-                  <Icon name='host:more' className='cx-toolbar-icon' aria-hidden='true' />
-                </button>
-              }
-              content={
-                <>
-                  <div className='cx-menu-section-label'>{t('group.by')}</div>
-                  {GROUP_MODES.map(item => {
-                    const active = !archivedOpen && groupMode === item.mode
-                    return (
-                      <button
-                        key={item.mode}
-                        type='button'
-                        role='menuitemradio'
-                        aria-checked={active}
-                        className='cx-composer-menu-item cx-sidebar-more-item'
-                        onClick={() => {
-                          setMoreOpen(false)
-                          onGroupModeChange(item.mode)
-                          if (archivedOpen) onArchivedOpenChange(false)
-                        }}
-                      >
-                        <span className='cx-btn-content'>
-                          <Icon name={item.icon} className='cx-menu-icon' aria-hidden='true' />
-                          <span>{t(item.labelKey)}</span>
-                        </span>
-                        {active && <SelectedCheck />}
-                      </button>
-                    )
-                  })}
-                  <div className='cx-card-menu-sep' role='separator' />
-                  {showArchivedAction && (
-                    <button
-                      type='button'
-                      role='menuitemcheckbox'
-                      aria-checked={archivedOpen}
-                      className='cx-composer-menu-item cx-sidebar-more-item'
-                      onClick={() => {
-                        setMoreOpen(false)
-                        onArchivedOpenChange(!archivedOpen)
-                      }}
-                    >
-                      <span className='cx-btn-content'>
-                        <Icon name='host:archive' className='cx-menu-icon' aria-hidden='true' />
-                        <span>{archivedLabel}</span>
-                      </span>
-                      {archivedOpen && <SelectedCheck />}
-                    </button>
-                  )}
-                  {onExpandAllSections && (
-                    <button
-                      type='button'
-                      role='menuitem'
-                      className='cx-composer-menu-item'
-                      onClick={() => {
-                        setMoreOpen(false)
-                        onExpandAllSections()
-                      }}
-                    >
-                      <span className='cx-btn-content'>
-                        <Icon name='host:folder-open' className='cx-menu-icon' aria-hidden='true' />
-                        <span>{t('groups.expand.all')}</span>
-                      </span>
-                    </button>
-                  )}
-                  {onCollapseAllSections && (
-                    <button
-                      type='button'
-                      role='menuitem'
-                      className='cx-composer-menu-item'
-                      onClick={() => {
-                        setMoreOpen(false)
-                        onCollapseAllSections()
-                      }}
-                    >
-                      <span className='cx-btn-content'>
-                        <Icon name='host:folder' className='cx-menu-icon' aria-hidden='true' />
-                        <span>{t('groups.collapse.all')}</span>
-                      </span>
-                    </button>
-                  )}
-                  {onRefreshList && (
-                    <button
-                      type='button'
-                      role='menuitem'
-                      className='cx-composer-menu-item'
-                      onClick={() => {
-                        setMoreOpen(false)
-                        onRefreshList()
-                      }}
-                    >
-                      <span className='cx-btn-content'>
-                        <Icon name='reset' className='cx-menu-icon' aria-hidden='true' />
-                        <span>{t('refresh.list')}</span>
-                      </span>
-                    </button>
-                  )}
-                </>
-              }
-            />
+              title={t('more.actions')}
+              aria-haspopup='menu'
+              aria-expanded={moreAnchor !== null}
+              onClick={toggleInlineMoreMenu}
+            >
+              <Icon name='host:more' className='cx-toolbar-icon' aria-hidden='true' />
+            </button>
 
             {showInlineCollapse && onCollapseList && (
               <button
@@ -339,6 +196,34 @@ export function ListToolbar({
             )}
           </div>
         </header>
+      )}
+
+      {moreAnchor !== null && (
+        <SidebarMoreMenu
+          t={t}
+          anchor={moreAnchor}
+          groupMode={groupMode}
+          archivedOpen={archivedOpen}
+          archivedCount={archivedCount}
+          showArchivedAction={showArchivedAction}
+          onClose={(restoreFocus, closedByHeaderTrigger) => {
+            if (closedByHeaderTrigger) {
+              suppressedToggleUntilRef.current = Date.now() + 260
+            }
+            const restore = moreAnchor.restoreFocus
+            setMoreAnchor(null)
+            if (restoreFocus) requestAnimationFrame(() => restore?.())
+          }}
+          onSelectGroupMode={mode => {
+            onGroupModeChange(mode)
+            if (archivedOpen) onArchivedOpenChange(false)
+          }}
+          onToggleArchived={() => onArchivedOpenChange(!archivedOpen)}
+          onExpandAllSections={onExpandAllSections}
+          onCollapseAllSections={onCollapseAllSections}
+          onOpenDisplayRules={onOpenDisplayRules}
+          onRefreshList={onRefreshList}
+        />
       )}
 
       {searchOpen && (
@@ -401,83 +286,6 @@ export function ListToolbar({
           </button>
         </div>
       )}
-
-      <div
-        ref={toolbarRef}
-        className='cx-list-toolbar'
-        role='toolbar'
-        aria-label={t('sessions')}
-        data-compact-tabs={compactTabs ? 'true' : 'false'}
-      >
-        <div
-          ref={measureTabsRef}
-          className='cx-group-tabs cx-group-tabs-measure'
-          aria-hidden='true'
-        >
-          {GROUP_MODES.map(item => (
-            <span key={item.mode} className='cx-group-tab' data-compact='false'>
-              <Icon name={item.icon} className='cx-toolbar-icon' aria-hidden='true' />
-              <span className='cx-group-tab-label'>{t(item.shortLabelKey)}</span>
-            </span>
-          ))}
-        </div>
-
-        <div
-          ref={tabsRef}
-          className='cx-group-tabs'
-          role='tablist'
-          aria-label={t('group.by')}
-          data-compact={compactTabs ? 'true' : 'false'}
-          onKeyDown={handleGroupTabsKeyDown}
-        >
-          {GROUP_MODES.map(item => {
-            const fullLabel = t(item.labelKey)
-            const visibleLabel = t(item.shortLabelKey)
-            const selected = !archivedOpen && groupMode === item.mode
-            const isTabStop = groupMode === item.mode
-            return (
-              <button
-                key={item.mode}
-                type='button'
-                role='tab'
-                className='cx-group-tab'
-                data-group-mode={item.mode}
-                data-compact={compactTabs ? 'true' : 'false'}
-                data-tooltip={fullLabel}
-                tabIndex={isTabStop ? 0 : -1}
-                aria-selected={selected}
-                aria-label={fullLabel}
-                title={fullLabel}
-                onClick={() => {
-                  onGroupModeChange(item.mode)
-                  if (archivedOpen) onArchivedOpenChange(false)
-                }}
-              >
-                <Icon name={item.icon} className='cx-toolbar-icon' aria-hidden='true' />
-                <span className='cx-group-tab-label'>{visibleLabel}</span>
-              </button>
-            )
-          })}
-        </div>
-
-        <div ref={actionsRef} className='cx-list-toolbar-actions'>
-          {showArchivedAction && (
-            <button
-              type='button'
-              className='cx-archived-toggle-btn'
-              data-has-count={archivedCount > 0 ? 'true' : undefined}
-              data-tooltip={archivedLabel}
-              aria-label={archivedLabel}
-              title={archivedLabel}
-              aria-expanded={archivedOpen}
-              aria-pressed={archivedOpen}
-              onClick={() => onArchivedOpenChange(!archivedOpen)}
-            >
-              <Icon name='host:archive' className='cx-toolbar-icon' aria-hidden='true' />
-            </button>
-          )}
-        </div>
-      </div>
 
       {archivedOpen && (
         <div className='cx-archived-banner' role='region' aria-label={archivedLabel}>

@@ -33,6 +33,7 @@ export type HostWorkspaceColumnsComponent = (props: HostWorkspaceColumnsProps) =
 
 export type WebChatHeaderHandlers = {
   readonly toggleSearch: () => void
+  readonly toggleMoreMenu?: () => void
   readonly openCreate?: () => void
   readonly setGroupMode?: (mode: GroupMode) => void
   readonly toggleArchived?: () => void
@@ -134,6 +135,7 @@ export function createWebChatHeaderBridge(
   let handlers: WebChatHeaderHandlers | undefined
   let canCreate = false
   let disposeSearch: (() => void) | undefined
+  let disposeMoreMenu: (() => void) | undefined
   let disposeNewChat: (() => void) | undefined
   const secondaryDisposers = new Map<string, () => void>()
 
@@ -145,9 +147,31 @@ export function createWebChatHeaderBridge(
   const disposeAllCommands = () => {
     disposeSearch?.()
     disposeSearch = undefined
+    disposeMoreMenu?.()
+    disposeMoreMenu = undefined
     disposeNewChat?.()
     disposeNewChat = undefined
     disposeSecondaryCommands()
+  }
+
+  const syncMoreMenuCommand = () => {
+    if (disposed || !commands || !handlers?.toggleMoreMenu) {
+      disposeMoreMenu?.()
+      disposeMoreMenu = undefined
+      return
+    }
+    if (disposeMoreMenu !== undefined) return
+    disposeMoreMenu = commands.register(
+      {
+        id: 'toggle-more-menu',
+        title: { key: 'more.actions', fallback: 'More actions' },
+        icon: 'host:more',
+      },
+      () => {
+        if (disposed) return
+        handlers?.toggleMoreMenu?.()
+      },
+    )
   }
 
   const syncNewChatCommand = () => {
@@ -219,6 +243,7 @@ export function createWebChatHeaderBridge(
           },
         )
       }
+      syncMoreMenuCommand()
       syncNewChatCommand()
       syncSecondaryCommands()
       return () => {

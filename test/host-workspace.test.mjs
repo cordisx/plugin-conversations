@@ -81,12 +81,16 @@ test('manages generation-scoped header commands, availability, unmount cleanup, 
   unbindSecond()
   assert.equal(active.size, 0)
 
-  // Secondary overflow header commands register and invoke cleanly when handlers are provided.
+  // Secondary overflow header commands and toggle-more-menu register and invoke cleanly when handlers are provided.
   const observedModes = []
   let archivedToggles = 0
   let refreshes = 0
+  let moreToggles = 0
   const unbindExtended = bridge.bind({
     toggleSearch: () => {},
+    toggleMoreMenu: () => {
+      moreToggles += 1
+    },
     setGroupMode: mode => observedModes.push(mode),
     toggleArchived: () => {
       archivedToggles += 1
@@ -95,12 +99,15 @@ test('manages generation-scoped header commands, availability, unmount cleanup, 
       refreshes += 1
     },
   })
+  assert.ok(active.has('toggle-more-menu'))
   assert.ok(active.has('group-mode-project'))
   assert.ok(active.has('toggle-archived'))
   assert.ok(active.has('refresh-list'))
+  active.get('toggle-more-menu').handler()
   active.get('group-mode-project').handler()
   active.get('toggle-archived').handler()
   active.get('refresh-list').handler()
+  assert.equal(moreToggles, 1)
   assert.deepEqual(observedModes, ['project'])
   assert.equal(archivedToggles, 1)
   assert.equal(refreshes, 1)
@@ -118,20 +125,24 @@ test('manages generation-scoped header commands, availability, unmount cleanup, 
   assert.equal(active.size, 0)
 })
 
-test('list toolbar exposes 2-row standard header, 5 responsive group tabs, active search toggle without close-search button, and zero Host DOM piercing', async () => {
+test('list toolbar exposes single-row standard header, More menu with grouping submenu & archive row, no Row 2 bar, and zero Host DOM piercing', async () => {
   const source = await readFile(new URL('../src/list-toolbar.tsx', import.meta.url), 'utf8')
+  const moreSource = await readFile(new URL('../src/sidebar-more-menu.tsx', import.meta.url), 'utf8')
   const css = await readFile(new URL('../src/list-toolbar.css', import.meta.url), 'utf8')
   assert.match(source, /event\.key === 'Escape'/u)
   assert.doesNotMatch(source, /aria-label=\{t\('search\.close'\)\}/u)
   assert.match(source, /aria-pressed=\{searchOpen \|\| hasActiveFilter\}/u)
   assert.match(source, /cx-list-active-filter/u)
   assert.match(source, /cx-archived-banner/u)
-  assert.match(source, /role='tablist'/u)
-  assert.match(source, /handleGroupTabsKeyDown/u)
-  assert.match(source, /ResizeObserver/u)
+  assert.doesNotMatch(source, /role='tablist'|cx-list-toolbar/u)
+  assert.match(source, /SidebarMoreMenu/u)
+  assert.match(moreSource, /data-submenu-trigger='group-mode'/u)
+  assert.match(moreSource, /data-more-submenu='group-mode'/u)
+  assert.match(moreSource, /data-more-action='archived'/u)
   assert.match(css, /height: var\(--cx-header-height, 53px\)/u)
   assert.match(css, /var\(--cx-column-inset, 12px\)/u)
   assert.doesNotMatch(source, /cxr-header|data-manager-page-header/u)
+  assert.doesNotMatch(moreSource, /cxr-header|data-manager-page-header/u)
 })
 
 test('create composer workspace selector lists authorized directories and paired SSH targets while keeping file pickers strictly for message attachments', async () => {

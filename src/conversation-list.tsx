@@ -8,9 +8,18 @@ import { ArchivedList } from './archived-list.js'
 import { ConversationCard } from './conversation-card.js'
 import { type CardMenuAnchor, ConversationCardMenu } from './conversation-card-menu.js'
 import { DeleteSessionDialog } from './delete-session-dialog.js'
+import { DisplayRulesActiveBar, DisplayRulesDialog } from './display-rules-dialog.js'
 import { ComposerPopover } from './host-popover.js'
 import { ListToolbar } from './list-toolbar.js'
 import type { Copy } from './locales.js'
+import { SidebarContextMenu, type SidebarContextMenuState } from './sidebar-context-menu.js'
+import {
+  addHideGroupRule,
+  applyDisplayRulesToSections,
+  readSidebarDisplayRules,
+  type SidebarDisplayRule,
+  writeSidebarDisplayRules,
+} from './sidebar-display-rules.js'
 import {
   type NativeGroupDescriptor,
   type NativeProjectDescriptor,
@@ -69,6 +78,7 @@ type Props = {
   readonly archivedOpen: boolean
   readonly onArchivedOpenChange: (open: boolean) => void
   readonly headerActionsHosted?: boolean
+  readonly moreMenuToggleSeq?: number
   readonly searchOpen?: boolean
   readonly onSearchOpenChange?: (open: boolean) => void
   readonly showInlineCollapse?: boolean
@@ -88,6 +98,7 @@ type Props = {
   readonly onSetSessionCustomTitle?: (ref: Ref, title: string) => void
   readonly onMenuError?: (error: unknown) => void
   readonly onGroupModeChange: (mode: GroupMode) => void
+  readonly onCreateGroup?: (name: string) => void
   readonly onCreateGroupAndMove: (name: string, ref: Ref) => void
   readonly onRenameGroup: (groupId: string, name: string) => void
   readonly onDeleteGroup: (groupId: string) => void
@@ -136,6 +147,7 @@ export function ConversationList({
   archivedOpen,
   onArchivedOpenChange,
   headerActionsHosted = false,
+  moreMenuToggleSeq = 0,
   searchOpen: controlledSearchOpen,
   onSearchOpenChange,
   showInlineCollapse = false,
@@ -155,6 +167,7 @@ export function ConversationList({
   onSetSessionCustomTitle,
   onMenuError,
   onGroupModeChange,
+  onCreateGroup,
   onCreateGroupAndMove,
   onRenameGroup,
   onDeleteGroup,
@@ -177,9 +190,14 @@ export function ConversationList({
   const [openGroupMenuId, setOpenGroupMenuId] = useState<string | null>(null)
   const [swipedCardId, setSwipedCardId] = useState<string | null>(null)
   const [openCardMenu, setOpenCardMenu] = useState<OpenCardMenu | null>(null)
+  const [sidebarContextMenu, setSidebarContextMenu] = useState<SidebarContextMenuState | null>(null)
+  const [displayRules, setDisplayRules] = useState<readonly SidebarDisplayRule[]>(() => readSidebarDisplayRules())
+  const [rulesBypass, setRulesBypass] = useState(false)
+  const [rulesDialogOpen, setRulesDialogOpen] = useState(false)
   const [pendingDeleteSession, setPendingDeleteSession] = useState<CordisXSessionSummary | null>(null)
   const [activeDrag, setActiveDrag] = useState<ActiveDrag | null>(null)
 
+  const sidebarRef = useRef<HTMLElement>(null)
   const renameInputRef = useRef<HTMLInputElement>(null)
   const listScrollRef = useRef<HTMLDivElement>(null)
   const loadMoreSentinelRef = useRef<HTMLDivElement>(null)
@@ -190,7 +208,7 @@ export function ConversationList({
   onLoadMoreRef.current = onLoadMore
   activeDragRef.current = activeDrag
 
-  const sections = buildConversationSections({
+  const rawSections = buildConversationSections({
     sessions,
     org,
     models,
@@ -200,8 +218,28 @@ export function ConversationList({
     t,
     searchTerm: filter,
   })
+  const rulesResult = applyDisplayRulesToSections({
+    sections: rawSections,
+    rules: displayRules,
+    bypass: rulesBypass,
+    org,
+    runtimeTargets,
+  })
+  const sections = rulesResult.sections
   const sectionsRef = useRef(sections)
   sectionsRef.current = sections
+
+  const updateDisplayRules = (next: readonly SidebarDisplayRule[]) => {
+    setDisplayRules(next)
+    writeSidebarDisplayRules(next)
+    if (next.length === 0) setRulesBypass(false)
+  }
+
+  const handleHideGroup = (groupLabel: string) => {
+    const next = addHideGroupRule(displayRules, groupLabel)
+    updateDisplayRules(next)
+    setRulesBypass(false)
+  }
 
   const allTags = collectAllTags(org)
   const archivedRecords = Object.values(org.archivedSessions)
@@ -381,7 +419,7 @@ export function ConversationList({
   const showInitialLoading = !unavailable && !catalogLoaded && sessions.length === 0
 
   return (
-    <aside className='cx-chat-list' aria-label={t('sessions')}>
+    <aside ref={sidebarRef} className='cx-chat-list' aria-label={t('sessions')}>
       {notices}
       <ListToolbar
         t={t}
@@ -397,6 +435,8 @@ export function ConversationList({
         onArchivedOpenChange={onArchivedOpenChange}
         canTaskControl={canTaskControl}
         headerActionsHosted={headerActionsHosted}
+        moreMenuToggleSeq={moreMenuToggleSeq}
+        sidebarContainerRef={sidebarRef}
         showInlineCollapse={showInlineCollapse}
         onCollapseList={onCollapseList}
         onExpandAllSections={onSetAllSectionsCollapsed
@@ -405,8 +445,20 @@ export function ConversationList({
         onCollapseAllSections={onSetAllSectionsCollapsed
           ? () => onSetAllSectionsCollapsed(sectionIds, true)
           : undefined}
+        onOpenDisplayRules={() => setRulesDialogOpen(true)}
         onRefreshList={onRefreshList}
       />
+
+      {!archivedOpen && (
+        <DisplayRulesActiveBar
+          t={t}
+          totalHiddenCount={rulesResult.totalHiddenCount}
+          activeRuleCount={rulesResult.activeRuleCount}
+          bypass={rulesBypass}
+          onToggleBypass={() => setRulesBypass(current => !current)}
+          onOpenManage={() => setRulesDialogOpen(true)}
+        />
+      )}
 
       {!archivedOpen && canCreate && (
         <div className='cx-new-chat-pinned-wrap'>
@@ -463,6 +515,14 @@ export function ConversationList({
             onClick={() => {
               if (swipedCardId) setSwipedCardId(null)
             }}
+            onContextMenu={event => {
+              if (event.shiftKey) return
+              const target = event.target instanceof Element ? event.target : null
+              if (target?.closest('.cx-conversation-item, .cx-group-header, input, textarea')) return
+              event.preventDefault()
+              setOpenCardMenu(null)
+              setSidebarContextMenu({ kind: 'blank', x: event.clientX, y: event.clientY })
+            }}
           >
             {showInitialLoading
               ? (
@@ -496,7 +556,17 @@ export function ConversationList({
                     data-section-count={section.items.length}
                     data-drop-over={isDropSectionTarget && section.items.length === 0 ? 'true' : undefined}
                   >
-                    <div className='cx-group-header'>
+                    <div
+                      className='cx-group-header'
+                      onContextMenu={event => {
+                        if (event.shiftKey) return
+                        if (event.target instanceof Element && event.target.closest('input, textarea')) return
+                        event.preventDefault()
+                        event.stopPropagation()
+                        setOpenCardMenu(null)
+                        setSidebarContextMenu({ kind: 'group', x: event.clientX, y: event.clientY, section })
+                      }}
+                    >
                       {isRenaming && section.groupId
                         ? (
                           <div className='cx-group-rename-row'>
@@ -769,6 +839,46 @@ export function ConversationList({
           />
         )
       })()}
+
+      {sidebarContextMenu && (
+        <SidebarContextMenu
+          t={t}
+          state={sidebarContextMenu}
+          canCreate={canCreate}
+          busy={busy}
+          onClose={() => setSidebarContextMenu(null)}
+          onOpenCreate={onOpenCreate}
+          onCreateGroup={onCreateGroup
+            ? name => {
+              onCreateGroup(name)
+              if (org.groupMode !== 'custom') onGroupModeChange('custom')
+            }
+            : undefined}
+          onToggleSectionCollapsed={onToggleSectionCollapsed}
+          onStartRenameGroup={(groupId, label) => {
+            setRenamingGroupId(groupId)
+            setRenameDraft(label)
+          }}
+          onDeleteGroup={onDeleteGroup}
+          onHideGroup={handleHideGroup}
+          onExpandAllSections={onSetAllSectionsCollapsed
+            ? () => onSetAllSectionsCollapsed(sectionIds, false)
+            : undefined}
+          onCollapseAllSections={onSetAllSectionsCollapsed
+            ? () => onSetAllSectionsCollapsed(sectionIds, true)
+            : undefined}
+          onOpenDisplayRules={() => setRulesDialogOpen(true)}
+          onRefreshList={onRefreshList}
+        />
+      )}
+
+      <DisplayRulesDialog
+        t={t}
+        open={rulesDialogOpen}
+        rules={displayRules}
+        onChangeRules={updateDisplayRules}
+        onClose={() => setRulesDialogOpen(false)}
+      />
 
       {pendingDeleteSession && (
         <DeleteSessionDialog

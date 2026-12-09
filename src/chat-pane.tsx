@@ -67,6 +67,7 @@ export function ChatPane(
     models,
     catalogSessions = [],
     runtimeTargets = [],
+    runtimeDefaultPolicies,
     providerIcons,
     initialDraft,
     initialNotice,
@@ -920,6 +921,8 @@ export function ChatPane(
                   <ChatPermissionControl
                     t={t}
                     chat={chat}
+                    runtimeTargets={runtimeTargets}
+                    runtimeDefaultPolicies={runtimeDefaultPolicies}
                     busy={busy}
                     policyRecovery={policyRecovery}
                     onPolicyUpdated={() => void read().catch(() => undefined)}

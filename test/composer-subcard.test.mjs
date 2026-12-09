@@ -329,19 +329,24 @@ test('composer subcard, icon-only runtime switch, Codex slider, and read-only pe
   assert.doesNotMatch(subcard, /export function ChatComposerSubcard[\s\S]*?ExecutionPermissionMenu/u)
   assert.match(subcard, /export function ChatPermissionControl/u)
 
-  // Permission menu labels native observation honestly, renders 4 public icons as non-interactive rows,
-  // and highlights actual full-access in orange via data-full-access.
+  // Permission menu resolves 4-tier default/last-used presets with unified Codex labels, never displays
+  // "权限未观测"/"未观测 · 只读", allows interactive selection when non-observed, and highlights full-access in warning tone.
   assert.doesNotMatch(permissionMenu, /cx-permission-note|permission\.unobserved[')]|permission\.separation\.note/u)
+  assert.doesNotMatch(permissionMenu, /permission\.unobserved\.badge|permission\.unobserved\.trigger/u)
   assert.doesNotMatch(composerSettingsCss, /\.cx-permission-note/u)
   assert.doesNotMatch(locales, /'permission\.unobserved'|'permission\.separation\.note'/u)
+  assert.match(permissionMenu, /resolveEffectiveExecutionPolicy/u)
+  assert.match(permissionMenu, /writeLastExecutionPreset/u)
   assert.match(permissionMenu, /permission\.observed\.badge/u)
-  assert.match(permissionMenu, /permission\.unobserved\.badge/u)
-  assert.match(permissionMenu, /permission\.unobserved\.trigger/u)
+  assert.match(permissionMenu, /permission\.source\.last-selected/u)
+  assert.match(permissionMenu, /permission\.source\.runtime-default/u)
+  assert.match(permissionMenu, /permission\.source\.platform-default/u)
   assert.match(locales, /最近一次原生观察/u)
+  assert.match(permissionMenu, /permission\.mode\.readonly/u)
   assert.match(permissionMenu, /permission\.mode\.ask/u)
   assert.match(permissionMenu, /permission\.mode\.approve/u)
   assert.match(permissionMenu, /permission\.mode\.full/u)
-  assert.match(permissionMenu, /permission\.mode\.custom/u)
+  assert.match(permissionMenu, /role='menuitemradio'/u)
   assert.match(permissionMenu, /role='listitem'/u)
   assert.match(permissionMenu, /cx-permission-option-icon/u)
   assert.match(permissionMenu, /data-full-access=\{fullAccess \? 'true' : undefined\}/u)

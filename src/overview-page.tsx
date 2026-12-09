@@ -122,6 +122,7 @@ export function OverviewPage({
   const [choices, setChoices] = useState(defaults)
   const [providerFilter, setProviderFilter] = useState('')
   const [archivedOpen, setArchivedOpen] = useState(false)
+  const [moreMenuToggleSeq, setMoreMenuToggleSeq] = useState(0)
   const [chatSyncSeq, setChatSyncSeq] = useState(0)
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [pending, setPending] = useState(false)
   const [pendingCreateMigrations, setPendingCreateMigrations] = useState<readonly PendingCreateFileMigrationRecord[]>(
@@ -720,6 +721,7 @@ export function OverviewPage({
     canCreate,
     busy,
     toggleSearch: search.toggleHeaderSearch,
+    toggleMoreMenu: () => setMoreMenuToggleSeq(seq => seq + 1),
     setGroupMode: mode => {
       mutateOrg(state => setGroupMode(state, mode))
       if (archivedOpen) setArchivedOpen(false)
@@ -783,6 +785,7 @@ export function OverviewPage({
       archivedOpen={archivedOpen}
       onArchivedOpenChange={handleArchivedOpenChange}
       headerActionsHosted={useHostHeaderActions}
+      moreMenuToggleSeq={moreMenuToggleSeq}
       searchOpen={search.searchOpen}
       onSearchOpenChange={search.setSearchOpen}
       showInlineCollapse={!narrow && (!embedded || !useHostColumns)}
@@ -804,6 +807,7 @@ export function OverviewPage({
         if (live.current) setError(diagnostic(err, t))
       }}
       onGroupModeChange={mode => mutateOrg(state => setGroupMode(state, mode))}
+      onCreateGroup={name => mutateOrg(state => createGroup(state, name).state)}
       onCreateGroupAndMove={(name, ref) =>
         mutateOrg(state => {
           const created = createGroup(state, name)
@@ -850,6 +854,7 @@ export function OverviewPage({
             models={models}
             sessions={sessions}
             runtimeTargets={runtimeTargets}
+            runtimeDefaultPolicies={catalog.runtimeDefaultPolicies}
             providerIcons={providerIcons}
             providerFilter={providerFilter}
             setProviderFilter={setProviderFilter}
@@ -939,6 +944,7 @@ export function OverviewPage({
             models={models}
             catalogSessions={sessions}
             runtimeTargets={runtimeTargets}
+            runtimeDefaultPolicies={catalog.runtimeDefaultPolicies}
             providerIcons={providerIcons}
             platform={platform}
             documents={documents}

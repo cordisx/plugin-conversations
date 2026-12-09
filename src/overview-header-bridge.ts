@@ -30,6 +30,7 @@ export function useWebChatHeaderBridge({
   canCreate,
   busy,
   toggleSearch,
+  toggleMoreMenu,
   setGroupMode,
   toggleArchived,
   expandAllGroups,
@@ -41,6 +42,7 @@ export function useWebChatHeaderBridge({
   readonly canCreate: boolean
   readonly busy: boolean
   readonly toggleSearch: () => void
+  readonly toggleMoreMenu: () => void
   readonly setGroupMode: (mode: GroupMode) => void
   readonly toggleArchived: () => void
   readonly expandAllGroups: () => void
@@ -49,6 +51,7 @@ export function useWebChatHeaderBridge({
 }) {
   const handlersRef = useRef({
     toggleSearch,
+    toggleMoreMenu,
     setGroupMode,
     toggleArchived,
     expandAllGroups,
@@ -57,6 +60,7 @@ export function useWebChatHeaderBridge({
   })
   handlersRef.current = {
     toggleSearch,
+    toggleMoreMenu,
     setGroupMode,
     toggleArchived,
     expandAllGroups,
@@ -68,6 +72,7 @@ export function useWebChatHeaderBridge({
     if (!enabled || !headerBridge) return
     return headerBridge.bind({
       toggleSearch: () => handlersRef.current.toggleSearch(),
+      toggleMoreMenu: () => handlersRef.current.toggleMoreMenu(),
       setGroupMode: mode => handlersRef.current.setGroupMode(mode),
       toggleArchived: () => handlersRef.current.toggleArchived(),
       expandAllGroups: () => handlersRef.current.expandAllGroups(),

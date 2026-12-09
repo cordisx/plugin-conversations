@@ -99,62 +99,7 @@ test('registers a Manager destination alongside the native chat route with seria
       id: 'more',
       label: { key: 'more.actions', fallback: 'More actions' },
       icon: 'host:more',
-      menu: [
-        {
-          id: 'group-custom',
-          label: { key: 'group.mode.custom', fallback: 'Custom groups' },
-          icon: 'host:layers',
-          command: { id: 'group-mode-custom' },
-        },
-        {
-          id: 'group-project',
-          label: { key: 'group.mode.project', fallback: 'By project' },
-          icon: 'host:hierarchy',
-          command: { id: 'group-mode-project' },
-        },
-        {
-          id: 'group-runtime',
-          label: { key: 'group.mode.runtime', fallback: 'By runtime' },
-          icon: 'host:settings',
-          command: { id: 'group-mode-runtime' },
-        },
-        {
-          id: 'group-model',
-          label: { key: 'group.mode.model', fallback: 'By model' },
-          icon: 'host:chat',
-          command: { id: 'group-mode-model' },
-        },
-        {
-          id: 'group-tag',
-          label: { key: 'group.mode.tag', fallback: 'By tag' },
-          icon: 'host:fit',
-          command: { id: 'group-mode-tag' },
-        },
-        {
-          id: 'archived',
-          label: { key: 'archived.toggle', fallback: 'Archived chats' },
-          icon: 'host:archive',
-          command: { id: 'toggle-archived' },
-        },
-        {
-          id: 'expand-groups',
-          label: { key: 'groups.expand.all', fallback: 'Expand all sections' },
-          icon: 'host:layers',
-          command: { id: 'expand-all-groups' },
-        },
-        {
-          id: 'collapse-groups',
-          label: { key: 'groups.collapse.all', fallback: 'Collapse all sections' },
-          icon: 'host:layers',
-          command: { id: 'collapse-all-groups' },
-        },
-        {
-          id: 'refresh',
-          label: { key: 'refresh.list', fallback: 'Refresh chat list' },
-          icon: 'host:refresh',
-          command: { id: 'refresh-list' },
-        },
-      ],
+      command: { id: 'toggle-more-menu' },
     },
   ])
   assert.equal(typeof disposeHook, 'function')

@@ -431,7 +431,10 @@ test('paginated platform wrappers, beta.99 banner removal, fixed New Chat row, a
   assert.match(listSrc, /className='cx-new-chat-row'/u)
   assert.doesNotMatch(toolbarSrc, /aria-label=\{t\('group\.new'\)\}/u)
   assert.doesNotMatch(toolbarSrc, /aria-label=\{t\('new\.chat'\)\}/u)
-  assert.match(subcardSrc, /className='cx-subcard-runtime-label'/u)
+  assert.doesNotMatch(subcardSrc, /className='cx-subcard-runtime-label'/u)
+  assert.match(subcardSrc, /data-icon-only='true'/u)
+  assert.match(chatToolbarSrc, /cx-trigger-icon-only/u)
+  assert.match(createMenusSrc, /cx-trigger-icon-only/u)
   assert.match(chatToolbarSrc, /resolveServiceDisplayLabel/u)
   assert.match(createMenusSrc, /resolveServiceDisplayLabel/u)
 

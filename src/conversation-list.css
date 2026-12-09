@@ -1,7 +1,7 @@
 /* Standard conversation sidebar list, fixed New Chat row, collapsible sections, and compact pill rows. */
 
 .cx-new-chat-pinned-wrap {
-  padding: 8px var(--cx-sidebar-row-inset, 8px) 2px;
+  padding: 6px var(--cx-sidebar-row-inset, 8px) 2px;
   flex-shrink: 0;
 }
 
@@ -10,16 +10,18 @@
   align-items: center;
   gap: var(--cx-sidebar-icon-gap, 8px);
   width: 100%;
-  min-height: 34px;
-  padding: 5px
+  height: var(--cx-sidebar-row-height, 34px);
+  min-height: var(--cx-sidebar-row-height, 34px);
+  padding: 0
     calc(var(--cx-sidebar-axis-start, 20px) - var(--cx-sidebar-row-inset, 8px));
   border: 0;
-  border-radius: 9px;
+  border-radius: 8px;
   background: transparent;
   color: var(--cx-text, inherit);
   font: inherit;
   font-size: 13px;
   font-weight: 500;
+  line-height: 1.35;
   text-align: start;
   cursor: pointer;
   box-sizing: border-box;
@@ -72,7 +74,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  border-radius: 9px;
+  border-radius: 8px;
 }
 
 .cx-archived-item:hover {
@@ -255,8 +257,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  min-height: 28px;
+  height: var(--cx-sidebar-row-height, 34px);
+  min-height: var(--cx-sidebar-row-height, 34px);
   padding: 0;
+  border-radius: 8px;
+  box-sizing: border-box;
 }
 
 .cx-group-toggle {
@@ -265,7 +270,9 @@
   gap: var(--cx-sidebar-icon-gap, 8px);
   flex: 1;
   min-width: 0;
-  padding: 4px
+  height: var(--cx-sidebar-row-height, 34px);
+  min-height: var(--cx-sidebar-row-height, 34px);
+  padding: 0
     calc(var(--cx-sidebar-axis-start, 20px) - var(--cx-sidebar-row-inset, 8px));
   border: 0;
   border-radius: 8px;
@@ -278,6 +285,7 @@
   line-height: 1.35;
   text-align: start;
   cursor: pointer;
+  box-sizing: border-box;
 }
 
 .cx-group-toggle:hover {
@@ -413,7 +421,7 @@
 
 .cx-conversation-item {
   position: relative;
-  border-radius: 9px;
+  border-radius: 8px;
   overflow: hidden;
 }
 
@@ -456,14 +464,16 @@
   align-items: center;
   gap: var(--cx-sidebar-icon-gap, 8px);
   width: 100%;
-  min-height: 34px;
-  padding: 5px 8px;
+  height: var(--cx-sidebar-row-height, 34px);
+  min-height: var(--cx-sidebar-row-height, 34px);
+  padding: 0 8px;
   border: 0;
-  border-radius: 9px;
+  border-radius: 8px;
   background: transparent;
   color: var(--cx-text, inherit);
   font: inherit;
   font-size: 13px;
+  line-height: 1.35;
   text-align: start;
   cursor: pointer;
   box-sizing: border-box;

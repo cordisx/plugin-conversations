@@ -8,6 +8,7 @@ import type {
 import type { ArchivedMutationTracker, ReconcileSnapshotToken } from './archived-sessions.js'
 import type { ProviderIconMap } from './brand-icons.js'
 import type { StagedTurnFile } from './composer-attachments.js'
+import type { RuntimeDefaultPolicyMap } from './execution-policy-preference.js'
 import type { PendingFileHandoffBatch, PendingFileHandoffCallbacks } from './file-handoff-store.js'
 import type { Copy } from './locales.js'
 import type { OrganizationState } from './organization.js'
@@ -42,6 +43,7 @@ export type ChatPaneProps = {
   models: readonly CordisXModelDescriptor[]
   catalogSessions?: readonly CordisXSessionSummary[]
   runtimeTargets?: readonly RuntimeTarget[]
+  runtimeDefaultPolicies?: RuntimeDefaultPolicyMap
   providerIcons?: ProviderIconMap
   target: Ref
   narrow?: boolean

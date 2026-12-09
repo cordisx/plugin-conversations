@@ -1,0 +1,249 @@
+/* Sidebar display/filter rules active chip bar and rule configuration modal dialog. */
+
+.cx-rules-active-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px var(--cx-column-inset, 12px);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 38%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--cx-primary, currentColor) 5%,
+    transparent
+  );
+  font-size: 11.5px;
+  line-height: 1.35;
+  flex-shrink: 0;
+}
+
+.cx-rules-active-bar[data-bypass="true"] {
+  background: color-mix(in srgb, currentColor 3.5%, transparent);
+}
+
+.cx-rules-active-summary {
+  color: var(--cx-muted, inherit);
+  font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-rules-active-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.cx-rules-chip-btn {
+  padding: 1px 6px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 65%, transparent);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cx-text, inherit);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cx-rules-chip-btn:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+}
+
+.cx-rules-chip-btn:focus-visible,
+.cx-rules-close-btn:focus-visible,
+.cx-rules-delete-btn:focus-visible,
+.cx-rules-select:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 1px;
+}
+
+.cx-rules-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483620;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgb(0 0 0 / 48%);
+}
+
+.cx-rules-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(560px, calc(100vw - 32px));
+  max-height: min(620px, calc(100vh - 32px));
+  padding: 16px 18px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 18%, transparent));
+  border-radius: 13px;
+  background: var(--cx-surface-raised, var(--cx-surface, Canvas));
+  color: var(--cx-text, CanvasText);
+  box-shadow: 0 18px 54px var(--cx-shadow, rgb(0 0 0 / 36%));
+  box-sizing: border-box;
+}
+
+.cx-rules-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.cx-rules-dialog-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.cx-rules-dialog-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.cx-rules-dialog-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--cx-muted, inherit);
+  line-height: 1.45;
+}
+
+.cx-rules-close-btn,
+.cx-rules-delete-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--cx-muted, inherit);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.cx-rules-close-btn:hover,
+.cx-rules-delete-btn:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+  color: var(--cx-text, inherit);
+}
+
+.cx-rules-delete-btn:hover {
+  color: var(--cx-danger, inherit);
+}
+
+.cx-rules-add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 75%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--cx-surface, Canvas) 65%, transparent);
+}
+
+.cx-rules-add-selects {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cx-rules-add-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cx-rules-select {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 20%, transparent));
+  border-radius: 7px;
+  background: var(--cx-surface, transparent);
+  color: var(--cx-text, inherit);
+  font: inherit;
+  font-size: 12px;
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.cx-rules-select-compact {
+  padding: 0 5px;
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+
+.cx-rules-pattern-input {
+  flex: 1;
+}
+
+.cx-rules-error {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--cx-danger, inherit);
+}
+
+.cx-rules-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 72px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.cx-rules-empty {
+  margin: 16px 8px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--cx-muted, inherit);
+  line-height: 1.5;
+}
+
+.cx-rules-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 65%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, currentColor 2%, transparent);
+}
+
+.cx-rules-item[data-rule-enabled="false"] {
+  opacity: 0.6;
+}
+
+.cx-rules-item[data-rule-invalid="true"] {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-danger, currentColor) 55%,
+    transparent
+  );
+}
+
+.cx-rules-item-input {
+  min-width: 90px;
+  flex: 1;
+}
+
+.cx-rules-dialog-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}

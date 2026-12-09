@@ -237,6 +237,7 @@
 }
 .cx-trigger-icon-only {
   padding-inline: 6px;
+  gap: 4px;
 }
 .cx-brand-icon {
   width: 16px;
@@ -251,6 +252,10 @@
 .cx-model-trigger .cx-brand-icon {
   width: 14px;
   height: 14px;
+}
+.cx-model-trigger.cx-trigger-icon-only .cx-brand-icon {
+  width: 16px;
+  height: 16px;
 }
 .cx-model-trigger-caret {
   display: block;
@@ -612,10 +617,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 3px;
   min-width: 28px;
   min-height: 28px;
-  padding: 2px 7px;
+  padding: 2px 6px;
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
@@ -631,12 +636,6 @@
     background-color 120ms ease,
     border-color 120ms ease,
     color 120ms ease;
-}
-.cx-subcard-runtime-label {
-  max-width: 8.5rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .cx-subcard-runtime-btn:hover:not(:disabled),
 .cx-subcard-runtime-btn[aria-expanded="true"] {
