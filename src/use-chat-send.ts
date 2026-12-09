@@ -9,6 +9,7 @@ import type { useChatTargetState } from './pending-target-bar.js'
 import type { QuoteChip } from './quote-attachment.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import { type Draft, type DraftAnnotation, type Notebook, type Ref, sameDraft } from './session.js'
+import type { CordisXStagedAttachment } from './staged-attachments.js'
 import type { ComposerFilesController } from './use-composer-files.js'
 import { restoreComposedUnsentDraft, type useComposerQuotes } from './use-composer-quotes.js'
 import type { useFileReceiptReconciliation } from './use-file-receipt-reconciliation.js'
@@ -27,6 +28,7 @@ export async function dispatchComposedChatSend(input: {
   readonly expectedTurnId?: string
   readonly overrideText?: string
   readonly hasFiles: boolean
+  readonly stagedAttachments?: readonly CordisXStagedAttachment[]
   readonly quotesSnapshot: readonly QuoteChip[]
   readonly annotationsSnapshot: readonly DraftAnnotation[]
   readonly models: readonly CordisXModelDescriptor[]
@@ -60,6 +62,7 @@ export async function dispatchComposedChatSend(input: {
     expectedTurnId,
     overrideText,
     hasFiles,
+    stagedAttachments,
     quotesSnapshot,
     annotationsSnapshot,
     models,
@@ -180,6 +183,8 @@ export async function dispatchComposedChatSend(input: {
     await restoreUnsentDraft()
     throw Error('code' in outcome ? outcome.code : 'rejected')
   }
+  const stagedSnapshot = stagedAttachments
+    ?? (overrideText === undefined ? [...composerFiles.readyStagedAttachments] : [])
   try {
     await sendSessionTextTurn({
       t,
@@ -188,6 +193,7 @@ export async function dispatchComposedChatSend(input: {
       book,
       target,
       source,
+      ...(stagedSnapshot.length ? { stagedAttachments: stagedSnapshot } : {}),
       mode,
       models,
       runtimeTargets,
@@ -208,6 +214,7 @@ export async function dispatchComposedChatSend(input: {
         )
       },
       onSubmitted: () => {
+        if (stagedSnapshot.length > 0) composerFiles.consumeStagedAttachments(stagedSnapshot.map(item => item.id))
         onClearSentMeta()
         if (live()) {
           liveTurn.markSubmittedTurn({

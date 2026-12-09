@@ -14,6 +14,7 @@ import type { CreateSettingsPayload } from './create-settings.js'
 import { buildPendingCreateFileMigration } from './draft-files-client.js'
 import { dispatchFilesWithReceipt } from './file-receipt.js'
 import { dispatch, type Draft, Notebook, outgoing, same, sameDraft } from './session.js'
+import type { CordisXStagedAttachment } from './staged-attachments.js'
 
 type CreateTaskInput = Omit<Parameters<CordisXPlatform['tasks']['create']>[0], 'settings' | 'cwd'> & {
   readonly cwd?: string
@@ -61,6 +62,7 @@ export async function createFirstMessage({
   settings,
   draft,
   files,
+  stagedAttachments,
   live,
 }: {
   platform: CordisXPlatform
@@ -70,10 +72,12 @@ export async function createFirstMessage({
   settings?: CreateSettingsPayload
   draft: Draft
   files?: readonly StagedTurnFile[]
+  stagedAttachments?: readonly CordisXStagedAttachment[]
   live: () => boolean
 }): Promise<CreateFirstMessageResult> {
   const draftEditVersion = journal.currentDraftEditVersion()
   const hasFiles = !!files && files.length > 0
+  const hasStaged = !!stagedAttachments && stagedAttachments.length > 0
   let fileMessage = ''
   if (hasFiles) {
     const status = platform.status()
@@ -88,6 +92,8 @@ export async function createFirstMessage({
     })
     if (!check.allowed) throw Error(blockReasonToDiagnosticCode(check.blockReason))
     fileMessage = formatTurnMessageWithFiles(draft)
+  } else if (hasStaged) {
+    formatTurnMessageWithFiles(draft)
   } else {
     outgoing(draft)
   }
@@ -259,7 +265,17 @@ export async function createFirstMessage({
   }
 
   try {
-    await dispatch(platform, destination, readChat, draft, 'send', undefined, live)
+    await dispatch(
+      platform,
+      destination,
+      readChat,
+      draft,
+      'send',
+      undefined,
+      live,
+      undefined,
+      hasStaged ? stagedAttachments : undefined,
+    )
     const turnId = destination.data.receipt?.turn
     return {
       status: 'created',

@@ -1,0 +1,21 @@
+export const attachmentStrings = {
+  'attach.hint.path.files': [
+    '图片与任意文件（按路径引用）',
+    'Images & any files (by path)',
+  ],
+  'attach.staged.list': ['已添加的附件', 'Attached files'],
+  'attach.staged.uploading': ['正在上传…', 'Uploading…'],
+  'attach.staged.uploading.file': ['上传中', 'Uploading'],
+  'attach.staged.drop.hint': ['松开以添加文件', 'Drop files to attach'],
+  'attach.staged.path.label': ['本地路径', 'Local path'],
+  'attach.staged.error.count': ['单轮最多附加 10 个文件', 'Up to 10 files per turn'],
+  'attach.staged.error.size': ['单个文件不能超过 25 MB', 'Each file must be ≤ 25 MB'],
+  'attach.staged.error.total': ['单轮附件合计不能超过 50 MB', 'Combined attachments must be ≤ 50 MB'],
+  'attach.staged.error.empty': ['文件为空（需至少 1 字节）', 'File is empty (at least 1 byte)'],
+  'attach.staged.error.upload': ['附件上传失败', 'Failed to upload attachment'],
+  'attach.staged.error.name': ['文件名无效', 'Invalid file name'],
+  'attach.staged.cancel': ['取消上传', 'Cancel upload'],
+  'attach.staged.remove': ['移除附件', 'Remove attachment'],
+  'attach.staged.dismiss': ['关闭', 'Dismiss'],
+  'attach.staged.sending.wait': ['等待附件上传完成…', 'Waiting for attachments to finish uploading…'],
+} as const
