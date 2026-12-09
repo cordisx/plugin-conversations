@@ -26,6 +26,47 @@ export type PollSessionOnceOutcome =
   | { readonly status: 'unsupported' }
   | { readonly status: 'error'; readonly code: string; readonly stopFallback?: boolean }
 
+export type LivePollFailureHandling = {
+  readonly stopPolling: boolean
+  readonly disableFallback: boolean
+  readonly errorMessage?: string
+}
+
+function isDocumentForeground(explicit?: boolean): boolean {
+  if (explicit !== undefined) return explicit
+  return typeof document === 'undefined' ? true : document.visibilityState !== 'hidden'
+}
+
+export function resolveLivePollFailure(input: {
+  readonly result: Exclude<PollSessionOnceOutcome, { readonly status: 'read' }>
+  readonly running: boolean
+  readonly foreground: boolean
+  readonly t: Copy
+}): LivePollFailureHandling {
+  const { result, running, foreground, t } = input
+  if (result.status === 'error') {
+    return {
+      stopPolling: true,
+      disableFallback: false,
+      ...(running ? { errorMessage: diagnostic(Error(result.code), t) } : {}),
+    }
+  }
+  if (result.status === 'unauthorized' && result.stopFallback) {
+    return {
+      stopPolling: true,
+      disableFallback: true,
+      ...(running ? { errorMessage: diagnostic(Error('permission-denied'), t) } : {}),
+    }
+  }
+  // Background-read unauthorized/unsupported without a denied `tasks.read` fallback:
+  // If hidden mid-flight, stay paused to resume when visible; otherwise stop quietly
+  // without displaying internal background-read jargon banners.
+  return {
+    stopPolling: foreground,
+    disableFallback: false,
+  }
+}
+
 export function resolveLivePollIntervalMs(input: {
   readonly running: boolean
   readonly awaitingInitialTurnReadback: boolean
@@ -39,10 +80,10 @@ export function resolveLivePollIntervalMs(input: {
  * Poll a session once:
  * - Always attempts non-prompting `readInBackground` (`readIfAuthorized`) first.
  * - Whenever initial session `tasks.read` already succeeded in this view
- *   (`allowAuthorizedReadFallback === true`), falls back to `readTaskPaginated` (`tasks.read`)
- *   if `readIfAuthorized` returns `unauthorized`/`unsupported` (both during active runs and
- *   on idle ticks so sessions driven externally stay smoothly updated without showing a false
- *   permission banner).
+ *   (`allowAuthorizedReadFallback === true`) and the tab is in the foreground
+ *   (`document.visibilityState !== 'hidden'`), falls back to `readTaskPaginated` (`tasks.read`)
+ *   if `readIfAuthorized` returns `unauthorized`/`unsupported` (both during active runs —
+ *   including sessions started externally from Desktop/CLI — and on idle ticks).
  * - Stops immediately (`stopFallback: true`) if `tasks.read` itself denies permission so a
  *   poll loop can never prompt repeatedly.
  */
@@ -51,6 +92,7 @@ export async function pollSessionOnce(input: {
   readonly target: Ref
   readonly running: boolean
   readonly allowAuthorizedReadFallback: boolean
+  readonly foreground?: boolean
   readonly readBackgroundFn?: typeof readInBackground
   readonly readPaginatedFn?: typeof readTaskPaginated
 }): Promise<PollSessionOnceOutcome> {
@@ -64,6 +106,7 @@ export async function pollSessionOnce(input: {
   if (
     (bg.status === 'unauthorized' || bg.status === 'unsupported')
     && input.allowAuthorizedReadFallback
+    && isDocumentForeground(input.foreground)
   ) {
     const fallback = await readPaginatedFn(input.platform, {
       session: input.target,
@@ -128,8 +171,9 @@ export function useLiveSessionPoll(input: {
   useEffect(() => {
     if (!book || (!chat && !awaitingInitialTurnReadback)) return
     let ended = false
+    let stopped = false
     const tick = async () => {
-      if (ended || !aliveRef.current || document.visibilityState === 'hidden') return
+      if (ended || stopped || !aliveRef.current || document.visibilityState === 'hidden') return
       try {
         const ticket = callbacksRef.current.beginReadTicket()
         const result = await pollSessionOnce({
@@ -139,16 +183,21 @@ export function useLiveSessionPoll(input: {
           allowAuthorizedReadFallback: allowAuthorizedReadFallback && !fallbackDisabledRef.current,
         })
         if (result.status !== 'read') {
-          if (result.status === 'unauthorized' && result.stopFallback) {
+          const failure = resolveLivePollFailure({
+            result,
+            running,
+            foreground: isDocumentForeground(),
+            t,
+          })
+          if (failure.disableFallback) {
             fallbackDisabledRef.current = true
           }
-          clearInterval(poll)
-          if (running && aliveRef.current) {
-            callbacksRef.current.showError(
-              result.status === 'error'
-                ? diagnostic(Error(result.code), t)
-                : t(result.status === 'unauthorized' ? 'background.authorization' : 'background.unsupported'),
-            )
+          if (failure.stopPolling) {
+            stopped = true
+            clearInterval(poll)
+          }
+          if (failure.errorMessage && aliveRef.current) {
+            callbacksRef.current.showError(failure.errorMessage)
           }
           return
         }
@@ -165,6 +214,7 @@ export function useLiveSessionPoll(input: {
         callbacksRef.current.sync()
       } catch (e) {
         if (aliveRef.current) {
+          stopped = true
           callbacksRef.current.showError(diagnostic(e, t))
           clearInterval(poll)
         }
@@ -172,10 +222,10 @@ export function useLiveSessionPoll(input: {
     }
     const intervalMs = resolveLivePollIntervalMs({ running, awaitingInitialTurnReadback })
     const poll = setInterval(() => {
-      void actionsRef.current.refresh(tick)
+      if (!stopped) void actionsRef.current.refresh(tick)
     }, intervalMs)
     const visible = () => {
-      if (document.visibilityState === 'visible') void actionsRef.current.refresh(tick)
+      if (!stopped && document.visibilityState === 'visible') void actionsRef.current.refresh(tick)
     }
     document.addEventListener('visibilitychange', visible)
     return () => {
@@ -195,7 +245,7 @@ export function useLiveSessionPoll(input: {
   ])
 }
 
-/** Combine self-initiated optimistic turn display, reconciliation, and live polling in one hook. */
+/** Combine optimistic turn display, reconciliation, and foreground live polling in one hook. */
 export function useLiveSessionTurn(input: {
   readonly t: Copy
   readonly platform: CordisXPlatform
@@ -215,7 +265,6 @@ export function useLiveSessionTurn(input: {
 }) {
   const { t, platform, target, book, chat, initialLiveTurn, actionsRef, aliveRef, showError, sync } = input
   const isFreshLiveTurn = Boolean(initialLiveTurn && Date.now() - initialLiveTurn.createdAt < 120_000)
-  const [selfInitiatedWatch, setSelfInitiatedWatch] = useState<boolean>(() => isFreshLiveTurn)
   const [initialReadOk, setInitialReadOk] = useState<boolean>(() =>
     Boolean(isFreshLiveTurn && initialLiveTurn?.initialProjection)
   )
@@ -270,7 +319,7 @@ export function useLiveSessionTurn(input: {
     chat,
     running: pollRunning,
     awaitingInitialTurnReadback,
-    allowAuthorizedReadFallback: selfInitiatedWatch && initialReadOk,
+    allowAuthorizedReadFallback: initialReadOk,
     actionsRef,
     aliveRef,
     beginReadTicket: input.beginReadTicket,
@@ -278,11 +327,6 @@ export function useLiveSessionTurn(input: {
     onReadSucceeded: c => {
       const reconciledLocal = !localPendingTurn || isOptimisticTurnReconciled(c.turns, localPendingTurn)
       if (localPendingTurn && reconciledLocal) setLocalPendingTurn(undefined)
-      const stillRunning = !!active(c)
-        || (book?.data.receipt?.state === 'accepted' && !book.data.receipt.turnOutcome)
-        || (book?.data.queue.length ?? 0) > 0
-      if (!stillRunning && reconciledLocal) setSelfInitiatedWatch(false)
-      showError(prev => (prev === t('background.authorization') ? '' : prev))
     },
     showError: msg => showError(msg),
     sync,
@@ -298,7 +342,6 @@ export function useLiveSessionTurn(input: {
       readonly draft: Draft
       readonly baselineTurnCount: number
     }) => {
-      setSelfInitiatedWatch(true)
       if (submitted.mode === 'send') {
         setLocalPendingTurn({
           ...(submitted.turnId ? { turnId: submitted.turnId } : {}),

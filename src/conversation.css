@@ -529,14 +529,17 @@
   padding-top: 0.2rem;
 }
 .cx-turn-state {
-  font-size: 0.74rem;
-  font-weight: 500;
-  opacity: 0.62;
+  font-size: 0.72rem;
+  font-weight: 400;
+  opacity: 0.56;
 }
-.cx-turn-state[data-state="in-progress"],
+.cx-turn-state[data-state="in-progress"] {
+  font-weight: 500;
+  opacity: 0.76;
+}
 .cx-turn-state[data-state="failed"],
 .cx-turn-state[data-state="interrupted"] {
-  opacity: 0.9;
+  opacity: 0.62;
 }
 .cx-chat-question {
   display: flex;

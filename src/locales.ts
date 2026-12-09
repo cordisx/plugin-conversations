@@ -59,7 +59,6 @@ const strings = {
     'Check the current request before replying again.',
   ],
   'question.closed': ['问题已结束或已由其他客户端处理。', 'The question closed or another client handled it.'],
-  'retry.draft': ['将上次输入放入草稿', 'Copy previous input to draft'],
   'permission-denied': ['本次操作未获授权。', 'Permission was denied.'],
   'adapter-unavailable': [
     '当前运行时连接暂不可执行此写入操作；历史记录可直接查看，如需继续对话可切换可用模型接续。',
@@ -454,14 +453,6 @@ const strings = {
   'handoff.incomplete': [
     '当前历史含无法转移的内容，草稿已保留',
     'Current history contains content that cannot be transferred; draft retained.',
-  ],
-  'background.authorization': [
-    '需要允许持续读取此会话才能自动更新',
-    'Allow background reading of this chat to enable auto-refresh.',
-  ],
-  'background.unsupported': [
-    '当前 Host 不支持自动更新',
-    'Auto-refresh is not supported on this Host.',
   ],
   'incompatible': [
     '草稿格式暂不兼容，已保留原数据',
