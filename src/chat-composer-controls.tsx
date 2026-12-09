@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { KeyboardEvent, RefObject } from 'cordisx/react'
+import { type KeyboardEvent, type RefObject, useEffect, useRef, useState } from 'cordisx/react'
 import { Button } from 'cordisx/ui'
 import type { CordisXPlatform, CordisXSessionProjection } from 'cordisx/contracts'
 import { SendArrow } from './brand-icons.js'
@@ -10,6 +10,24 @@ import type { RuntimeTarget } from './runtime-targets.js'
 import { active, type Draft, key, type Notebook, type Ref } from './session.js'
 
 export type FastOpState = { readonly status: 'pending' | 'unconfirmed' | 'failed'; readonly targetKey: string }
+
+/** Transient toast/feedback state with automatic unmount cleanup. */
+export function useTransientFeedback(live: () => boolean, durationMs = 2600): readonly [string, (msg: string) => void] {
+  const [feedback, setFeedback] = useState('')
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => {
+    if (timerRef.current !== undefined) clearTimeout(timerRef.current)
+  }, [])
+  const trigger = (message: string) => {
+    if (timerRef.current !== undefined) clearTimeout(timerRef.current)
+    setFeedback(message)
+    timerRef.current = setTimeout(() => {
+      timerRef.current = undefined
+      if (live()) setFeedback('')
+    }, durationMs)
+  }
+  return [feedback, trigger] as const
+}
 
 export async function reconcilePendingContinuationOnMount(input: {
   platform: CordisXPlatform

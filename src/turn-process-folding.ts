@@ -8,6 +8,12 @@ export type FoldedTurnSegment =
   | { readonly kind: 'message'; readonly item: CordisXTaskContentItem; readonly itemIndex: number }
   | { readonly kind: 'standalone'; readonly item: CordisXTaskContentItem; readonly itemIndex: number }
   | {
+    readonly kind: 'mcp-app'
+    readonly item: CordisXTaskContentItem
+    readonly itemIndex: number
+    readonly projection: ResolvedActivityProjection
+  }
+  | {
     readonly kind: 'notable-tool'
     readonly item: CordisXTaskContentItem
     readonly itemIndex: number
@@ -52,6 +58,7 @@ export function foldFinishedTurnSegments(
   items: readonly CordisXTaskContentItem[],
   turnState: CordisXTurnProjection['state'],
   foldingRules?: readonly TurnFoldingRule[],
+  mcpAppItemIds?: ReadonlySet<string>,
 ): readonly FoldedTurnSegment[] {
   const isFinished = turnState !== 'in-progress'
   const lastActivityIndex = items.findLastIndex(
@@ -111,6 +118,11 @@ export function foldFinishedTurnSegments(
     if (projection.kind === 'error' || projection.kind === 'unknown') {
       flushRun()
       segments.push({ kind: 'standalone', item, itemIndex })
+      continue
+    }
+    if (projection.kind === 'tool' && mcpAppItemIds?.has(item.id)) {
+      flushRun()
+      segments.push({ kind: 'mcp-app', item, itemIndex, projection })
       continue
     }
     if (isFinished && isUnfoldedNotableToolCall(item, projection, foldingRules)) {

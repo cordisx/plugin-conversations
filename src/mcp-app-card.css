@@ -1,0 +1,266 @@
+/* Inline SEP-1865 MCP App sandboxed card inside Web Chat turns. */
+
+.cx-mcp-app-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: min(46rem, 100%);
+  min-width: 0;
+  border-radius: 12px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 82%, transparent);
+  background: var(--cx-surface-raised, var(--cx-surface, transparent));
+  color: var(--cx-text, inherit);
+  overflow: hidden;
+  box-sizing: border-box;
+  transition:
+    max-width 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.cx-mcp-app-card[data-prefers-border="false"] {
+  border-color: transparent;
+  background: transparent;
+}
+
+.cx-mcp-app-card[data-wide="true"] {
+  max-width: 100%;
+}
+
+.cx-mcp-app-card[data-highlighted="true"] {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-primary, #5b9bd5) 56%,
+    transparent
+  );
+  box-shadow: 0 0 0 2px
+    color-mix(in srgb, var(--cx-primary, #5b9bd5) 22%, transparent);
+}
+
+.cx-mcp-app-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  padding: 5px 8px 5px 10px;
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 60%, transparent);
+  background: color-mix(in srgb, currentColor 2.6%, transparent);
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.cx-mcp-app-card[data-collapsed="true"] > .cx-mcp-app-header {
+  border-bottom-color: transparent;
+}
+
+.cx-mcp-app-card[data-prefers-border="false"] > .cx-mcp-app-header {
+  padding-inline: 2px;
+  border-bottom-color: transparent;
+  background: transparent;
+}
+
+.cx-mcp-app-identity {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.cx-mcp-app-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--cx-primary, #5b9bd5) 14%, transparent);
+  color: color-mix(
+    in srgb,
+    var(--cx-primary, #5b9bd5) 84%,
+    var(--cx-text, currentColor)
+  );
+}
+
+.cx-mcp-app-icon-svg {
+  display: block;
+  width: 12px;
+  height: 12px;
+}
+
+.cx-mcp-app-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--cx-text, inherit);
+}
+
+.cx-mcp-app-server-badge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 12rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 72%, transparent);
+  background: color-mix(in srgb, currentColor 4%, transparent);
+  color: var(--cx-muted, inherit);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 1;
+}
+
+.cx-mcp-app-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.cx-mcp-app-ctrl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cx-muted, inherit);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.cx-mcp-app-ctrl-btn:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+  color: var(--cx-text, inherit);
+}
+
+.cx-mcp-app-ctrl-btn[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--cx-primary, #5b9bd5) 14%, transparent);
+  color: color-mix(
+    in srgb,
+    var(--cx-primary, #5b9bd5) 86%,
+    var(--cx-text, currentColor)
+  );
+}
+
+.cx-mcp-app-ctrl-btn:focus-visible {
+  outline: 2px solid var(--cx-focus, var(--cx-primary, currentColor));
+  outline-offset: -1px;
+}
+
+.cx-mcp-app-ctrl-svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+.cx-mcp-app-stage {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  background: var(--cx-surface, transparent);
+}
+
+.cx-mcp-app-card[data-prefers-border="false"] > .cx-mcp-app-stage {
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.cx-mcp-app-iframe {
+  display: block;
+  width: 100%;
+  min-height: 80px;
+  max-height: 1200px;
+  border: 0;
+  background: transparent;
+  transition: height 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.cx-mcp-app-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  font-size: 12px;
+  color: var(--cx-muted, inherit);
+}
+
+.cx-mcp-app-loading-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cx-primary, currentColor);
+  animation: cx-mcp-app-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes cx-mcp-app-pulse {
+  0%, 100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.cx-mcp-app-raw-drawer {
+  border-top: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 65%, transparent);
+  background: color-mix(in srgb, currentColor 2.2%, transparent);
+  padding: 8px 10px;
+}
+
+.cx-mcp-app-raw-pre {
+  margin: 0;
+  max-height: 16rem;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--cx-text, inherit);
+}
+
+.cx-mcp-app-raw-empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--cx-muted, inherit);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-mcp-app-card,
+  .cx-mcp-app-ctrl-btn,
+  .cx-mcp-app-iframe {
+    transition: none;
+  }
+
+  .cx-mcp-app-loading-dot {
+    animation: none;
+    opacity: 0.8;
+  }
+}
+
+@media (max-width: 760px) {
+  .cx-mcp-app-card {
+    max-width: 100%;
+    border-radius: 10px;
+  }
+
+  .cx-mcp-app-server-badge {
+    max-width: 7.5rem;
+  }
+}

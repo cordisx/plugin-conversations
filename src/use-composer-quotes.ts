@@ -8,6 +8,7 @@ import {
   type QuoteChip,
   removeLastQuoteChip,
   removeQuoteChip,
+  replaceQuoteChipByOrigin,
   resolveQuoteRoleLabel,
   sameQuoteChip,
   shouldRemoveLastQuoteOnBackspace,
@@ -202,6 +203,42 @@ export function useComposerQuotes(input: {
     onFocusComposer?.()
   }
 
+  const replaceAppContextChip = (input: {
+    readonly originSummary: string
+    readonly roleLabel: string
+    readonly excerpt?: string
+    readonly turnId?: string
+  }): { readonly ok: boolean; readonly cleared?: boolean } => {
+    const result = replaceQuoteChipByOrigin(
+      quotesRef.current,
+      input.originSummary,
+      input.excerpt
+        ? {
+          excerpt: input.excerpt,
+          roleLabel: input.roleLabel,
+          ...(input.turnId ? { turnId: input.turnId } : {}),
+        }
+        : undefined,
+    )
+    if (!result.ok) {
+      if (result.reason === 'limit-count' && live()) {
+        onError(
+          isZhCopy(t)
+            ? `最多同时引用 ${MAX_QUOTE_CHIPS} 条内容，请先移除部分引用标签。`
+            : `At most ${MAX_QUOTE_CHIPS} quotes can be attached at once. Remove one before adding another.`,
+        )
+      }
+      return { ok: false }
+    }
+    if ('cleared' in result) {
+      if (result.quotes.length !== quotesRef.current.length) persist(result.quotes)
+      return { ok: true, cleared: true }
+    }
+    persist(result.quotes)
+    onClearRestoredDraft?.()
+    return { ok: true, cleared: false }
+  }
+
   return {
     quotes,
     loadFromBook,
@@ -211,6 +248,7 @@ export function useComposerQuotes(input: {
     clearSentQuotes,
     handleQuoteMessage,
     handleRemoveQuote,
+    replaceAppContextChip,
     handleBackspaceKeyDown,
   }
 }

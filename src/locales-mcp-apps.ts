@@ -1,0 +1,22 @@
+export const mcpAppStrings = {
+  'mcp.app.badge': ['MCP 应用', 'MCP App'],
+  'mcp.app.region': ['交互式 MCP 应用', 'Interactive MCP App'],
+  'mcp.app.loading': ['正在加载交互视图…', 'Loading interactive view…'],
+  'mcp.app.expand-wide': ['展开全宽', 'Expand full width'],
+  'mcp.app.restore-inline': ['恢复内联宽度', 'Restore inline width'],
+  'mcp.app.reload': ['重新加载', 'Reload app'],
+  'mcp.app.raw-show': ['查看原始输出', 'View raw output'],
+  'mcp.app.raw-hide': ['隐藏原始输出', 'Hide raw output'],
+  'mcp.app.collapse': ['折叠视图', 'Collapse view'],
+  'mcp.app.expand': ['展开视图', 'Expand view'],
+  'mcp.app.raw-empty': ['该工具调用没有文本输出。', 'No raw text output recorded for this tool call.'],
+  'mcp.app.context-label': ['MCP 应用上下文', 'MCP App context'],
+  'mcp.app.context-attached': ['已附加应用上下文到输入框', 'Attached app context to composer'],
+  'mcp.app.context-cleared': ['已清除应用上下文', 'Cleared app context'],
+  'mcp.app.message-sent': ['已发送应用消息', 'Sent app message'],
+  'mcp.app.message-drafted': ['已填入应用消息草稿', 'Drafted app message in composer'],
+  'mcp.app.render-error': [
+    '无法加载交互视图，已保留原始工具输出。',
+    'Interactive view unavailable; showing raw tool output.',
+  ],
+} as const

@@ -195,6 +195,28 @@ export function removeLastQuoteChip(quotes: readonly QuoteChip[]): readonly Quot
 }
 
 /**
+ * Replace (or clear when `input` is undefined/empty) an immutable context chip keyed by `originSummary`
+ * — used by SEP-1865 `ui/update-model-context` so an MCP App updates its single pending context chip cleanly.
+ */
+export function replaceQuoteChipByOrigin(
+  quotes: readonly QuoteChip[],
+  originSummary: string,
+  input?: Omit<QuoteChipInput, 'originSummary'>,
+): AddQuoteChipResult | { readonly ok: true; readonly quotes: readonly QuoteChip[]; readonly cleared: true } {
+  const normalizedOrigin = originSummary.replace(/\s+/gu, ' ').trim()
+  const withoutExisting = normalizedOrigin
+    ? quotes.filter(item => item.originSummary !== normalizedOrigin)
+    : quotes
+  if (!input || !input.excerpt.trim()) {
+    return { ok: true, quotes: withoutExisting, cleared: true }
+  }
+  return addQuoteChip(withoutExisting, {
+    ...input,
+    ...(normalizedOrigin ? { originSummary: normalizedOrigin } : {}),
+  })
+}
+
+/**
  * Determine whether Backspace in the composer input should remove the last collapsed quote chip:
  * only when the input is empty, the caret is at offset 0 with no selection, no modifiers are held,
  * IME composition is inactive, and at least one quote chip is attached.

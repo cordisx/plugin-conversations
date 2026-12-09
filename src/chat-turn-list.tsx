@@ -1,4 +1,4 @@
-import type { CordisXSessionProjection } from 'cordisx/contracts'
+import type { CordisXPlatform, CordisXSessionProjection } from 'cordisx/contracts'
 import { type KeyboardEvent as ReactKeyboardEvent, type RefObject, useEffect, useRef, useState } from 'cordisx/react'
 import { Button, Icon } from 'cordisx/ui'
 import { type ActivityContextMenuRequest, ActivityRunGroup } from './activity-run-group.js'
@@ -13,6 +13,12 @@ import { extractHistoricalDraftCandidate, type HistoricalDraftCandidate } from '
 import { type CapturedMessageSelection, FloatingSelectionBar, type SelectionRect } from './floating-selection-bar.js'
 import { parseUserAttachmentSummary } from './history-activity.js'
 import { type Copy, stateLabel } from './locales.js'
+import { McpAppCard } from './mcp-app-card.js'
+import {
+  type McpAppModelContextUpdateRequest,
+  type McpAppUiMessageRequest,
+  useMcpAppTurnResolver,
+} from './mcp-app-composer.js'
 import { MessageActionBar } from './message-action-bar.js'
 import { buildWholeMessageAnnotationTarget } from './message-annotations.js'
 import { type ContextMenuAction, MessageContextMenu } from './message-context-menu.js'
@@ -93,6 +99,7 @@ function extractSelectionRangeContext(sel: Selection, container: HTMLElement): S
 
 type Props = {
   readonly t: Copy
+  readonly platform?: CordisXPlatform
   readonly chat?: CordisXSessionProjection
   readonly error: string
   readonly logRef: RefObject<HTMLDivElement | null>
@@ -120,10 +127,15 @@ type Props = {
   readonly onOpenContinuationPeer?: (peerRef: Ref) => Promise<string | undefined>
   readonly onInspectTurnInTrace?: (turnId: string) => void
   readonly onLocateStepInTrace?: (turnId: string, stepId: string) => void
+  readonly onMcpAppMessage?: (
+    req: McpAppUiMessageRequest,
+  ) => Promise<{ readonly isError?: boolean; readonly _meta?: Readonly<Record<string, unknown>> } | void> | void
+  readonly onMcpAppModelContext?: (req: McpAppModelContextUpdateRequest) => Promise<void> | void
 }
 
 export function ChatTurnList({
   t,
+  platform,
   chat,
   error,
   logRef,
@@ -147,12 +159,18 @@ export function ChatTurnList({
   onOpenContinuationPeer,
   onInspectTurnInTrace,
   onLocateStepInTrace,
+  onMcpAppMessage,
+  onMcpAppModelContext,
 }: Props) {
   const [selection, setSelection] = useState<CapturedMessageSelection | undefined>(undefined)
   const [contextMenu, setContextMenu] = useState<OpenContextMenuState | undefined>(undefined)
   const [foldingRules, setFoldingRules] = useState<readonly TurnFoldingRule[]>(() => readTurnFoldingRules())
   const [foldingDialogOpen, setFoldingDialogOpen] = useState(false)
   const scrollFrameRef = useRef<number | undefined>(undefined)
+  const { mcpApps, resolvedItems: resolvedMcpApps, resolvedItemIds: mcpAppItemIds } = useMcpAppTurnResolver(
+    platform,
+    chat?.turns,
+  )
 
   useEffect(() => subscribeTurnFoldingRules(() => setFoldingRules(readTurnFoldingRules())), [])
   const selectionBarRef = useRef<HTMLDivElement>(null)
@@ -482,7 +500,7 @@ export function ChatTurnList({
                     ? turn.items.findLast(i => i.kind === 'user-message' && Boolean(i.text?.trim()))?.text
                     : undefined
                   const showFooter = turn.state !== 'completed' || !!retryableText
-                  const segments = foldFinishedTurnSegments(turn.items, turn.state, foldingRules)
+                  const segments = foldFinishedTurnSegments(turn.items, turn.state, foldingRules, mcpAppItemIds)
                   const lastRunIndex = segments.findLastIndex(segment => segment.kind === 'activity-run')
                   const lastTurnMessageId = resolveLastTurnMessageItemId(turn.items)
                   return (
@@ -509,6 +527,36 @@ export function ChatTurnList({
                                 highlightedStepId={highlightedStepId}
                                 t={t}
                                 onContextMenuRequest={request => openActivityContextMenu(turn.id, request)}
+                              />
+                            )
+                          }
+                          if (segment.kind === 'mcp-app') {
+                            const resolvedEntry = resolvedMcpApps.get(segment.item.id)
+                            const fallbackNode = (
+                              <ProjectedActivity
+                                item={segment.item}
+                                itemIndex={segment.itemIndex}
+                                turnState={turn.state}
+                                isLatestInActiveTurn={false}
+                                highlighted={highlightedStepId === segment.item.id}
+                                t={t}
+                                onContextMenuRequest={request => openActivityContextMenu(turn.id, request)}
+                              />
+                            )
+                            if (!resolvedEntry) return <div key={segment.item.id}>{fallbackNode}</div>
+                            return (
+                              <McpAppCard
+                                key={segment.item.id}
+                                t={t}
+                                item={segment.item}
+                                detected={resolvedEntry.detected}
+                                resolved={resolvedEntry.resolved}
+                                mcpApps={mcpApps}
+                                turnId={turn.id}
+                                highlighted={highlightedStepId === segment.item.id}
+                                fallback={fallbackNode}
+                                onSendMessage={onMcpAppMessage}
+                                onUpdateModelContext={onMcpAppModelContext}
                               />
                             )
                           }
