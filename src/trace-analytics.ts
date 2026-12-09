@@ -8,21 +8,83 @@ import {
 } from './history-activity.js'
 import { extractMessageCopyBody } from './message-interactions.js'
 import { displayTitle } from './prefix.js'
+import {
+  buildTraceRankingsAndTelemetry,
+  computeCacheHitRate,
+  computePercentile,
+  computeToolByteSplit,
+  DEFAULT_RANKING_LIMIT,
+  type ErrorHotspotEntry,
+  type HeavyToolCallEntry,
+  type LatencyTelemetrySource,
+  type LatencyTelemetrySummary,
+  type RawToolCallObservation,
+  type RawTurnObservation,
+  readMeasuredDurationMs,
+  readNormalizedUsage,
+  resolveItemDuration,
+  resolveTurnDuration,
+  type SlowToolCallEntry,
+  sortToolRankings,
+  type TokenTelemetrySource,
+  type ToolCallStatus,
+  type ToolRankingEntry,
+  type ToolRankingSortKey,
+  type TraceRankings,
+  type TupleTurnRankingEntry,
+  type TurnDurationRankingEntry,
+  type TurnRankingEntry,
+  type TurnTrendPoint,
+  utf8ByteLength,
+} from './trace-rankings.js'
+
+export {
+  computeCacheHitRate,
+  computePercentile,
+  computeToolByteSplit,
+  DEFAULT_RANKING_LIMIT,
+  type ErrorHotspotEntry,
+  type HeavyToolCallEntry,
+  type LatencyTelemetrySource,
+  type LatencyTelemetrySummary,
+  type SlowToolCallEntry,
+  sortToolRankings,
+  type TokenTelemetrySource,
+  type ToolCallStatus,
+  type ToolRankingEntry,
+  type ToolRankingSortKey,
+  type TraceRankings,
+  type TupleTurnRankingEntry,
+  type TurnDurationRankingEntry,
+  type TurnRankingEntry,
+  type TurnTrendPoint,
+}
 
 const CJK_RE = /[\u3400-\u4DBF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]/gu
 const HEAVY_STEP_CHARS = 4000
 const SLOW_STEP_MS = 10_000
 
 export type TokenTelemetryBreakdown = {
-  readonly source: 'measured' | 'estimated'
+  readonly source: TokenTelemetrySource
   readonly total: number
   readonly user: number
   readonly assistant: number
   readonly tool: number
   readonly reasoning: number
+  readonly reasoningSource?: 'measured' | 'estimated'
+  readonly reasoningShare?: number
   readonly input?: number
   readonly output?: number
   readonly cache?: number
+  readonly cachedInput?: number
+  readonly cacheCreation?: number
+  readonly cacheHitRate?: number
+  readonly avgPerTurn: number
+  readonly peakTurnTokens: number
+  readonly peakTurnIndex?: number
+  readonly peakContextTokens?: number
+  readonly contextWindow?: number
+  readonly contextWindowRatio?: number
 }
 
 export type ToolDistributionEntry = {
@@ -109,6 +171,9 @@ export type SessionTraceAnalytics = {
   readonly durationMs?: number
   readonly avgTurnDurationMs?: number
   readonly tokens: TokenTelemetryBreakdown
+  readonly latency: LatencyTelemetrySummary
+  readonly turnTrends: readonly TurnTrendPoint[]
+  readonly rankings: TraceRankings
   readonly tools: readonly ToolDistributionEntry[]
   readonly turns: readonly TurnTraceMetric[]
   readonly steps: readonly TraceStepEntry[]
@@ -219,52 +284,6 @@ function readFiniteNumber(obj: unknown, keys: readonly string[]): number | undef
   return undefined
 }
 
-function readTimestampMs(obj: unknown, keys: readonly string[]): number | undefined {
-  if (!obj || typeof obj !== 'object') return undefined
-  for (const k of keys) {
-    const v = Reflect.get(obj, k)
-    if (typeof v === 'number' && Number.isFinite(v) && v > 0) return v
-    if (typeof v === 'string' && v.trim()) {
-      const parsed = Date.parse(v)
-      if (Number.isFinite(parsed) && parsed > 0) return parsed
-    }
-  }
-  return undefined
-}
-
-function readDurationMs(obj: unknown): number | undefined {
-  const explicit = readFiniteNumber(obj, ['durationMs', 'elapsedMs', 'latencyMs'])
-  if (explicit !== undefined) return explicit
-  const start = readTimestampMs(obj, ['startedAt', 'createdAt', 'timestamp'])
-  const end = readTimestampMs(obj, ['completedAt', 'finishedAt', 'updatedAt'])
-  if (start !== undefined && end !== undefined && end >= start) {
-    return end - start
-  }
-  return undefined
-}
-
-function readUsageBlock(obj: unknown): {
-  readonly input?: number
-  readonly output?: number
-  readonly cache?: number
-  readonly total?: number
-} | undefined {
-  if (!obj || typeof obj !== 'object') return undefined
-  const usage = Reflect.get(obj, 'usage') ?? Reflect.get(obj, 'tokenUsage') ?? Reflect.get(obj, 'tokens')
-  if (!usage || typeof usage !== 'object') return undefined
-  const input = readFiniteNumber(usage, ['inputTokens', 'promptTokens', 'input_tokens', 'prompt_tokens'])
-  const output = readFiniteNumber(usage, ['outputTokens', 'completionTokens', 'output_tokens', 'completion_tokens'])
-  const cache = readFiniteNumber(usage, [
-    'cacheReadTokens',
-    'cachedInputTokens',
-    'cache_read_input_tokens',
-    'cachedTokens',
-  ])
-  const total = readFiniteNumber(usage, ['totalTokens', 'total_tokens'])
-  if (input === undefined && output === undefined && total === undefined) return undefined
-  return { input, output, cache, total }
-}
-
 /** Format compact numbers for KPI cards (`1.2k`, `45.8k`, `1.2M`). */
 export function formatCompactNumber(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return '0'
@@ -315,20 +334,7 @@ export function analyzeSessionTrace(
   let estToolTokens = 0
   let estReasoningTokens = 0
 
-  let measuredInput = 0
-  let measuredOutput = 0
-  let measuredCache = 0
-  let measuredTotal = 0
-  let hasMeasuredUsage = false
-
-  const sessionUsage = readUsageBlock(chat)
-  if (sessionUsage) {
-    hasMeasuredUsage = true
-    measuredInput = sessionUsage.input ?? 0
-    measuredOutput = sessionUsage.output ?? 0
-    measuredCache = sessionUsage.cache ?? 0
-    measuredTotal = sessionUsage.total ?? (measuredInput + measuredOutput)
-  }
+  const sessionUsage = readNormalizedUsage(chat)
 
   const toolMap = new Map<
     string,
@@ -344,6 +350,8 @@ export function analyzeSessionTrace(
 
   const steps: TraceStepEntry[] = []
   const issues: TraceIssueEntry[] = []
+  const turnObservations: RawTurnObservation[] = []
+  const toolCallObservations: RawToolCallObservation[] = []
   const rawTurns: Array<{
     turnId: string
     turnNumber: number
@@ -359,15 +367,9 @@ export function analyzeSessionTrace(
     assistantTokens: number
     toolTokens: number
     reasoningTokens: number
-    turnTokens: number
-    cumulativeTokens: number
-    durationMs?: number
+    estTurnTokens: number
     hasIssue: boolean
   }> = []
-
-  let cumulativeTokens = 0
-  let summedTurnDurationMs = 0
-  let turnsWithDuration = 0
 
   for (let tIndex = 0; tIndex < chat.turns.length; tIndex += 1) {
     const turn = chat.turns[tIndex]!
@@ -375,17 +377,7 @@ export function analyzeSessionTrace(
     const lastActivityIndex = turn.items.findLastIndex(
       i => i.kind !== 'user-message' && i.kind !== 'assistant-message',
     )
-
-    if (!sessionUsage) {
-      const turnUsage = readUsageBlock(turn)
-      if (turnUsage) {
-        hasMeasuredUsage = true
-        measuredInput += turnUsage.input ?? 0
-        measuredOutput += turnUsage.output ?? 0
-        measuredCache += turnUsage.cache ?? 0
-        measuredTotal += turnUsage.total ?? ((turnUsage.input ?? 0) + (turnUsage.output ?? 0))
-      }
-    }
+    const turnUsage = readNormalizedUsage(turn)
 
     let promptPreview = ''
     let messageCount = 0
@@ -395,17 +387,25 @@ export function analyzeSessionTrace(
     let turnCompactionCount = 0
     let turnRetryCount = 0
     let turnErrorItemCount = 0
+    let turnStepCount = 0
+    let turnPayloadBytes = 0
+    let currentToolStreak = 0
+    let maxConsecutiveTools = 0
+    let firstStepId: string | undefined
     let turnUserTokens = 0
     let turnAssistantTokens = 0
     let turnToolTokens = 0
     let turnReasoningTokens = 0
     let lastFailedToolName: string | undefined
+    const turnItemDurationsMs: number[] = []
 
     for (let itemIndex = 0; itemIndex < turn.items.length; itemIndex += 1) {
       const item = turn.items[itemIndex]!
+      turnPayloadBytes += utf8ByteLength(item.text)
       if (item.kind === 'user-message') {
         userMessageCount += 1
         messageCount += 1
+        currentToolStreak = 0
         const { body } = extractMessageCopyBody(item.text)
         if (!promptPreview) {
           const structured = parseCodexStructuredUserMessage(body)
@@ -422,6 +422,7 @@ export function analyzeSessionTrace(
       if (item.kind === 'assistant-message') {
         assistantMessageCount += 1
         messageCount += 1
+        currentToolStreak = 0
         const { body } = extractMessageCopyBody(item.text)
         const tok = estimateTextTokens(body)
         turnAssistantTokens += tok
@@ -437,7 +438,9 @@ export function analyzeSessionTrace(
       const text = item.text ?? ''
       const charCount = text.length
       const stepTokens = estimateTextTokens(text)
-      const stepDurationMs = readDurationMs(item)
+      const resolvedStepDuration = resolveItemDuration(item, turn.items.slice(itemIndex + 1))
+      const stepDurationMs = resolvedStepDuration.durationMs
+      if (stepDurationMs !== undefined) turnItemDurationsMs.push(stepDurationMs)
       const stepName = projection.name ?? projection.kind
       const preview = cleanSingleLinePreview(text, 76)
       const isError = projection.kind === 'error'
@@ -446,10 +449,14 @@ export function analyzeSessionTrace(
         || (projection.exitCode !== undefined && projection.exitCode !== 0)
       const isHeavy = charCount >= HEAVY_STEP_CHARS || (stepDurationMs !== undefined && stepDurationMs >= SLOW_STEP_MS)
       let isRetry = false
+      turnStepCount += 1
+      if (!firstStepId) firstStepId = item.id
 
       if (projection.kind === 'tool') {
         toolCallCount += 1
         turnToolCount += 1
+        currentToolStreak += 1
+        if (currentToolStreak > maxConsecutiveTools) maxConsecutiveTools = currentToolStreak
         turnToolTokens += stepTokens
         estToolTokens += stepTokens
 
@@ -480,10 +487,12 @@ export function analyzeSessionTrace(
         bucket.count += 1
         bucket.totalChars += charCount
         bucket.estTokens += stepTokens
+        let toolStatus: ToolCallStatus = 'completed'
         if (isError) {
           toolErrorCount += 1
           turnToolErrorCount += 1
           bucket.errorCount += 1
+          toolStatus = projection.state === 'declined' ? 'declined' : 'failed'
           lastFailedToolName = stepName
           issues.push({
             id: `tool-err:${turn.id}:${item.id}`,
@@ -498,6 +507,7 @@ export function analyzeSessionTrace(
         } else if (projection.state === 'in-progress') {
           toolInProgressCount += 1
           bucket.inProgressCount += 1
+          toolStatus = 'in-progress'
           lastFailedToolName = undefined
         } else {
           toolSuccessCount += 1
@@ -505,6 +515,27 @@ export function analyzeSessionTrace(
           lastFailedToolName = undefined
         }
         toolMap.set(stepName, bucket)
+
+        const itemUsage = readNormalizedUsage(item)
+        const measuredStepTokens = itemUsage?.total
+          ?? (itemUsage && (itemUsage.input !== undefined || itemUsage.output !== undefined)
+            ? (itemUsage.input ?? 0) + (itemUsage.output ?? 0)
+            : undefined)
+        toolCallObservations.push({
+          stepId: item.id,
+          turnId: turn.id,
+          turnIndex: turnNumber,
+          toolName: stepName,
+          rawText: text,
+          preview,
+          status: toolStatus,
+          ...(projection.exitCode !== undefined ? { exitCode: projection.exitCode } : {}),
+          isError,
+          estimatedTokens: stepTokens,
+          ...(measuredStepTokens !== undefined ? { measuredTokens: measuredStepTokens } : {}),
+          ...(stepDurationMs !== undefined ? { durationMs: stepDurationMs } : {}),
+          durationSource: resolvedStepDuration.source,
+        })
       } else if (projection.kind === 'reasoning') {
         reasoningCount += 1
         turnReasoningCount += 1
@@ -577,18 +608,29 @@ export function analyzeSessionTrace(
       })
     }
 
-    const turnDurationMs = readDurationMs(turn)
-    if (turnDurationMs !== undefined) {
-      summedTurnDurationMs += turnDurationMs
-      turnsWithDuration += 1
-    }
-
-    const turnTokens = turnUserTokens + turnAssistantTokens + turnToolTokens + turnReasoningTokens
-    cumulativeTokens += turnTokens
+    const resolvedTurnDuration = resolveTurnDuration(turn, turn.items, turnItemDurationsMs)
+    const estTurnTokens = turnUserTokens + turnAssistantTokens + turnToolTokens + turnReasoningTokens
+    const turnErrorCount = turnToolErrorCount + turnErrorItemCount
     const hasIssue = turn.state === 'failed'
       || turn.state === 'interrupted'
-      || turnToolErrorCount > 0
-      || turnErrorItemCount > 0
+      || turnErrorCount > 0
+
+    turnObservations.push({
+      turnId: turn.id,
+      turnIndex: turnNumber,
+      promptPreview,
+      toolCount: turnToolCount,
+      stepCount: turnStepCount,
+      reasoningCount: turnReasoningCount,
+      errorCount: turnErrorCount,
+      maxConsecutiveTools,
+      ...(firstStepId ? { firstStepId } : {}),
+      estimatedTokens: estTurnTokens,
+      payloadBytes: turnPayloadBytes,
+      ...(turnUsage ? { usage: turnUsage } : {}),
+      ...(resolvedTurnDuration.durationMs !== undefined ? { durationMs: resolvedTurnDuration.durationMs } : {}),
+      durationSource: resolvedTurnDuration.source,
+    })
 
     rawTurns.push({
       turnId: turn.id,
@@ -605,19 +647,55 @@ export function analyzeSessionTrace(
       assistantTokens: turnAssistantTokens,
       toolTokens: turnToolTokens,
       reasoningTokens: turnReasoningTokens,
-      turnTokens,
-      cumulativeTokens,
-      ...(turnDurationMs !== undefined ? { durationMs: turnDurationMs } : {}),
+      estTurnTokens,
       hasIssue,
     })
   }
 
-  const maxTurnTokens = rawTurns.reduce((max, item) => Math.max(max, item.turnTokens), 0)
+  const wallSpanMs = readMeasuredDurationMs(chat)
+  const enriched = buildTraceRankingsAndTelemetry({
+    providerId: chat.ref.providerId,
+    ...(sessionUsage ? { sessionUsage } : {}),
+    ...(wallSpanMs !== undefined ? { wallSpanMs } : {}),
+    estUserTokens,
+    estAssistantTokens,
+    estToolTokens,
+    estReasoningTokens,
+    turns: turnObservations,
+    toolCalls: toolCallObservations,
+  })
+
+  let cumulativeTokens = 0
+  let maxTurnTokens = 0
+  const turnRows = rawTurns.map(item => {
+    const turnTokens = enriched.resolvedTurnTokens.get(item.turnId) ?? item.estTurnTokens
+    const turnDurationMs = enriched.resolvedTurnDurations.get(item.turnId)
+    cumulativeTokens += turnTokens
+    if (turnTokens > maxTurnTokens) maxTurnTokens = turnTokens
+    return { item, turnTokens, cumulativeTokens, turnDurationMs }
+  })
   const finalCumulative = Math.max(1, cumulativeTokens)
-  const turns: TurnTraceMetric[] = rawTurns.map(item => ({
-    ...item,
-    weightPct: maxTurnTokens > 0 ? Math.max(6, Math.round((item.turnTokens / maxTurnTokens) * 100)) : 0,
-    cumulativePct: Math.max(4, Math.round((item.cumulativeTokens / finalCumulative) * 100)),
+  const turns: TurnTraceMetric[] = turnRows.map(({ item, turnTokens, cumulativeTokens: cumTok, turnDurationMs }) => ({
+    turnId: item.turnId,
+    turnNumber: item.turnNumber,
+    state: item.state,
+    promptPreview: item.promptPreview,
+    messageCount: item.messageCount,
+    toolCount: item.toolCount,
+    toolErrorCount: item.toolErrorCount,
+    reasoningCount: item.reasoningCount,
+    compactionCount: item.compactionCount,
+    retryCount: item.retryCount,
+    userTokens: item.userTokens,
+    assistantTokens: item.assistantTokens,
+    toolTokens: item.toolTokens,
+    reasoningTokens: item.reasoningTokens,
+    turnTokens,
+    cumulativeTokens: cumTok,
+    weightPct: maxTurnTokens > 0 ? Math.max(6, Math.round((turnTokens / maxTurnTokens) * 100)) : 0,
+    cumulativePct: Math.max(4, Math.round((cumTok / finalCumulative) * 100)),
+    ...(turnDurationMs !== undefined ? { durationMs: turnDurationMs } : {}),
+    hasIssue: item.hasIssue,
   }))
 
   const tools: ToolDistributionEntry[] = Array.from(toolMap.entries())
@@ -633,35 +711,14 @@ export function analyzeSessionTrace(
     }))
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
 
-  const sessionDurationMs = turnsWithDuration > 0 ? summedTurnDurationMs : readDurationMs(chat)
-  const avgTurnDurationMs = sessionDurationMs !== undefined && chat.turns.length > 0
-    ? Math.round(sessionDurationMs / chat.turns.length)
-    : undefined
+  const sessionDurationMs = enriched.latency.totalActiveDurationMs
+  const avgTurnDurationMs = enriched.latency.avgTurnDurationMs
+    ?? (sessionDurationMs !== undefined && chat.turns.length > 0
+      ? Math.round(sessionDurationMs / chat.turns.length)
+      : undefined)
 
   const completedTools = toolSuccessCount + toolErrorCount
   const toolSuccessRate = completedTools > 0 ? Math.round((toolSuccessCount / completedTools) * 100) : undefined
-
-  const estTotal = estUserTokens + estAssistantTokens + estToolTokens + estReasoningTokens
-  const tokens: TokenTelemetryBreakdown = hasMeasuredUsage
-    ? {
-      source: 'measured',
-      total: measuredTotal || (measuredInput + measuredOutput),
-      user: estUserTokens,
-      assistant: estAssistantTokens,
-      tool: estToolTokens,
-      reasoning: estReasoningTokens,
-      input: measuredInput,
-      output: measuredOutput,
-      ...(measuredCache > 0 ? { cache: measuredCache } : {}),
-    }
-    : {
-      source: 'estimated',
-      total: estTotal,
-      user: estUserTokens,
-      assistant: estAssistantTokens,
-      tool: estToolTokens,
-      reasoning: estReasoningTokens,
-    }
 
   return {
     sessionId: chat.ref.remoteSessionId,
@@ -683,7 +740,10 @@ export function analyzeSessionTrace(
     retryCount: totalRetryCount,
     ...(sessionDurationMs !== undefined ? { durationMs: sessionDurationMs } : {}),
     ...(avgTurnDurationMs !== undefined ? { avgTurnDurationMs } : {}),
-    tokens,
+    tokens: enriched.tokens,
+    latency: enriched.latency,
+    turnTrends: enriched.turnTrends,
+    rankings: enriched.rankings,
     tools,
     turns,
     steps,
@@ -703,7 +763,13 @@ export function formatTraceSummaryMarkdown(analytics: SessionTraceAnalytics): st
     + (analytics.toolSuccessRate !== undefined ? ')' : ''),
     `- Reasoning steps: ${analytics.reasoningCount}`
     + (analytics.durationMs !== undefined ? ` · Duration: ${formatDurationMs(analytics.durationMs)}` : ''),
-    `- Context volume (${analytics.tokens.source === 'measured' ? 'measured' : '~estimated'}): `
+    `- Context volume (${
+      analytics.tokens.source === 'measured'
+        ? 'measured'
+        : analytics.tokens.source === 'mixed'
+        ? 'mixed'
+        : '~estimated'
+    }): `
     + `${formatCompactNumber(analytics.tokens.total)} tokens `
     + `(User ${formatCompactNumber(analytics.tokens.user)} · Assistant ${
       formatCompactNumber(analytics.tokens.assistant)
