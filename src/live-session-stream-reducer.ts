@@ -5,6 +5,7 @@ import type {
   CordisXTaskContentItem,
   CordisXTurnProjection,
 } from 'cordisx/contracts'
+import { isSyntheticTurnId, reconcileHostTurns } from './turn-reconciliation.js'
 
 export type CordisXTaskStreamDeltaChannel = 'text' | 'reasoning' | 'tool-input' | 'tool-output'
 export type CordisXTaskStreamItemType = 'message' | 'reasoning' | 'tool'
@@ -191,6 +192,38 @@ function buildFallbackProjection(providerId: string, sessionId: string): CordisX
   }
 }
 
+function reconcileProjectionTurns<T extends CordisXSessionProjection>(chat: T): T {
+  const pendingQuestions = Reflect.get(chat, 'pendingQuestions')
+  const reconciled = reconcileHostTurns(
+    chat.turns,
+    Array.isArray(pendingQuestions) ? pendingQuestions : undefined,
+  )
+  return reconciled === chat.turns ? chat : { ...chat, turns: reconciled }
+}
+
+function finalizeProjectionTurns<T extends CordisXSessionProjection>(
+  base: T,
+  turns: readonly CordisXTurnProjection[],
+): T {
+  const pendingQuestions = Reflect.get(base, 'pendingQuestions')
+  const reconciled = reconcileHostTurns(
+    turns,
+    Array.isArray(pendingQuestions) ? pendingQuestions : undefined,
+  )
+  return { ...base, turns: reconciled }
+}
+
+function turnHasMatchingAssistantText(
+  turn: CordisXTurnProjection | undefined,
+  rawText: string | undefined,
+): boolean {
+  const target = rawText?.replace(/\r\n/gu, '\n').trim()
+  if (!turn || !target) return false
+  return turn.items.some(
+    item => item.kind === 'assistant-message' && item.text?.replace(/\r\n/gu, '\n').trim() === target,
+  )
+}
+
 function findOrCreateTurnIndex(
   turns: CordisXTurnProjection[],
   input: {
@@ -207,7 +240,7 @@ function findOrCreateTurnIndex(
     if (exactIdx !== -1) return exactIdx
     const lastIdx = turns.length - 1
     const last = lastIdx >= 0 ? turns[lastIdx] : undefined
-    if (last && last.state === 'in-progress' && last.id.startsWith(STREAM_TURN_PREFIX)) {
+    if (last && last.state === 'in-progress' && isSyntheticTurnId(last.id)) {
       turns[lastIdx] = { ...last, id: turnId }
       return lastIdx
     }
@@ -232,6 +265,7 @@ function findTargetItemIndex(
   items: readonly StreamingTaskContentItem[],
   itemId: string | undefined,
   kind: CordisXTaskContentItem['kind'],
+  incomingText?: string,
 ): number {
   if (itemId) {
     const exactIdx = items.findIndex(item => item.id === itemId)
@@ -240,6 +274,17 @@ function findTargetItemIndex(
     const last = lastIdx >= 0 ? items[lastIdx] : undefined
     if (last && last.kind === kind && last.streaming === true && last.id.startsWith(STREAM_ITEM_PREFIX)) {
       return lastIdx
+    }
+    if (kind === 'assistant-message') {
+      const normalized = incomingText?.replace(/\r\n/gu, '\n').trim()
+      if (normalized) {
+        for (let i = items.length - 1; i >= 0; i -= 1) {
+          const candidate = items[i]!
+          if (candidate.kind !== 'assistant-message') continue
+          if (candidate.text?.replace(/\r\n/gu, '\n').trim() === normalized) return i
+          break
+        }
+      }
     }
     return -1
   }
@@ -297,7 +342,7 @@ export function applyStreamEventToProjection<T extends CordisXSessionProjection>
     ) {
       return chat
     }
-    return event.chat as T
+    return reconcileProjectionTurns(event.chat as T)
   }
 
   if (
@@ -371,21 +416,39 @@ export function applyStreamEventToProjection<T extends CordisXSessionProjection>
       state: 'in-progress',
       items,
     }
-    return { ...base, turns }
+    return finalizeProjectionTurns(base, turns)
   }
 
   if (event.kind === 'item') {
-    const turnIdx = findOrCreateTurnIndex(turns, {
+    const itemKind = mapItemTypeToKind(event.itemType)
+    let turnIdx = findOrCreateTurnIndex(turns, {
       turnId: event.turnId,
       sessionId: event.sessionId,
       ts: event.ts,
       initialState: 'in-progress',
-      createIfMissing: true,
+      createIfMissing: false,
     })
+    if (turnIdx === -1) {
+      // Do not append a duplicate turn for a late terminal assistant-message item already present
+      // in the latest reconciled turn (e.g. under a synthetic raw-transcript turn ID).
+      if (
+        itemKind === 'assistant-message'
+        && event.status !== 'in-progress'
+        && turnHasMatchingAssistantText(turns.at(-1), event.text)
+      ) {
+        return chat ? base : undefined
+      }
+      turnIdx = findOrCreateTurnIndex(turns, {
+        turnId: event.turnId,
+        sessionId: event.sessionId,
+        ts: event.ts,
+        initialState: event.status === 'in-progress' ? 'in-progress' : 'completed',
+        createIfMissing: true,
+      })
+    }
     const turn = turns[turnIdx]!
     const items = [...(turn.items as readonly StreamingTaskContentItem[])]
-    const itemKind = mapItemTypeToKind(event.itemType)
-    const itemIdx = findTargetItemIndex(items, event.itemId, itemKind)
+    const itemIdx = findTargetItemIndex(items, event.itemId, itemKind, event.text)
     const existing = itemIdx !== -1 ? items[itemIdx] : undefined
     const effectiveToolName = event.toolName ?? readExistingToolName(existing)
     const nextText = event.text !== undefined
@@ -411,7 +474,7 @@ export function applyStreamEventToProjection<T extends CordisXSessionProjection>
       state: event.status === 'in-progress' ? 'in-progress' : turn.state,
       items,
     }
-    return { ...base, turns }
+    return finalizeProjectionTurns(base, turns)
   }
 
   // event.kind === 'turn'
@@ -422,7 +485,7 @@ export function applyStreamEventToProjection<T extends CordisXSessionProjection>
     sessionId: event.sessionId,
     ts: event.ts,
     initialState: mappedState,
-    createIfMissing: !isTerminal || Boolean(event.turnId),
+    createIfMissing: !isTerminal,
   })
   if (turnIdx === -1) {
     return chat ? base : undefined
@@ -442,7 +505,7 @@ export function applyStreamEventToProjection<T extends CordisXSessionProjection>
     state: mappedState,
     items: nextItems,
   }
-  return { ...base, turns }
+  return finalizeProjectionTurns(base, turns)
 }
 
 /**

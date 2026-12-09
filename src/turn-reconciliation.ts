@@ -1,10 +1,22 @@
-import type { CordisXSessionProjection, CordisXTurnProjection } from 'cordisx/contracts'
+import type { CordisXSessionProjection, CordisXTaskContentItem, CordisXTurnProjection } from 'cordisx/contracts'
 import { parseUserAttachmentSummary } from './history-activity.js'
 import { parseMessage } from './prefix.js'
 import type { Draft, Receipt } from './session.js'
 
 const TIMESTAMP_PROXIMITY_MS = 10 * 60_000
 const CLOCK_SKEW_MS = 60_000
+const DUPLICATE_TIMESTAMP_TOLERANCE_MS = 2_000
+const STREAM_SYNTHETIC_TURN_PREFIX = 'stream-turn:'
+const SYNTHETIC_TURN_ID_RE = /^(?:turn-\d+|stream-turn:|unknown-\d+|pending-optimistic-turn$)/u
+
+/** Identify synthetic turn IDs minted by raw-transcript offset scanners, stream overlays, or fallbacks. */
+export function isSyntheticTurnId(turnId: string): boolean {
+  return SYNTHETIC_TURN_ID_RE.test(turnId)
+}
+
+function isStreamSyntheticTurnId(turnId: string): boolean {
+  return turnId.startsWith(STREAM_SYNTHETIC_TURN_PREFIX)
+}
 
 export type OptimisticPendingTurn = {
   readonly turnId?: string
@@ -43,17 +55,111 @@ function readItemInputId(item: unknown): string | undefined {
   return record.inputId
 }
 
+function parseTimestampMs(raw: unknown): number | undefined {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw
+  if (typeof raw === 'string' && raw.trim()) {
+    const parsed = Date.parse(raw)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return undefined
+}
+
 function readTurnTimestampMs(turn: CordisXTurnProjection): number | undefined {
   const record = turn as unknown as Record<string, unknown>
   for (const field of ['createdAt', 'startedAt', 'updatedAt'] as const) {
-    const raw = record[field]
-    if (typeof raw === 'number' && Number.isFinite(raw)) return raw
-    if (typeof raw === 'string' && raw.trim()) {
-      const parsed = Date.parse(raw)
-      if (Number.isFinite(parsed)) return parsed
-    }
+    const parsed = parseTimestampMs(record[field])
+    if (parsed !== undefined) return parsed
   }
   return undefined
+}
+
+type TurnTimeRange = {
+  readonly startMs?: number
+  readonly endMs?: number
+  readonly userStartMs?: number
+  readonly assistantStartMs?: number
+}
+
+function readRecordTimestampRange(record: Record<string, unknown>): {
+  readonly startMs?: number
+  readonly endMs?: number
+} {
+  const startMs = parseTimestampMs(record.startedAt) ?? parseTimestampMs(record.createdAt)
+  const endMs = parseTimestampMs(record.completedAt) ?? parseTimestampMs(record.updatedAt)
+  return {
+    ...(startMs !== undefined ? { startMs } : {}),
+    ...(endMs !== undefined ? { endMs } : {}),
+  }
+}
+
+function readTurnTimeRange(turn: CordisXTurnProjection): TurnTimeRange {
+  const record = turn as unknown as Record<string, unknown>
+  const explicit = readRecordTimestampRange(record)
+  let minItemMs: number | undefined
+  let maxItemMs: number | undefined
+  let userStartMs: number | undefined
+  let assistantStartMs: number | undefined
+
+  for (const item of turn.items) {
+    const itemRange = readRecordTimestampRange(item as unknown as Record<string, unknown>)
+    const itemStart = itemRange.startMs ?? itemRange.endMs
+    const itemEnd = itemRange.endMs ?? itemRange.startMs
+    if (itemStart !== undefined) {
+      if (minItemMs === undefined || itemStart < minItemMs) minItemMs = itemStart
+      if (item.kind === 'user-message' && userStartMs === undefined) userStartMs = itemStart
+      if (item.kind === 'assistant-message') assistantStartMs = itemStart
+    }
+    if (itemEnd !== undefined && (maxItemMs === undefined || itemEnd > maxItemMs)) {
+      maxItemMs = itemEnd
+    }
+  }
+
+  const startMs = explicit.startMs ?? minItemMs
+  const endMs = explicit.endMs ?? maxItemMs ?? startMs
+  return {
+    ...(startMs !== undefined ? { startMs } : {}),
+    ...(endMs !== undefined ? { endMs } : {}),
+    ...(userStartMs !== undefined ? { userStartMs } : {}),
+    ...(assistantStartMs !== undefined ? { assistantStartMs } : {}),
+  }
+}
+
+function turnsOverlapInTime(a: TurnTimeRange, b: TurnTimeRange): 'overlap' | 'disjoint' | 'unknown' {
+  if (
+    a.userStartMs !== undefined
+    && b.userStartMs !== undefined
+    && Math.abs(a.userStartMs - b.userStartMs) <= DUPLICATE_TIMESTAMP_TOLERANCE_MS
+  ) {
+    return 'overlap'
+  }
+  if (
+    a.assistantStartMs !== undefined
+    && b.assistantStartMs !== undefined
+    && Math.abs(a.assistantStartMs - b.assistantStartMs) <= DUPLICATE_TIMESTAMP_TOLERANCE_MS
+  ) {
+    return 'overlap'
+  }
+  if (a.startMs !== undefined && a.endMs !== undefined && b.startMs !== undefined && b.endMs !== undefined) {
+    const overlaps = b.startMs <= a.endMs + DUPLICATE_TIMESTAMP_TOLERANCE_MS
+      && a.startMs <= b.endMs + DUPLICATE_TIMESTAMP_TOLERANCE_MS
+    return overlaps ? 'overlap' : 'disjoint'
+  }
+  return 'unknown'
+}
+
+function normalizeAssistantText(raw: string | undefined): string {
+  if (!raw) return ''
+  return raw.replace(/\r\n/gu, '\n').trim()
+}
+
+function extractTurnAssistantSignature(turn: CordisXTurnProjection): string {
+  const parts: string[] = []
+  for (const item of turn.items) {
+    if (item.kind !== 'assistant-message') continue
+    const normalized = normalizeAssistantText(item.text)
+    if (normalized) parts.push(normalized)
+  }
+  return parts.join('\n')
 }
 
 function withinTimestampProximity(turn: CordisXTurnProjection, createdAt: number | undefined): boolean {
@@ -98,21 +204,136 @@ function pendingQuestionTurnIds(pendingQuestions: readonly unknown[] | undefined
   return ids
 }
 
+function turnRichnessScore(turn: CordisXTurnProjection): number {
+  const record = turn as unknown as Record<string, unknown>
+  let score = 0
+  if (!isSyntheticTurnId(turn.id)) score += 100
+  else if (!isStreamSyntheticTurnId(turn.id)) score += 10
+  if (record.usage && typeof record.usage === 'object') score += 40
+  if (hasNonUserContent(turn)) score += 20
+  score += turn.items.length * 4
+  if (turn.state !== 'unknown') score += 5
+  return score
+}
+
 function preferRicherTurn(
   existing: CordisXTurnProjection,
   incoming: CordisXTurnProjection,
 ): CordisXTurnProjection {
   if (incoming.items.length > existing.items.length) return incoming
   if (existing.items.length > incoming.items.length) return existing
+  const existingScore = turnRichnessScore(existing)
+  const incomingScore = turnRichnessScore(incoming)
+  if (existingScore > incomingScore) return existing
+  if (incomingScore > existingScore) return incoming
   if (existing.state === 'in-progress' && incoming.state !== 'in-progress') return incoming
   return incoming
 }
 
+function mergeDuplicateTurns(
+  first: CordisXTurnProjection,
+  second: CordisXTurnProjection,
+): CordisXTurnProjection {
+  const firstScore = turnRichnessScore(first)
+  const secondScore = turnRichnessScore(second)
+  const winner = firstScore >= secondScore ? first : second
+  const loser = winner === first ? second : first
+
+  const winnerRec = winner as unknown as Record<string, unknown>
+  const loserRec = loser as unknown as Record<string, unknown>
+  const existingIds = new Set(winner.items.map(item => item.id))
+  const existingUserTexts = new Set(
+    winner.items
+      .filter(item => item.kind === 'user-message')
+      .map(item => normalizeTurnPromptText(item.text))
+      .filter(Boolean),
+  )
+  const existingAssistantTexts = new Set(
+    winner.items
+      .filter(item => item.kind === 'assistant-message')
+      .map(item => normalizeAssistantText(item.text))
+      .filter(Boolean),
+  )
+  const existingActivityKeys = new Set(
+    winner.items
+      .filter(item => item.kind !== 'user-message' && item.kind !== 'assistant-message')
+      .map(item => `${item.kind}:${normalizeAssistantText(item.text)}`),
+  )
+
+  const extraItems: CordisXTaskContentItem[] = []
+  for (const item of loser.items) {
+    if (existingIds.has(item.id)) continue
+    if (item.kind === 'user-message') {
+      const normalized = normalizeTurnPromptText(item.text)
+      if (!normalized || existingUserTexts.has(normalized)) continue
+      existingUserTexts.add(normalized)
+      extraItems.push(item)
+      continue
+    }
+    if (item.kind === 'assistant-message') {
+      const normalized = normalizeAssistantText(item.text)
+      if (!normalized || existingAssistantTexts.has(normalized)) continue
+      const alreadySuperseded = [...existingAssistantTexts].some(
+        existing => existing.startsWith(normalized) || existing.includes(normalized),
+      )
+      if (alreadySuperseded) continue
+      existingAssistantTexts.add(normalized)
+      extraItems.push(item)
+      continue
+    }
+    const activityKey = `${item.kind}:${normalizeAssistantText(item.text)}`
+    if (existingActivityKeys.has(activityKey)) continue
+    existingActivityKeys.add(activityKey)
+    extraItems.push(item)
+  }
+
+  const needsUsage = !winnerRec.usage && Boolean(loserRec.usage && typeof loserRec.usage === 'object')
+  const winnerStart = parseTimestampMs(winnerRec.startedAt)
+  const loserStart = parseTimestampMs(loserRec.startedAt)
+  const winnerEnd = parseTimestampMs(winnerRec.completedAt)
+  const loserEnd = parseTimestampMs(loserRec.completedAt)
+  const needsEarlierStart = loserStart !== undefined && (winnerStart === undefined || loserStart < winnerStart)
+  const needsLaterEnd = loserEnd !== undefined && (winnerEnd === undefined || loserEnd > winnerEnd)
+
+  if (extraItems.length === 0 && !needsUsage && !needsEarlierStart && !needsLaterEnd) {
+    return winner
+  }
+
+  const nextRec: Record<string, unknown> = {
+    ...winnerRec,
+    ...(extraItems.length > 0 ? { items: [...winner.items, ...extraItems] } : {}),
+    ...(needsUsage ? { usage: loserRec.usage } : {}),
+    ...(needsEarlierStart ? { startedAt: loserRec.startedAt } : {}),
+    ...(needsLaterEnd ? { completedAt: loserRec.completedAt } : {}),
+  }
+  const mergedStart = parseTimestampMs(nextRec.startedAt)
+  const mergedEnd = parseTimestampMs(nextRec.completedAt)
+  if (mergedStart !== undefined && mergedEnd !== undefined && mergedEnd >= mergedStart) {
+    const computedDuration = mergedEnd - mergedStart
+    const existingDuration = typeof nextRec.durationMs === 'number' && Number.isFinite(nextRec.durationMs)
+      ? nextRec.durationMs
+      : undefined
+    if (existingDuration === undefined || computedDuration > existingDuration) {
+      nextRec.durationMs = computedDuration
+    }
+  }
+  return nextRec as unknown as CordisXTurnProjection
+}
+
+function compatibleAssistantTexts(a: string, b: string): boolean {
+  if (!a || !b) return true
+  return a === b || a.startsWith(b) || b.startsWith(a)
+}
+
 /**
- * Deduplicate Host-returned turns by exact ID and collapse ghost user-only duplicate echoes
- * (e.g. a trailing `completed`/`unknown` user-only turn repeating the immediately preceding turn's
- * prompt with zero reply or activity), while strictly preserving real `in-progress`, `failed`,
- * `interrupted`, or question-bearing turns.
+ * Deduplicate Host-returned turns by exact ID and collapse phantom duplicate echoes:
+ * 1. Exact duplicate turn IDs (keeping the richer turn).
+ * 2. Ghost user-only echoes repeating the immediately adjacent turn's prompt.
+ * 3. Split/duplicate full turns produced by raw-transcript offset scanners (e.g. a real UUID turn
+ *    followed by a synthetic `turn-<offset>` turn with identical prompt/reply and overlapping
+ *    timestamps) or WebSocket `stream-turn:*` overlays colliding with canonical turns.
+ * Legitimate repeated prompts at distinct times or with `in-progress`/`failed`/`interrupted`/question
+ * state are strictly preserved.
  */
 export function reconcileHostTurns(
   turns: readonly CordisXTurnProjection[],
@@ -123,17 +344,19 @@ export function reconcileHostTurns(
   // Pass 1: deduplicate identical turn IDs while preserving chronological order.
   const idIndex = new Map<string, number>()
   const uniqueById: CordisXTurnProjection[] = []
+  let changed = false
   for (const turn of turns) {
     const existingIdx = idIndex.get(turn.id)
     if (existingIdx !== undefined) {
       uniqueById[existingIdx] = preferRicherTurn(uniqueById[existingIdx]!, turn)
+      changed = true
     } else {
       idIndex.set(turn.id, uniqueById.length)
       uniqueById.push(turn)
     }
   }
 
-  // Pass 2: collapse adjacent ghost user-only duplicate echoes.
+  // Pass 2: collapse adjacent ghost echoes and overlapping/synthetic duplicate turns.
   const questionTurns = pendingQuestionTurnIds(pendingQuestions)
   const result: CordisXTurnProjection[] = []
   for (const cur of uniqueById) {
@@ -144,6 +367,13 @@ export function reconcileHostTurns(
       const sameUserPrompt = prevSig.prompt.length > 0
         && prevSig.prompt === curSig.prompt
         && prevSig.imageCount === curSig.imageCount
+      const prevAsst = extractTurnAssistantSignature(prev)
+      const curAsst = extractTurnAssistantSignature(cur)
+      const sameAssistantReply = prevAsst.length > 0 && prevAsst === curAsst
+      const timeRelation = turnsOverlapInTime(readTurnTimeRange(prev), readTurnTimeRange(cur))
+      const oneSyntheticPair = isSyntheticTurnId(prev.id) !== isSyntheticTurnId(cur.id)
+      const oneStreamSynthetic = isStreamSyntheticTurnId(prev.id) !== isStreamSyntheticTurnId(cur.id)
+      const neitherHasQuestion = !questionTurns.has(prev.id) && !questionTurns.has(cur.id)
 
       if (sameUserPrompt) {
         // Trailing ghost user-only turn immediately following a turn that already has a reply or activity.
@@ -153,6 +383,7 @@ export function reconcileHostTurns(
           && (cur.state === 'completed' || cur.state === 'unknown')
           && !questionTurns.has(cur.id)
         ) {
+          changed = true
           continue
         }
         // Leading ghost user-only stub immediately followed by the real turn with reply/activity.
@@ -163,6 +394,47 @@ export function reconcileHostTurns(
           && hasNonUserContent(cur)
         ) {
           result[result.length - 1] = cur
+          changed = true
+          continue
+        }
+        // Full-turn duplicate (same prompt + same reply) with overlapping timestamps or real+synthetic pair.
+        if (
+          sameAssistantReply
+          && neitherHasQuestion
+          && (timeRelation === 'overlap' || (timeRelation === 'unknown' && (oneSyntheticPair || oneStreamSynthetic)))
+        ) {
+          result[result.length - 1] = mergeDuplicateTurns(prev, cur)
+          changed = true
+          continue
+        }
+        // Split Codex raw-transcript turn (real UUID + synthetic `turn-<offset>`) overlapping in time
+        // (including mid-run in-progress or tool-split turns whose assistant replies do not conflict).
+        if (
+          neitherHasQuestion
+          && oneSyntheticPair
+          && timeRelation === 'overlap'
+          && compatibleAssistantTexts(prevAsst, curAsst)
+        ) {
+          result[result.length - 1] = mergeDuplicateTurns(prev, cur)
+          changed = true
+          continue
+        }
+      }
+
+      // Assistant-only WebSocket `stream-turn:*` duplicate overlapping/matching an adjacent canonical turn.
+      if (
+        neitherHasQuestion
+        && oneStreamSynthetic
+        && timeRelation !== 'disjoint'
+        && prevAsst.length > 0
+        && curAsst.length > 0
+        && compatibleAssistantTexts(prevAsst, curAsst)
+      ) {
+        const streamTurn = isStreamSyntheticTurnId(prev.id) ? prev : cur
+        const streamUserPrompt = extractTurnUserSignature(streamTurn).prompt
+        if (!streamUserPrompt) {
+          result[result.length - 1] = mergeDuplicateTurns(prev, cur)
+          changed = true
           continue
         }
       }
@@ -170,7 +442,7 @@ export function reconcileHostTurns(
     result.push(cur)
   }
 
-  return result
+  return changed ? result : turns
 }
 
 /** Check whether an optimistic pending turn is already represented by a real Host-returned turn. */
