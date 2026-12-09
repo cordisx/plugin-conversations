@@ -8,6 +8,7 @@ import {
   runInterruptChatTurn,
   runToggleChatFastMode,
   triggerSubmitShortcut,
+  useTransientFeedback,
 } from './chat-composer-controls.js'
 import type { ChatPaneProps } from './chat-pane-types.js'
 import { SessionActions } from './session-actions.js'
@@ -26,6 +27,7 @@ import { useChatHistory } from './use-chat-history.js'
 import { resolveContinuationService } from './continuation.js'
 import { buildUnifiedSessionTimeline } from './continuation-history.js'
 import { ChatTurnList } from './chat-turn-list.js'
+import { createMcpAppChatHandlers } from './mcp-app-composer.js'
 import { ComposerAnnotationsBar } from './message-action-bar.js'
 import { extractUserMessageHistory, type MessageCommentTarget } from './message-interactions.js'
 import { ComposerQuoteChips } from './composer-quote-chips.js'
@@ -96,22 +98,10 @@ export function ChatPane(
     [reselectNotice, setReselectNotice] = useState(false)
   const [draft, setDraft] = useState<Draft>({ text: '', note: '' }),
     [error, showError] = useState(initialNotice ?? ''),
-    [feedback, showFeedback] = useState(''),
     [busy, setBusy] = useState(false),
     [fastOp, setFastOp] = useState<FastOpState | undefined>(undefined)
-  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  useEffect(() => () => {
-    if (feedbackTimerRef.current !== undefined) clearTimeout(feedbackTimerRef.current)
-  }, [])
-  const setTransientFeedback = (message: string) => {
-    if (feedbackTimerRef.current !== undefined) clearTimeout(feedbackTimerRef.current)
-    showFeedback(message)
-    feedbackTimerRef.current = setTimeout(() => {
-      feedbackTimerRef.current = undefined
-      if (alive.current) showFeedback('')
-    }, 2600)
-  }
   const [, render] = useState(0), actions = useRef(new SessionActions()), alive = useRef(false)
+  const [feedback, setTransientFeedback] = useTransientFeedback(() => alive.current)
   const logRef = useRef<HTMLDivElement>(null), stickBottom = useRef(true)
   const editorRef = useRef<MarkdownEditorHandle>(null), textareaRef = useRef<HTMLTextAreaElement>(null)
   const noteRef = useRef<HTMLTextAreaElement>(null)
@@ -400,21 +390,21 @@ export function ChatPane(
       setDraft(cur => book?.currentDraftEditVersion() === expectedVersion && sameDraft(cur, snap) ? persisted : cur),
     onSynced: sync,
   })
-  const send = (mode: 'send' | 'steer' | 'queue', expectedTurnId?: string) =>
+  const send = (mode: 'send' | 'steer' | 'queue', expectedTurnId?: string, overrideText?: string) =>
     work(async () => {
       if (!book) return
       if (book.data.creationUnverified) throw Error('unverified.session')
       if (book.data.receipt) throw Error('outstanding')
-      if (composerFiles.reading || composerFiles.pasteRejectionBlocked) return
+      if (overrideText === undefined && (composerFiles.reading || composerFiles.pasteRejectionBlocked)) return
       showRestoredDraft(false)
       setReselectNotice(false)
       recall.resetRecall()
       editAsDraft.clearAll()
-      const hasFiles = composerFiles.files.length > 0
-      const quotesSnapshot = [...composerQuotes.quotes]
-      const annotationsSnapshot = [...messageAnnotations.annotations]
+      const hasFiles = overrideText === undefined && composerFiles.files.length > 0
+      const quotesSnapshot = overrideText === undefined ? [...composerQuotes.quotes] : []
+      const annotationsSnapshot = overrideText === undefined ? [...messageAnnotations.annotations] : []
       const composed = composeOutgoingDraftForSend({
-        draft,
+        draft: overrideText !== undefined ? { text: overrideText, note: '' } : draft,
         quotes: quotesSnapshot,
         annotations: annotationsSnapshot,
         hasFiles,
@@ -428,7 +418,7 @@ export function ChatPane(
       const source = composed.source
       const editorDraftSnapshot: Draft = { ...draft }
       const capturedDraftEditVersion = book.currentDraftEditVersion()
-      const hasComposedMeta = annotationsSnapshot.length > 0 || quotesSnapshot.length > 0
+      const hasComposedMeta = overrideText !== undefined || annotationsSnapshot.length > 0 || quotesSnapshot.length > 0
       const restoreUnsentDraft = () =>
         restoreComposedUnsentDraft({
           hasComposedMeta,
@@ -630,6 +620,18 @@ export function ChatPane(
     if (stickBottom.current && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
   }, [displayedChat?.turns.length, displayedChat?.turns.at(-1)?.items.length, displayedChat?.turns.at(-1)?.state])
   const showTraceStage = tracePanel.open && !!displayedChat
+  const mcpAppHandlers = createMcpAppChatHandlers({
+    t,
+    draft,
+    canSendDirect: caps.includes('turns.submit') && !busy && !run && !hasOutstanding
+      && !!chat && chat.state === 'active' && !!activeSelection?.modelId && !book?.data.creationUnverified
+      && !hasFiles && composerQuotes.quotes.length === 0 && messageAnnotations.annotations.length === 0,
+    sendDirect: text => send('send', undefined, text),
+    editDraft: edit,
+    focusComposer,
+    replaceAppContextChip: composerQuotes.replaceAppContextChip,
+    onFeedback: setTransientFeedback,
+  })
   return (
     <section className='cx-chat-pane'>
       <ChatHeader
@@ -691,6 +693,7 @@ export function ChatPane(
               />
               <ChatTurnList
                 t={t}
+                platform={platform}
                 chat={displayedChat}
                 error={error}
                 logRef={logRef}
@@ -720,6 +723,8 @@ export function ChatPane(
                 onOpenContinuationPeer={continuationLinks.openPeer}
                 onInspectTurnInTrace={tracePanel.inspectTurnInTrace}
                 onLocateStepInTrace={tracePanel.locateStepInTrace}
+                onMcpAppMessage={mcpAppHandlers.onMcpAppMessage}
+                onMcpAppModelContext={mcpAppHandlers.onMcpAppModelContext}
               />
             </div>
             {book && (
