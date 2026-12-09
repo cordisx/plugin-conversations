@@ -1,13 +1,13 @@
 /* Left-edge minimalist tick timeline with wave expansion and floating preview card. */
 
 .cx-timeline-overlay {
-  --cx-tick-w-0: 52px;
-  --cx-tick-w-1: 40px;
-  --cx-tick-w-2: 28px;
-  --cx-tick-w-3: 20px;
-  --cx-tick-inset: 10px;
-  --cx-tick-hit: 32px;
-  --cx-tick-hit-expanded: 74px;
+  --cx-tick-w-0: 36px;
+  --cx-tick-w-1: 26px;
+  --cx-tick-w-2: 18px;
+  --cx-tick-w-3: 13px;
+  --cx-tick-inset: 8px;
+  --cx-tick-hit: 24px;
+  --cx-tick-hit-expanded: 52px;
   position: absolute;
   inset: 0;
   z-index: 6;
@@ -45,11 +45,11 @@
   align-items: center;
   justify-content: flex-start;
   width: var(--cx-tick-hit);
-  height: 20px;
+  height: 10px;
   padding: 0;
   padding-inline-start: var(--cx-tick-inset);
   border: 0;
-  border-radius: 4px;
+  border-radius: 3px;
   background: transparent;
   color: inherit;
   box-sizing: border-box;
@@ -64,40 +64,45 @@
 
 .cx-timeline-btn:focus-visible {
   outline: 2px solid var(--cx-focus, currentColor);
-  outline-offset: -2px;
+  outline-offset: -1px;
 }
 
 .cx-timeline-tick {
   display: block;
-  width: 12px;
-  height: 3.5px;
-  border-radius: 1.5px;
-  background: color-mix(in srgb, currentColor 20%, transparent);
-  transition: width 150ms ease-out, background-color 150ms ease;
+  width: 10px;
+  height: 1.5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 22%, transparent);
+  transition:
+    width 150ms ease-out,
+    height 150ms ease-out,
+    background-color 150ms ease;
 }
 
 .cx-timeline-btn[data-distance="3"] .cx-timeline-tick {
   width: var(--cx-tick-w-3);
-  background: color-mix(in srgb, currentColor 20%, transparent);
+  background: color-mix(in srgb, currentColor 24%, transparent);
 }
 
 .cx-timeline-btn[data-distance="2"] .cx-timeline-tick {
   width: var(--cx-tick-w-2);
-  background: color-mix(in srgb, currentColor 28%, transparent);
+  background: color-mix(in srgb, currentColor 32%, transparent);
 }
 
 .cx-timeline-btn[data-distance="1"] .cx-timeline-tick {
   width: var(--cx-tick-w-1);
-  background: color-mix(in srgb, currentColor 38%, transparent);
+  background: color-mix(in srgb, currentColor 42%, transparent);
 }
 
 .cx-timeline-btn[data-current="true"] .cx-timeline-tick {
-  background: color-mix(in srgb, currentColor 56%, transparent);
+  height: 2px;
+  background: color-mix(in srgb, currentColor 62%, transparent);
 }
 
 .cx-timeline-btn[data-distance="0"] .cx-timeline-tick,
 .cx-timeline-btn[data-preview="true"] .cx-timeline-tick {
   width: var(--cx-tick-w-0);
+  height: 2px;
   background: var(--cx-text, currentColor);
 }
 
@@ -127,7 +132,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  width: min(23rem, calc(100% - 86px));
+  width: min(23rem, calc(100% - 64px));
   max-height: calc(100% - 20px);
   padding: 13px 16px;
   border: 1px solid
@@ -193,52 +198,52 @@
 }
 
 .cx-chat-stage[data-has-timeline="true"] .cx-chat-log {
-  padding-inline-start: 32px;
-}
-
-.cx-chat-stage[data-timeline-narrow="true"] .cx-chat-log {
   padding-inline-start: 26px;
 }
 
+.cx-chat-stage[data-timeline-narrow="true"] .cx-chat-log {
+  padding-inline-start: 20px;
+}
+
 .cx-timeline-overlay[data-narrow="true"] {
-  --cx-tick-w-0: 42px;
-  --cx-tick-w-1: 32px;
-  --cx-tick-w-2: 22px;
-  --cx-tick-w-3: 16px;
+  --cx-tick-w-0: 30px;
+  --cx-tick-w-1: 22px;
+  --cx-tick-w-2: 16px;
+  --cx-tick-w-3: 12px;
   --cx-tick-inset: 6px;
-  --cx-tick-hit: 26px;
-  --cx-tick-hit-expanded: 56px;
+  --cx-tick-hit: 20px;
+  --cx-tick-hit-expanded: 44px;
 }
 
 .cx-timeline-overlay[data-narrow="true"] .cx-timeline-preview {
-  width: min(20rem, calc(100% - 66px));
+  width: min(20rem, calc(100% - 54px));
   padding: 11px 13px;
 }
 
 @media (max-width: 760px) {
   .cx-chat-stage[data-has-timeline="true"] .cx-chat-log {
-    padding-inline-start: 26px;
+    padding-inline-start: 20px;
   }
 
   .cx-timeline-overlay {
-    --cx-tick-w-0: 42px;
-    --cx-tick-w-1: 32px;
-    --cx-tick-w-2: 22px;
-    --cx-tick-w-3: 16px;
+    --cx-tick-w-0: 30px;
+    --cx-tick-w-1: 22px;
+    --cx-tick-w-2: 16px;
+    --cx-tick-w-3: 12px;
     --cx-tick-inset: 6px;
-    --cx-tick-hit: 26px;
-    --cx-tick-hit-expanded: 56px;
+    --cx-tick-hit: 20px;
+    --cx-tick-hit-expanded: 44px;
   }
 
   .cx-timeline-preview {
-    width: min(20rem, calc(100% - 66px));
+    width: min(20rem, calc(100% - 54px));
     padding: 11px 13px;
   }
 }
 
 @media (pointer: coarse) {
   .cx-timeline-btn {
-    height: 24px;
+    height: 20px;
   }
 }
 
