@@ -52,4 +52,4 @@
 
 ## 开发验证
 
-对话插件 `1.0.0` 面向 CordisX Host `^1.0.0` 与 `@cordisx/protocol` `^1.0.0`。在插件目录执行 `npm ci --include=dev`、`npm run check`、`npm run lint:css` 和 `npm run dev:dry-run`。源码入口是 `src/plugin-conversations.tsx`。真实操作取决于 Host 是否具备可用的适配器及权限。旧 Host 即使能列出模型，也可能无法创建会话或发送消息。请使用隔离预览进行验收。
+对话插件 `1.0.1` 面向 CordisX Host `^1.0.0` 与 `@cordisx/protocol` `^1.0.0`。在插件目录执行 `npm ci --include=dev`、`npm run check`、`npm run lint:css` 和 `npm run dev:dry-run`。源码入口是 `src/plugin-conversations.tsx`。真实操作取决于 Host 是否具备可用的适配器及权限。旧 Host 即使能列出模型，也可能无法创建会话或发送消息。请使用隔离预览进行验收。
