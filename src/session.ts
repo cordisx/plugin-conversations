@@ -511,6 +511,7 @@ export function handoff(
 
 const activeDrafts = new WeakMap<Context['documents'], Map<string, Promise<void>>>()
 const draftEditVersions = new WeakMap<Context['documents'], Map<string, string>>()
+const DRAFT_SAVE_CONFLICT_RETRIES = 3
 export class Notebook {
   revision = 0
   data = empty()
@@ -570,15 +571,7 @@ export class Notebook {
         while (this.latestDraft) {
           const snapshot = this.latestDraft
           this.latestDraft = undefined
-          if (sameDraft(snapshot, this.data.draft)) continue
-          try {
-            await this.change(d => {
-              d.draft = snapshot
-            })
-          } catch (error) {
-            this.latestDraft ??= snapshot
-            throw error
-          }
+          await this.persistDraftWithRebase(snapshot)
         }
       } finally {
         if (writes.get(this.id) === operation) writes.delete(this.id)
@@ -588,6 +581,50 @@ export class Notebook {
     this.draftWrite = operation
     writes.set(this.id, operation)
     return operation
+  }
+
+  private persistDraftWithRebase(initialSnapshot: Draft): Promise<void> {
+    const next = this.writes.then(async () => {
+      let snapshot = initialSnapshot
+      try {
+        for (let attempt = 0;; attempt++) {
+          if (this.latestDraft) {
+            snapshot = this.latestDraft
+            this.latestDraft = undefined
+          }
+          if (sameDraft(snapshot, this.data.draft)) return
+          const data = structuredClone(this.data)
+          data.draft = snapshot
+          const result = await this.docs.replace({
+            contract: 'cordisx.owner-documents/v1',
+            documentId: this.id,
+            expectedRevision: this.revision,
+            schemaVersion: 1,
+            value: data,
+          })
+          if (result.status === 'accepted') {
+            this.revision = result.snapshot.revision
+            this.data = data
+            return
+          }
+          if (result.status !== 'conflict') throw Error(result.code)
+          if (attempt >= DRAFT_SAVE_CONFLICT_RETRIES) throw Error('conflict')
+          const loaded = await this.docs.load(this.id)
+          if (loaded.status === 'unavailable') throw Error(loaded.code)
+          if (loaded.status !== 'loaded') throw Error('conflict')
+          if (loaded.snapshot.schemaVersion !== 1 || !valid(loaded.snapshot.value)) {
+            throw Error('incompatible')
+          }
+          this.revision = loaded.snapshot.revision
+          this.data = structuredClone(loaded.snapshot.value)
+        }
+      } catch (error) {
+        this.latestDraft ??= snapshot
+        throw error
+      }
+    })
+    this.writes = next.catch(() => {})
+    return next
   }
 
   async changeWithReceiptRetry(edit: (record: RecordData, afterConflict: boolean) => void): Promise<void> {

@@ -383,7 +383,7 @@ test('Notebook.saveDraft persists noteLabel updates and removals while skipping 
   assert.equal('noteLabel' in afterExplicitUndefined.data.draft, false)
 })
 
-test('Notebook.saveDraft preserves coalescing and conflict handling across noteLabel edits', async () => {
+test('Notebook.saveDraft preserves coalescing and rebases conflicts across noteLabel edits', async () => {
   const docs = createMemoryDocuments()
   const ref = { providerId: 'codex', remoteSessionId: 'draft-note-label-2' }
   const book = await Notebook.open(docs, ref)
@@ -406,13 +406,18 @@ test('Notebook.saveDraft preserves coalescing and conflict handling across noteL
   await reverted
   assert.equal(book.revision, 1)
 
-  // External revision advance still triggers a conflict error without corrupting local state.
+  // External revision advance smoothly rebases the draft without throwing a conflict error.
   const stored = docs.store.get(book.id)
   assert.ok(stored)
   docs.store.set(book.id, { ...stored, revision: stored.revision + 1 })
-  await assert.rejects(() => book.saveDraft({ text: 'body', note: 'note', noteLabel: 'Conflict' }), /conflict/)
-  assert.equal(book.revision, 1)
-  assert.deepEqual(book.data.draft, { text: 'body', note: 'note', noteLabel: 'Label B' })
+  await book.saveDraft({ text: 'body', note: 'note', noteLabel: 'Rebased' })
+  assert.equal(book.revision, 3)
+  assert.deepEqual(book.data.draft, { text: 'body', note: 'note', noteLabel: 'Rebased' })
+  assert.deepEqual((await Notebook.open(docs, ref)).data.draft, {
+    text: 'body',
+    note: 'note',
+    noteLabel: 'Rebased',
+  })
 })
 
 test('dispatch preserves a concurrent noteLabel-only draft edit and clears an unchanged draft', async () => {
