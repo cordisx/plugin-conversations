@@ -1,5 +1,5 @@
 import type { CordisXModelDescriptor, CordisXSessionSummary } from 'cordisx/contracts'
-import type { ArchivedSessionRecord } from './archived-sessions.js'
+import { type ArchivedSessionRecord, filterLocallyArchivedSessions } from './archived-sessions.js'
 import type { Copy } from './locales.js'
 import {
   type NativeGroupDescriptor,
@@ -567,10 +567,11 @@ export function buildConversationSections(input: {
     t,
     searchTerm = '',
   } = input
+  const visibleSessions = filterLocallyArchivedSessions(sessions, org.archivedSessions)
   const trimmedSearch = searchTerm.trim()
   const filtered = trimmedSearch
-    ? sessions.filter(s => matchesSessionSearch(s, trimmedSearch, org, runtimeTargets))
-    : sessions
+    ? visibleSessions.filter(s => matchesSessionSearch(s, trimmedSearch, org, runtimeTargets))
+    : visibleSessions
 
   const pinnedItems: CordisXSessionSummary[] = []
   const regularItems: CordisXSessionSummary[] = []

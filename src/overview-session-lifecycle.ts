@@ -9,6 +9,8 @@ import {
   applyObservedSessionToList,
   type ArchivedMutationTracker,
   type ArchivedMutator,
+  isLocalArchivedRecord,
+  isLocallyArchivedSession,
   mergeArchivedReconcile,
   mergeSessionLists,
   observeArchivedSummary,
@@ -18,6 +20,7 @@ import {
   runTwoPhaseArchiveOrRestore,
   shouldAcceptObservedSession,
 } from './archived-sessions.js'
+import { runLocalArchiveOrRestore, shouldUseNativeArchiveOrRestore } from './local-archive.js'
 import type { ConversationView } from './conversation-route.js'
 import type { Copy } from './locales.js'
 import { type OrganizationState, setSessionCustomTitle } from './organization.js'
@@ -101,15 +104,44 @@ export function useOverviewSessionLifecycle({
     action?: 'archive' | 'restore',
   ) => {
     const currentArchived = orgStoreRef.current?.state.archivedSessions ?? org.archivedSessions
-    const outcome = await runTwoPhaseArchiveOrRestore({
-      platform,
-      canTaskControl: caps.includes('tasks.control'),
+    const existingRecord = currentArchived[key(session.ref)]
+    const resolvedAction = action ?? (
+      isLocalArchivedRecord(existingRecord) || session.state === 'archived' ? 'restore' : 'archive'
+    )
+    const canTaskControl = caps.includes('tasks.control')
+    const useNative = shouldUseNativeArchiveOrRestore({
+      canTaskControl,
       session,
-      action,
-      currentArchived,
-      persistArchived,
-      guard: archiveGuardRef.current,
+      action: resolvedAction,
+      existingRecord,
     })
+    const outcome = useNative
+      ? await runTwoPhaseArchiveOrRestore({
+        platform,
+        canTaskControl,
+        session,
+        action: resolvedAction,
+        currentArchived,
+        persistArchived,
+        guard: archiveGuardRef.current,
+      })
+      : (resolvedAction === 'archive' || isLocalArchivedRecord(existingRecord))
+      ? await runLocalArchiveOrRestore({
+        session,
+        action: resolvedAction,
+        currentArchived,
+        persistArchived,
+        guard: archiveGuardRef.current,
+      })
+      : await runTwoPhaseArchiveOrRestore({
+        platform,
+        canTaskControl,
+        session,
+        action: resolvedAction,
+        currentArchived,
+        persistArchived,
+        guard: archiveGuardRef.current,
+      })
     if (!liveRef.current) return outcome
     const updated = outcome.session
     if (outcome.action === 'archive') {
@@ -218,11 +250,17 @@ export function useOverviewSessionLifecycle({
     if (!shouldAcceptObservedSession(chat.ref, guardOpts)) return
     const summary = projectionToSummary(chat)
     const currentArchived = orgStoreRef.current?.state.archivedSessions ?? org.archivedSessions
-    if (observeArchivedSummary(currentArchived, summary, guardOpts) !== currentArchived) {
+    const nextArchived = observeArchivedSummary(currentArchived, summary, guardOpts)
+    if (nextArchived !== currentArchived) {
       mutateOrg(state => ({
         ...state,
         archivedSessions: observeArchivedSummary(state.archivedSessions, summary, guardOpts),
       }))
+    }
+    if (isLocallyArchivedSession(nextArchived, summary.ref)) {
+      setSessions(rows => rows.filter(row => !same(row.ref, summary.ref)))
+      setSearchHits(rows => rows.filter(row => !same(row.ref, summary.ref)))
+      return
     }
     setSessions(rows => applyObservedSessionToList(rows, summary, { ...guardOpts, insertMissing: true }))
     setSearchHits(rows => applyObservedSessionToList(rows, summary, { ...guardOpts, insertMissing: false }))

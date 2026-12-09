@@ -17,6 +17,9 @@ export type SidebarContextMenuState =
     readonly x: number
     readonly y: number
     readonly section: ConversationSection
+    readonly align?: 'start' | 'end'
+    readonly triggerEl?: HTMLElement | null
+    readonly restoreFocus?: () => void
   }
 
 type Props = {
@@ -24,7 +27,7 @@ type Props = {
   readonly state: SidebarContextMenuState
   readonly canCreate: boolean
   readonly busy: boolean
-  readonly onClose: () => void
+  readonly onClose: (restoreFocus?: boolean) => void
   readonly onOpenCreate: () => void
   readonly onCreateGroup?: (name: string) => void
   readonly onToggleSectionCollapsed: (sectionId: string) => void
@@ -63,6 +66,9 @@ export function SidebarContextMenu({
   const [creatingGroup, setCreatingGroup] = useState(false)
   const [groupDraft, setGroupDraft] = useState('')
 
+  const anchorAlign = state.kind === 'group' ? state.align : undefined
+  const triggerEl = state.kind === 'group' ? state.triggerEl : undefined
+
   useLayoutEffect(() => {
     const panel = panelRef.current
     if (!panel) return
@@ -70,7 +76,11 @@ export function SidebarContextMenu({
       const rect = panel.getBoundingClientRect()
       const vw = window.innerWidth || document.documentElement.clientWidth
       const vh = window.innerHeight || document.documentElement.clientHeight
-      const left = Math.min(Math.max(VIEWPORT_EDGE, state.x), Math.max(VIEWPORT_EDGE, vw - rect.width - VIEWPORT_EDGE))
+      const desiredLeft = anchorAlign === 'end' ? state.x - rect.width : state.x
+      const left = Math.min(
+        Math.max(VIEWPORT_EDGE, desiredLeft),
+        Math.max(VIEWPORT_EDGE, vw - rect.width - VIEWPORT_EDGE),
+      )
       const top = Math.min(Math.max(VIEWPORT_EDGE, state.y), Math.max(VIEWPORT_EDGE, vh - rect.height - VIEWPORT_EDGE))
       panel.style.left = `${Math.round(left)}px`
       panel.style.top = `${Math.round(top)}px`
@@ -79,7 +89,7 @@ export function SidebarContextMenu({
     position()
     window.addEventListener('resize', position)
     return () => window.removeEventListener('resize', position)
-  }, [state.x, state.y, state.kind, creatingGroup])
+  }, [state.x, state.y, state.kind, anchorAlign, creatingGroup])
 
   useEffect(() => {
     if (creatingGroup) {
@@ -93,8 +103,10 @@ export function SidebarContextMenu({
 
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
-      if (panelRef.current && !panelRef.current.contains(event.target as Node)) {
-        onClose()
+      const target = event.target as Node
+      if (triggerEl && triggerEl.contains(target)) return
+      if (panelRef.current && !panelRef.current.contains(target)) {
+        onClose(false)
       }
     }
     const onKeyDown = (event: KeyboardEvent) => {
@@ -106,7 +118,7 @@ export function SidebarContextMenu({
         setGroupDraft('')
         return
       }
-      onClose()
+      onClose(true)
     }
     document.addEventListener('pointerdown', onPointerDown, true)
     document.addEventListener('keydown', onKeyDown, true)
@@ -114,7 +126,7 @@ export function SidebarContextMenu({
       document.removeEventListener('pointerdown', onPointerDown, true)
       document.removeEventListener('keydown', onKeyDown, true)
     }
-  }, [creatingGroup, onClose])
+  }, [creatingGroup, onClose, triggerEl])
 
   const submitCreateGroup = () => {
     const clean = groupDraft.trim()

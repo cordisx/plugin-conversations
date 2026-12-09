@@ -580,11 +580,12 @@ test('sidebar pagination helpers enforce 10-item initial cap, +20 expand steps, 
 })
 
 test('initial open eliminates runaway auto-pagination flicker and stabilizes SWR cache revalidation', async () => {
-  const [listSrc, listCss, catalogSrc, overviewSrc] = await Promise.all([
+  const [listSrc, listCss, catalogSrc, overviewSrc, startupSrc] = await Promise.all([
     readFile(new URL('../src/conversation-list.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/conversation-list.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/use-overview-catalog.ts', import.meta.url), 'utf8'),
     readFile(new URL('../src/overview-page.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/use-overview-startup.ts', import.meta.url), 'utf8'),
   ])
 
   // 1. Zero eager auto-pagination loops AND zero root-level list footer 展开更多 button.
@@ -602,7 +603,7 @@ test('initial open eliminates runaway auto-pagination flicker and stabilizes SWR
   assert.match(catalogSrc, /areSessionListsEquivalent/u)
   assert.match(catalogSrc, /areJsonValuesEqual/u)
   assert.match(catalogSrc, /if \(!append\)\s*\{[\s\S]*?writeCachedCatalogSnapshot\(/u)
-  assert.match(overviewSrc, /areJsonValuesEqual\(current,\s*openedOrg\.state\)/u)
+  assert.match(`${overviewSrc}\n${startupSrc}`, /areJsonValuesEqual\(current,\s*openedOrg\.state\)/u)
 
   // 3. Structural session-list equality prevents unnecessary re-renders on unchanged SWR revalidation.
   const s1 = makeSession('sess-1', { title: 'Stable Chat', pinned: true, activeTurn: false })

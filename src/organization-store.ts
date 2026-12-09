@@ -146,6 +146,7 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
       'supportedControlActions',
       'archivedAt',
       'status',
+      'localOnly',
     ])
     for (const rawEntry of Object.values(value.archivedSessions)) {
       if (!isPlainRecord(rawEntry) || !isValidRef(rawEntry.ref)) continue
@@ -183,6 +184,7 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
         ...(supportedControlActions !== undefined ? { supportedControlActions } : {}),
         archivedAt: rawEntry.archivedAt,
         ...(isArchivedStatus(rawEntry.status) ? { status: rawEntry.status } : {}),
+        ...(rawEntry.localOnly === true ? { localOnly: true as const } : {}),
       }
     }
   }
@@ -286,6 +288,7 @@ function serializeSnapshot(
         : {}),
       archivedAt: record.archivedAt,
       ...(record.status ? { status: record.status } : {}),
+      ...(record.localOnly === true ? { localOnly: true } : {}),
     }
   }
 

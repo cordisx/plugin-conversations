@@ -1,6 +1,11 @@
 import type { CordisXModelDescriptor, CordisXPlatform, CordisXSessionSummary } from 'cordisx/contracts'
 import { type Dispatch, type RefObject, type SetStateAction, useEffect, useRef, useState } from 'cordisx/react'
-import { type ArchivedMutationTracker, mergeSessionLists, reconcileArchivedWithCatalog } from './archived-sessions.js'
+import {
+  type ArchivedMutationTracker,
+  isLocalArchivedRecord,
+  mergeSessionLists,
+  reconcileArchivedWithCatalog,
+} from './archived-sessions.js'
 import { modelSelectionKey } from './create-composer.js'
 import { type Copy, diagnostic } from './locales.js'
 import {
@@ -135,10 +140,12 @@ export function useOverviewCatalog({
     const archivedNow = store?.state.archivedSessions
     const activeCatalog = catalogSessions.filter(s => !readNativeSessionMetadata(s).archived)
     const freshCatalog = archivedNow
-      ? activeCatalog.filter(s =>
-        !(Object.hasOwn(archivedNow, key(s.ref))
-          && archiveGuardRef.current.isStaleForSession(s.ref, catalogToken))
-      )
+      ? activeCatalog.filter(s => {
+        const record = archivedNow[key(s.ref)]
+        if (!record) return true
+        if (isLocalArchivedRecord(record)) return false
+        return !archiveGuardRef.current.isStaleForSession(s.ref, catalogToken)
+      })
       : activeCatalog
 
     const computeMergedSessions = (old: readonly CordisXSessionSummary[]): readonly CordisXSessionSummary[] => {
