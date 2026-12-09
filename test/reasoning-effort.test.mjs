@@ -104,14 +104,14 @@ test('resolveChatEffortPolicy gates in-place on same connection + configure-idle
     features: ['reasoning-effort/high'],
   }
 
-  // Same provider + host + configure-idle-model/v1 -> in-place configurable when idle and tasks.control granted.
+  // Same provider + host + configure-idle-model/v1 -> in-place configurable both when idle and while running (applies on next send).
   assert.deepEqual(
     resolveChatEffortPolicy({ chat, model: sameIdleModel, canControl: true, running: false }),
     { mode: 'in-place', efforts: ['low', 'high'], canConfigure: true },
   )
   assert.deepEqual(
     resolveChatEffortPolicy({ chat, model: sameIdleModel, canControl: true, running: true }),
-    { mode: 'in-place', efforts: ['low', 'high'], canConfigure: false, reasonKey: 'effort.busy' },
+    { mode: 'in-place', efforts: ['low', 'high'], canConfigure: true },
   )
   assert.deepEqual(
     resolveChatEffortPolicy({ chat, model: sameReadOnlyModel, canControl: true, running: false }),
@@ -125,7 +125,7 @@ test('resolveChatEffortPolicy gates in-place on same connection + configure-idle
   )
   assert.deepEqual(
     resolveChatEffortPolicy({ chat, model: remoteCreationModel, canControl: true, running: true }),
-    { mode: 'continuation', efforts: ['medium', 'high'], canConfigure: false, reasonKey: 'effort.busy' },
+    { mode: 'continuation', efforts: ['medium', 'high'], canConfigure: true },
   )
   assert.deepEqual(
     resolveChatEffortPolicy({ chat, model: remoteNoCreationModel, canControl: true, running: false }),

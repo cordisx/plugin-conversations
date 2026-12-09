@@ -142,6 +142,10 @@ export function useLiveSessionPoll(input: {
     ticket: ReturnType<ProjectedReadGate['beginRead']>,
   ) => boolean
   readonly onReadSucceeded?: (chat: CordisXSessionProjection) => void
+  readonly prepareQueuedSend?: (
+    chat: CordisXSessionProjection,
+    draft: Draft,
+  ) => Promise<CordisXSessionProjection>
   readonly showError: (message: string) => void
   readonly sync: () => void
 }) {
@@ -160,12 +164,13 @@ export function useLiveSessionPoll(input: {
     beginReadTicket,
     acceptRead,
     onReadSucceeded,
+    prepareQueuedSend,
     showError,
     sync,
   } = input
   const fallbackDisabledRef = useRef(false)
-  const callbacksRef = useRef({ beginReadTicket, acceptRead, onReadSucceeded, showError, sync })
-  callbacksRef.current = { beginReadTicket, acceptRead, onReadSucceeded, showError, sync }
+  const callbacksRef = useRef({ beginReadTicket, acceptRead, onReadSucceeded, prepareQueuedSend, showError, sync })
+  callbacksRef.current = { beginReadTicket, acceptRead, onReadSucceeded, prepareQueuedSend, showError, sync }
 
   useEffect(() => {
     fallbackDisabledRef.current = false
@@ -212,7 +217,12 @@ export function useLiveSessionPoll(input: {
         callbacksRef.current.onReadSucceeded?.(c)
         const queued = nextQueued(book, c)
         if (queued && !ended && aliveRef.current && !actionsRef.current.pending) {
-          await dispatch(platform, book, c, queued.draft, 'send', queued, () => aliveRef.current)
+          const prepared = callbacksRef.current.prepareQueuedSend
+            ? await callbacksRef.current.prepareQueuedSend(c, queued.draft)
+            : c
+          if (!ended && aliveRef.current) {
+            await dispatch(platform, book, prepared, queued.draft, 'send', queued, () => aliveRef.current)
+          }
         }
         callbacksRef.current.sync()
       } catch (e) {
@@ -265,6 +275,10 @@ export type UseLiveSessionTurnInput = {
     projected: CordisXSessionProjection,
     ticket: ReturnType<ProjectedReadGate['beginRead']>,
   ) => boolean
+  readonly prepareQueuedSend?: (
+    chat: CordisXSessionProjection,
+    draft: Draft,
+  ) => Promise<CordisXSessionProjection>
   readonly showError: (message: string | ((prev: string) => string)) => void
   readonly sync: () => void
 }
@@ -401,6 +415,7 @@ export function useLiveSessionTurn(input: UseLiveSessionTurnInput) {
       const reconciledLocal = !localPendingTurn || isOptimisticTurnReconciled(c.turns, localPendingTurn)
       if (localPendingTurn && reconciledLocal) setLocalPendingTurn(undefined)
     },
+    prepareQueuedSend: input.prepareQueuedSend,
     showError: msg => showError(msg),
     sync,
   })

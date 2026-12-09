@@ -11,6 +11,107 @@ import { active, type Draft, key, type Notebook, type Ref } from './session.js'
 
 export type FastOpState = { readonly status: 'pending' | 'unconfirmed' | 'failed'; readonly targetKey: string }
 
+export function findSelectedTargetModel<
+  M extends { readonly hostId?: string; readonly ref: { readonly providerId: string; readonly modelId: string } },
+>(
+  models: readonly M[],
+  selection: { readonly hostId?: string; readonly providerId: string; readonly modelId: string } | undefined,
+): M | undefined {
+  if (!selection) return undefined
+  return models.find(m =>
+    m.ref.providerId === selection.providerId
+    && m.ref.modelId === selection.modelId
+    && (!selection.hostId || m.hostId === selection.hostId)
+  )
+}
+
+export function buildChatExportMeta(input: {
+  readonly sessionTitle: string
+  readonly runtimeLabel?: string
+  readonly modelLabel?: string
+}) {
+  return {
+    sessionTitle: input.sessionTitle,
+    ...(input.runtimeLabel ? { runtimeLabel: input.runtimeLabel } : {}),
+    ...(input.modelLabel ? { modelLabel: input.modelLabel } : {}),
+  }
+}
+
+export function copyChatMessageText(input: {
+  readonly text: string
+  readonly t: Copy
+  readonly live: () => boolean
+  readonly writeClipboard: (text: string) => Promise<void>
+  readonly onCopied: (msg: string) => void
+  readonly onError: (msg: string) => void
+  readonly formatError: (err: unknown, t: Copy) => string
+}): void {
+  void input.writeClipboard(input.text).then(
+    () => {
+      if (input.live()) input.onCopied(input.t('message.copied'))
+    },
+    err => {
+      if (input.live()) input.onError(input.formatError(err, input.t))
+    },
+  )
+}
+
+export function computeChatComposerGuards(input: {
+  readonly draft: Draft
+  readonly book: Notebook | undefined
+  readonly chat: CordisXSessionProjection | undefined
+  readonly hasSelectedModel: boolean
+  readonly quoteCount: number
+  readonly annotationCount: number
+  readonly fileRefCount: number
+  readonly files: {
+    readonly files: readonly unknown[]
+    readonly readyStagedAttachments: readonly unknown[]
+    readonly reading: boolean
+    readonly stagedUploading: boolean
+    readonly pasteRejectionBlocked: boolean
+    readonly sendEvaluation: { readonly allowed: boolean }
+    readonly steerEvaluation: { readonly allowed: boolean }
+  }
+  readonly busy: boolean
+  readonly running: boolean
+  readonly resumeNeeded: boolean
+  readonly canControlTasks: boolean
+}) {
+  const { draft, book, chat, files } = input
+  const hasFiles = files.files.length > 0
+  const hasPathAttachments = files.readyStagedAttachments.length > 0
+  const fileIoBlocked = files.reading || files.stagedUploading || files.pasteRejectionBlocked
+  const filesBlocked = fileIoBlocked || (hasFiles && !files.sendEvaluation.allowed)
+  const steerFilesBlocked = fileIoBlocked || (hasFiles && !files.steerEvaluation.allowed)
+  const hasOutgoingContent = Boolean(
+    draft.text.trim() || input.quoteCount > 0 || input.annotationCount > 0 || hasFiles || hasPathAttachments
+      || input.fileRefCount > 0,
+  )
+  const hasReceipt = !!book?.data.receipt
+  const hasModelChange = !!book?.data.modelChange
+  const hasContinuation = !!book?.data.continuation
+  const hasQueue = !!book?.data.queue.length
+  const hasOutstanding = hasReceipt || hasModelChange || hasContinuation || hasQueue
+  const commonBlocked = input.busy || !!book?.data.creationUnverified || !hasOutgoingContent
+    || chat?.state !== 'active' || !input.hasSelectedModel || hasReceipt || hasContinuation || hasModelChange
+  const submitDisabled = commonBlocked || filesBlocked || ((hasFiles || hasPathAttachments) && input.running)
+    || (input.resumeNeeded && !input.canControlTasks) || (!input.running && hasQueue)
+  const steerDisabled = commonBlocked || steerFilesBlocked
+  const canSendMcpDirect = !input.busy && !input.running && !hasOutstanding && chat?.state === 'active'
+    && input.hasSelectedModel && !book?.data.creationUnverified && !hasFiles && !hasPathAttachments
+    && input.quoteCount === 0 && input.annotationCount === 0
+  return {
+    hasFiles,
+    hasPathAttachments,
+    hasOutgoingContent,
+    hasOutstanding,
+    submitDisabled,
+    steerDisabled,
+    canSendMcpDirect,
+  }
+}
+
 /** Transient toast/feedback state with automatic unmount cleanup. */
 export function useTransientFeedback(live: () => boolean, durationMs = 2600): readonly [string, (msg: string) => void] {
   const [feedback, setFeedback] = useState('')

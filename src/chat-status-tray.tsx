@@ -58,6 +58,10 @@ type Props = {
   readonly onUndoEditDraft?: () => void
   readonly onDismissOmittedImageNotice?: () => void
   readonly onReleasedFileReceipt?: () => void
+  readonly prepareQueuedSend?: (
+    chat: CordisXSessionProjection,
+    draft: Draft,
+  ) => Promise<CordisXSessionProjection>
   readonly onError: (message: string) => void
   readonly onContinuedSession?: (destination: CordisXSessionProjection, notice?: string) => void
 }
@@ -87,6 +91,7 @@ export function ChatStatusTray({
   onUndoEditDraft,
   onDismissOmittedImageNotice,
   onReleasedFileReceipt,
+  prepareQueuedSend,
   onError,
   onContinuedSession,
 }: Props) {
@@ -342,7 +347,8 @@ export function ChatStatusTray({
                         void work(async () => {
                           const c = await read()
                           if (live()) {
-                            await dispatch(platform, book, c, q.draft, 'send', q, live)
+                            const prepared = prepareQueuedSend ? await prepareQueuedSend(c, q.draft) : c
+                            if (live()) await dispatch(platform, book, prepared, q.draft, 'send', q, live)
                           }
                         })}
                     >

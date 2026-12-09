@@ -14,7 +14,7 @@ import {
 import { type PaginatedSessionProjection, readTaskPaginated } from './native-session-metadata.js'
 import type { SessionActions } from './session-actions.js'
 import { CHAT_TURNS_PAGE_LIMIT } from './session-cache.js'
-import { dispatch, nextQueued, type Notebook, observe, type Ref, same } from './session.js'
+import { dispatch, type Draft, nextQueued, type Notebook, observe, type Ref, same } from './session.js'
 
 export {
   applySessionStatusEventToList,
@@ -49,6 +49,10 @@ async function acceptAndObserveProjection(input: {
     ticket: ReturnType<ProjectedReadGate['beginRead']>,
   ) => boolean
   readonly onReadSucceeded?: (chat: CordisXSessionProjection) => void
+  readonly prepareQueuedSend?: (
+    chat: CordisXSessionProjection,
+    draft: Draft,
+  ) => Promise<CordisXSessionProjection>
   readonly sync: () => void
 }): Promise<void> {
   if (input.isEnded() || !input.aliveRef.current) return
@@ -57,15 +61,20 @@ async function acceptAndObserveProjection(input: {
     await observe(input.book, input.projected)
     const queued = nextQueued(input.book, input.projected)
     if (queued && !input.isEnded() && input.aliveRef.current && !input.actionsRef.current.pending) {
-      await dispatch(
-        input.platform,
-        input.book,
-        input.projected,
-        queued.draft,
-        'send',
-        queued,
-        () => input.aliveRef.current,
-      )
+      const prepared = input.prepareQueuedSend
+        ? await input.prepareQueuedSend(input.projected, queued.draft)
+        : input.projected
+      if (!input.isEnded() && input.aliveRef.current) {
+        await dispatch(
+          input.platform,
+          input.book,
+          prepared,
+          queued.draft,
+          'send',
+          queued,
+          () => input.aliveRef.current,
+        )
+      }
     }
   }
   input.onReadSucceeded?.(input.projected)
@@ -140,6 +149,10 @@ export type UseLiveSessionStreamInput<T extends CordisXSessionProjection = Cordi
     ticket: ReturnType<ProjectedReadGate['beginRead']>,
   ) => boolean
   readonly onReadSucceeded?: (chat: CordisXSessionProjection) => void
+  readonly prepareQueuedSend?: (
+    chat: CordisXSessionProjection,
+    draft: Draft,
+  ) => Promise<CordisXSessionProjection>
   readonly sync: () => void
   readonly readPaginatedFn?: typeof readTaskPaginated
 }
@@ -170,6 +183,7 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
     beginReadTicket,
     acceptRead,
     onReadSucceeded,
+    prepareQueuedSend,
     sync,
     readPaginatedFn,
   } = input
@@ -189,6 +203,7 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
     beginReadTicket,
     acceptRead,
     onReadSucceeded,
+    prepareQueuedSend,
     sync,
     readPaginatedFn: readPaginatedFn ?? readTaskPaginated,
   })
@@ -196,6 +211,7 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
     beginReadTicket,
     acceptRead,
     onReadSucceeded,
+    prepareQueuedSend,
     sync,
     readPaginatedFn: readPaginatedFn ?? readTaskPaginated,
   }
@@ -234,6 +250,7 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
             isEnded: () => ended,
             acceptRead: callbacksRef.current.acceptRead,
             onReadSucceeded: callbacksRef.current.onReadSucceeded,
+            prepareQueuedSend: callbacksRef.current.prepareQueuedSend,
             sync: callbacksRef.current.sync,
           })
         } catch {
@@ -418,6 +435,7 @@ export function useLiveSessionTurnWithStream(input: UseLiveSessionTurnInput) {
     aliveRef: input.aliveRef,
     beginReadTicket: input.beginReadTicket,
     acceptRead: input.acceptRead,
+    prepareQueuedSend: input.prepareQueuedSend,
     sync: input.sync,
   })
   const turn = useLiveSessionTurn({

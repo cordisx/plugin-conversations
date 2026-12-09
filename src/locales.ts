@@ -543,7 +543,6 @@ const strings = {
   'effort.xhigh': ['超高', 'Extra high'],
   'effort.max': ['最高', 'Max'],
   'effort.ultra': ['极致', 'Ultra'],
-  'effort.busy': ['运行中暂不可调整推理强度', 'Reasoning effort cannot change while running'],
   'effort.read.only': [
     '当前会话不支持在线调整推理强度',
     'In-place reasoning effort changes are unavailable for this chat',

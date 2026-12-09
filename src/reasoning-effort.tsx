@@ -22,7 +22,6 @@ export type ChatEffortPolicy = {
   readonly efforts: readonly string[]
   readonly canConfigure: boolean
   readonly reasonKey?:
-    | 'effort.busy'
     | 'effort.read.only'
     | 'effort.continuation.unavailable'
     | 'effort.none.advertised'
@@ -171,14 +170,16 @@ export async function configureSessionFastMode(input: {
  * - Same provider + host: gated on `configure-idle-model/v1` + `reasoning-effort/*` and `tasks.control`.
  * - Different service/runtime (next send creates a linked continuation): independently gated on target
  *   `creation-settings/v1` + `reasoning-effort/*`.
+ * - Adjusting effort while a turn is running is allowed: it updates the pending selection immediately
+ *   and applies cleanly before the next turn submission without mutating mid-turn.
  */
 export function resolveChatEffortPolicy(input: {
   readonly chat?: Pick<CordisXSessionProjection, 'ref' | 'hostId' | 'state'>
   readonly model?: Pick<CordisXModelDescriptor, 'ref' | 'hostId' | 'features'>
   readonly canControl: boolean
-  readonly running: boolean
+  readonly running?: boolean
 }): ChatEffortPolicy {
-  const { chat, model, canControl, running } = input
+  const { chat, model, canControl } = input
   if (!chat || !model) {
     return { mode: 'in-place', efforts: [], canConfigure: false }
   }
@@ -187,9 +188,6 @@ export function resolveChatEffortPolicy(input: {
   if (sameConnection) {
     if (advertised.length === 0) {
       return { mode: 'in-place', efforts: [], canConfigure: false, reasonKey: 'effort.none.advertised' }
-    }
-    if (running) {
-      return { mode: 'in-place', efforts: advertised, canConfigure: false, reasonKey: 'effort.busy' }
     }
     const supportsIdle = model.features?.includes('configure-idle-model/v1') ?? false
     if (chat.state !== 'active' || !canControl || !supportsIdle) {
@@ -205,14 +203,6 @@ export function resolveChatEffortPolicy(input: {
       efforts: [],
       canConfigure: false,
       reasonKey: 'effort.continuation.unavailable',
-    }
-  }
-  if (running) {
-    return {
-      mode: 'continuation',
-      efforts: supportedForCreation,
-      canConfigure: false,
-      reasonKey: 'effort.busy',
     }
   }
   if (chat.state !== 'active') {

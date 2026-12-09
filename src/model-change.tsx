@@ -19,6 +19,7 @@ export async function applyIdleModelChange({
   effort,
   read,
   live,
+  allowQueued = false,
 }: {
   platform: CordisXPlatform
   book: Notebook
@@ -28,9 +29,15 @@ export async function applyIdleModelChange({
   effort: string
   read: () => Promise<CordisXSessionProjection>
   live: () => boolean
+  allowQueued?: boolean
 }) {
-  if (book.data.receipt || book.data.queue.length || book.data.modelChange || book.data.continuation) return
-  await book.saveDraft(draft, 'system')
+  if (
+    book.data.receipt
+    || (!allowQueued && book.data.queue.length)
+    || book.data.modelChange
+    || book.data.continuation
+  ) return
+  if (!allowQueued) await book.saveDraft(draft, 'system')
   const c = await read()
   if (!live() || active(c) || c.state !== 'active' || c.model.modelId !== chat.model.modelId) {
     throw Error('chat.changed')
@@ -43,7 +50,7 @@ export async function applyIdleModelChange({
     ...(effort ? { effort } : {}),
   }
   await book.change(d => {
-    if (d.modelChange || d.receipt || d.continuation || d.queue.length) throw Error('outstanding')
+    if (d.modelChange || d.receipt || d.continuation || (!allowQueued && d.queue.length)) throw Error('outstanding')
     d.modelChange = { modelId: request.modelId, ...(effort ? { effort } : {}) }
   })
   if (!live()) return
