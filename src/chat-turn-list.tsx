@@ -845,6 +845,7 @@ export function ChatTurnList({
                               data-turn-last-message={isLastTurnMessage ? 'true' : undefined}
                               data-multiselect={canMultiSelectItem ? 'true' : undefined}
                               data-selected={canMultiSelectItem && isSelected ? 'true' : undefined}
+                              data-multiselect-selected={canMultiSelectItem && isSelected ? 'true' : undefined}
                               aria-label={articleLabel}
                               aria-selected={canMultiSelectItem ? isSelected : undefined}
                               onPointerDown={event => {
@@ -893,7 +894,7 @@ export function ChatTurnList({
                             >
                               {canMultiSelectItem
                                 ? (
-                                  <div className='cx-msg-select-shell' data-role={item.kind}>
+                                  <>
                                     <button
                                       type='button'
                                       role='checkbox'
@@ -909,8 +910,10 @@ export function ChatTurnList({
                                     >
                                       <CheckGlyphIcon />
                                     </button>
-                                    <div className='cx-msg-select-content'>{messageInnerNodes}</div>
-                                  </div>
+                                    <div className='cx-msg-select-content' data-role={item.kind}>
+                                      {messageInnerNodes}
+                                    </div>
+                                  </>
                                 )
                                 : messageInnerNodes}
                             </article>
