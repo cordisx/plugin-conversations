@@ -331,7 +331,7 @@ export interface McpAppHostBridgeOptions {
   readonly eventTarget?: McpAppEventTargetLike
   /** Outbound `postMessage` targetOrigin (defaults to `'*'` for sandboxed opaque-origin `srcdoc` iframes). */
   readonly targetOrigin?: string
-  /** Optional host info override (defaults to `{ name: 'CordisX', version: '0.1.0' }`). */
+  /** Optional host info override (defaults to `{ name: 'CordisX', version: '1.0.0' }`). */
   readonly hostInfo?: Partial<McpAppHostInfo>
   /** Initial host context (theme, locale, displayMode, containerDimensions, styles). */
   readonly initialHostContext: McpAppHostContext
