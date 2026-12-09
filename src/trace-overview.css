@@ -32,6 +32,7 @@
 .cx-wf-overview-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   height: 21px;
   padding: 0 8px;
@@ -73,9 +74,12 @@
 }
 
 .cx-wf-overview-pill-count {
+  display: inline-flex;
+  align-items: center;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 10px;
   font-weight: 650;
+  line-height: 1;
   color: #ef4444;
   font-variant-numeric: tabular-nums;
 }
@@ -83,6 +87,7 @@
 .cx-wf-overview-range-badge {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
   height: 21px;
   padding: 0 8px;
@@ -119,6 +124,7 @@
   min-width: 0;
   flex-shrink: 0;
   font-size: 10.5px;
+  line-height: 1;
   color: var(--cx-muted, inherit);
 }
 
@@ -132,6 +138,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  line-height: 1;
   white-space: nowrap;
 }
 
@@ -163,8 +170,11 @@
 }
 
 .cx-wf-overview-turn-count {
+  display: inline-flex;
+  align-items: center;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 10.5px;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
   opacity: 0.85;
   white-space: nowrap;
@@ -450,12 +460,14 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12px;
   font-weight: 700;
+  line-height: 1.25;
   color: var(--cx-text, inherit);
 }
 
 .cx-wf-overview-tooltip-err {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   height: 16px;
   padding: 0 5px;
   border-radius: 999px;
@@ -463,12 +475,14 @@
   color: #ef4444;
   font-size: 10px;
   font-weight: 650;
+  line-height: 1;
 }
 
 .cx-wf-overview-tooltip-time {
   margin-inline-start: auto;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 10.5px;
+  line-height: 1.25;
   color: var(--cx-muted, inherit);
   font-variant-numeric: tabular-nums;
 }
@@ -479,6 +493,7 @@
   gap: 5px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 10.5px;
+  line-height: 1.25;
   color: var(--cx-muted, inherit);
   font-variant-numeric: tabular-nums;
 }

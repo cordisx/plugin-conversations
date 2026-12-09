@@ -34,6 +34,7 @@
 .cx-wf-filter-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
   height: 25px;
   padding: 0 9px;
@@ -44,6 +45,7 @@
   font: inherit;
   font-size: 12px;
   font-weight: 550;
+  line-height: 1;
   cursor: pointer;
   transition:
     background-color 110ms ease,
@@ -113,6 +115,7 @@
   color: inherit;
   font: inherit;
   font-size: 12px;
+  line-height: 1;
   box-sizing: border-box;
 }
 
@@ -141,11 +144,15 @@
   color: var(--cx-muted, inherit);
   font: inherit;
   font-size: 13px;
+  line-height: 1;
   cursor: pointer;
 }
 
 .cx-wf-summary {
+  display: inline-flex;
+  align-items: center;
   font-size: 11.5px;
+  line-height: 1;
   color: var(--cx-muted, inherit);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -173,7 +180,7 @@
   display: grid;
   grid-template-columns:
     minmax(180px, 1.55fr) 72px 58px 88px 66px minmax(190px, 1.55fr);
-  align-items: center;
+  align-items: stretch;
   width: 100%;
   box-sizing: border-box;
 }
@@ -195,6 +202,7 @@
   background: color-mix(in srgb, currentColor 3.5%, transparent);
   font-size: 11px;
   font-weight: 600;
+  line-height: 1;
   color: var(--cx-muted, inherit);
   user-select: none;
   flex-shrink: 0;
@@ -204,11 +212,15 @@
   display: flex;
   align-items: center;
   min-width: 0;
-  height: 100%;
   padding: 0 9px;
   border-inline-end: 1px solid
     var(--cx-border, color-mix(in srgb, currentColor 8%, transparent));
   box-sizing: border-box;
+}
+
+.cx-wf-grid-head .cx-wf-col {
+  padding-block: 0;
+  line-height: 1;
 }
 
 .cx-wf-col:last-child {
@@ -224,19 +236,21 @@
   flex-direction: column;
   align-items: flex-end;
   justify-content: center;
-  gap: 1px;
+  gap: 2px;
   font-variant-numeric: tabular-nums;
 }
 
 .cx-wf-grid-head .cx-wf-col-size,
 .cx-wf-grid-head .cx-wf-col-time {
   flex-direction: row;
+  align-items: center;
   justify-content: flex-end;
 }
 
 .cx-wf-col-time {
   justify-content: flex-end;
   font-size: 11.5px;
+  line-height: 1;
   color: var(--cx-muted, inherit);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -253,6 +267,7 @@
   width: 100%;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 10px;
+  line-height: 1;
   color: var(--cx-muted, inherit);
   font-variant-numeric: tabular-nums;
 }
@@ -277,7 +292,8 @@
 }
 
 .cx-wf-row {
-  min-height: 36px;
+  flex-shrink: 0;
+  min-height: 44px;
   padding: 0;
   border: 0;
   border-bottom: 1px solid
@@ -325,7 +341,11 @@
 .cx-wf-col-name {
   gap: 8px;
   padding-inline-start: var(--cx-column-inset, 12px);
-  padding-block: 4px;
+}
+
+.cx-wf-row .cx-wf-col-name,
+.cx-wf-row .cx-wf-col-size {
+  padding-block: 7px;
 }
 
 .cx-wf-type-dot {
@@ -363,8 +383,9 @@
 .cx-wf-name-stack {
   display: flex;
   flex-direction: column;
+  justify-content: center;
   min-width: 0;
-  gap: 1px;
+  gap: 2px;
 }
 
 .cx-wf-name-line {
@@ -378,6 +399,7 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12px;
   font-weight: 560;
+  line-height: 1.25;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -390,6 +412,7 @@
 .cx-wf-turn-tag {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   padding: 0 4px;
   height: 15px;
   border-radius: 4px;
@@ -397,12 +420,14 @@
   color: var(--cx-muted, inherit);
   font-size: 10px;
   font-weight: 600;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
 
 .cx-wf-sublabel {
   font-size: 11px;
+  line-height: 1.25;
   color: var(--cx-muted, inherit);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -412,12 +437,14 @@
 .cx-wf-status-pill {
   display: inline-flex;
   align-items: center;
-  padding: 1px 6px;
+  justify-content: center;
+  height: 18px;
+  padding: 0 6px;
   border-radius: 4px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 10.5px;
   font-weight: 600;
-  line-height: 1.35;
+  line-height: 1;
   white-space: nowrap;
 }
 
@@ -443,7 +470,10 @@
 }
 
 .cx-wf-type-label {
+  display: inline-flex;
+  align-items: center;
   font-size: 11px;
+  line-height: 1;
   color: var(--cx-muted, inherit);
   white-space: nowrap;
 }
@@ -461,7 +491,7 @@
 
 .cx-wf-size-secondary {
   font-size: 10px;
-  line-height: 1.2;
+  line-height: 1.25;
   color: var(--cx-muted, inherit);
   white-space: nowrap;
 }
@@ -533,6 +563,7 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12.5px;
   font-weight: 650;
+  line-height: 1.25;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -548,6 +579,7 @@
 .cx-wf-locate-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
   height: 26px;
   padding: 0 9px;
@@ -559,6 +591,7 @@
   font: inherit;
   font-size: 11.5px;
   font-weight: 560;
+  line-height: 1;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -577,6 +610,7 @@
   border-radius: 6px;
   background: transparent;
   color: var(--cx-muted, inherit);
+  line-height: 1;
   cursor: pointer;
 }
 
@@ -604,6 +638,9 @@
 
 .cx-wf-inspector-tab {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   height: 32px;
   padding: 0 10px;
   border: 0;
@@ -612,6 +649,7 @@
   font: inherit;
   font-size: 12px;
   font-weight: 560;
+  line-height: 1;
   cursor: pointer;
 }
 
@@ -650,6 +688,7 @@
 .cx-wf-meta-row {
   display: grid;
   grid-template-columns: 88px minmax(0, 1fr);
+  align-items: baseline;
   gap: 8px;
   font-size: 11.5px;
   line-height: 1.4;
@@ -679,12 +718,14 @@
   justify-content: space-between;
   font-size: 11.5px;
   font-weight: 600;
+  line-height: 1.2;
   color: var(--cx-muted, inherit);
 }
 
 .cx-wf-copy-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   height: 24px;
   padding: 0 8px;
@@ -695,6 +736,7 @@
   color: inherit;
   font: inherit;
   font-size: 11px;
+  line-height: 1;
   cursor: pointer;
 }
 
@@ -744,6 +786,7 @@
   align-items: center;
   gap: 6px;
   margin-bottom: 2px;
+  line-height: 1.3;
 }
 
 .cx-wf-hover-head strong {
@@ -759,6 +802,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  line-height: 1.3;
   color: var(--cx-muted, inherit);
   font-variant-numeric: tabular-nums;
 }

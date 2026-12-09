@@ -75,6 +75,7 @@
   font: inherit;
   font-size: 12.5px;
   font-weight: 550;
+  line-height: 1;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
@@ -147,6 +148,7 @@
 .cx-trace-body-inner {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: 18px;
   width: 100%;
 }
@@ -240,6 +242,7 @@
 .cx-trace-kpi-label {
   font-size: 11px;
   font-weight: 600;
+  line-height: 1.25;
   color: var(--cx-muted, inherit);
 }
 
@@ -304,6 +307,7 @@
   margin: 0;
   font-size: 11.5px;
   font-weight: 650;
+  line-height: 1.25;
   color: var(--cx-muted, inherit);
   letter-spacing: 0.01em;
 }
@@ -312,8 +316,10 @@
 .cx-trace-filter-chip {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  padding: 2px 7px;
+  height: 22px;
+  padding: 0 8px;
   border: 1px solid
     var(--cx-border, color-mix(in srgb, currentColor 16%, transparent));
   border-radius: 999px;
@@ -321,6 +327,7 @@
   color: inherit;
   font: inherit;
   font-size: 11px;
+  line-height: 1;
   cursor: pointer;
 }
 
@@ -335,15 +342,17 @@
 .cx-trace-tool-bar-row {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  flex-shrink: 0;
+  gap: 5px;
   width: 100%;
-  padding: 6px 8px;
+  padding: 8px 10px;
   border: 1px solid transparent;
   border-radius: 8px;
   background: color-mix(in srgb, currentColor 2.2%, transparent);
   color: inherit;
   font: inherit;
   text-align: start;
+  box-sizing: border-box;
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease;
 }
@@ -371,11 +380,13 @@
   justify-content: space-between;
   gap: 6px;
   font-size: 11.5px;
+  line-height: 1.25;
 }
 
 .cx-trace-tool-name {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-weight: 550;
+  line-height: 1.25;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -391,6 +402,7 @@
 
 .cx-trace-tool-count {
   font-size: 11px;
+  line-height: 1;
   color: var(--cx-muted, inherit);
   font-variant-numeric: tabular-nums;
 }
@@ -418,9 +430,10 @@
 .cx-trace-step-card {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  flex-shrink: 0;
+  gap: 6px;
   width: 100%;
-  padding: 8px 9px;
+  padding: 9px 10px;
   border: 1px solid
     var(--cx-border, color-mix(in srgb, currentColor 11%, transparent));
   border-radius: 9px;
@@ -428,6 +441,7 @@
   color: inherit;
   font: inherit;
   text-align: start;
+  box-sizing: border-box;
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease;
 }
@@ -468,11 +482,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 1px 5px;
+  height: 18px;
+  padding: 0 5px;
   border-radius: 5px;
   background: color-mix(in srgb, currentColor 8%, transparent);
   font-size: 10.5px;
   font-weight: 650;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
@@ -483,6 +499,7 @@
   min-width: 0;
   font-size: 12px;
   font-weight: 550;
+  line-height: 1.3;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -495,6 +512,7 @@
 
 .cx-trace-turn-tokens {
   font-size: 10.5px;
+  line-height: 1;
   color: var(--cx-muted, inherit);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
@@ -528,6 +546,7 @@
   justify-content: space-between;
   gap: 6px;
   font-size: 10.5px;
+  line-height: 1.25;
   color: var(--cx-muted, inherit);
 }
 
@@ -554,11 +573,13 @@
 .cx-trace-pill {
   display: inline-flex;
   align-items: center;
-  padding: 1px 6px;
+  justify-content: center;
+  height: 18px;
+  padding: 0 6px;
   border-radius: 999px;
   font-size: 10px;
   font-weight: 600;
-  line-height: 1.4;
+  line-height: 1;
   white-space: nowrap;
 }
 
@@ -592,6 +613,7 @@
   font: inherit;
   font-size: 12px;
   font-weight: 550;
+  line-height: 1;
   white-space: nowrap;
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease;
