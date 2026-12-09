@@ -538,11 +538,6 @@
 .cx-turn-state[data-state="interrupted"] {
   opacity: 0.9;
 }
-.cx-chat-caption {
-  font-size: 0.78rem;
-  line-height: 1.45;
-  opacity: 0.68;
-}
 .cx-chat-question {
   display: flex;
   flex-direction: column;

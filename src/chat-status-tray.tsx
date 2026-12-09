@@ -1,13 +1,37 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { CordisXPlatform, CordisXSessionProjection } from 'cordisx/contracts'
-import { useEffect, useRef } from 'cordisx/react'
+import { useEffect, useRef, useState } from 'cordisx/react'
 import { Button } from 'cordisx/ui'
 import { ContinuationBanner } from './continuation-banner.js'
 import type { EditAsDraftResolutionAction, PendingEditAsDraftConflict } from './edit-as-draft.js'
 import type { Copy } from './locales.js'
 import { PendingTargetBar, type PendingTargetInfo } from './pending-target-bar.js'
 import type { RuntimeTarget } from './runtime-targets.js'
-import { dispatch, type Draft, type Notebook, outgoing, releaseReviewedReceipt, removeQueued } from './session.js'
+import {
+  dispatch,
+  type Draft,
+  type Notebook,
+  outgoing,
+  type Receipt,
+  releaseReviewedReceipt,
+  removeQueued,
+} from './session.js'
+
+export const STALLED_ACCEPTED_RECEIPT_MS = 8_000
+
+export function isPlainAcceptedSendReceipt(receipt: Receipt | null | undefined): receipt is Receipt {
+  return !!(receipt && receipt.state === 'accepted' && receipt.action === 'send' && !receipt.withFiles)
+}
+
+export function shouldShowReceiptNotice(
+  receipt: Receipt | null | undefined,
+  stalledPlainReceiptId: string | undefined,
+): boolean {
+  if (!receipt) return false
+  if (receipt.state === 'dispatching' || receipt.withFiles === true) return true
+  if (receipt.action === 'steer' && receipt.state === 'accepted') return true
+  return isPlainAcceptedSendReceipt(receipt) && stalledPlainReceiptId === receipt.id
+}
 
 type Props = {
   readonly t: Copy
@@ -18,7 +42,6 @@ type Props = {
   readonly pendingTargetInfo?: PendingTargetInfo
   readonly running: boolean
   readonly busy: boolean
-  readonly restoredDraft: boolean
   readonly canRestoreStashedDraft: boolean
   readonly editDraftConflict?: PendingEditAsDraftConflict
   readonly canUndoEditDraft?: boolean
@@ -48,7 +71,6 @@ export function ChatStatusTray({
   pendingTargetInfo,
   running,
   busy,
-  restoredDraft,
   canRestoreStashedDraft,
   editDraftConflict,
   canUndoEditDraft = false,
@@ -82,16 +104,26 @@ export function ChatStatusTray({
   const uncertain = receipt?.state === 'dispatching'
   const isFileReceipt = receipt?.withFiles === true
   const steerPending = receipt?.action === 'steer' && receipt.state === 'accepted'
+  const plainSendAccepted = isPlainAcceptedSendReceipt(receipt)
+  const [stalledPlainReceiptId, setStalledPlainReceiptId] = useState<string | undefined>(undefined)
+  useEffect(() => {
+    if (!plainSendAccepted || !receipt?.id) {
+      setStalledPlainReceiptId(undefined)
+      return
+    }
+    setStalledPlainReceiptId(undefined)
+    const receiptId = receipt.id
+    const timer = setTimeout(() => setStalledPlainReceiptId(receiptId), STALLED_ACCEPTED_RECEIPT_MS)
+    return () => clearTimeout(timer)
+  }, [plainSendAccepted, receipt?.id])
+  const showReceiptNotice = shouldShowReceiptNotice(receipt, stalledPlainReceiptId)
   const continuation = book.data.continuation
   const showStatusStack = !!(
-    book.data.acceptedSteers?.length
-    || receipt
+    showReceiptNotice
     || continuation
     || pendingTargetInfo
     || editDraftConflict
     || omittedImageCount
-    || busy
-    || restoredDraft
     || canRestoreStashedDraft
     || canUndoEditDraft
   )
@@ -128,14 +160,7 @@ export function ChatStatusTray({
               onContinuedSession={onContinuedSession}
             />
           )}
-          {book.data.acceptedSteers?.length
-            ? (
-              <p className='cx-status-line' role='status'>
-                {book.data.acceptedSteers.at(-1)?.readBack ? t('steer.observed') : t('steer.received')}
-              </p>
-            )
-            : null}
-          {receipt && (
+          {showReceiptNotice && receipt && (
             <div className='cx-notice cx-notice-warn cx-receipt-box' role='status'>
               <span className='cx-notice-text'>
                 {isFileReceipt
@@ -160,37 +185,35 @@ export function ChatStatusTray({
                   ? (receipt.matchingInputSeen ? t('matching.steer') : t('accepted.steer'))
                   : t('accepted')}
               </span>
-              {(uncertain || steerPending || isFileReceipt) && (
-                <details className='cx-inline-disclosure'>
-                  <summary className='cx-inline-summary'>{t('review.input')}</summary>
-                  <div className='cx-receipt-review'>
-                    {isFileReceipt
-                      ? (
-                        <p className='cx-status-line'>
-                          {receipt.fileCount !== undefined
-                            ? `${t('attach.files.count')}: ${receipt.fileCount}`
-                            : t('attach.files.label')}
-                          {receipt.session ? ` · ${receipt.session.providerId}/${receipt.session.remoteSessionId}` : ''}
-                        </p>
-                      )
-                      : <pre className='cx-chat-original cx-original-box'>{outgoing(receipt.draft)}</pre>}
-                    <Button
-                      variant='secondary'
-                      disabled={busy}
-                      onClick={() =>
-                        void work(async () => {
-                          await read()
-                          if (live() && receipt) {
-                            await releaseReviewedReceipt(book, receipt.id)
-                            if (isFileReceipt) onReleasedFileReceipt?.()
-                          }
-                        })}
-                    >
-                      {t('ack.input')}
-                    </Button>
-                  </div>
-                </details>
-              )}
+              <details className='cx-inline-disclosure'>
+                <summary className='cx-inline-summary'>{t('review.input')}</summary>
+                <div className='cx-receipt-review'>
+                  {isFileReceipt
+                    ? (
+                      <p className='cx-status-line'>
+                        {receipt.fileCount !== undefined
+                          ? `${t('attach.files.count')}: ${receipt.fileCount}`
+                          : t('attach.files.label')}
+                        {receipt.session ? ` · ${receipt.session.providerId}/${receipt.session.remoteSessionId}` : ''}
+                      </p>
+                    )
+                    : <pre className='cx-chat-original cx-original-box'>{outgoing(receipt.draft)}</pre>}
+                  <Button
+                    variant='secondary'
+                    disabled={busy}
+                    onClick={() =>
+                      void work(async () => {
+                        await read()
+                        if (live() && receipt) {
+                          await releaseReviewedReceipt(book, receipt.id)
+                          if (isFileReceipt) onReleasedFileReceipt?.()
+                        }
+                      })}
+                  >
+                    {t('ack.input')}
+                  </Button>
+                </div>
+              </details>
             </div>
           )}
           {editDraftConflict && onResolveEditDraftConflict && (
@@ -269,10 +292,8 @@ export function ChatStatusTray({
               )}
             </div>
           )}
-          {(busy || restoredDraft || canRestoreStashedDraft || canUndoEditDraft) && (
+          {(canRestoreStashedDraft || canUndoEditDraft) && (
             <div className='cx-status-row'>
-              {busy && <span className='cx-status-line' role='status'>{t('action.pending')}</span>}
-              {restoredDraft && <span className='cx-status-line' role='status'>{t('draft.restored')}</span>}
               {canUndoEditDraft && onUndoEditDraft && (
                 <button
                   type='button'

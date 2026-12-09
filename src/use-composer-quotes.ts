@@ -93,10 +93,9 @@ export function useComposerQuotes(input: {
   readonly disabled: boolean
   readonly live: () => boolean
   readonly onError: (message: string) => void
-  readonly onClearRestoredDraft?: () => void
   readonly onFocusComposer?: () => void
 }) {
-  const { t, book, draftText, disabled, live, onError, onClearRestoredDraft, onFocusComposer } = input
+  const { t, book, draftText, disabled, live, onError, onFocusComposer } = input
   const [quotes, setQuotes] = useState<readonly QuoteChip[]>([])
   const quotesRef = useRef<readonly QuoteChip[]>([])
   quotesRef.current = quotes
@@ -194,7 +193,6 @@ export function useComposerQuotes(input: {
 
   const handleQuoteMessage = (quoteInput: ComposerQuoteInput) => {
     if (!addQuote(quoteInput)) return
-    onClearRestoredDraft?.()
     onFocusComposer?.()
   }
 
@@ -235,7 +233,6 @@ export function useComposerQuotes(input: {
       return { ok: true, cleared: true }
     }
     persist(result.quotes)
-    onClearRestoredDraft?.()
     return { ok: true, cleared: false }
   }
 

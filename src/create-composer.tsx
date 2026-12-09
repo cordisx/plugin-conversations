@@ -623,9 +623,6 @@ export function CreateComposer({
                           />
                         </label>
                       )}
-                      <small className='cx-chat-caption'>
-                        {t(selectedModel?.hostId === 'agy-local' ? 'agy.tools' : 'builtins.host')}
-                      </small>
                     </div>
                   </details>
                 )}
