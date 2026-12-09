@@ -9,6 +9,8 @@ import {
 } from './history-activity.js'
 import { type Copy, stateLabel } from './locales.js'
 import { prepareSafeMessageMarkdown } from './message-markdown.js'
+import { ToolActivityBody } from './tool-activity-body.js'
+import { parseToolActivityDisplay } from './tool-activity-format.js'
 
 function activityStatusLabel(status: ResolvedActivityDisplayState, t: Copy): string {
   if (status === 'declined') return t('activity.status.declined')
@@ -78,7 +80,10 @@ export function ProjectedActivity({
 }) {
   const projection = resolveActivityProjection(item, turnState, isLatestInActiveTurn)
   const { kind, state: displayStatus, name, exitCode } = projection
-  const preview = firstLinePreview(item.text)
+  const isTool = kind === 'tool'
+  const toolDisplay = isTool ? parseToolActivityDisplay(item, projection, 80) : undefined
+  const preview = isTool ? toolDisplay?.summaryPreview : firstLinePreview(item.text)
+  const hasDetails = isTool ? Boolean(toolDisplay?.hasDetails) : Boolean(item.text)
   const kindLabel = activityKindLabel(kind, name, t)
   const exitText = exitCode !== undefined ? `${t('activity.exit.code')} ${exitCode}` : undefined
   const statusText = displayStatus ? activityStatusLabel(displayStatus, t) : undefined
@@ -138,7 +143,7 @@ export function ProjectedActivity({
     )
   }
 
-  if (item.text) {
+  if (hasDetails) {
     return (
       <details
         className='cx-chat-activity'
@@ -156,7 +161,11 @@ export function ProjectedActivity({
         >
           <span className='cx-activity-summary-main'>
             <span className='cx-activity-title'>{kindLabel}</span>
-            {preview && <span className='cx-activity-preview'>{preview}</span>}
+            {preview && preview !== name && (
+              <span className={isTool ? 'cx-activity-preview cx-activity-preview-code' : 'cx-activity-preview'}>
+                {preview}
+              </span>
+            )}
           </span>
           {(exitText || statusText) && (
             <span className='cx-activity-badges'>
@@ -169,13 +178,17 @@ export function ProjectedActivity({
             </span>
           )}
         </summary>
-        <pre
-          className={kind === 'error'
-            ? 'cx-chat-original cx-activity-log cx-activity-error-log'
-            : 'cx-chat-original cx-activity-log'}
-        >
-          {item.text}
-        </pre>
+        {isTool && toolDisplay
+          ? <ToolActivityBody display={toolDisplay} t={t} variant='standalone' />
+          : (
+            <pre
+              className={kind === 'error'
+                ? 'cx-chat-original cx-activity-log cx-activity-error-log'
+                : 'cx-chat-original cx-activity-log'}
+            >
+              {item.text}
+            </pre>
+          )}
       </details>
     )
   }
