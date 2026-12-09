@@ -73,7 +73,7 @@ import {
   toggleSessionPin,
 } from './organization.js'
 import { OrganizationStore } from './organization-store.js'
-import { writeCachedCatalogSnapshot } from './session-cache.js'
+import { areJsonValuesEqual, writeCachedCatalogSnapshot } from './session-cache.js'
 import { useOverviewCatalog } from './use-overview-catalog.js'
 import { ConversationList } from './conversation-list.js'
 import { CreationNotices } from './creation-notices.js'
@@ -409,13 +409,13 @@ export function OverviewPage({
             writeCachedCatalogSnapshot(status.hostId, { org: replayed })
             persistOrgEdit(openedOrg, replay)
           } else {
-            setOrg(openedOrg.state)
+            setOrg(current => (areJsonValuesEqual(current, openedOrg.state) ? current : openedOrg.state))
             writeCachedCatalogSnapshot(status.hostId, { org: openedOrg.state })
           }
           unsubscribeOrg = openedOrg.subscribeRemote(nextState => {
             archiveGuardRef.current.noteExternalChange()
             if (live.current) {
-              setOrg(nextState)
+              setOrg(current => (areJsonValuesEqual(current, nextState) ? current : nextState))
               writeCachedCatalogSnapshot(status.hostId, { org: nextState })
             }
           })
