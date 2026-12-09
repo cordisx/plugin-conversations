@@ -44,6 +44,7 @@ async function loadActivityRunHelpers() {
   const source = await readFile(new URL('../src/activity-run-group.tsx', import.meta.url), 'utf8')
   const historyUrl = new URL('../src/history-activity.ts', import.meta.url).href
   const localesUrl = new URL('../src/locales.ts', import.meta.url).href
+  const toolFormatUrl = new URL('../src/tool-activity-format.ts', import.meta.url).href
   const compiled = ts.transpileModule(source, {
     compilerOptions: {
       module: ts.ModuleKind.ESNext,
@@ -54,7 +55,8 @@ async function loadActivityRunHelpers() {
   }).outputText
     .replaceAll("'./history-activity.js'", `'${historyUrl}'`)
     .replaceAll("'./locales.js'", `'${localesUrl}'`)
-    .replace(/import[^\n]+(?:cordisx\/react|activity-run\.css)[^\n]+;\n?/gu, '')
+    .replaceAll("'./tool-activity-format.js'", `'${toolFormatUrl}'`)
+    .replace(/import[^\n]+(?:cordisx\/react|activity-run\.css|tool-activity-body\.js)[^\n]+;\n?/gu, '')
     .replace(/function RunChevron[\s\S]*$/u, '')
   return await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
 }

@@ -6,6 +6,8 @@ import {
   type ResolvedActivityProjection,
 } from './history-activity.js'
 import { type Copy, stateLabel } from './locales.js'
+import { ToolActivityBody } from './tool-activity-body.js'
+import { parseToolActivityDisplay } from './tool-activity-format.js'
 import './activity-run.css'
 
 export type ActivityRunEntry = {
@@ -160,13 +162,16 @@ export function summarizeActivityRun(
     }
     const toolName = latest.projection.name
     const isCompleted = latest.projection.state === 'completed' || turnState === 'completed'
+    const toolDisplay = parseToolActivityDisplay(latest.item, latest.projection, 56)
+    const argPreview = toolDisplay.summaryPreview
     const base = toolName
       ? (isCompleted ? `${t('activity.run.ran')} ${toolName}` : `${t('tool.event')} · ${toolName}`)
-      : (preview && preview !== toolName ? `${t('tool.event')} · ${preview}` : t('tool.event'))
+      : (argPreview ? `${t('tool.event')} · ${argPreview}` : t('tool.event'))
+    const argSuffix = toolName && argPreview && argPreview !== toolName ? ` · ${argPreview}` : ''
     const issueSuffix = latest.projection.state === 'failed' || latest.projection.state === 'declined'
       ? ` · ${formatActivityStatus(latest.projection.state, t)}`
       : ''
-    return { label: `${base}${issueSuffix}`, live: false, hasIssue }
+    return { label: `${base}${argSuffix}${issueSuffix}`, live: false, hasIssue }
   }
 
   let toolCount = 0
@@ -276,7 +281,9 @@ function ActivityStepRow({
 }) {
   const { item, projection } = entry
   const { kind, state: displayStatus, name, exitCode } = projection
-  const preview = stripMarkdownPreview(item.text, 80)
+  const isTool = !entry.commentary && kind === 'tool'
+  const toolDisplay = isTool ? parseToolActivityDisplay(item, projection, 88) : undefined
+  const preview = isTool ? toolDisplay?.summaryPreview : stripMarkdownPreview(item.text, 80)
   const title = entry.commentary
     ? t('assistant')
     : kind === 'tool'
@@ -285,6 +292,7 @@ function ActivityStepRow({
     ? t('reasoning.event')
     : t('activity.compaction')
   const showPreview = Boolean(preview && preview !== name)
+  const hasExpandableBody = isTool ? Boolean(toolDisplay?.hasDetails) : Boolean(item.text)
   const exitText = exitCode !== undefined ? `${t('activity.exit.code')} ${exitCode}` : undefined
   const showStatusBadge = displayStatus === 'failed' || displayStatus === 'declined' || displayStatus === 'in-progress'
   const statusText = displayStatus ? formatActivityStatus(displayStatus, t) : undefined
@@ -313,7 +321,7 @@ function ActivityStepRow({
     })
   }
 
-  if (!item.text) {
+  if (!hasExpandableBody) {
     return (
       <div
         className='cx-activity-step-static'
@@ -353,7 +361,15 @@ function ActivityStepRow({
       >
         <StepIcon kind={kind} />
         <span className='cx-activity-step-title'>{title}</span>
-        {showPreview && <span className='cx-activity-step-preview'>{preview}</span>}
+        {showPreview && (
+          <span
+            className={isTool
+              ? 'cx-activity-step-preview cx-activity-step-preview-code'
+              : 'cx-activity-step-preview'}
+          >
+            {preview}
+          </span>
+        )}
         {(exitText || (showStatusBadge && statusText)) && (
           <span className='cx-activity-step-badges'>
             {exitText && <span className='cx-activity-exit'>{exitText}</span>}
@@ -363,9 +379,13 @@ function ActivityStepRow({
           </span>
         )}
       </summary>
-      <pre className='cx-chat-original cx-activity-step-body' data-kind={kind}>
-        {item.text}
-      </pre>
+      {isTool && toolDisplay
+        ? <ToolActivityBody display={toolDisplay} t={t} variant='step' />
+        : (
+          <pre className='cx-chat-original cx-activity-step-body' data-kind={kind}>
+            {item.text}
+          </pre>
+        )}
     </details>
   )
 }
@@ -409,7 +429,11 @@ export function ActivityRunGroup({
 
   const summary = summarizeActivityRun(entries, turnState, isLiveActiveRun, t)
   const singleEntry = entries.length === 1 ? entries[0] : undefined
-  const singleHasBody = Boolean(singleEntry?.item.text)
+  const singleIsTool = Boolean(singleEntry && !singleEntry.commentary && singleEntry.projection.kind === 'tool')
+  const singleToolDisplay = singleIsTool && singleEntry
+    ? parseToolActivityDisplay(singleEntry.item, singleEntry.projection)
+    : undefined
+  const singleHasBody = singleIsTool ? Boolean(singleToolDisplay?.hasDetails) : Boolean(singleEntry?.item.text)
   const isExpandable = entries.length > 1 || singleHasBody
 
   const toggle = () => {
@@ -479,9 +503,13 @@ export function ActivityRunGroup({
           aria-label={t('activity.run.steps.label')}
           onContextMenu={openRunMenu}
         >
-          <pre className='cx-chat-original cx-activity-step-body' data-kind={singleEntry.projection.kind}>
-            {singleEntry.item.text}
-          </pre>
+          {singleIsTool && singleToolDisplay
+            ? <ToolActivityBody display={singleToolDisplay} t={t} variant='standalone' />
+            : (
+              <pre className='cx-chat-original cx-activity-step-body' data-kind={singleEntry.projection.kind}>
+                {singleEntry.item.text}
+              </pre>
+            )}
         </div>
       )}
 

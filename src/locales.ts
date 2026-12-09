@@ -707,6 +707,9 @@ const strings = {
   'activity.error.event': ['错误事件', 'Error'],
   'activity.exit.code': ['退出码', 'exit'],
   'activity.status.declined': ['已拒绝', 'Declined'],
+  'activity.tool-args': ['参数 / 命令', 'Arguments'],
+  'activity.tool-output': ['输出 / 结果', 'Output'],
+  'activity.tool-workdir': ['工作目录', 'Workdir'],
   'activity.unknown.event': ['未识别事件', 'Unrecognized event'],
   'activity.unknown.short': ['含未知事件', 'Unknown item'],
   'activity.unknown.note': [
