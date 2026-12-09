@@ -1,0 +1,495 @@
+/* Idle-gap collapse bands, inline time indicators, and overview right-click context menu. */
+
+/* Controls-bar summary chip for collapsed / expanded idle gaps. */
+.cx-wf-gap-toggle-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  max-width: 100%;
+  height: 21px;
+  padding: 0 8px;
+  border: 1px dashed
+    color-mix(
+      in srgb,
+      var(--cx-primary, #3b82f6) 44%,
+      var(--cx-border, currentColor)
+    );
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cx-primary, #3b82f6) 10%, transparent);
+  color: var(--cx-text, inherit);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 110ms ease,
+    border-color 110ms ease,
+    color 110ms ease;
+}
+
+.cx-wf-gap-toggle-pill:hover {
+  background: color-mix(in srgb, var(--cx-primary, #3b82f6) 18%, transparent);
+}
+
+.cx-wf-gap-toggle-pill[data-expanded="true"] {
+  border-style: solid;
+  border-color: var(
+    --cx-border,
+    color-mix(in srgb, currentColor 16%, transparent)
+  );
+  background: color-mix(in srgb, var(--cx-surface, Canvas) 84%, transparent);
+  color: var(--cx-muted, inherit);
+}
+
+.cx-wf-gap-toggle-pill[data-expanded="true"]:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+  color: var(--cx-text, inherit);
+}
+
+.cx-wf-gap-toggle-pill:focus-visible,
+.cx-wf-gap-band:focus-visible,
+.cx-wf-gap-expanded-btn:focus-visible {
+  outline: 2px solid var(--cx-focus, var(--cx-primary, #3b82f6));
+  outline-offset: 1px;
+}
+
+.cx-wf-gap-toggle-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  color: var(--cx-primary, #3b82f6);
+  flex-shrink: 0;
+}
+
+.cx-wf-gap-toggle-pill[data-expanded="true"] .cx-wf-gap-toggle-icon {
+  color: var(--cx-muted, inherit);
+}
+
+.cx-wf-gap-toggle-range {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  opacity: 0.88;
+}
+
+/* Layer holding collapsed and expanded idle-gap markers on the overview canvas. */
+.cx-wf-overview-gaps {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.cx-wf-overview-strip[data-dragging] .cx-wf-overview-gaps {
+  pointer-events: none;
+}
+
+.cx-wf-overview-strip[data-dragging] .cx-wf-gap-band,
+.cx-wf-overview-strip[data-dragging] .cx-wf-gap-expanded-btn {
+  pointer-events: none;
+}
+
+/* Collapsed idle gap break band with diagonal cut stripes and compact time pill. */
+.cx-wf-gap-band {
+  position: absolute;
+  inset-block: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  padding: 0 2px;
+  border: 0;
+  border-inline-start: 1px dashed
+    color-mix(
+      in srgb,
+      var(--cx-primary, #3b82f6) 46%,
+      var(--cx-border, currentColor)
+    );
+  border-inline-end: 1px dashed
+    color-mix(
+      in srgb,
+      var(--cx-primary, #3b82f6) 46%,
+      var(--cx-border, currentColor)
+    );
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--cx-primary, #3b82f6) 11%, transparent) 0 4px,
+    color-mix(in srgb, var(--cx-surface, Canvas) 90%, transparent) 4px 8px
+  );
+  color: var(--cx-text, inherit);
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+  overflow: hidden;
+  box-sizing: border-box;
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+.cx-wf-gap-band:hover {
+  border-inline-color: var(--cx-primary, #3b82f6);
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--cx-primary, #3b82f6) 20%, transparent) 0 4px,
+    color-mix(in srgb, var(--cx-surface, Canvas) 84%, transparent) 4px 8px
+  );
+}
+
+.cx-wf-gap-pill {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  max-width: 100%;
+  padding: 2px 5px;
+  border: 1px solid
+    color-mix(
+      in srgb,
+      var(--cx-primary, #3b82f6) 36%,
+      var(--cx-border, currentColor)
+    );
+  border-radius: 5px;
+  background: color-mix(
+    in srgb,
+    var(--cx-surface-raised, var(--cx-surface, Canvas)) 94%,
+    transparent
+  );
+  box-shadow: 0 1px 4px color-mix(in srgb, #000 18%, transparent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+}
+
+.cx-wf-gap-pill-range {
+  font-size: 8.5px;
+  font-weight: 500;
+  color: var(--cx-muted, inherit);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.cx-wf-gap-pill-dur {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--cx-primary, #3b82f6);
+  white-space: nowrap;
+}
+
+.cx-wf-gap-pill-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--cx-primary, #3b82f6);
+}
+
+/* Subtle overlay on an expanded empty region allowing single-click re-collapse. */
+.cx-wf-gap-expanded {
+  position: absolute;
+  inset-block: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-inline-start: 1px dotted
+    color-mix(in srgb, currentColor 16%, transparent);
+  border-inline-end: 1px dotted
+    color-mix(in srgb, currentColor 16%, transparent);
+  background: color-mix(in srgb, currentColor 2.5%, transparent);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.cx-wf-gap-expanded-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px dashed
+    color-mix(
+      in srgb,
+      var(--cx-primary, #3b82f6) 40%,
+      var(--cx-border, currentColor)
+    );
+  border-radius: 999px;
+  background: color-mix(
+    in srgb,
+    var(--cx-surface-raised, var(--cx-surface, Canvas)) 92%,
+    transparent
+  );
+  color: var(--cx-muted, inherit);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  transition:
+    background-color 110ms ease,
+    color 110ms ease,
+    border-color 110ms ease;
+}
+
+.cx-wf-gap-expanded-btn:hover {
+  border-color: var(--cx-primary, #3b82f6);
+  background: color-mix(
+    in srgb,
+    var(--cx-primary, #3b82f6) 14%,
+    var(--cx-surface, Canvas)
+  );
+  color: var(--cx-text, inherit);
+}
+
+/* Vertical cut-band guide projected into detailed waterfall table rows. */
+.cx-wf-row-gap-band {
+  position: absolute;
+  inset-block: 0;
+  border-inline-start: 1px dashed
+    color-mix(in srgb, var(--cx-primary, #3b82f6) 24%, transparent);
+  border-inline-end: 1px dashed
+    color-mix(in srgb, var(--cx-primary, #3b82f6) 24%, transparent);
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--cx-primary, #3b82f6) 7%, transparent) 0 3px,
+    transparent 3px 6px
+  );
+  pointer-events: none;
+  z-index: 1;
+  box-sizing: border-box;
+}
+
+/* Rich floating tooltip for hovered collapsed / expanded idle gaps. */
+.cx-wf-gap-tooltip {
+  position: fixed;
+  z-index: 2147483616;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 264px;
+  padding: 8px 10px;
+  border: 1px solid
+    color-mix(
+      in srgb,
+      var(--cx-primary, #3b82f6) 36%,
+      var(--cx-border, currentColor)
+    );
+  border-radius: 9px;
+  background: var(--cx-surface-raised, var(--cx-surface, Canvas));
+  color: var(--cx-text, inherit);
+  box-shadow: 0 10px 28px
+    var(--cx-shadow, color-mix(in srgb, #000 28%, transparent));
+  font-size: 11.5px;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.cx-wf-gap-tooltip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cx-wf-gap-tooltip-title {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--cx-text, inherit);
+}
+
+.cx-wf-gap-tooltip-dur {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cx-primary, #3b82f6) 15%, transparent);
+  color: var(--cx-primary, #3b82f6);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.cx-wf-gap-tooltip-range {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--cx-text, inherit);
+}
+
+.cx-wf-gap-tooltip-turns {
+  font-size: 10.5px;
+  color: var(--cx-muted, inherit);
+}
+
+.cx-wf-gap-tooltip-hint {
+  margin-top: 2px;
+  padding-top: 4px;
+  border-top: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 10%, transparent));
+  font-size: 10px;
+  color: var(--cx-muted, inherit);
+  opacity: 0.85;
+}
+
+/* Right-click context menu on the overview waterfall strip. */
+.cx-wf-context-menu {
+  position: fixed;
+  z-index: 2147483618;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 13.75rem;
+  max-width: min(19rem, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 16%, transparent));
+  border-radius: 10px;
+  background: var(--cx-surface-raised, var(--cx-surface, Canvas));
+  color: var(--cx-text, inherit);
+  box-shadow: 0 12px 32px
+    var(--cx-shadow, color-mix(in srgb, #000 28%, transparent));
+  visibility: hidden;
+  box-sizing: border-box;
+}
+
+.cx-wf-context-menu[data-positioned="true"] {
+  visibility: visible;
+}
+
+.cx-wf-context-menu:focus {
+  outline: none;
+}
+
+.cx-wf-context-menu-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px 6px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 11%, transparent));
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--cx-muted, inherit);
+}
+
+.cx-wf-context-menu-range {
+  font-weight: 650;
+  color: var(--cx-text, inherit);
+}
+
+.cx-wf-context-menu-anchor {
+  opacity: 0.82;
+  white-space: nowrap;
+}
+
+.cx-wf-context-menu-entry {
+  display: flex;
+  flex-direction: column;
+}
+
+.cx-wf-context-menu-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(
+    --cx-border,
+    color-mix(in srgb, currentColor 12%, transparent)
+  );
+}
+
+.cx-wf-context-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.cx-wf-context-menu-item:hover:not(:disabled),
+.cx-wf-context-menu-item:focus-visible {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+}
+
+.cx-wf-context-menu-item:focus-visible {
+  outline: 2px solid var(--cx-focus, var(--cx-primary, #3b82f6));
+  outline-offset: -2px;
+}
+
+.cx-wf-context-menu-item:disabled {
+  opacity: 0.44;
+  cursor: not-allowed;
+}
+
+.cx-wf-context-menu-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  color: var(--cx-muted, inherit);
+  flex-shrink: 0;
+}
+
+.cx-wf-menu-svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.cx-wf-context-menu-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-wf-context-menu-hint {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--cx-muted, inherit);
+  flex-shrink: 0;
+}
+
+@media (max-width: 720px) {
+  .cx-wf-gap-toggle-range {
+    display: none;
+  }
+
+  .cx-wf-gap-pill-range {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-wf-gap-toggle-pill,
+  .cx-wf-gap-band,
+  .cx-wf-gap-expanded-btn {
+    transition: none;
+  }
+}

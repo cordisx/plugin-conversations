@@ -5,7 +5,12 @@ import { formatCompactNumber, formatDurationMs } from './trace-analytics.js'
 import type { OverviewTurnSummary } from './trace-overview-model.js'
 import { TraceOverview } from './trace-overview.js'
 import {
-  computeZoomedRulerTicks,
+  buildTraceTimelineScale,
+  computeScaledRulerTicks,
+  projectGapToRange,
+  remapRangeAcrossScales,
+} from './trace-waterfall-gaps.js'
+import {
   filterWaterfallEntries,
   formatByteSize,
   formatWaterfallSummary,
@@ -26,6 +31,7 @@ type InspectorTab = 'payload' | 'response' | 'raw'
 type Props = {
   readonly t: Copy
   readonly waterfall: TraceWaterfallData
+  readonly sessionId?: string
   readonly totalSpanMs?: number
   readonly selectedStepId?: string
   readonly selectedToolFilter?: string
@@ -34,6 +40,7 @@ type Props = {
   readonly onSelectTurn: (turnId: string) => void
   readonly onLocateStepInChat: (turnId: string, stepId: string) => void
   readonly onCopyText: (text: string) => void
+  readonly onExportJson?: (filename: string, jsonText: string) => void
 }
 
 function LocateIcon() {
@@ -96,6 +103,7 @@ const FILTER_KINDS: readonly { readonly id: WaterfallFilterKind; readonly labelK
 export function TraceWaterfall({
   t,
   waterfall,
+  sessionId,
   totalSpanMs,
   selectedStepId,
   selectedToolFilter,
@@ -104,10 +112,13 @@ export function TraceWaterfall({
   onSelectTurn,
   onLocateStepInChat,
   onCopyText,
+  onExportJson,
 }: Props) {
   const [typeFilter, setTypeFilter] = useState<WaterfallFilterKind>('all')
   const [query, setQuery] = useState('')
   const [range, setRange] = useState<WaterfallRange>(FULL_WATERFALL_RANGE)
+  const [collapseIdleGaps, setCollapseIdleGaps] = useState(true)
+  const [gapOverrides, setGapOverrides] = useState<Readonly<Record<string, boolean>>>({})
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined)
   const [jumpHighlightId, setJumpHighlightId] = useState<string | undefined>(undefined)
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('payload')
@@ -127,11 +138,50 @@ export function TraceWaterfall({
 
   useEffect(() => {
     setRange(FULL_WATERFALL_RANGE)
+    setCollapseIdleGaps(true)
+    setGapOverrides({})
   }, [waterfall])
+
+  const { waterfall: activeWaterfall, scale } = useMemo(
+    () => buildTraceTimelineScale(waterfall, { collapseIdleGaps, gapOverrides }),
+    [waterfall, collapseIdleGaps, gapOverrides],
+  )
+
+  const handleToggleGap = useCallback((gapId: string) => {
+    const target = scale.gaps.find(g => g.id === gapId)
+    if (!target) return
+    const nextOverrides = { ...gapOverrides, [gapId]: !target.collapsed }
+    const nextScale = buildTraceTimelineScale(waterfall, {
+      collapseIdleGaps,
+      gapOverrides: nextOverrides,
+    }).scale
+    setGapOverrides(nextOverrides)
+    setRange(current => remapRangeAcrossScales(current, scale, nextScale))
+  }, [collapseIdleGaps, gapOverrides, scale, waterfall])
+
+  const handleToggleAllGaps = useCallback(() => {
+    const nextCollapse = scale.collapsedGaps.length === 0
+    const nextScale = buildTraceTimelineScale(waterfall, {
+      collapseIdleGaps: nextCollapse,
+      gapOverrides: {},
+    }).scale
+    setCollapseIdleGaps(nextCollapse)
+    setGapOverrides({})
+    setRange(current => remapRangeAcrossScales(current, scale, nextScale))
+  }, [scale, waterfall])
+
+  const handleExportRangeJson = useCallback((jsonText: string) => {
+    if (onExportJson) {
+      const safeId = (sessionId ?? 'session').replace(/[^A-Za-z0-9._-]+/gu, '-').slice(0, 48) || 'session'
+      onExportJson(`trace-range-${safeId}.json`, jsonText)
+      return
+    }
+    onCopyText(jsonText)
+  }, [onCopyText, onExportJson, sessionId])
 
   useEffect(() => {
     if (!selectedStepId) return
-    const match = waterfall.entries.find(e => e.stepId === selectedStepId)
+    const match = activeWaterfall.entries.find(e => e.stepId === selectedStepId)
     if (!match) return
     setSelectedId(match.id)
     setInspectorTab('payload')
@@ -142,22 +192,30 @@ export function TraceWaterfall({
         .find(node => node.dataset.wfId === match.id)
       el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
     })
-  }, [selectedStepId, waterfall.entries])
+  }, [selectedStepId, activeWaterfall.entries])
 
   const filteredEntries = useMemo(
     () =>
-      filterWaterfallEntries(waterfall.entries, {
+      filterWaterfallEntries(activeWaterfall.entries, {
         typeFilter,
         toolFilter: selectedToolFilter,
         query,
         range,
       }),
-    [waterfall.entries, typeFilter, selectedToolFilter, query, range],
+    [activeWaterfall.entries, typeFilter, selectedToolFilter, query, range],
   )
 
   const detailedRulerTicks = useMemo(
-    () => computeZoomedRulerTicks(range, waterfall.hasRealTiming, waterfall.totalSpanMs),
-    [range, waterfall.hasRealTiming, waterfall.totalSpanMs],
+    () => computeScaledRulerTicks(range, scale),
+    [range, scale],
+  )
+
+  const projectedRowGaps = useMemo(
+    () =>
+      scale.collapsedGaps
+        .map(gap => ({ gap, proj: projectGapToRange(gap, range) }))
+        .filter(item => item.proj.visible),
+    [scale.collapsedGaps, range],
   )
 
   const handleJumpToTurn = useCallback((turn: OverviewTurnSummary) => {
@@ -193,20 +251,20 @@ export function TraceWaterfall({
   }, [filteredEntries, onToolFilterChange, range, selectedToolFilter])
 
   const errorCount = useMemo(
-    () => waterfall.entries.filter(e => e.isError || e.isRetry).length,
-    [waterfall.entries],
+    () => activeWaterfall.entries.filter(e => e.isError || e.isRetry).length,
+    [activeWaterfall.entries],
   )
 
   const selectedEntry = useMemo(
-    () => (selectedId ? waterfall.entries.find(e => e.id === selectedId) : undefined),
-    [selectedId, waterfall.entries],
+    () => (selectedId ? activeWaterfall.entries.find(e => e.id === selectedId) : undefined),
+    [selectedId, activeWaterfall.entries],
   )
 
   const summaryText = formatWaterfallSummary(
     filteredEntries.length,
-    waterfall.entries.length,
-    waterfall.totalTokens,
-    waterfall.totalSpanMs ?? totalSpanMs,
+    activeWaterfall.entries.length,
+    activeWaterfall.totalTokens,
+    activeWaterfall.totalSpanMs ?? totalSpanMs,
     t('trace.waterfall.summary.items'),
   )
 
@@ -289,12 +347,19 @@ export function TraceWaterfall({
 
       <TraceOverview
         t={t}
-        waterfall={waterfall}
+        waterfall={activeWaterfall}
         range={range}
         errorCount={errorCount}
         narrow={narrow}
+        scale={scale}
+        filteredEntries={filteredEntries}
+        sessionId={sessionId}
         onRangeChange={setRange}
         onJumpToTurn={handleJumpToTurn}
+        onToggleGap={handleToggleGap}
+        onToggleAllGaps={handleToggleAllGaps}
+        onCopyActiveRange={onCopyText}
+        onExportActiveRangeJson={handleExportRangeJson}
       />
 
       <div className='cx-wf-split'>
@@ -384,6 +449,13 @@ export function TraceWaterfall({
                         <span className='cx-wf-gridline' style={{ left: '25%' }} />
                         <span className='cx-wf-gridline' style={{ left: '50%' }} />
                         <span className='cx-wf-gridline' style={{ left: '75%' }} />
+                        {projectedRowGaps.map(({ gap, proj }) => (
+                          <span
+                            key={gap.id}
+                            className='cx-wf-row-gap-band'
+                            style={{ left: `${proj.leftPct}%`, width: `${proj.widthPct}%` }}
+                          />
+                        ))}
                       </span>
                       <span
                         className='cx-wf-bar'

@@ -34,6 +34,8 @@ export type WaterfallEntry = {
   readonly isRetry: boolean
   readonly byteSize: number
   readonly estTokens: number
+  readonly absStartMs?: number
+  readonly absEndMs?: number
   readonly startOffsetMs?: number
   readonly durationMs?: number
   readonly startPct: number
@@ -54,6 +56,8 @@ export const FULL_WATERFALL_RANGE: WaterfallRange = { startPct: 0, endPct: 100 }
 export type TraceWaterfallData = {
   readonly entries: readonly WaterfallEntry[]
   readonly hasRealTiming: boolean
+  readonly minStartMs?: number
+  readonly maxEndMs?: number
   readonly totalSpanMs?: number
   readonly totalTokens: number
   readonly totalBytes: number
@@ -333,6 +337,10 @@ export function buildTraceWaterfall(
     }
     cursorWeight += row.weight
 
+    const absStartMs = row.startMs
+    const absEndMs = row.endMs
+      ?? (row.startMs !== undefined && row.durationMs !== undefined ? row.startMs + row.durationMs : row.startMs)
+
     return {
       id: row.id,
       stepId: row.stepId,
@@ -350,6 +358,8 @@ export function buildTraceWaterfall(
       isRetry: row.isRetry,
       byteSize: row.byteSize,
       estTokens: row.estTokens,
+      ...(absStartMs !== undefined ? { absStartMs } : {}),
+      ...(absEndMs !== undefined ? { absEndMs } : {}),
       ...(startOffsetMs !== undefined ? { startOffsetMs } : {}),
       ...(row.durationMs !== undefined ? { durationMs: row.durationMs } : {}),
       startPct: Number(startPct.toFixed(2)),
@@ -368,6 +378,8 @@ export function buildTraceWaterfall(
   return {
     entries,
     hasRealTiming,
+    ...(minStartMs !== undefined ? { minStartMs } : {}),
+    ...(maxEndMs !== undefined ? { maxEndMs } : {}),
     ...(totalSpanMs !== undefined ? { totalSpanMs } : {}),
     totalTokens,
     totalBytes,
