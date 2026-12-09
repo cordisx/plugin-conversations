@@ -206,6 +206,7 @@ export function CreateTargetMenus({
         open={openMenu === 'model'}
         onOpenChange={next => setOpenMenu(next ? 'model' : null)}
         aria-label={t('model')}
+        collapsible={Boolean(selectedModel)}
         searchable='always'
         searchPlaceholder={t('model.search')}
         clearSearchLabel={t('search.clear')}

@@ -77,6 +77,105 @@ async function resumeIfRequired(input: {
   return updated
 }
 
+function isSameSessionModel(
+  model: Pick<CordisXModelDescriptor, 'hostId' | 'ref'>,
+  chat: Pick<CordisXSessionProjection, 'hostId' | 'model'>,
+): boolean {
+  return model.hostId === chat.hostId
+    && model.ref.providerId === chat.model.providerId
+    && model.ref.modelId === chat.model.modelId
+}
+
+/**
+ * Apply any pending same-connection reasoning effort or model configuration once a running turn finishes
+ * and a queued message is ready to dispatch on the now-idle session.
+ */
+export async function prepareQueuedSendTarget(input: {
+  readonly platform: CordisXPlatform
+  readonly book: Notebook
+  readonly target: Ref
+  readonly chat: CordisXSessionProjection
+  readonly draft: Draft
+  readonly models: readonly CordisXModelDescriptor[]
+  readonly resolveLatestForSend: (chat: CordisXSessionProjection) => {
+    readonly latestAppliedEffort?: string
+    readonly activeChoice: TargetSelection
+  }
+  readonly recordConfirmedIdleChange: (
+    model: CordisXModelDescriptor,
+    effort: string | undefined,
+    chat: CordisXSessionProjection,
+  ) => void
+  readonly read: () => Promise<CordisXSessionProjection>
+  readonly live: () => boolean
+}): Promise<CordisXSessionProjection> {
+  const { platform, book, target, chat, draft, models, resolveLatestForSend, recordConfirmedIdleChange, read, live } =
+    input
+  const caps = platform.status().supportedCapabilities
+  const { latestAppliedEffort, activeChoice } = resolveLatestForSend(chat)
+  return await prepareSendTarget({
+    chat,
+    selection: activeChoice,
+    models,
+    canControl: caps.includes('tasks.control'),
+    appliedEffort: latestAppliedEffort,
+    configure: async (model, effort) => {
+      if (book.data.receipt || book.data.modelChange || book.data.continuation) throw Error('outstanding')
+      const activeChat = await resumeIfRequired({ platform, target, chat, caps, read })
+      if (!live()) throw Error('changed')
+      await applyIdleModelChange({
+        platform,
+        book,
+        draft,
+        chat: activeChat,
+        targetModelId: model.ref.modelId,
+        effort: effort ?? '',
+        read,
+        live,
+        allowQueued: true,
+      })
+      if (live()) recordConfirmedIdleChange(model, effort, activeChat)
+      return await read()
+    },
+  })
+}
+
+export function createQueuedSendPreparer(input: {
+  readonly platform: CordisXPlatform
+  readonly book: Notebook | undefined
+  readonly target: Ref
+  readonly models: readonly CordisXModelDescriptor[]
+  readonly targetState: {
+    readonly resolveLatestForSend: (chat: CordisXSessionProjection) => {
+      readonly latestAppliedEffort?: string
+      readonly activeChoice: TargetSelection
+    }
+    readonly recordConfirmedIdleChange: (
+      model: CordisXModelDescriptor,
+      effort: string | undefined,
+      chat: CordisXSessionProjection,
+    ) => void
+  }
+  readonly read: () => Promise<CordisXSessionProjection>
+  readonly live: () => boolean
+}): (chat: CordisXSessionProjection, draft: Draft) => Promise<CordisXSessionProjection> {
+  return (chat, draft) =>
+    input.book
+      ? prepareQueuedSendTarget({
+        platform: input.platform,
+        book: input.book,
+        target: input.target,
+        chat,
+        draft,
+        models: input.models,
+        resolveLatestForSend: input.targetState.resolveLatestForSend,
+        recordConfirmedIdleChange: input.targetState.recordConfirmedIdleChange,
+        read: input.read,
+        live: input.live,
+      })
+      : Promise.resolve(chat)
+}
+
 async function configureIdleTargetModel(input: {
   readonly platform: CordisXPlatform
   readonly book: Notebook
@@ -242,7 +341,7 @@ export async function sendSessionWithFiles(input: {
     if (expectedTurnId && runningTurn.id !== expectedTurnId) {
       return { status: 'rejected', code: 'chat.changed' }
     }
-    if (plan.kind === 'configure') {
+    if (plan.kind === 'configure' && !isSameSessionModel(plan.model, c)) {
       return { status: 'rejected', code: 'target.busy' }
     }
     const currentModel = models.find(
@@ -495,29 +594,36 @@ export async function sendSessionTextTurn(input: {
     return
   }
 
-  c = await prepareSendTarget({
-    chat: c,
-    selection: activeChoice,
-    models,
-    canControl: caps.includes('tasks.control'),
-    appliedEffort: latestAppliedEffort,
-    configure: (model, effort) =>
-      configureIdleTargetModel({
-        platform,
-        book,
-        target,
-        source,
-        mode,
-        chat: c,
-        model,
-        effort,
-        caps,
-        read,
-        recordConfirmedIdleChange,
-        live,
-      }),
-  })
-  if (mode === 'send') c = await resumeIfRequired({ platform, target, chat: c, caps, read })
+  if (mode === 'send') {
+    c = await prepareSendTarget({
+      chat: c,
+      selection: activeChoice,
+      models,
+      canControl: caps.includes('tasks.control'),
+      appliedEffort: latestAppliedEffort,
+      configure: (model, effort) =>
+        configureIdleTargetModel({
+          platform,
+          book,
+          target,
+          source,
+          mode,
+          chat: c,
+          model,
+          effort,
+          caps,
+          read,
+          recordConfirmedIdleChange,
+          live,
+        }),
+    })
+    c = await resumeIfRequired({ platform, target, chat: c, caps, read })
+  } else {
+    if (plan.kind === 'unavailable') throw Error('target.unavailable')
+    if (mode === 'steer' && plan.kind === 'configure' && !isSameSessionModel(plan.model, c)) {
+      throw Error('target.busy')
+    }
+  }
   if (!live()) return
   if (mode === 'queue') {
     const turn = active(c)

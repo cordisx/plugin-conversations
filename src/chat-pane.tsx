@@ -1,9 +1,13 @@
 import { type Copy, diagnostic } from './locales.js'
 import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'cordisx/react'
 import {
+  buildChatExportMeta,
   ChatComposerNotePanel,
   ChatComposerPrimaryAction,
+  computeChatComposerGuards,
+  copyChatMessageText,
   type FastOpState,
+  findSelectedTargetModel,
   reconcilePendingContinuationOnMount,
   runInterruptChatTurn,
   runToggleChatFastMode,
@@ -38,6 +42,7 @@ import {
   useComposerQuotes,
 } from './use-composer-quotes.js'
 import { useSessionWorkspaceMentions, WorkspaceMentionOverlay } from './workspace-mention-picker.js'
+import { createQueuedSendPreparer } from './chat-send.js'
 import { dispatchComposedChatSend } from './use-chat-send.js'
 import { SessionTimeline } from './session-timeline.js'
 import { ComposerStagedAttachments } from './staged-attachment-chips.js'
@@ -251,6 +256,15 @@ export function ChatPane(
     runtimeTargets,
     onNavigateRef: onOpenLinkedSession,
   })
+  const prepareQueuedSend = createQueuedSendPreparer({
+    platform,
+    book,
+    target,
+    models,
+    targetState,
+    read,
+    live: () => alive.current,
+  })
   const liveTurn = useLiveSessionTurnWithStream({
     t,
     platform,
@@ -262,6 +276,7 @@ export function ChatPane(
     aliveRef: alive,
     beginReadTicket: history.beginReadTicket,
     acceptRead: history.acceptRead,
+    prepareQueuedSend,
     showError,
     sync,
   })
@@ -305,16 +320,16 @@ export function ChatPane(
     { t, platform, chat, catalogSessions, target, runtimeTargets },
     { draft, edit, busy, focusComposer, editorRef, textareaRef },
   )
-  const handleCopyMessage = (text: string) => {
-    void writeTextToClipboard(text).then(
-      () => {
-        if (alive.current) setTransientFeedback(t('message.copied'))
-      },
-      err => {
-        if (alive.current) showError(diagnostic(err, t))
-      },
-    )
-  }
+  const handleCopyMessage = (text: string) =>
+    copyChatMessageText({
+      text,
+      t,
+      live: () => alive.current,
+      writeClipboard: writeTextToClipboard,
+      onCopied: setTransientFeedback,
+      onError: showError,
+      formatError: diagnostic,
+    })
   const handleCommentMessage = (nextTarget: MessageCommentTarget) => messageAnnotations.openForTarget(nextTarget)
   const questions = chat ? questionCatalog(chat) : undefined
   const resumeNeeded = !!(chat && 'connectionState' in chat && chat.connectionState === 'resume-required')
@@ -322,14 +337,7 @@ export function ChatPane(
   const activeSelection = targetState.activeSelection
   const latestSelectionRef = useRef(activeSelection)
   latestSelectionRef.current = activeSelection
-  const selectedTargetModel = activeSelection
-    ? models.find(
-      m =>
-        m.ref.providerId === activeSelection.providerId
-        && m.ref.modelId === activeSelection.modelId
-        && (!activeSelection.hostId || m.hostId === activeSelection.hostId),
-    )
-    : undefined
+  const selectedTargetModel = findSelectedTargetModel(models, activeSelection)
   const pendingTargetInfo = resolvePendingTargetInfo({
     chat,
     selection: activeSelection,
@@ -353,7 +361,9 @@ export function ChatPane(
     activeTurnId: run?.id,
     continuationPending: (pendingTargetInfo?.kind === 'continuation' && !continuationFilesReady)
       || !!book?.data.continuation,
-    targetChangePending: pendingTargetInfo?.kind === 'configure' || !!book?.data.modelChange,
+    targetChangePending:
+      (pendingTargetInfo?.kind === 'configure' && selectedTargetModel?.ref.modelId !== chat?.model.modelId)
+      || !!book?.data.modelChange,
     disabled: busy || !!book?.data.receipt,
     initialFiles: initialMemoryFiles,
   })
@@ -494,26 +504,27 @@ export function ChatPane(
     work,
     read,
   })
-  const hasFiles = composerFiles.files.length > 0
-  const hasPathAttachments = composerFiles.readyStagedAttachments.length > 0
-  const filesBlocked = composerFiles.reading || composerFiles.stagedUploading || composerFiles.pasteRejectionBlocked
-    || (hasFiles && !composerFiles.sendEvaluation.allowed)
-  const steerFilesBlocked = composerFiles.reading || composerFiles.stagedUploading
-    || composerFiles.pasteRejectionBlocked
-    || (hasFiles && !composerFiles.steerEvaluation.allowed)
-  const hasOutgoingContent = Boolean(
-    draft.text.trim() || composerQuotes.quotes.length > 0 || messageAnnotations.annotations.length > 0 || hasFiles
-      || hasPathAttachments || workspaceMentions.references.length > 0,
-  )
-  const submitDisabled = busy || !!book?.data.creationUnverified || !hasOutgoingContent || !!book?.data.modelChange
-    || !!continuation
-    || !chat || chat.state !== 'active'
-    || !activeSelection?.modelId
-    || !!book?.data.receipt
-    || filesBlocked
-    || ((hasFiles || hasPathAttachments) && !!run)
-    || (resumeNeeded && !caps.includes('tasks.control')) || (!run && !!book?.data.queue.length)
-  const hasOutstanding = !!(book?.data.receipt || book?.data.modelChange || continuation || book?.data.queue.length)
+  const {
+    hasFiles,
+    hasOutgoingContent,
+    hasOutstanding,
+    submitDisabled,
+    steerDisabled,
+    canSendMcpDirect,
+  } = computeChatComposerGuards({
+    draft,
+    book,
+    chat,
+    hasSelectedModel: Boolean(activeSelection?.modelId),
+    quoteCount: composerQuotes.quotes.length,
+    annotationCount: messageAnnotations.annotations.length,
+    fileRefCount: workspaceMentions.references.length,
+    files: composerFiles,
+    busy,
+    running: !!run,
+    resumeNeeded,
+    canControlTasks: caps.includes('tasks.control'),
+  })
   const attachHint = composerFiles.stagingMode === 'path-based'
     ? t('attach.hint.path.files')
     : undefined
@@ -548,20 +559,18 @@ export function ChatPane(
     () => collectSelectableChatMessages(displayedChat, { modelLabel: displayedChat?.model.modelId }),
     [displayedChat],
   )
-  const orderedSelectableIds = useMemo(
-    () => selectableMessages.map(msg => msg.id),
-    [selectableMessages],
-  )
+  const orderedSelectableIds = useMemo(() => selectableMessages.map(msg => msg.id), [selectableMessages])
   const selectedMessages = useMemo(
     () => selectableMessages.filter(msg => multiSelect.selectedIds.has(msg.id)),
     [selectableMessages, multiSelect.selectedIds],
   )
   const exportMeta = useMemo(
-    () => ({
-      sessionTitle: sessionDisplayTitle,
-      ...(resolvedRuntime?.runtimeLabel ? { runtimeLabel: resolvedRuntime.runtimeLabel } : {}),
-      ...(displayedChat?.model.modelId ? { modelLabel: displayedChat.model.modelId } : {}),
-    }),
+    () =>
+      buildChatExportMeta({
+        sessionTitle: sessionDisplayTitle,
+        runtimeLabel: resolvedRuntime?.runtimeLabel,
+        modelLabel: displayedChat?.model.modelId,
+      }),
     [sessionDisplayTitle, resolvedRuntime?.runtimeLabel, displayedChat?.model.modelId],
   )
   const handleQuoteSelectedMessages = (picked: readonly SelectableChatMessage[]) => {
@@ -580,10 +589,7 @@ export function ChatPane(
   const mcpAppHandlers = createMcpAppChatHandlers({
     t,
     draft,
-    canSendDirect: caps.includes('turns.submit') && !busy && !run && !hasOutstanding
-      && !!chat && chat.state === 'active' && !!activeSelection?.modelId && !book?.data.creationUnverified
-      && !hasFiles && !hasPathAttachments && composerQuotes.quotes.length === 0
-      && messageAnnotations.annotations.length === 0,
+    canSendDirect: caps.includes('turns.submit') && canSendMcpDirect,
     sendDirect: text => send('send', undefined, text),
     editDraft: edit,
     focusComposer,
@@ -757,6 +763,7 @@ export function ChatPane(
                               setReselectNotice(true)
                             }
                           }}
+                          prepareQueuedSend={prepareQueuedSend}
                           onError={showError}
                           onContinuedSession={onContinuedSession}
                         />
@@ -941,11 +948,7 @@ export function ChatPane(
                                 canSubmitTurn={caps.includes('turns.submit')}
                                 busy={busy}
                                 submitDisabled={submitDisabled}
-                                steerDisabled={busy || !!book.data.creationUnverified || !hasOutgoingContent
-                                  || !chat || chat.state !== 'active'
-                                  || !activeSelection?.modelId
-                                  || steerFilesBlocked
-                                  || !!book.data.receipt || !!continuation || !!book.data.modelChange}
+                                steerDisabled={steerDisabled}
                                 onSend={() => void send('send')}
                                 onSteer={() => void send('steer', run?.id)}
                                 onQueue={() => void send('queue')}

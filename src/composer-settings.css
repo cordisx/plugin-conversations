@@ -1,3 +1,97 @@
+.cx-model-menu-collapsible {
+  gap: 4px;
+  width: min(17.5rem, calc(100vw - 1rem));
+  padding: 6px;
+}
+.cx-model-disclosure {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 14px;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cx-text, inherit);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.cx-model-disclosure:hover,
+.cx-model-disclosure[aria-expanded="true"] {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 7%, transparent));
+}
+.cx-model-disclosure:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: -2px;
+}
+.cx-model-disclosure-leading {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+}
+.cx-model-disclosure-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cx-model-disclosure-chevron {
+  display: block;
+  width: 14px;
+  height: 14px;
+  color: var(--cx-muted, inherit);
+  opacity: 0.78;
+  transition: transform 160ms ease;
+}
+.cx-model-disclosure[aria-expanded="true"] .cx-model-disclosure-chevron {
+  transform: rotate(180deg);
+}
+.cx-model-disclosure-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  padding-top: 6px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 75%, transparent);
+}
+.cx-model-search {
+  padding: 0 2px;
+}
+.cx-model-search-field {
+  width: 100%;
+}
+.cx-model-search-fallback {
+  box-sizing: border-box;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 18%, transparent));
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+}
+.cx-model-search-fallback:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: -1px;
+}
+.cx-model-empty-state {
+  padding: 8px;
+  text-align: center;
+}
 .cx-permission-menu {
   width: min(21rem, calc(100vw - 24px));
   padding: 8px;
@@ -267,6 +361,8 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .cx-model-disclosure,
+  .cx-model-disclosure-chevron,
   .cx-workspace-trigger,
   .cx-subcard-trigger,
   .cx-subcard-runtime-btn,
