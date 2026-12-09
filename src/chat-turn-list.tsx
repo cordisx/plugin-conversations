@@ -35,6 +35,12 @@ import {
   measureSelectionRange,
   useMessageLongPress,
 } from './message-selection-helpers.js'
+import {
+  buildMessageContextMetaHeader,
+  type MessageContextMetaHeader,
+  resolveMessageTimestamp,
+  resolveTimestampLocale,
+} from './message-timestamp.js'
 import { caption, type Field, parseMessage } from './prefix.js'
 import type { Draft, Ref } from './session.js'
 import { resolveLastTurnMessageItemId } from './trace-analytics.js'
@@ -53,6 +59,7 @@ const originFields: Field[] = ['source', 'sender', 'chat']
 type OpenContextMenuState = {
   readonly anchor: { readonly x: number; readonly y: number }
   readonly label: string
+  readonly metaHeader?: MessageContextMetaHeader
   readonly items: readonly ContextMenuAction[]
   readonly returnFocusEl: HTMLElement | null
 }
@@ -320,6 +327,7 @@ export function ChatTurnList({
     readonly body: string
     readonly markdownBody: string
     readonly originSummary?: string
+    readonly timestampMs?: number
     readonly draftCandidate?: HistoricalDraftCandidate
     readonly articleEl: HTMLElement
     readonly returnFocusEl: HTMLElement | null
@@ -384,9 +392,16 @@ export function ChatTurnList({
       onInspectTurnInTrace,
     })
 
+    const metaHeader = buildMessageContextMetaHeader({
+      timestampMs: input.timestampMs,
+      locale: resolveTimestampLocale(t),
+      messageId: input.itemId,
+    })
+
     setContextMenu({
       anchor: input.anchor,
       label: `${input.roleLabel} ${t('message.actions')}`,
+      metaHeader,
       items,
       returnFocusEl: input.returnFocusEl,
     })
@@ -611,6 +626,7 @@ export function ChatTurnList({
                           const roleLabel = item.kind === 'user-message' ? t('user') : t('assistant')
                           const articleLabel = imageCountLabel ? `${roleLabel} · ${imageCountLabel}` : roleLabel
                           const draftCandidate = extractHistoricalDraftCandidate({ chat, turn, item })
+                          const messageTimestampMs = resolveMessageTimestamp(item, turn)
                           const isStreaming = turn.state === 'in-progress' && item.kind === 'assistant-message'
                           const messageRole = item.kind as 'user-message' | 'assistant-message'
                           if (hasTextBody) {
@@ -650,6 +666,7 @@ export function ChatTurnList({
                               body,
                               markdownBody,
                               originSummary,
+                              timestampMs: messageTimestampMs,
                               draftCandidate,
                               articleEl: event.currentTarget,
                               returnFocusEl: document.activeElement instanceof HTMLElement
@@ -790,6 +807,8 @@ export function ChatTurnList({
                                   body={body}
                                   role={messageRole}
                                   originSummary={originSummary}
+                                  messageId={item.id}
+                                  timestampMs={messageTimestampMs}
                                   disabled={busy}
                                   onCopy={onCopyMessage}
                                   onQuote={excerpt =>
@@ -870,6 +889,7 @@ export function ChatTurnList({
                                   body,
                                   markdownBody,
                                   originSummary,
+                                  timestampMs: messageTimestampMs,
                                   draftCandidate,
                                   articleEl: event.currentTarget,
                                   returnFocusEl: document.activeElement instanceof HTMLElement
@@ -957,6 +977,7 @@ export function ChatTurnList({
         open={contextMenu !== undefined}
         anchor={contextMenu?.anchor}
         label={contextMenu?.label ?? t('message.actions')}
+        metaHeader={contextMenu?.metaHeader}
         items={contextMenu?.items ?? []}
         returnFocusEl={contextMenu?.returnFocusEl}
         onClose={() => setContextMenu(undefined)}

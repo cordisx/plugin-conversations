@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from 'cordisx/react'
+import type { MessageContextMetaHeader } from './message-timestamp.js'
 import { clampContextMenuPosition } from './message-ui-geometry.js'
 
 export { clampContextMenuPosition }
@@ -23,6 +24,7 @@ type Props = {
   readonly open: boolean
   readonly anchor: { readonly x: number; readonly y: number } | undefined
   readonly label: string
+  readonly metaHeader?: MessageContextMetaHeader
   readonly items: readonly ContextMenuAction[]
   readonly returnFocusEl?: HTMLElement | null
   readonly onClose: () => void
@@ -32,6 +34,7 @@ export function MessageContextMenu({
   open,
   anchor,
   label,
+  metaHeader,
   items,
   returnFocusEl,
   onClose,
@@ -139,6 +142,21 @@ export function MessageContextMenu({
       onKeyDown={handleKeyDown}
       onContextMenu={event => event.preventDefault()}
     >
+      {metaHeader && (metaHeader.timestampText || metaHeader.messageId) && (
+        <div className='cx-context-menu-meta' role='presentation'>
+          {metaHeader.timestampText && (
+            <div className='cx-context-menu-meta-time'>
+              <span>{metaHeader.timestampText}</span>
+              {metaHeader.relativeText && <span className='cx-context-menu-meta-rel'>{metaHeader.relativeText}</span>}
+            </div>
+          )}
+          {metaHeader.messageId && (
+            <div className='cx-context-menu-meta-id' title={metaHeader.messageId}>
+              <code>{metaHeader.messageId}</code>
+            </div>
+          )}
+        </div>
+      )}
       {items.map((item, idx) => (
         <div key={item.id} className='cx-context-menu-entry'>
           {item.dividerBefore && idx > 0 && <div className='cx-context-menu-divider' role='separator' />}

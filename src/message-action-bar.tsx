@@ -16,6 +16,7 @@ import {
 } from './message-action-icons.js'
 import { sliceWellFormedUtf16 } from './message-annotations.js'
 import { extractFencedCodeBlocks, type MessageCommentTarget } from './message-interactions.js'
+import { MessageTimestampBadge } from './message-timestamp-badge.js'
 import { type MessageActionKind, partitionMessageActions } from './message-ui-geometry.js'
 import type { DraftAnnotation } from './session.js'
 
@@ -26,8 +27,11 @@ type Props = {
   readonly body: string
   readonly role: 'user-message' | 'assistant-message'
   readonly originSummary?: string
+  readonly messageId?: string
+  readonly timestampMs?: number
   readonly disabled: boolean
   readonly onCopy: (text: string) => void
+  readonly onCopyTimestampText?: (text: string) => Promise<void> | void
   readonly onQuote: (excerpt: string) => void
   readonly onComment: (excerpt: string) => void
   readonly onEditAsDraft?: () => void
@@ -39,14 +43,18 @@ export function MessageActionBar({
   body,
   role,
   originSummary,
+  messageId,
+  timestampMs,
   disabled,
   onCopy,
+  onCopyTimestampText,
   onQuote,
   onComment,
   onEditAsDraft,
   onEnterMultiSelect,
 }: Props) {
   const [moreOpen, setMoreOpen] = useState(false)
+  const [timestampDetailOpen, setTimestampDetailOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const moreBtnRef = useRef<HTMLButtonElement>(null)
@@ -108,7 +116,7 @@ export function MessageActionBar({
         className='cx-message-actions'
         role='group'
         aria-label={`${roleLabel} ${t('message.actions')}`}
-        data-menu-open={moreOpen ? 'true' : undefined}
+        data-menu-open={moreOpen || timestampDetailOpen ? 'true' : undefined}
       >
         <button
           type='button'
@@ -212,6 +220,15 @@ export function MessageActionBar({
                 )}
               </div>
             }
+          />
+        )}
+        {timestampMs !== undefined && (
+          <MessageTimestampBadge
+            t={t}
+            timestampMs={timestampMs}
+            messageId={messageId}
+            onCopyText={onCopyTimestampText}
+            onDetailOpenChange={setTimestampDetailOpen}
           />
         )}
       </div>
