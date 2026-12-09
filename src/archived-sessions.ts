@@ -18,6 +18,8 @@ export type ArchivedSessionRecord = {
   readonly supportedControlActions?: readonly string[]
   readonly archivedAt: string
   readonly status?: ArchivedRecordStatus
+  /** `true` when archived locally in plugin documents (runtime lacks native archive). */
+  readonly localOnly?: true
 }
 
 export type SessionWithOptionalRuntime = CordisXSessionSummary & {
@@ -41,10 +43,32 @@ export function effectiveArchivedStatus(record: ArchivedSessionRecord): Archived
   return record.status ?? 'archived'
 }
 
+export function isLocalArchivedRecord(record: ArchivedSessionRecord | undefined): boolean {
+  return record?.localOnly === true
+}
+
+export function isLocallyArchivedSession(
+  archived: Readonly<Record<string, ArchivedSessionRecord>>,
+  ref: Ref,
+): boolean {
+  return isLocalArchivedRecord(archived[key(ref)])
+}
+
+export function filterLocallyArchivedSessions<T extends Pick<CordisXSessionSummary, 'ref'>>(
+  sessions: readonly T[],
+  archived: Readonly<Record<string, ArchivedSessionRecord>>,
+): readonly T[] {
+  if (sessions.length === 0) return sessions
+  const hasLocal = Object.values(archived).some(isLocalArchivedRecord)
+  if (!hasLocal) return sessions
+  return sessions.filter(item => !isLocallyArchivedSession(archived, item.ref))
+}
+
 export function archivedRecordFromSummary(
   session: SessionWithOptionalRuntime,
   archivedAt: string = new Date().toISOString(),
   status: ArchivedRecordStatus = 'archived',
+  localOnly?: boolean,
 ): ArchivedSessionRecord {
   const supportedControlActions = normalizeSupportedControlActions(session.supportedControlActions)
   return {
@@ -61,6 +85,7 @@ export function archivedRecordFromSummary(
     ...(supportedControlActions !== undefined ? { supportedControlActions } : {}),
     archivedAt,
     status,
+    ...(localOnly ? { localOnly: true as const } : {}),
   }
 }
 
@@ -106,6 +131,7 @@ export function upsertArchivedRecord(
   options?: {
     readonly archivedAt?: string
     readonly status?: ArchivedRecordStatus
+    readonly localOnly?: boolean
     readonly limit?: number
   },
 ): Readonly<Record<string, ArchivedSessionRecord>> {
@@ -117,6 +143,7 @@ export function upsertArchivedRecord(
     session,
     options?.archivedAt ?? existing?.archivedAt,
     options?.status ?? 'archived',
+    options?.localOnly,
   )
   return { ...archived, [canonical]: record }
 }
@@ -241,7 +268,9 @@ export class ArchivedMutationTracker {
 function canPruneArchivedRecord(
   record: ArchivedSessionRecord,
   options?: ReconcileGuardOptions,
+  reason: 'active' | 'deleted' = 'deleted',
 ): boolean {
+  if (reason === 'active' && isLocalArchivedRecord(record)) return false
   if (effectiveArchivedStatus(record) !== 'archived') return false
   if (options?.guard) return options.guard.canPruneRecord(record, options.token)
   if (options?.token) {
@@ -274,7 +303,22 @@ export function observeArchivedSummary(
   const canonical = key(summary.ref)
   const existing = archived[canonical]
   if (summary.state === 'active' || summary.state === 'deleted') {
-    if (!existing || !canPruneArchivedRecord(existing, options)) return archived
+    if (!existing) return archived
+    if (summary.state === 'active' && isLocalArchivedRecord(existing)) {
+      if (
+        existing.title === summary.title
+        && existing.model.modelId === summary.model.modelId
+        && existing.model.providerId === summary.model.providerId
+        && existing.runtimeId === summary.runtimeId
+      ) return archived
+      return upsertArchivedRecord(archived, summary, {
+        archivedAt: existing.archivedAt,
+        status: 'archived',
+        localOnly: true,
+        limit,
+      })
+    }
+    if (!canPruneArchivedRecord(existing, options, summary.state)) return archived
     return removeArchivedRecord(archived, summary.ref)
   }
   if (summary.state !== 'archived') return archived
@@ -310,7 +354,7 @@ export function reconcileArchivedWithCatalog(
     const current = (next ?? archived)[canonical]
     if (!current) continue
     if (session.state === 'active' || session.state === 'deleted') {
-      if (canPruneArchivedRecord(current, options)) {
+      if (canPruneArchivedRecord(current, options, session.state)) {
         next ??= { ...archived }
         delete next[canonical]
       }
@@ -379,13 +423,13 @@ export async function reconcileArchivedInBackground(
     const chat = outcome.chat
     if (!same(chat.ref, record.ref)) continue
     if (chat.state === 'active') {
-      if (canPruneArchivedRecord(record, { guard, token: entryToken })) {
+      if (canPruneArchivedRecord(record, { guard, token: entryToken }, 'active')) {
         next = removeArchivedRecord(next, record.ref)
         restoredSessions.push(chat)
         changed = true
       }
     } else if (chat.state === 'deleted') {
-      if (canPruneArchivedRecord(record, { guard, token: entryToken })) {
+      if (canPruneArchivedRecord(record, { guard, token: entryToken }, 'deleted')) {
         next = removeArchivedRecord(next, record.ref)
         changed = true
       }

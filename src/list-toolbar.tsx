@@ -105,7 +105,7 @@ export function ListToolbar({
 
   const trimmedFilter = filter.trim()
   const hasActiveFilter = trimmedFilter.length > 0
-  const showArchivedAction = canTaskControl || archivedCount > 0 || archivedOpen
+  const showArchivedAction = true
 
   /** Collapse search panel while preserving any typed filter text. */
   const collapseSearchPanel = (restoreFocus: boolean) => {

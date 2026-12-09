@@ -6,7 +6,9 @@ import type {
 } from 'cordisx/contracts'
 import { useEffect, useRef, useState } from 'cordisx/react'
 import { Button, Icon } from 'cordisx/ui'
+import { isLocalArchivedRecord } from './archived-sessions.js'
 import { SelectedCheck } from './brand-icons.js'
+import { resolveSessionArchiveSupport } from './local-archive.js'
 import { type Copy, diagnostic, stateLabel } from './locales.js'
 import { ExternalTabIcon, TraceAnalyticsIcon } from './message-action-icons.js'
 import { collectAllTags, isSessionPinned, type OrganizationState } from './organization.js'
@@ -161,6 +163,19 @@ export function ChatHeader({
       hasOutstanding,
     })
     : { canFork: false, canArchive: false, canRestore: false, canDelete: false, canRenameNative: false }
+  const archivedRecord = chat && org ? org.archivedSessions[key(chat.ref)] : undefined
+  const isLocallyArchived = isLocalArchivedRecord(archivedRecord)
+  const archiveSupport = chat
+    ? resolveSessionArchiveSupport({
+      session: chat,
+      controlCaps: sessionControlCaps,
+      archivedRecord,
+      allowLocal: Boolean(org && onArchiveSession && onRestoreSession),
+    })
+    : { canArchive: false, canRestore: false, mode: 'none' as const }
+  const localArchiveAction = archiveSupport.mode === 'local'
+    ? (archiveSupport.canRestore ? 'restore' as const : archiveSupport.canArchive ? 'archive' as const : undefined)
+    : undefined
   const allTags = org ? collectAllTags(org) : []
 
   const runRestore = async () => {
@@ -279,10 +294,12 @@ export function ChatHeader({
                   {titleText || t('sessions')}
                 </h2>
               )}
-            {chat && (chat.state !== 'active' || run) && (
+            {chat && (chat.state !== 'active' || isLocallyArchived || run) && (
               <div className='cx-header-status'>
-                {chat.state !== 'active' && (
-                  <span className='cx-badge' data-state={chat.state}>{stateLabel(chat.state, t)}</span>
+                {(chat.state !== 'active' || isLocallyArchived) && (
+                  <span className='cx-badge' data-state={isLocallyArchived ? 'archived' : chat.state}>
+                    {stateLabel(isLocallyArchived ? 'archived' : chat.state, t)}
+                  </span>
                 )}
                 {run && (
                   <span className='cx-badge cx-badge-live' data-state='in-progress'>
@@ -295,7 +312,7 @@ export function ChatHeader({
         </div>
         {chat && (
           <div className='cx-header-actions'>
-            {sessionControlCaps.canRestore && (
+            {archiveSupport.canRestore && (
               <Button
                 variant='ghost'
                 presentation='icon'
@@ -375,6 +392,7 @@ export function ChatHeader({
               t={t}
               chat={chat}
               capabilities={sessionControlCaps}
+              localArchiveAction={localArchiveAction}
               customTitle={customTitle}
               groups={org?.groups ?? []}
               currentGroupId={targetOrg?.groupId ?? null}

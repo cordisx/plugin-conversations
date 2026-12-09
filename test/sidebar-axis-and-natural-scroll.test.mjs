@@ -37,12 +37,14 @@ test('sidebar group headers render 16px leading icons for all section kinds, cri
   const brandIconsSrc = await readFile(new URL('../src/brand-icons.tsx', import.meta.url), 'utf8')
   const listSrc = await readFile(new URL('../src/conversation-list.tsx', import.meta.url), 'utf8')
   const toolbarSrc = await readFile(new URL('../src/list-toolbar.tsx', import.meta.url), 'utf8')
+  const groupHeaderSrc = await readFile(new URL('../src/sidebar-group-header.tsx', import.meta.url), 'utf8')
   const convCss = await readFile(new URL('../src/conversation.css', import.meta.url), 'utf8')
   const toolbarCss = await readFile(new URL('../src/list-toolbar.css', import.meta.url), 'utf8')
   const listCss = await readFile(new URL('../src/conversation-list.css', import.meta.url), 'utf8')
 
   // Solid triangle character and numeric group counts are gone; 1.5px rounded-stroke SectionChevron sits directly after title.
   assert.doesNotMatch(listSrc, /▾|▸|cx-group-count/u)
+  assert.doesNotMatch(groupHeaderSrc, /▾|▸|cx-group-count/u)
   assert.doesNotMatch(listCss, /\.cx-group-count\b/u)
   assert.match(brandIconsSrc, /export function SectionChevron/u)
   assert.match(
@@ -50,7 +52,7 @@ test('sidebar group headers render 16px leading icons for all section kinds, cri
     /strokeWidth='1\.5'[\s\S]*?strokeLinecap='round'[\s\S]*?strokeLinejoin='round'/u,
   )
   assert.match(
-    listSrc,
+    `${listSrc}\n${groupHeaderSrc}`,
     /cx-group-icon-slot[\s\S]*?cx-group-heading[\s\S]*?cx-group-title[\s\S]*?<SectionChevron/u,
   )
 

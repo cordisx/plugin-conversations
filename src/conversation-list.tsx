@@ -1,17 +1,19 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'cordisx/react'
 import type { CordisXModelDescriptor, CordisXSessionSummary } from 'cordisx/contracts'
-import { Button, Icon } from 'cordisx/ui'
-import { ModelGlyph, RuntimeGlyph, SectionChevron } from './brand-icons.js'
+import { Icon } from 'cordisx/ui'
+import { ModelGlyph, RuntimeGlyph } from './brand-icons.js'
 import { ArchivedList } from './archived-list.js'
 import { ConversationCard } from './conversation-card.js'
 import { type CardMenuAnchor, ConversationCardMenu } from './conversation-card-menu.js'
 import { DeleteSessionDialog } from './delete-session-dialog.js'
 import { DisplayRulesActiveBar, DisplayRulesDialog } from './display-rules-dialog.js'
-import { ComposerPopover } from './host-popover.js'
 import { ListToolbar } from './list-toolbar.js'
+import { resolveSessionArchiveSupport } from './local-archive.js'
 import type { Copy } from './locales.js'
 import { SidebarContextMenu, type SidebarContextMenuState } from './sidebar-context-menu.js'
 import { SidebarExpandMoreRow } from './sidebar-expand-more-row.js'
+import type { CreateChatIntent } from './sidebar-group-actions.js'
+import { type GroupMoreMenuTrigger, SidebarGroupHeader } from './sidebar-group-header.js'
 import { computeExpandGroupAction, type GroupVisibleLimits, resolveVisibleSlice } from './sidebar-group-pagination.js'
 import {
   applyDisplayRulesToSections,
@@ -87,7 +89,7 @@ type Props = {
   readonly onLoadSection?: (sectionId: string, filter: NativeSectionFilter) => void
   readonly onClearLoadMoreFailure?: () => void
   readonly onRefreshList?: () => void
-  readonly onOpenCreate: () => void
+  readonly onOpenCreate: (intent?: CreateChatIntent) => void
   readonly onSelectSession: (ref: Ref) => void
   readonly resolveSessionLink?: (ref: Ref) => Promise<string | undefined>
   readonly onArchiveOrRestore: (session: CordisXSessionSummary) => void
@@ -190,7 +192,6 @@ export function ConversationList({
   }
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
-  const [openGroupMenuId, setOpenGroupMenuId] = useState<string | null>(null)
   const [swipedCardId, setSwipedCardId] = useState<string | null>(null)
   const [openCardMenu, setOpenCardMenu] = useState<OpenCardMenu | null>(null)
   const [sidebarContextMenu, setSidebarContextMenu] = useState<SidebarContextMenuState | null>(null)
@@ -380,6 +381,20 @@ export function ConversationList({
     }
   }
 
+  const openGroupContextMenu = (trigger: GroupMoreMenuTrigger) => {
+    setOpenCardMenu(null)
+    setSidebarContextMenu({ kind: 'group', ...trigger })
+  }
+
+  const toggleGroupMoreMenu = (trigger: GroupMoreMenuTrigger) => {
+    setOpenCardMenu(null)
+    setSidebarContextMenu(current =>
+      current?.kind === 'group' && current.section.id === trigger.section.id
+        ? null
+        : { kind: 'group', ...trigger }
+    )
+  }
+
   const renderSectionItems = (
     section: ConversationSection,
     visibleItems: readonly CordisXSessionSummary[],
@@ -407,7 +422,12 @@ export function ConversationList({
               supportedCapabilities: canTaskControl ? ['tasks.control'] : [],
               session,
             })
-            const canArchiveOrRestoreCard = cardControlCaps.canArchive || cardControlCaps.canRestore
+            const archiveSupport = resolveSessionArchiveSupport({
+              session,
+              controlCaps: cardControlCaps,
+              archivedRecord: org.archivedSessions[canonical],
+            })
+            const canArchiveOrRestoreCard = archiveSupport.canArchive || archiveSupport.canRestore
             const dropIndicator = activeDrag?.dropTarget?.sectionId === section.id
               ? (activeDrag.dropTarget.index === index
                 ? 'before'
@@ -529,7 +549,7 @@ export function ConversationList({
             aria-label={t('new.chat')}
             aria-current={creating ? 'page' : undefined}
             aria-pressed={creating}
-            onClick={onOpenCreate}
+            onClick={() => onOpenCreate()}
           >
             <span className='cx-new-chat-row-icon'>
               <Icon name='create' className='cx-btn-icon' aria-hidden='true' />
@@ -639,127 +659,24 @@ export function ConversationList({
                     data-section-count={dropSectionCount}
                     data-drop-over={isDropSectionTarget && section.items.length === 0 ? 'true' : undefined}
                   >
-                    <div
-                      className='cx-group-header'
-                      onContextMenu={event => {
-                        if (event.shiftKey) return
-                        if (event.target instanceof Element && event.target.closest('input, textarea')) return
-                        event.preventDefault()
-                        event.stopPropagation()
-                        setOpenCardMenu(null)
-                        setSidebarContextMenu({ kind: 'group', x: event.clientX, y: event.clientY, section })
-                      }}
-                    >
-                      {isRenaming && section.groupId
-                        ? (
-                          <div className='cx-group-rename-row'>
-                            <input
-                              ref={renameInputRef}
-                              className='cx-inline-text-input'
-                              aria-label={t('group.rename')}
-                              maxLength={48}
-                              value={renameDraft}
-                              onChange={e => setRenameDraft(e.currentTarget.value)}
-                              onKeyDown={e => {
-                                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                                  e.preventDefault()
-                                  submitRename(section.groupId!)
-                                } else if (e.key === 'Escape') {
-                                  e.preventDefault()
-                                  setRenamingGroupId(null)
-                                }
-                              }}
-                            />
-                            <Button
-                              variant='secondary'
-                              disabled={!renameDraft.trim()}
-                              onClick={() => submitRename(section.groupId!)}
-                            >
-                              {t('group.save')}
-                            </Button>
-                          </div>
-                        )
-                        : (
-                          <>
-                            <button
-                              type='button'
-                              className='cx-group-toggle'
-                              aria-expanded={!section.collapsed}
-                              aria-label={section.label}
-                              title={section.projectPath ? `${section.label} · ${section.projectPath}` : section.label}
-                              onClick={() => handleToggleSection(section)}
-                            >
-                              <span className='cx-group-icon-slot' aria-hidden='true'>
-                                {renderSectionIcon(section)}
-                              </span>
-                              <span className='cx-group-heading'>
-                                <span className='cx-group-title'>{section.label}</span>
-                                <SectionChevron collapsed={section.collapsed} />
-                              </span>
-                            </button>
-                            {section.kind === 'custom' && section.groupId && (
-                              <div className='cx-group-header-actions'>
-                                <ComposerPopover
-                                  open={openGroupMenuId === section.groupId}
-                                  onOpenChange={open => setOpenGroupMenuId(open ? section.groupId! : null)}
-                                  placement='bottom'
-                                  align='end'
-                                  role='menu'
-                                  aria-label={t('group.actions')}
-                                  className='cx-composer-menu cx-group-actions-menu'
-                                  trigger={
-                                    <button
-                                      type='button'
-                                      className='cx-group-action-btn'
-                                      aria-label={t('group.actions')}
-                                      title={t('group.actions')}
-                                      aria-haspopup='menu'
-                                      aria-expanded={openGroupMenuId === section.groupId}
-                                      onClick={() =>
-                                        setOpenGroupMenuId(cur => cur === section.groupId ? null : section.groupId!)}
-                                    >
-                                      <Icon name='host:more' className='cx-row-action-icon' aria-hidden='true' />
-                                    </button>
-                                  }
-                                  content={
-                                    <>
-                                      <button
-                                        type='button'
-                                        role='menuitem'
-                                        className='cx-composer-menu-item'
-                                        onClick={() => {
-                                          setOpenGroupMenuId(null)
-                                          setRenamingGroupId(section.groupId!)
-                                          setRenameDraft(section.label)
-                                        }}
-                                      >
-                                        <span className='cx-btn-content'>
-                                          <Icon name='host:edit' className='cx-menu-icon' aria-hidden='true' />
-                                          <span>{t('group.rename')}</span>
-                                        </span>
-                                      </button>
-                                      <button
-                                        type='button'
-                                        role='menuitem'
-                                        className='cx-composer-menu-item cx-menu-item-danger'
-                                        onClick={() => {
-                                          setOpenGroupMenuId(null)
-                                          onDeleteGroup(section.groupId!)
-                                        }}
-                                      >
-                                        <span className='cx-btn-content'>
-                                          <Icon name='host:delete' className='cx-menu-icon' aria-hidden='true' />
-                                          <span>{t('group.delete')}</span>
-                                        </span>
-                                      </button>
-                                    </>
-                                  }
-                                />
-                              </div>
-                            )}
-                          </>
-                        )}
-                    </div>
+                    <SidebarGroupHeader
+                      t={t}
+                      section={section}
+                      icon={renderSectionIcon(section)}
+                      canCreate={canCreate}
+                      busy={busy}
+                      isMenuOpen={sidebarContextMenu?.kind === 'group' && sidebarContextMenu.section.id === section.id}
+                      isRenaming={isRenaming}
+                      renameDraft={renameDraft}
+                      renameInputRef={renameInputRef}
+                      onRenameDraftChange={setRenameDraft}
+                      onSubmitRename={submitRename}
+                      onCancelRename={() => setRenamingGroupId(null)}
+                      onToggleSection={handleToggleSection}
+                      onOpenCreate={onOpenCreate}
+                      onOpenContextMenu={openGroupContextMenu}
+                      onToggleMoreMenu={toggleGroupMoreMenu}
+                    />
 
                     {!section.collapsed && isProjectRoot && section.children && projectRootSlice && (
                       <div className='cx-project-tree-children'>
@@ -786,39 +703,19 @@ export function ConversationList({
                               data-section-count={childSlice.visible.length}
                               data-drop-over={childDropTarget && child.items.length === 0 ? 'true' : undefined}
                             >
-                              <div
-                                className='cx-group-header'
-                                onContextMenu={event => {
-                                  if (event.shiftKey) return
-                                  event.preventDefault()
-                                  event.stopPropagation()
-                                  setOpenCardMenu(null)
-                                  setSidebarContextMenu({
-                                    kind: 'group',
-                                    x: event.clientX,
-                                    y: event.clientY,
-                                    section: child,
-                                  })
-                                }}
-                              >
-                                <button
-                                  type='button'
-                                  className='cx-group-toggle'
-                                  aria-expanded={!child.collapsed}
-                                  aria-label={child.label}
-                                  title={child.projectPath ? `${child.label} · ${child.projectPath}` : child.label}
-                                  onClick={() =>
-                                    handleToggleSection(child)}
-                                >
-                                  <span className='cx-group-icon-slot' aria-hidden='true'>
-                                    {renderSectionIcon(child)}
-                                  </span>
-                                  <span className='cx-group-heading'>
-                                    <span className='cx-group-title'>{child.label}</span>
-                                    <SectionChevron collapsed={child.collapsed} />
-                                  </span>
-                                </button>
-                              </div>
+                              <SidebarGroupHeader
+                                t={t}
+                                section={child}
+                                icon={renderSectionIcon(child)}
+                                canCreate={canCreate}
+                                busy={busy}
+                                isMenuOpen={sidebarContextMenu?.kind === 'group'
+                                  && sidebarContextMenu.section.id === child.id}
+                                onToggleSection={handleToggleSection}
+                                onOpenCreate={onOpenCreate}
+                                onOpenContextMenu={openGroupContextMenu}
+                                onToggleMoreMenu={toggleGroupMoreMenu}
+                              />
                               {!child.collapsed
                                 && renderSectionItems(
                                   child,
@@ -861,6 +758,18 @@ export function ConversationList({
           supportedCapabilities: canTaskControl ? ['tasks.control'] : [],
           session: openCardMenu.session,
         })
+        const menuArchiveSupport = resolveSessionArchiveSupport({
+          session: openCardMenu.session,
+          controlCaps: menuControlCaps,
+          archivedRecord: org.archivedSessions[canonical],
+        })
+        const localArchiveAction = menuArchiveSupport.mode === 'local'
+          ? (menuArchiveSupport.canRestore
+            ? 'restore' as const
+            : menuArchiveSupport.canArchive
+            ? 'archive' as const
+            : undefined)
+          : undefined
         return (
           <ConversationCardMenu
             t={t}
@@ -876,6 +785,7 @@ export function ConversationList({
             canMoveUp={idx > 0}
             canMoveDown={idx >= 0 && idx < openCardMenu.orderedSectionKeys.length - 1}
             capabilities={menuControlCaps}
+            localArchiveAction={localArchiveAction}
             busy={busy}
             initialMode={openCardMenu.initialMode}
             resolveSessionLink={resolveSessionLink}
@@ -918,8 +828,12 @@ export function ConversationList({
           state={sidebarContextMenu}
           canCreate={canCreate}
           busy={busy}
-          onClose={() => setSidebarContextMenu(null)}
-          onOpenCreate={onOpenCreate}
+          onClose={restoreFocus => {
+            const restore = sidebarContextMenu.kind === 'group' ? sidebarContextMenu.restoreFocus : undefined
+            setSidebarContextMenu(null)
+            if (restoreFocus) requestAnimationFrame(() => restore?.())
+          }}
+          onOpenCreate={() => onOpenCreate()}
           onCreateGroup={onCreateGroup
             ? name => {
               onCreateGroup(name)

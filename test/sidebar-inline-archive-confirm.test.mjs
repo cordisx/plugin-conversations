@@ -188,7 +188,7 @@ test('hover action tray renders Archive icon button between Pin and More without
   assert.match(enHtml, /aria-label="Archive"/u)
 })
 
-test('ConversationList gates hover archive button on tasks.control + supportedControlActions', () => {
+test('ConversationList exposes hover archive button for both native-archive and local-archive fallback sessions while excluding deleted sessions', () => {
   const withArchive = renderToStaticMarkup(
     React.createElement(ConversationList, {
       t: makeT(0),
@@ -226,10 +226,56 @@ test('ConversationList gates hover archive button on tasks.control + supportedCo
   assert.match(withArchive, /cx-row-action-archive/u)
   assert.match(withArchive, /data-action-count="3"/u)
 
-  const withoutArchive = renderToStaticMarkup(
+  // Non-Codex / Desktop Codex / ACP-DSH runtimes without native supportedControlActions use local-archive fallback.
+  const localFallback = renderToStaticMarkup(
     React.createElement(ConversationList, {
       t: makeT(0),
-      sessions: [makeSession('s-readonly', { supportedControlActions: undefined })],
+      sessions: [
+        makeSession('s-aiden', {
+          providerId: 'acp-dsh-aiden',
+          hostId: 'dsh-local',
+          runtimeId: 'acp-dsh-aiden',
+          supportedControlActions: undefined,
+        }),
+      ],
+      models: [],
+      runtimeTargets: [],
+      org: emptyOrganizationState(),
+      creating: false,
+      filter: '',
+      busy: false,
+      unavailable: false,
+      hasMore: false,
+      canCreate: true,
+      canTaskControl: false,
+      archivedOpen: false,
+      onArchivedOpenChange: noop,
+      onFilterChange: noop,
+      onSearchSubmit: noop,
+      onLoadMore: noop,
+      onOpenCreate: noop,
+      onSelectSession: noop,
+      onArchiveOrRestore: noop,
+      onGroupModeChange: noop,
+      onCreateGroupAndMove: noop,
+      onRenameGroup: noop,
+      onDeleteGroup: noop,
+      onToggleSectionCollapsed: noop,
+      onTogglePin: noop,
+      onSetSessionGroup: noop,
+      onSetSessionTags: noop,
+      onMoveSession: noop,
+      onMoveSessionByDelta: noop,
+    }),
+  )
+  assert.match(localFallback, /cx-row-action-archive/u)
+  assert.match(localFallback, /data-action-count="3"/u)
+
+  // Deleted sessions never show an archive action.
+  const deletedSession = renderToStaticMarkup(
+    React.createElement(ConversationList, {
+      t: makeT(0),
+      sessions: [makeSession('s-deleted', { state: 'deleted', supportedControlActions: undefined })],
       models: [],
       runtimeTargets: [],
       org: emptyOrganizationState(),
@@ -260,8 +306,8 @@ test('ConversationList gates hover archive button on tasks.control + supportedCo
       onMoveSessionByDelta: noop,
     }),
   )
-  assert.doesNotMatch(withoutArchive, /cx-row-action-archive/u)
-  assert.match(withoutArchive, /data-action-count="2"/u)
+  assert.doesNotMatch(deletedSession, /cx-row-action-archive/u)
+  assert.match(deletedSession, /data-action-count="2"/u)
 })
 
 test('first click arms inline confirmation without archiving; second click disarms and invokes archive', () => {

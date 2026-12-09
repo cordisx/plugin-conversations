@@ -35,6 +35,7 @@ type Props = {
   readonly canMoveUp: boolean
   readonly canMoveDown: boolean
   readonly capabilities: SessionControlCapabilities
+  readonly localArchiveAction?: 'archive' | 'restore'
   readonly busy: boolean
   readonly initialMode?: 'menu' | 'tags'
   readonly resolveSessionLink?: (ref: Ref) => Promise<string | undefined>
@@ -66,6 +67,7 @@ export function ConversationCardMenu({
   canMoveUp,
   canMoveDown,
   capabilities,
+  localArchiveAction,
   busy,
   initialMode = 'menu',
   resolveSessionLink,
@@ -249,6 +251,7 @@ export function ConversationCardMenu({
   const showRenameNative = capabilities.canRenameNative && Boolean(onRenameNative)
   const showFork = capabilities.canFork && Boolean(onFork)
   const showArchiveOrRestore = capabilities.canArchive || capabilities.canRestore
+  const showLocalArchiveOrRestore = !showArchiveOrRestore && Boolean(localArchiveAction)
   const showDelete = capabilities.canDelete && Boolean(onRequestDelete)
   const hasNativeSection = showRenameNative || showFork || showArchiveOrRestore || showDelete
 
@@ -328,6 +331,26 @@ export function ConversationCardMenu({
             <span className='cx-card-menu-label'>{t('card.edit.tags')}</span>
             {tags.length > 0 && <span className='cx-card-menu-count'>{tags.length}</span>}
           </button>
+
+          {showLocalArchiveOrRestore && (
+            <button
+              type='button'
+              role='menuitem'
+              className='cx-card-menu-item'
+              disabled={busy}
+              onClick={() => {
+                onClose(true)
+                onArchiveOrRestore()
+              }}
+            >
+              <Icon
+                name={localArchiveAction === 'restore' ? 'host:restore' : 'host:archive'}
+                className='cx-menu-icon'
+                aria-hidden='true'
+              />
+              <span>{localArchiveAction === 'restore' ? t('card.restore') : t('card.archive')}</span>
+            </button>
+          )}
 
           {(canMoveUp || canMoveDown) && <div className='cx-card-menu-sep' role='separator' />}
 

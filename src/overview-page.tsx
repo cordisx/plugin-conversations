@@ -7,21 +7,18 @@ import {
   type ConversationView,
   conversationViewKey,
   initialRouteViewState,
-  shouldApplyStartupRestore,
   transitionRouteViewState,
 } from './conversation-route.js'
 import { ChatPane } from './chat-pane.js'
 import { buildLiveTurnHandoff, type InitialLiveTurnHandoff } from './chat-pane-types.js'
-import { readInBackground } from './background-read.js'
 import {
   type Draft,
   key,
   normalizeSessionRef,
-  Notebook,
+  type Notebook,
   type PendingCreateFileMigrationRecord,
   readPendingCreateFileMigrations,
   type Ref,
-  resolveRestoredSelection,
   sameDraft,
   type ViewMode,
 } from './session.js'
@@ -43,10 +40,15 @@ import {
   type PendingFileHandoffStore,
   selectSessionPendingFiles,
 } from './file-handoff-store.js'
-import { findTargetForModel, pickInitialLocalCwd, resolveCreateWorkspace } from './runtime-targets.js'
+import { findTargetForModel, resolveCreateWorkspace } from './runtime-targets.js'
 import { composeCreateDraft, hydrateInlineQuoteTokens, type QuoteChip } from './use-composer-quotes.js'
 import type { WorkspaceFileReference } from './workspace-mentions.js'
-import { ArchivedMutationTracker, mergeSessionLists, projectionToSummary } from './archived-sessions.js'
+import {
+  ArchivedMutationTracker,
+  filterLocallyArchivedSessions,
+  mergeSessionLists,
+  projectionToSummary,
+} from './archived-sessions.js'
 import type { ModelProvidersFacade } from './brand-icons.js'
 import { resolveWorkspaceColumns, type WebChatHeaderBridge } from './host-workspace.js'
 import { readNativeSessionMetadata } from './native-session-metadata.js'
@@ -69,9 +71,10 @@ import {
   toggleSectionCollapsed,
   toggleSessionPin,
 } from './organization.js'
-import { OrganizationStore } from './organization-store.js'
-import { areJsonValuesEqual, writeCachedCatalogSnapshot } from './session-cache.js'
+import type { OrganizationStore } from './organization-store.js'
+import { writeCachedCatalogSnapshot } from './session-cache.js'
 import { useOverviewCatalog } from './use-overview-catalog.js'
+import { useOverviewStartup } from './use-overview-startup.js'
 import { ConversationList } from './conversation-list.js'
 import { CreationNotices } from './creation-notices.js'
 import { OverviewCreatePane, resolveCreateHydrationDefaults } from './overview-create-pane.js'
@@ -80,6 +83,13 @@ import { OverviewWorkspaceLayout } from './overview-workspace-layout.js'
 import { useProviderIcons, useWebChatHeaderBridge } from './overview-header-bridge.js'
 import { useOverviewSearch } from './overview-search.js'
 import { useOverviewSessionLifecycle } from './overview-session-lifecycle.js'
+import {
+  applyCreateIntentToOrg,
+  type CreateChatIntent,
+  maybePinSessionNatively,
+  normalizeCreateChatIntent,
+  resolveWorkspaceIntentSelection,
+} from './sidebar-group-actions.js'
 import { isCloudRuntimeTarget } from './workspace-picker-model.js'
 import './conversation.css'
 import './conversation-list.css'
@@ -133,7 +143,8 @@ export function OverviewPage({
     journal = useRef<Notebook | undefined>(undefined),
     orgStoreRef = useRef<OrganizationStore | undefined>(undefined),
     pendingOrgEditsRef = useRef<Array<(state: OrganizationState) => OrganizationState>>([]),
-    archiveGuardRef = useRef<ArchivedMutationTracker>(new ArchivedMutationTracker())
+    archiveGuardRef = useRef<ArchivedMutationTracker>(new ArchivedMutationTracker()),
+    createIntentRef = useRef<CreateChatIntent | undefined>(undefined)
   chosenRef.current = chosen
 
   const chooseModel = (next: string) => {
@@ -215,19 +226,7 @@ export function OverviewPage({
     pendingFileHandoffsRef.current = next
     if (live.current) setPendingFileHandoffs(next)
   }
-  const latestRef = useRef({
-    chosen,
-    cwd,
-    creating,
-    createDraft,
-    models,
-    sessions,
-    selected,
-    route,
-    routeKey,
-    runtimeTargets,
-  })
-  latestRef.current = {
+  const latestSnapshot = {
     chosen,
     cwd,
     creating,
@@ -239,6 +238,8 @@ export function OverviewPage({
     routeKey,
     runtimeTargets,
   }
+  const latestRef = useRef(latestSnapshot)
+  latestRef.current = latestSnapshot
   const lastHandledRouteKeyRef = useRef(routeKey),
     userInteractedRef = useRef(false)
 
@@ -322,6 +323,7 @@ export function OverviewPage({
 
   const activateSession = (ref: Ref, notice?: string) => {
     userInteractedRef.current = true
+    createIntentRef.current = undefined
     setContinuedNotice(notice === undefined ? undefined : { targetKey: key(ref), text: notice })
     if (navigateTo({ kind: 'session', ref })) return
     select(ref)
@@ -332,6 +334,7 @@ export function OverviewPage({
 
   const openLinkedSession = async (peerRef: Ref) => {
     userInteractedRef.current = true
+    createIntentRef.current = undefined
     if (route) {
       await route.navigate({ kind: 'session', ref: peerRef })
       if (live.current) setContinuedNotice(undefined)
@@ -352,117 +355,43 @@ export function OverviewPage({
       setContinuedNotice(undefined)
       hydrateCreateMode(false)
     } else if (route.view.kind === 'session') {
+      createIntentRef.current = undefined
       const targetKey = key(route.view.ref)
       setContinuedNotice(current => (current?.targetKey === targetKey ? current : undefined))
       persistViewState({ selectedSession: route.view.ref, activeView: 'session' })
     } else {
+      createIntentRef.current = undefined
       setContinuedNotice(undefined)
       persistViewState({ selectedSession: null, activeView: null })
     }
   }, [routeKey])
 
-  useEffect(() => {
-    live.current = true
-    const initialRouteKey = latestRef.current.routeKey
-    const canRestore = () =>
-      shouldApplyStartupRestore({
-        live: live.current,
-        userInteracted: userInteractedRef.current,
-        initialRouteKey,
-        currentRouteKey: latestRef.current.routeKey,
-      })
-    let unsubscribeOrg: (() => void) | undefined
-    // Background SWR revalidation runs without locking interactive UI when cache is already warm.
-    void (async () => {
-      try {
-        const [openedJournal, openedOrg] = await Promise.all([
-          Notebook.open(documents, 'creation-v1'),
-          OrganizationStore.open(documents).catch(e => {
-            if (live.current) setError(diagnostic(e, t))
-            return undefined
-          }),
-        ])
-        journal.current = openedJournal
-        if (openedOrg && live.current) {
-          orgStoreRef.current = openedOrg
-          const queuedEdits = pendingOrgEditsRef.current.splice(0)
-          if (queuedEdits.length > 0) {
-            const replay = (state: OrganizationState) => queuedEdits.reduce((acc, fn) => fn(acc), state)
-            const replayed = replay(openedOrg.state)
-            setOrg(replayed)
-            writeCachedCatalogSnapshot(status.hostId, { org: replayed })
-            persistOrgEdit(openedOrg, replay)
-          } else {
-            setOrg(current => (areJsonValuesEqual(current, openedOrg.state) ? current : openedOrg.state))
-            writeCachedCatalogSnapshot(status.hostId, { org: openedOrg.state })
-          }
-          unsubscribeOrg = openedOrg.subscribeRemote(nextState => {
-            archiveGuardRef.current.noteExternalChange()
-            if (live.current) {
-              setOrg(current => (areJsonValuesEqual(current, nextState) ? current : nextState))
-              writeCachedCatalogSnapshot(status.hostId, { org: nextState })
-            }
-          })
-        }
-        if (!live.current) return
-        setPending(!!openedJournal.data.receipt)
-        setPendingCreateMigrations(readPendingCreateFileMigrations(openedJournal.data))
-        if (
-          !latestRef.current.createDraft.text && !latestRef.current.createDraft.note
-          && (openedJournal.data.draft.text || openedJournal.data.draft.note)
-        ) {
-          setCreateDraft(openedJournal.data.draft)
-        }
-        const persisted = openedJournal.data.selectedSession
-        const currentRoute = latestRef.current.route
-        const persistedView = currentRoute
-          ? (currentRoute.view.kind === 'create' ? 'create' : null)
-          : openedJournal.data.activeView
-        if (persistedView === 'create' && canRestore()) {
-          createMode(true)
-          setMobileList(false)
-        }
-        const fetched = await catalog.refresh()
-        if (!live.current) return
-        if (latestRef.current.route?.view.kind === 'create' || (persistedView === 'create' && canRestore())) {
-          const inheritedCwd = pickInitialLocalCwd(
-            fetched?.sessions ?? [],
-            persisted,
-            latestRef.current.runtimeTargets,
-          )
-          if (inheritedCwd) setCwd(current => current.trim() ? current : inheritedCwd)
-          return
-        }
-        if (!canRestore()) return
-        if (!latestRef.current.route && fetched && persisted) {
-          const archivedRefs = Object.values(openedOrg?.state.archivedSessions ?? {}).map(item => ({ ref: item.ref }))
-          const resolution = await resolveRestoredSelection({
-            persisted,
-            activeView: persistedView,
-            capabilities: caps,
-            sessions: [...fetched.sessions, ...archivedRefs],
-            listOk: fetched.listOk,
-            hasMore: fetched.hasMore,
-            readInBackground: ref => readInBackground(platform, ref),
-          })
-          if (!canRestore()) return
-          if (resolution.session) {
-            select(resolution.session)
-            createMode(false)
-            setMobileList(false)
-          } else if (resolution.clearPersisted) {
-            persistViewState({ selectedSession: null, activeView: null })
-          }
-        }
-      } catch (e) {
-        if (live.current) setError(diagnostic(e, t))
-      }
-    })()
-    return () => {
-      live.current = false
-      unsubscribeOrg?.()
-    }
-  }, [])
+  useOverviewStartup({
+    t,
+    platform,
+    documents,
+    hostId: status.hostId,
+    caps,
+    liveRef: live,
+    userInteractedRef,
+    latestRef,
+    journalRef: journal,
+    orgStoreRef,
+    pendingOrgEditsRef,
+    archiveGuardRef,
+    persistOrgEdit,
+    refreshCatalog: () => catalog.refresh(),
+    setOrg,
+    setError,
+    setPending,
+    setPendingCreateMigrations,
+    setCreateDraft,
+    setCwd,
+    select,
+    createMode,
+    setMobileList,
+    persistViewState,
+  })
 
   const editCreateDraft = (next: Draft) => {
     setCreateDraft(next)
@@ -505,6 +434,7 @@ export function OverviewPage({
         || (hasCreateFiles && !createFiles.sendEvaluation.allowed)
         || !caps.includes('tasks.create') || !caps.includes('turns.submit') || pending || !live.current
       ) return
+      const activeIntent = createIntentRef.current
       const settings = creationSettings(model, choices)
       const createDraftEditVersion = book.currentDraftEditVersion()
       const initialCreateDraft: Draft = { text: createDraft.text, note: createDraft.note }
@@ -564,6 +494,11 @@ export function OverviewPage({
           )
         }
         setSessions(old => [outcome.session, ...old.filter(v => key(v.ref) !== key(outcome.session.ref))])
+        if (activeIntent) {
+          createIntentRef.current = undefined
+          mutateOrg(state => applyCreateIntentToOrg(state, outcome.session.ref, activeIntent))
+          if (activeIntent.pinOnCreate) void maybePinSessionNatively(platform, caps, outcome.session)
+        }
         const stillInCreate = latestRef.current.route
           ? latestRef.current.routeKey === startRouteKey && latestRef.current.route.view.kind === 'create'
           : latestRef.current.creating
@@ -648,8 +583,25 @@ export function OverviewPage({
       }
     })
 
-  const openCreate = () => {
+  const openCreate = (rawIntent?: CreateChatIntent) => {
     userInteractedRef.current = true
+    const intent = normalizeCreateChatIntent(rawIntent)
+    createIntentRef.current = intent
+    const ws = resolveWorkspaceIntentSelection({
+      intent,
+      runtimeTargets: latestRef.current.runtimeTargets,
+      models: latestRef.current.models,
+      chosen: latestRef.current.chosen,
+    })
+    if (ws.cwd !== undefined) {
+      latestRef.current = { ...latestRef.current, cwd: ws.cwd }
+      setCwd(ws.cwd)
+    }
+    if (ws.providerId) setProviderFilter(ws.providerId)
+    if (ws.chosen) {
+      latestRef.current = { ...latestRef.current, chosen: ws.chosen }
+      chooseModel(ws.chosen)
+    }
     if (navigateTo({ kind: 'create' })) return
     hydrateCreateMode(true)
     createMode(true)
@@ -694,7 +646,8 @@ export function OverviewPage({
   }
 
   const effectiveResolveSessionLink = resolveSessionLink ?? route?.resolveSessionLink
-  const effectiveSessions = search.filter.trim() ? mergeSessionLists(search.searchHits, sessions) : sessions
+  const mergedSessions = search.filter.trim() ? mergeSessionLists(search.searchHits, sessions) : sessions
+  const effectiveSessions = filterLocallyArchivedSessions(mergedSessions, org.archivedSessions)
   const currentSectionIds = () =>
     buildConversationSections({
       sessions: effectiveSessions,
@@ -886,6 +839,7 @@ export function OverviewPage({
             onReturnToList={returnToList}
             onCancel={() => {
               userInteractedRef.current = true
+              createIntentRef.current = undefined
               if (navigateTo(selected ? { kind: 'session', ref: selected } : { kind: 'list' })) return
               persistViewState({ activeView: selected ? 'session' : null })
               createMode(false)
@@ -972,7 +926,7 @@ export function OverviewPage({
             canCreate={canCreate}
             busy={busy}
             onExpandList={expandList}
-            onOpenCreate={openCreate}
+            onOpenCreate={() => openCreate()}
           />
         )}
     </main>

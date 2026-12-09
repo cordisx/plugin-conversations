@@ -2,6 +2,7 @@ import type { CordisXSessionSummary } from 'cordisx/contracts'
 import { Button, Icon, StatusBadge } from 'cordisx/ui'
 import { type ArchivedSessionRecord, effectiveArchivedStatus, summaryFromArchivedRecord } from './archived-sessions.js'
 import { RuntimeGlyph } from './brand-icons.js'
+import { resolveSessionArchiveSupport } from './local-archive.js'
 import type { Copy } from './locales.js'
 import { readNativeSessionMetadata } from './native-session-metadata.js'
 import { matchesSessionSearch, type OrganizationState } from './organization.js'
@@ -96,6 +97,11 @@ export function ArchivedList({
             supportedCapabilities: canTaskControl ? ['tasks.control'] : [],
             session: summary,
           })
+          const archiveSupport = resolveSessionArchiveSupport({
+            session: summary,
+            controlCaps,
+            archivedRecord: record,
+          })
           const rowTooltip = [
             title,
             effectiveRuntimeName,
@@ -125,7 +131,7 @@ export function ArchivedList({
                   <StatusBadge tone={statusTone}>{statusLabel}</StatusBadge>
                 </span>
               </button>
-              {controlCaps.canRestore && (
+              {archiveSupport.canRestore && (
                 <Button
                   variant='ghost'
                   presentation='icon'

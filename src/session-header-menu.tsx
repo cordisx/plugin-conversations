@@ -19,6 +19,7 @@ type Props = {
   readonly t: Copy
   readonly chat: CordisXSessionProjection
   readonly capabilities: SessionControlCapabilities
+  readonly localArchiveAction?: 'archive' | 'restore'
   readonly customTitle?: string
   readonly groups: readonly UserGroup[]
   readonly currentGroupId: string | null
@@ -42,6 +43,7 @@ export function SessionHeaderMenu({
   t,
   chat,
   capabilities,
+  localArchiveAction,
   customTitle,
   groups,
   currentGroupId,
@@ -212,13 +214,15 @@ export function SessionHeaderMenu({
     closeMenu(true)
   }
 
-  const hasOrgSection = Boolean(onSetCustomTitle || onSetGroup || onSetTags)
-  const hasCwd = Boolean(chat.cwd?.trim())
   const showRenameNative = capabilities.canRenameNative && Boolean(onRenameNative)
   const showFork = capabilities.canFork && Boolean(onFork)
   const showArchive = capabilities.canArchive && Boolean(onArchive)
   const showRestore = capabilities.canRestore && Boolean(onRestore)
+  const showLocalArchive = !showArchive && !showRestore && localArchiveAction === 'archive' && Boolean(onArchive)
+  const showLocalRestore = !showArchive && !showRestore && localArchiveAction === 'restore' && Boolean(onRestore)
   const showDelete = capabilities.canDelete && Boolean(onDelete)
+  const hasOrgSection = Boolean(onSetCustomTitle || onSetGroup || onSetTags || showLocalArchive || showLocalRestore)
+  const hasCwd = Boolean(chat.cwd?.trim())
   const hasNativeSection = showRenameNative || showFork || showArchive || showRestore || showDelete
 
   return (
@@ -305,6 +309,36 @@ export function SessionHeaderMenu({
                         <Icon name='host:tags' className='cx-menu-icon' aria-hidden='true' />
                         <span className='cx-card-menu-label'>{t('card.edit.tags')}</span>
                         {tags.length > 0 && <span className='cx-card-menu-count'>{tags.length}</span>}
+                      </button>
+                    )}
+                    {showLocalArchive && (
+                      <button
+                        type='button'
+                        role='menuitem'
+                        className='cx-card-menu-item'
+                        disabled={busy}
+                        onClick={() => {
+                          closeMenu(true)
+                          if (onArchive) void runGuardedMutation(onArchive)
+                        }}
+                      >
+                        <Icon name='host:archive' className='cx-menu-icon' aria-hidden='true' />
+                        <span className='cx-card-menu-label'>{t('card.archive')}</span>
+                      </button>
+                    )}
+                    {showLocalRestore && (
+                      <button
+                        type='button'
+                        role='menuitem'
+                        className='cx-card-menu-item'
+                        disabled={busy}
+                        onClick={() => {
+                          closeMenu(true)
+                          if (onRestore) void runGuardedMutation(onRestore)
+                        }}
+                      >
+                        <Icon name='host:restore' className='cx-menu-icon' aria-hidden='true' />
+                        <span className='cx-card-menu-label'>{t('card.restore')}</span>
                       </button>
                     )}
                     <div className='cx-card-menu-sep' role='separator' />

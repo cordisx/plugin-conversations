@@ -296,6 +296,7 @@
 }
 
 .cx-group-header {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -312,6 +313,7 @@
   align-items: center;
   gap: var(--cx-sidebar-icon-gap, 8px);
   flex: 1;
+  width: 100%;
   min-width: 0;
   height: var(--cx-sidebar-row-height, 34px);
   min-height: var(--cx-sidebar-row-height, 34px);
@@ -329,11 +331,23 @@
   text-align: start;
   cursor: pointer;
   box-sizing: border-box;
+  transition: background-color 140ms ease-out, color 140ms ease-out;
 }
 
-.cx-group-toggle:hover {
+.cx-group-header:is(:hover, :focus-within, [data-menu-open="true"])
+  .cx-group-toggle {
   background: var(--cx-hover, color-mix(in srgb, currentColor 6%, transparent));
   color: var(--cx-text, inherit);
+}
+
+.cx-group-header[data-action-count="1"]:is(:hover, :focus-within, [data-menu-open="true"])
+  .cx-group-toggle {
+  padding-inline-end: 2.1rem;
+}
+
+.cx-group-header[data-action-count="2"]:is(:hover, :focus-within, [data-menu-open="true"])
+  .cx-group-toggle {
+  padding-inline-end: 3.7rem;
 }
 
 .cx-group-toggle:focus-visible,
@@ -384,8 +398,8 @@
   transform: rotate(0deg);
 }
 
-.cx-group-toggle:hover .cx-group-chevron,
-.cx-group-toggle:focus-visible .cx-group-chevron {
+.cx-group-header:is(:hover, :focus-within, [data-menu-open="true"])
+  .cx-group-chevron {
   opacity: 0.92;
 }
 
@@ -403,16 +417,26 @@
 }
 
 .cx-group-header-actions {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
+  gap: 2px;
+  padding-inline: 4px;
   flex-shrink: 0;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 120ms ease;
 }
 
 .cx-group-header:hover .cx-group-header-actions,
-.cx-group-header:focus-within .cx-group-header-actions {
+.cx-group-header:focus-within .cx-group-header-actions,
+.cx-group-header[data-menu-open="true"] .cx-group-header-actions,
+.cx-group-header-actions[data-open="true"] {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .cx-group-action-btn {
@@ -426,11 +450,21 @@
   background: transparent;
   color: var(--cx-muted, inherit);
   cursor: pointer;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
 }
 
-.cx-group-action-btn:hover {
-  background: var(--cx-hover, color-mix(in srgb, currentColor 7%, transparent));
+.cx-group-action-btn:hover:not(:disabled),
+.cx-group-action-btn[aria-expanded="true"] {
+  background: var(
+    --cx-hover,
+    color-mix(in srgb, currentColor 10%, transparent)
+  );
   color: var(--cx-text, inherit);
+}
+
+.cx-group-action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .cx-group-items {
@@ -890,15 +924,26 @@
 @media (hover: none) {
   .cx-group-header-actions {
     opacity: 1;
+    pointer-events: auto;
+  }
+
+  .cx-group-header[data-action-count="1"] .cx-group-toggle {
+    padding-inline-end: 2.1rem;
+  }
+
+  .cx-group-header[data-action-count="2"] .cx-group-toggle {
+    padding-inline-end: 3.7rem;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .cx-new-chat-row,
   .cx-group-section,
+  .cx-group-toggle,
   .cx-group-chevron,
   .cx-group-expand-more,
   .cx-group-header-actions,
+  .cx-group-action-btn,
   .cx-row-surface,
   .cx-conversation-row,
   .cx-row-actions,

@@ -171,7 +171,9 @@ test('startup restore guard never overwrites user navigation or same-page route 
 test('plugin opts into same-page/v1 route updates without remounting list or reopening documents on route change', async () => {
   const pluginSource = await readFile(new URL('../src/plugin-conversations.tsx', import.meta.url), 'utf8')
   const overviewSource = await readFile(new URL('../src/overview-page.tsx', import.meta.url), 'utf8')
+  const startupSource = await readFile(new URL('../src/use-overview-startup.ts', import.meta.url), 'utf8')
   const routeSource = await readFile(new URL('../src/conversation-route.ts', import.meta.url), 'utf8')
+  const combinedOverview = `${overviewSource}\n${startupSource}`
 
   assert.match(pluginSource, /routeUpdates:\s*'same-page\/v1'/u)
   assert.equal((pluginSource.match(/samePageRouteUpdates/gu) ?? []).length >= 3, true)
@@ -183,11 +185,11 @@ test('plugin opts into same-page/v1 route updates without remounting list or reo
   // OverviewPage reacts to authoritative routeKey updates, keeps startup mount effect independent,
   // and protects pre-open org edits and create drafts from async startup overwrites.
   assert.match(overviewSource, /transitionRouteViewState/u)
-  assert.match(overviewSource, /shouldApplyStartupRestore/u)
+  assert.match(combinedOverview, /shouldApplyStartupRestore/u)
   assert.match(overviewSource, /pendingOrgEditsRef/u)
-  assert.match(overviewSource, /!latestRef\.current\.createDraft\.text && !latestRef\.current\.createDraft\.note/u)
+  assert.match(combinedOverview, /!latestRef\.current\.createDraft\.text && !latestRef\.current\.createDraft\.note/u)
   assert.match(
-    overviewSource,
+    combinedOverview,
     /useEffect\(\(\)\s*=>\s*\{[\s\S]*?Notebook\.open[\s\S]*?OrganizationStore\.open[\s\S]*?\},\s*\[\]\)/u,
   )
 })
