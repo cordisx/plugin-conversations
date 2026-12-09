@@ -372,6 +372,15 @@ const strings = {
     '历史接续结果待核对，已暂停自动重试与发送，草稿已保留。',
     'Continuation outcome is unknown. Automatic retry and sending are paused; draft retained.',
   ],
+  'continuation.unknown.denied': [
+    '历史接续结果待核对（授权未完成或弹窗已关闭），草稿已保留；可先核对状态或点击「清除并继续发送」。',
+    'Continuation outcome is unknown (confirmation was not completed). Draft retained; check status or clear and continue sending.',
+  ],
+  'continuation.reconcile.unknown': [
+    'Host 仍返回待核对状态（未确认目标会话）；如已关闭接续弹窗，可点击「清除并继续发送」恢复发送。',
+    'The Host still reports an unknown status; if you dismissed the dialog, choose "Clear and continue sending" to unlock sending.',
+  ],
+  'continuation.clear-and-continue': ['清除并继续发送', 'Clear and continue sending'],
   'continuation.settings-unconfirmed': [
     '已接续到目标会话，但提供方未确认所选推理强度。已暂停发送并保留草稿，请核对。',
     'Continued to the destination chat, but the provider did not confirm the selected reasoning effort. Sending is paused and your draft is retained.',

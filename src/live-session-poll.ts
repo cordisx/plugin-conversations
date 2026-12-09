@@ -1,0 +1,312 @@
+import type { CordisXPlatform, CordisXSessionProjection } from 'cordisx/contracts'
+import { type RefObject, useEffect, useMemo, useRef, useState } from 'cordisx/react'
+import type { ProjectedReadGate } from './archived-sessions.js'
+import { readInBackground } from './background-read.js'
+import type { InitialLiveTurnHandoff } from './chat-pane-types.js'
+import { type Copy, diagnostic } from './locales.js'
+import { type PaginatedSessionProjection, readTaskPaginated } from './native-session-metadata.js'
+import type { SessionActions } from './session-actions.js'
+import { CHAT_TURNS_PAGE_LIMIT } from './session-cache.js'
+import { active, dispatch, type Draft, nextQueued, type Notebook, observe, type Ref, same } from './session.js'
+import {
+  applyOptimisticPendingTurn,
+  isOptimisticTurnReconciled,
+  type OptimisticPendingTurn,
+} from './turn-reconciliation.js'
+
+export const INITIAL_READBACK_POLL_MS = 850
+export const ACTIVE_TURN_POLL_MS = 1500
+export const IDLE_POLL_MS = 10_000
+
+const AUTH_DENIED_CODES = new Set(['permission-denied', 'permission-undeclared', 'permission-scope-denied'])
+
+export type PollSessionOnceOutcome =
+  | { readonly status: 'read'; readonly chat: CordisXSessionProjection; readonly usedFallback: boolean }
+  | { readonly status: 'unauthorized'; readonly stopFallback?: boolean }
+  | { readonly status: 'unsupported' }
+  | { readonly status: 'error'; readonly code: string; readonly stopFallback?: boolean }
+
+export function resolveLivePollIntervalMs(input: {
+  readonly running: boolean
+  readonly awaitingInitialTurnReadback: boolean
+}): number {
+  if (input.running && input.awaitingInitialTurnReadback) return INITIAL_READBACK_POLL_MS
+  if (input.running) return ACTIVE_TURN_POLL_MS
+  return IDLE_POLL_MS
+}
+
+/**
+ * Poll a session once:
+ * - Always attempts non-prompting `readInBackground` (`readIfAuthorized`) first.
+ * - Only when this tab is actively watching a foreground-initiated turn whose session read
+ *   is already authorized (`running && allowAuthorizedReadFallback`), falls back to
+ *   `readTaskPaginated` (`tasks.read`) if `readIfAuthorized` returns `unauthorized`/`unsupported`.
+ * - Stops immediately (`stopFallback: true`) if `tasks.read` itself denies permission so a
+ *   poll loop can never prompt repeatedly.
+ */
+export async function pollSessionOnce(input: {
+  readonly platform: CordisXPlatform
+  readonly target: Ref
+  readonly running: boolean
+  readonly allowAuthorizedReadFallback: boolean
+  readonly readBackgroundFn?: typeof readInBackground
+  readonly readPaginatedFn?: typeof readTaskPaginated
+}): Promise<PollSessionOnceOutcome> {
+  const readBackgroundFn = input.readBackgroundFn ?? readInBackground
+  const readPaginatedFn = input.readPaginatedFn ?? readTaskPaginated
+
+  const bg = await readBackgroundFn(input.platform, input.target)
+  if (bg.status === 'read') {
+    return { status: 'read', chat: bg.chat, usedFallback: false }
+  }
+  if (
+    (bg.status === 'unauthorized' || bg.status === 'unsupported')
+    && input.running
+    && input.allowAuthorizedReadFallback
+  ) {
+    const fallback = await readPaginatedFn(input.platform, {
+      session: input.target,
+      limit: CHAT_TURNS_PAGE_LIMIT,
+    })
+    if (fallback.ok) {
+      return { status: 'read', chat: fallback.value, usedFallback: true }
+    }
+    if (AUTH_DENIED_CODES.has(fallback.error.code)) {
+      return { status: 'unauthorized', stopFallback: true }
+    }
+    return { status: 'error', code: fallback.error.code, stopFallback: false }
+  }
+  return bg
+}
+
+export function useLiveSessionPoll(input: {
+  readonly t: Copy
+  readonly platform: CordisXPlatform
+  readonly target: Ref
+  readonly book: Notebook | undefined
+  readonly chat: CordisXSessionProjection | undefined
+  readonly running: boolean
+  readonly awaitingInitialTurnReadback: boolean
+  readonly allowAuthorizedReadFallback: boolean
+  readonly actionsRef: RefObject<SessionActions>
+  readonly aliveRef: RefObject<boolean>
+  readonly beginReadTicket: () => ReturnType<ProjectedReadGate['beginRead']>
+  readonly acceptRead: (
+    projected: CordisXSessionProjection,
+    ticket: ReturnType<ProjectedReadGate['beginRead']>,
+  ) => boolean
+  readonly onReadSucceeded?: (chat: CordisXSessionProjection) => void
+  readonly showError: (message: string) => void
+  readonly sync: () => void
+}) {
+  const {
+    t,
+    platform,
+    target,
+    book,
+    chat,
+    running,
+    awaitingInitialTurnReadback,
+    allowAuthorizedReadFallback,
+    actionsRef,
+    aliveRef,
+    beginReadTicket,
+    acceptRead,
+    onReadSucceeded,
+    showError,
+    sync,
+  } = input
+  const fallbackDisabledRef = useRef(false)
+  const callbacksRef = useRef({ beginReadTicket, acceptRead, onReadSucceeded, showError, sync })
+  callbacksRef.current = { beginReadTicket, acceptRead, onReadSucceeded, showError, sync }
+
+  useEffect(() => {
+    fallbackDisabledRef.current = false
+  }, [target.providerId, target.remoteSessionId])
+
+  useEffect(() => {
+    if (!book || (!chat && !awaitingInitialTurnReadback)) return
+    let ended = false
+    const tick = async () => {
+      if (ended || !aliveRef.current || document.visibilityState === 'hidden') return
+      try {
+        const ticket = callbacksRef.current.beginReadTicket()
+        const result = await pollSessionOnce({
+          platform,
+          target,
+          running,
+          allowAuthorizedReadFallback: allowAuthorizedReadFallback && !fallbackDisabledRef.current,
+        })
+        if (result.status !== 'read') {
+          if (result.status === 'unauthorized' && result.stopFallback) {
+            fallbackDisabledRef.current = true
+          }
+          clearInterval(poll)
+          if (running && aliveRef.current) {
+            callbacksRef.current.showError(
+              result.status === 'error'
+                ? diagnostic(Error(result.code), t)
+                : t(result.status === 'unauthorized' ? 'background.authorization' : 'background.unsupported'),
+            )
+          }
+          return
+        }
+        const c = result.chat
+        if (!same(target, c.ref)) throw Error('wrong.ref')
+        if (ended || !aliveRef.current) return
+        if (!callbacksRef.current.acceptRead(c, ticket)) return
+        await observe(book, c)
+        callbacksRef.current.onReadSucceeded?.(c)
+        const queued = nextQueued(book, c)
+        if (queued && !ended && aliveRef.current && !actionsRef.current.pending) {
+          await dispatch(platform, book, c, queued.draft, 'send', queued, () => aliveRef.current)
+        }
+        callbacksRef.current.sync()
+      } catch (e) {
+        if (aliveRef.current) {
+          callbacksRef.current.showError(diagnostic(e, t))
+          clearInterval(poll)
+        }
+      }
+    }
+    const intervalMs = resolveLivePollIntervalMs({ running, awaitingInitialTurnReadback })
+    const poll = setInterval(() => {
+      void actionsRef.current.refresh(tick)
+    }, intervalMs)
+    const visible = () => {
+      if (document.visibilityState === 'visible') void actionsRef.current.refresh(tick)
+    }
+    document.addEventListener('visibilitychange', visible)
+    return () => {
+      ended = true
+      clearInterval(poll)
+      document.removeEventListener('visibilitychange', visible)
+    }
+  }, [
+    book,
+    chat?.ref.remoteSessionId,
+    chat?.turns.at(-1)?.state,
+    book?.data.receipt?.state,
+    book?.data.queue.length,
+    running,
+    awaitingInitialTurnReadback,
+    allowAuthorizedReadFallback,
+  ])
+}
+
+/** Combine self-initiated optimistic turn display, reconciliation, and live polling in one hook. */
+export function useLiveSessionTurn(input: {
+  readonly t: Copy
+  readonly platform: CordisXPlatform
+  readonly target: Ref
+  readonly book: Notebook | undefined
+  readonly chat: PaginatedSessionProjection | undefined
+  readonly initialLiveTurn?: InitialLiveTurnHandoff
+  readonly actionsRef: RefObject<SessionActions>
+  readonly aliveRef: RefObject<boolean>
+  readonly beginReadTicket: () => ReturnType<ProjectedReadGate['beginRead']>
+  readonly acceptRead: (
+    projected: CordisXSessionProjection,
+    ticket: ReturnType<ProjectedReadGate['beginRead']>,
+  ) => boolean
+  readonly showError: (message: string | ((prev: string) => string)) => void
+  readonly sync: () => void
+}) {
+  const { t, platform, target, book, chat, initialLiveTurn, actionsRef, aliveRef, showError, sync } = input
+  const isFreshLiveTurn = Boolean(initialLiveTurn && Date.now() - initialLiveTurn.createdAt < 120_000)
+  const [selfInitiatedWatch, setSelfInitiatedWatch] = useState<boolean>(() => isFreshLiveTurn)
+  const [initialReadOk, setInitialReadOk] = useState<boolean>(() =>
+    Boolean(isFreshLiveTurn && initialLiveTurn?.initialProjection)
+  )
+  const [localPendingTurn, setLocalPendingTurn] = useState<OptimisticPendingTurn | undefined>(() =>
+    isFreshLiveTurn && initialLiveTurn?.draft
+      ? {
+        ...(initialLiveTurn.turnId ? { turnId: initialLiveTurn.turnId } : {}),
+        draft: initialLiveTurn.draft,
+        baselineTurnCount: initialLiveTurn.baselineTurnCount,
+        createdAt: initialLiveTurn.createdAt,
+      }
+      : undefined
+  )
+
+  const receiptPendingTurn = useMemo<OptimisticPendingTurn | undefined>(() => {
+    const r = book?.data.receipt
+    if (!r || r.state !== 'accepted' || r.action !== 'send' || !r.draft.text.trim()) return undefined
+    return {
+      ...(r.turn ? { turnId: r.turn } : {}),
+      ...(r.inputId ? { inputId: r.inputId } : {}),
+      draft: r.draft,
+      baselineTurnCount: r.previousTurns?.length ?? 0,
+    }
+  }, [book?.data.receipt])
+
+  const effectivePendingTurn = useMemo<OptimisticPendingTurn | undefined>(() => {
+    const candidate = receiptPendingTurn ?? localPendingTurn
+    if (!candidate) return undefined
+    if (chat && isOptimisticTurnReconciled(chat.turns, candidate)) return undefined
+    return candidate
+  }, [receiptPendingTurn, localPendingTurn, chat])
+
+  const fallbackProjection = initialLiveTurn?.initialProjection as PaginatedSessionProjection | undefined
+  const displayedChat = useMemo(
+    () => applyOptimisticPendingTurn(chat, effectivePendingTurn, fallbackProjection),
+    [chat, effectivePendingTurn, fallbackProjection],
+  )
+
+  const pollRunning = !!(chat && active(chat))
+    || (book?.data.receipt?.state === 'accepted' && !book.data.receipt.turnOutcome)
+    || (book?.data.queue.length ?? 0) > 0
+    || Boolean(effectivePendingTurn)
+  const awaitingInitialTurnReadback = Boolean(effectivePendingTurn)
+    || (book?.data.receipt?.state === 'accepted' && !book.data.receipt.turnOutcome
+      && (!chat || chat.turns.length === 0))
+
+  useLiveSessionPoll({
+    t,
+    platform,
+    target,
+    book,
+    chat,
+    running: pollRunning,
+    awaitingInitialTurnReadback,
+    allowAuthorizedReadFallback: selfInitiatedWatch && initialReadOk,
+    actionsRef,
+    aliveRef,
+    beginReadTicket: input.beginReadTicket,
+    acceptRead: input.acceptRead,
+    onReadSucceeded: c => {
+      const reconciledLocal = !localPendingTurn || isOptimisticTurnReconciled(c.turns, localPendingTurn)
+      if (localPendingTurn && reconciledLocal) setLocalPendingTurn(undefined)
+      const stillRunning = !!active(c)
+        || (book?.data.receipt?.state === 'accepted' && !book.data.receipt.turnOutcome)
+        || (book?.data.queue.length ?? 0) > 0
+      if (!stillRunning && reconciledLocal) setSelfInitiatedWatch(false)
+      showError(prev => (prev === t('background.authorization') ? '' : prev))
+    },
+    showError: msg => showError(msg),
+    sync,
+  })
+
+  return {
+    displayedChat,
+    markInitialReadOk: () => setInitialReadOk(true),
+    markSubmittedTurn: (submitted: {
+      readonly mode: 'send' | 'steer' | 'queue'
+      readonly turnId?: string
+      readonly inputId?: string
+      readonly draft: Draft
+      readonly baselineTurnCount: number
+    }) => {
+      setSelfInitiatedWatch(true)
+      if (submitted.mode === 'send') {
+        setLocalPendingTurn({
+          ...(submitted.turnId ? { turnId: submitted.turnId } : {}),
+          ...(submitted.inputId ? { inputId: submitted.inputId } : {}),
+          draft: submitted.draft,
+          baselineTurnCount: submitted.baselineTurnCount,
+          createdAt: Date.now(),
+        })
+      }
+    },
+  }
+}

@@ -76,7 +76,12 @@ export function useChatHistory({
 
   const mergeWithPrepended = (incoming: CordisXSessionProjection): PaginatedSessionProjection => {
     const record = incoming as unknown as Partial<PaginatedSessionProjection>
-    const mergedTurns = mergePaginatedTurns(prependedTurnsRef.current, incoming.turns)
+    const pendingQuestions = Reflect.get(incoming, 'pendingQuestions')
+    const mergedTurns = mergePaginatedTurns(
+      prependedTurnsRef.current,
+      incoming.turns,
+      Array.isArray(pendingQuestions) ? pendingQuestions : undefined,
+    )
     const effectiveBeforeCursor = prependedTurnsRef.current.length > 0
       ? beforeCursorRef.current
       : record.nextBeforeCursor
@@ -164,7 +169,12 @@ export function useChatHistory({
       if (r.value.totalTurnCount !== undefined) setTotalTurnCount(r.value.totalTurnCount)
       showChat(current => {
         const base = current ?? r.value
-        const mergedTurns = mergePaginatedTurns(r.value.turns, base.turns)
+        const pendingQuestions = Reflect.get(base, 'pendingQuestions')
+        const mergedTurns = mergePaginatedTurns(
+          r.value.turns,
+          base.turns,
+          Array.isArray(pendingQuestions) ? pendingQuestions : undefined,
+        )
         const updated: PaginatedSessionProjection = {
           ...base,
           turns: mergedTurns,

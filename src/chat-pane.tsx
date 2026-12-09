@@ -22,7 +22,7 @@ import { ChatHeader } from './chat-header.js'
 import { ChatStatusTray } from './chat-status-tray.js'
 import { useExecutionPolicyRecovery } from './use-execution-policy-recovery.js'
 import { readNativeFastMode } from './reasoning-effort.js'
-import { readInBackground } from './background-read.js'
+import { useLiveSessionTurn } from './live-session-poll.js'
 import { useChatHistory } from './use-chat-history.js'
 import { resolveContinuationService } from './continuation.js'
 import { buildUnifiedSessionTimeline } from './continuation-history.js'
@@ -55,7 +55,7 @@ const ComposerMarkdownEditor = MarkdownEditor as unknown as FC<
 >
 import { writeTextToClipboard } from './session-menu-actions.js'
 import type { CordisXSessionProjection } from 'cordisx/contracts'
-import { active, dispatch, type Draft, key, nextQueued, Notebook, observe, same, sameDraft } from './session.js'
+import { active, type Draft, key, Notebook, observe, sameDraft } from './session.js'
 
 export function ChatPane(
   {
@@ -70,6 +70,7 @@ export function ChatPane(
     providerIcons,
     initialDraft,
     initialNotice,
+    initialLiveTurn,
     initialMemoryFiles,
     pendingFileBatches,
     fileHandoffCallbacks,
@@ -169,7 +170,10 @@ export function ChatPane(
       targetState.loadFromBook(b)
       showRestoredDraft(!!(b.data.draft.text || b.data.draft.note || b.data.annotations?.length))
       const c = await read()
-      if (current) await observe(b, c)
+      if (current) {
+        liveTurn.markInitialReadOk()
+        await observe(b, c)
+      }
       if (current) {
         await reconcilePendingContinuationOnMount({
           platform,
@@ -233,9 +237,24 @@ export function ChatPane(
     runtimeTargets,
     onNavigateRef: onOpenLinkedSession,
   })
+  const liveTurn = useLiveSessionTurn({
+    t,
+    platform,
+    target,
+    book,
+    chat,
+    initialLiveTurn,
+    actionsRef: actions,
+    aliveRef: alive,
+    beginReadTicket: history.beginReadTicket,
+    acceptRead: history.acceptRead,
+    showError,
+    sync,
+  })
+  const displayedChat = liveTurn.displayedChat
   const timelineEntries = useMemo(
-    () => buildUnifiedSessionTimeline(chat, continuationLinks.view),
-    [chat, continuationLinks.view],
+    () => buildUnifiedSessionTimeline(displayedChat, continuationLinks.view),
+    [displayedChat, continuationLinks.view],
   )
   const timelineNav = useSessionTimelineNav({
     entries: timelineEntries,
@@ -284,58 +303,6 @@ export function ChatPane(
     focusComposer()
   }
   const handleCommentMessage = (nextTarget: MessageCommentTarget) => messageAnnotations.openForTarget(nextTarget)
-  useEffect(() => {
-    if (!book || !chat) return
-    const running = !!active(chat)
-      || (book.data.receipt?.state === 'accepted' && !book.data.receipt.turnOutcome)
-      || book.data.queue.length > 0
-    let ended = false
-    const tick = async () => {
-      if (ended || !alive.current || document.visibilityState === 'hidden') return
-      try {
-        const ticket = history.beginReadTicket()
-        const result = await readInBackground(platform, target)
-        if (result.status !== 'read') {
-          clearInterval(poll)
-          if (running && alive.current) {
-            showError(
-              result.status === 'error'
-                ? diagnostic(Error(result.code), t)
-                : t(result.status === 'unauthorized' ? 'background.authorization' : 'background.unsupported'),
-            )
-          }
-          return
-        }
-        const c = result.chat
-        if (!same(target, c.ref)) throw Error('wrong.ref')
-        if (ended || !alive.current) return
-        if (!history.acceptRead(c, ticket)) return
-        await observe(book, c)
-        const queued = nextQueued(book, c)
-        if (queued && !ended && alive.current && !actions.current.pending) {
-          await dispatch(platform, book, c, queued.draft, 'send', queued, () => alive.current)
-        }
-        sync()
-      } catch (e) {
-        if (alive.current) {
-          showError(diagnostic(e, t))
-          clearInterval(poll)
-        }
-      }
-    }
-    const poll = setInterval(() => {
-      void actions.current.refresh(tick)
-    }, running ? 1700 : 10_000)
-    const visible = () => {
-      if (document.visibilityState === 'visible') void actions.current.refresh(tick)
-    }
-    document.addEventListener('visibilitychange', visible)
-    return () => {
-      ended = true
-      clearInterval(poll)
-      document.removeEventListener('visibilitychange', visible)
-    }
-  }, [book, chat?.ref.remoteSessionId, chat?.turns.at(-1)?.state, book?.data.receipt?.state, book?.data.queue.length])
   const questions = chat ? questionCatalog(chat) : undefined
   const resumeNeeded = !!(chat && 'connectionState' in chat && chat.connectionState === 'resume-required')
   const run = chat && active(chat)
@@ -540,6 +507,15 @@ export function ChatPane(
             callbacks: fileHandoffCallbacks,
             recordAcceptedSend: args => fileReceiptReconciliation.recordAcceptedSend({ currentBook: book, ...args }),
           })
+          if (alive.current && outcome.status === 'accepted') {
+            liveTurn.markSubmittedTurn({
+              mode,
+              turnId: outcome.turnId,
+              ...(outcome.inputId ? { inputId: outcome.inputId } : {}),
+              draft: source,
+              baselineTurnCount: chat?.turns.length ?? 0,
+            })
+          }
           if (warn && alive.current) {
             showError(t(warn === 'uncertain-warning' ? 'attach.uncertain' : 'attach.accepted.reconcile'))
           }
@@ -578,6 +554,14 @@ export function ChatPane(
           },
           onSubmitted: () => {
             messageAnnotations.clearSentAnnotations(annotationsSnapshot)
+            if (alive.current) {
+              liveTurn.markSubmittedTurn({
+                mode,
+                ...(book.data.receipt?.turn ? { turnId: book.data.receipt.turn } : {}),
+                draft: source,
+                baselineTurnCount: chat?.turns.length ?? 0,
+              })
+            }
           },
           onError: showError,
           onContinuedSession,
@@ -635,14 +619,14 @@ export function ChatPane(
   const sendLabel = run ? t('enqueue') : t('send')
   useLayoutEffect(() => {
     if (stickBottom.current && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
-  }, [chat?.turns.length, chat?.turns.at(-1)?.items.length, chat?.turns.at(-1)?.state])
+  }, [displayedChat?.turns.length, displayedChat?.turns.at(-1)?.items.length, displayedChat?.turns.at(-1)?.state])
   return (
     <section className='cx-chat-pane'>
       <ChatHeader
         t={t}
         platform={platform}
         target={target}
-        chat={chat}
+        chat={displayedChat}
         run={run}
         supportedCapabilities={caps}
         creationUnverified={!!book?.data.creationUnverified}
@@ -684,7 +668,7 @@ export function ChatPane(
         />
         <ChatTurnList
           t={t}
-          chat={chat}
+          chat={displayedChat}
           error={error}
           logRef={logRef}
           retryDisabled={busy || !!draft.text || !!draft.note || !!book?.data.receipt || !!continuation}

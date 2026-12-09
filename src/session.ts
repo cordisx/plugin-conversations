@@ -17,6 +17,7 @@ export type Receipt = {
   createdSession?: { providerId: string; remoteSessionId: string }
   creationStatus?: 'confirmed' | 'unconfirmed'
   previousItems?: string[]
+  previousTurns?: string[]
   matchingInputSeen?: boolean
   withFiles?: true
   session?: PersistedSessionRef
@@ -445,6 +446,9 @@ const valid = (v: unknown): v is RecordData => {
         && ['send', 'steer'].includes(d.receipt.action) && typeof d.receipt.turn === 'string'
         && draftIs(d.receipt.draft)
         && (d.receipt.withFiles === undefined || d.receipt.withFiles === true)
+        && (d.receipt.previousTurns === undefined
+          || (Array.isArray(d.receipt.previousTurns)
+            && d.receipt.previousTurns.every(item => typeof item === 'string')))
         && (d.receipt.session === undefined || refIs(d.receipt.session))
         && (d.receipt.fileCount === undefined
           || (typeof d.receipt.fileCount === 'number' && Number.isInteger(d.receipt.fileCount)
@@ -629,7 +633,9 @@ export async function dispatch(
       state: 'dispatching',
       action: mode,
       turn: run?.id ?? '',
-      ...(run ? { previousItems: run.items.filter(i => i.kind === 'user-message').map(i => i.id) } : {}),
+      ...(run
+        ? { previousItems: run.items.filter(i => i.kind === 'user-message').map(i => i.id) }
+        : { previousTurns: chat.turns.map(t => t.id) }),
     }
   })
   if (!live()) {
@@ -681,6 +687,49 @@ export async function dispatch(
     throw Error('receipt.result-unknown')
   }
 }
+function normalizePlainTurnText(raw: string | undefined): string {
+  if (!raw) return ''
+  const trimmed = raw.startsWith('@cordisx/message/1 ')
+    ? (() => {
+      const nl = raw.indexOf('\n')
+      return nl > 0 ? raw.slice(nl + 1) : raw
+    })()
+    : raw
+  return trimmed.replace(/\r\n/gu, '\n').trim()
+}
+
+function findReconciledPlainSendTurn(
+  chat: CordisXSessionProjection,
+  receipt: Receipt,
+): CordisXSessionProjection['turns'][number] | undefined {
+  if (receipt.withFiles || receipt.action !== 'send' || receipt.state !== 'accepted' || !receipt.turn) return undefined
+  if (!receipt.draft.text.trim()) return undefined
+  let expectedPrompt = ''
+  try {
+    expectedPrompt = normalizePlainTurnText(outgoing(receipt.draft))
+  } catch {
+    return undefined
+  }
+  if (!expectedPrompt) return undefined
+  const matchesTurn = (turn: CordisXSessionProjection['turns'][number]) => {
+    const prompt = turn.items
+      .filter(item => item.kind === 'user-message')
+      .map(item => normalizePlainTurnText(item.text))
+      .filter(Boolean)
+      .join('\n')
+    return prompt === expectedPrompt
+  }
+  if (receipt.previousTurns) {
+    const prevIds = new Set(receipt.previousTurns)
+    return chat.turns.find(turn => !prevIds.has(turn.id) && matchesTurn(turn))
+  }
+  if (Reflect.get(chat, 'historySource') === 'raw-transcript') {
+    const latest = chat.turns.at(-1)
+    if (latest && matchesTurn(latest)) return latest
+  }
+  return undefined
+}
+
 export async function observe(book: Notebook, chat: CordisXSessionProjection) {
   const found = book.data.acceptedSteers?.filter(s => {
     if (s.readBack) return false
@@ -704,7 +753,7 @@ export async function observe(book: Notebook, chat: CordisXSessionProjection) {
   const receipt = book.data.receipt
   if (receipt?.state !== 'accepted' || !receipt.turn) return
   if (receipt.session && !same(chat.ref, receipt.session)) return
-  const turn = chat.turns.find(t => t.id === receipt.turn)
+  const turn = chat.turns.find(t => t.id === receipt.turn) ?? findReconciledPlainSendTurn(chat, receipt)
   if (!turn) return
   if (receipt.withFiles) {
     if (!receipt.session || !same(chat.ref, receipt.session)) return
