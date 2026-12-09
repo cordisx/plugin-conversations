@@ -4,6 +4,7 @@ import { multiSelectStrings } from './locales-multiselect.js'
 import { organizationStrings } from './locales-organization.js'
 import { timestampStrings } from './locales-timestamp.js'
 import { traceStrings } from './locales-trace.js'
+import { workspaceStrings } from './locales-workspace.js'
 
 const strings = {
   ...codexCommentStrings,
@@ -11,6 +12,7 @@ const strings = {
   ...multiSelectStrings,
   ...timestampStrings,
   ...traceStrings,
+  ...workspaceStrings,
   'card.remove.group': ['移出当前分组', 'Remove from current group'],
   'question.native': [
     '此会话有问题无法在这里回复，请在原生界面处理。',

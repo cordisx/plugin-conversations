@@ -1,4 +1,4 @@
-import type { CordisXModelDescriptor, CordisXSessionProjection } from 'cordisx/contracts'
+import type { CordisXModelDescriptor, CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/contracts'
 import {
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -10,6 +10,7 @@ import {
   useState,
 } from 'cordisx/react'
 import { RuntimeGlyph, SelectedCheck } from './brand-icons.js'
+import { ComposerWorkspaceBadge } from './composer-workspace-badge.js'
 import { ExecutionPermissionMenu, readObservedExecutionPolicy } from './execution-permission-menu.js'
 import {
   lookupRuntimeDefaultPolicy,
@@ -27,6 +28,7 @@ import {
 import { ComposerPopover, hasHostPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
 import { findTargetForModel, pickDefaultTarget, resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
+import { key, type Ref } from './session.js'
 import type { TargetSelection } from './target-selection.js'
 import { handleListboxKeyDown } from './workspace-picker.js'
 
@@ -361,6 +363,8 @@ export function ChatPermissionControl({
 export function ChatComposerSubcard({
   t,
   chat,
+  catalogSessions,
+  target,
   runtimeTargets,
   selection,
   busy,
@@ -369,6 +373,8 @@ export function ChatComposerSubcard({
 }: {
   readonly t: Copy
   readonly chat?: CordisXSessionProjection
+  readonly catalogSessions?: readonly CordisXSessionSummary[]
+  readonly target?: Ref
   readonly runtimeTargets: readonly RuntimeTarget[]
   readonly selection?: TargetSelection
   readonly busy: boolean
@@ -422,10 +428,21 @@ export function ChatComposerSubcard({
     : []
   const activeRuntimeId = matchedTarget?.runtimeId ?? fallbackSessionRuntime?.runtimeId
   const activeRuntimeLabel = matchedTarget?.runtimeLabel ?? fallbackSessionRuntime?.runtimeLabel
+  const fallbackSummary = target && catalogSessions
+    ? catalogSessions.find(item => key(item.ref) === key(target))
+    : undefined
 
   return (
     <ComposerSubcard
       containerRef={containerRef}
+      left={
+        <ComposerWorkspaceBadge
+          t={t}
+          session={chat}
+          fallbackSummary={fallbackSummary}
+          runtimeTargets={runtimeTargets}
+        />
+      }
       right={
         <RuntimeIconSwitcher
           t={t}
