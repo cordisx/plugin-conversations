@@ -450,6 +450,7 @@ async function launchChromeCdp(chromeBin, userDataDir, url) {
     [
       '--headless=new',
       '--disable-gpu',
+      '--disable-dev-shm-usage',
       '--no-sandbox',
       '--force-device-scale-factor=2',
       '--window-size=980,860',
@@ -462,7 +463,14 @@ async function launchChromeCdp(chromeBin, userDataDir, url) {
 
   const wsUrl = await new Promise((resolve, reject) => {
     let stderr = ''
-    const timer = setTimeout(() => reject(new Error(`Timed out waiting for Chrome WS: ${stderr}`)), 15_000)
+    const timer = setTimeout(() => {
+      try {
+        proc.kill('SIGKILL')
+      } catch {
+        // ignore if already exited
+      }
+      reject(new Error(`Timed out waiting for Chrome WS: ${stderr}`))
+    }, 30_000)
     proc.stderr.on('data', chunk => {
       stderr += chunk.toString()
       const m = /DevTools listening on (ws:\/\/[^\s]+)/u.exec(stderr)

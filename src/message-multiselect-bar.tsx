@@ -120,7 +120,12 @@ export function MessageMultiSelectBar({
     setShareError('')
     setCopiedImage(false)
     try {
-      const rendered = await renderMessagesShareImage(selectedMessages, exportMeta, { theme })
+      const resolvedMeta: MessageBatchExportMeta = exportMeta.sessionUrl?.trim()
+        ? exportMeta
+        : typeof window !== 'undefined' && window.location?.href
+        ? { ...exportMeta, sessionUrl: window.location.href }
+        : exportMeta
+      const rendered = await renderMessagesShareImage(selectedMessages, resolvedMeta, { theme })
       if (shareRequestSeqRef.current !== reqId) return
       setShareImage(rendered)
     } catch {

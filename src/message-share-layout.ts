@@ -23,16 +23,8 @@ export type ShareCardPalette = {
   readonly divider: string
   readonly text: string
   readonly muted: string
-  readonly accent: string
-  readonly accentSoft: string
+  readonly timestamp: string
   readonly userBg: string
-  readonly userBorder: string
-  readonly userPillBg: string
-  readonly userPillText: string
-  readonly assistantBg: string
-  readonly assistantBorder: string
-  readonly assistantPillBg: string
-  readonly assistantPillText: string
   readonly systemBg: string
   readonly systemBorder: string
   readonly codeBg: string
@@ -40,10 +32,15 @@ export type ShareCardPalette = {
   readonly codeBorder: string
   readonly codeText: string
   readonly inlineCodeBg: string
+  readonly userInlineCodeBg: string
   readonly inlineCodeText: string
   readonly quoteBar: string
-  readonly badgeBg: string
-  readonly badgeText: string
+  readonly listMarker: string
+  readonly noticeBg: string
+  readonly noticeText: string
+  readonly qrBg: string
+  readonly qrBorder: string
+  readonly qrFg: string
 }
 
 export type StyledToken = {
@@ -87,18 +84,30 @@ export type LaidOutBlock =
 
 export type LaidOutMessage = {
   readonly role: SelectableChatMessage['role']
-  readonly roleLabel: string
-  readonly delegatedBadge?: string
-  readonly modelLabel?: string
+  /** Optional explicit third-party platform source caption rendered above the bubble. */
+  readonly externalSource?: string
+  /** Optional muted timestamp rendered outside directly below the bubble at bottom-right. */
   readonly timestamp?: string
   readonly blocks: readonly LaidOutBlock[]
+  readonly padX: number
+  readonly padY: number
+  readonly sourceHeight: number
   readonly bubbleWidth: number
   readonly bubbleHeight: number
+  readonly timestampHeight: number
+  readonly totalHeight: number
   readonly contentWidth: number
 }
 
-export const CARD_PAD_X = 16
-export const CARD_PAD_Y = 14
+export const USER_PAD_X = 16
+export const USER_PAD_Y = 11
+export const SYSTEM_PAD_X = 14
+export const SYSTEM_PAD_Y = 10
+export const ASSISTANT_PAD_X = 0
+export const ASSISTANT_PAD_Y = 2
+export const SOURCE_ROW_HEIGHT = 18
+export const TIMESTAMP_GAP = 6
+export const TIMESTAMP_ROW_HEIGHT = 18
 export const INLINE_CODE_PAD_X = 5
 
 const SANS_FONT =
@@ -110,67 +119,61 @@ const CJK_OR_FULLWIDTH_RE =
 const NO_LINE_START_PUNCT_RE = /^[，。！？；：、）》」』】.,!?;:\])}]$/u
 
 const DARK_PALETTE: ShareCardPalette = {
-  outerBgTop: '#0f1117',
-  outerBgBottom: '#0b0e14',
-  containerBg: '#181b24',
-  containerBorder: '#283042',
+  outerBgTop: '#0e1015',
+  outerBgBottom: '#0b0d12',
+  containerBg: '#17191e',
+  containerBorder: '#262932',
   containerShadow: 'rgba(0, 0, 0, 0.36)',
-  divider: '#262d3d',
-  text: '#e6eaf2',
-  muted: '#94a3b8',
-  accent: '#60a5fa',
-  accentSoft: 'rgba(96, 165, 250, 0.16)',
-  userBg: '#1e3a5f',
-  userBorder: '#2f568a',
-  userPillBg: 'rgba(147, 197, 253, 0.2)',
-  userPillText: '#bfdbfe',
-  assistantBg: '#1d2230',
-  assistantBorder: '#2c3447',
-  assistantPillBg: 'rgba(148, 163, 184, 0.16)',
-  assistantPillText: '#cbd5e1',
-  systemBg: '#232033',
-  systemBorder: '#3b3358',
-  codeBg: '#0d1017',
-  codeHeaderBg: '#131823',
-  codeBorder: '#273044',
-  codeText: '#dbeafe',
-  inlineCodeBg: '#273046',
-  inlineCodeText: '#93c5fd',
-  quoteBar: '#60a5fa',
-  badgeBg: 'rgba(96, 165, 250, 0.16)',
-  badgeText: '#93c5fd',
+  divider: '#242832',
+  text: '#eceef2',
+  muted: '#8e95a3',
+  timestamp: '#747b89',
+  userBg: '#262932',
+  systemBg: '#1f222b',
+  systemBorder: '#2d313e',
+  codeBg: '#111318',
+  codeHeaderBg: '#161921',
+  codeBorder: '#262a35',
+  codeText: '#e2e8f0',
+  inlineCodeBg: '#252933',
+  userInlineCodeBg: '#323642',
+  inlineCodeText: '#e2e8f0',
+  quoteBar: '#4b5563',
+  listMarker: '#8e95a3',
+  noticeBg: '#222630',
+  noticeText: '#cbd5e1',
+  qrBg: '#ffffff',
+  qrBorder: 'rgba(255, 255, 255, 0.14)',
+  qrFg: '#0f172a',
 }
 
 const LIGHT_PALETTE: ShareCardPalette = {
-  outerBgTop: '#f1f5f9',
-  outerBgBottom: '#e9eff6',
+  outerBgTop: '#f3f4f6',
+  outerBgBottom: '#eceef2',
   containerBg: '#ffffff',
-  containerBorder: '#dbe3ee',
-  containerShadow: 'rgba(15, 23, 42, 0.08)',
-  divider: '#e2e8f0',
-  text: '#0f172a',
-  muted: '#64748b',
-  accent: '#2563eb',
-  accentSoft: 'rgba(37, 99, 235, 0.1)',
-  userBg: '#eff6ff',
-  userBorder: '#bfdbfe',
-  userPillBg: '#dbeafe',
-  userPillText: '#1d4ed8',
-  assistantBg: '#f8fafc',
-  assistantBorder: '#e2e8f0',
-  assistantPillBg: '#e2e8f0',
-  assistantPillText: '#334155',
-  systemBg: '#f5f3ff',
-  systemBorder: '#ddd6fe',
-  codeBg: '#f1f5f9',
-  codeHeaderBg: '#e8eef6',
-  codeBorder: '#cbd5e1',
-  codeText: '#0f172a',
-  inlineCodeBg: '#e2e8f0',
-  inlineCodeText: '#1e40af',
-  quoteBar: '#3b82f6',
-  badgeBg: '#dbeafe',
-  badgeText: '#1d4ed8',
+  containerBorder: '#e5e7eb',
+  containerShadow: 'rgba(15, 23, 42, 0.07)',
+  divider: '#eceef2',
+  text: '#111827',
+  muted: '#6b7280',
+  timestamp: '#9ca3af',
+  userBg: '#f1f3f5',
+  systemBg: '#f8fafc',
+  systemBorder: '#e5e7eb',
+  codeBg: '#f8f9fb',
+  codeHeaderBg: '#f1f3f5',
+  codeBorder: '#e5e7eb',
+  codeText: '#1f2937',
+  inlineCodeBg: '#f1f3f5',
+  userInlineCodeBg: '#e4e7ec',
+  inlineCodeText: '#1f2937',
+  quoteBar: '#d1d5db',
+  listMarker: '#6b7280',
+  noticeBg: '#f3f4f6',
+  noticeText: '#374151',
+  qrBg: '#ffffff',
+  qrBorder: '#e5e7eb',
+  qrFg: '#0f172a',
 }
 
 export function getShareCardPalette(theme: MessageExportTheme): ShareCardPalette {
@@ -492,17 +495,18 @@ export function layoutMessageCard(
   ctx: CanvasRenderingContext2D,
   input: {
     readonly role: SelectableChatMessage['role']
-    readonly roleLabel: string
     readonly text: string
-    readonly delegatedBadge?: string
-    readonly modelLabel?: string
+    readonly externalSource?: string
     readonly timestamp?: string
   },
   contentWidth: number,
 ): LaidOutMessage {
   const isUser = input.role === 'user'
+  const isSystem = input.role === 'system'
+  const padX = isUser ? USER_PAD_X : isSystem ? SYSTEM_PAD_X : ASSISTANT_PAD_X
+  const padY = isUser ? USER_PAD_Y : isSystem ? SYSTEM_PAD_Y : ASSISTANT_PAD_Y
   const maxBubbleWidth = isUser ? Math.round(contentWidth * 0.84) : contentWidth
-  const innerMaxWidth = maxBubbleWidth - CARD_PAD_X * 2
+  const innerMaxWidth = maxBubbleWidth - padX * 2
   const rawBlocks = parseMarkdownBlocksForCard(input.text)
   const laidBlocks: LaidOutBlock[] = []
 
@@ -515,12 +519,12 @@ export function layoutMessageCard(
     const topGap = i === 0
       ? 0
       : block.kind === 'heading'
-      ? 12
+      ? 14
       : block.kind === 'code' || prev?.kind === 'code'
       ? 10
       : block.kind === 'list-item' && prev?.kind === 'list-item'
       ? 4
-      : 7
+      : 8
 
     if (block.kind === 'code') {
       ctx.font = fontSpec(12.5, 400, true)
@@ -537,8 +541,8 @@ export function layoutMessageCard(
     if (block.kind === 'list-item') {
       const indent = block.marker.length > 2 ? 26 : 18
       const lines = wrapInlineSpans(ctx, block.spans, innerMaxWidth - indent, 14, false)
-      const height = lines.length * 22.5
-      laidBlocks.push({ kind: 'list-item', marker: block.marker, indent, lines, lineHeight: 22.5, topGap, height })
+      const height = lines.length * 23
+      laidBlocks.push({ kind: 'list-item', marker: block.marker, indent, lines, lineHeight: 23, topGap, height })
       maxBlockWidth = Math.max(maxBlockWidth, lines.reduce((acc, l) => Math.max(acc, l.width + indent), 0))
       bodyHeight += topGap + height
       continue
@@ -563,7 +567,7 @@ export function layoutMessageCard(
 
     const isHeading = block.kind === 'heading'
     const fontSize = isHeading ? (block.level === 1 ? 16 : 15) : 14
-    const lineHeight = isHeading ? 24 : 22.5
+    const lineHeight = isHeading ? 24 : 23
     const lines = wrapInlineSpans(ctx, block.spans, innerMaxWidth, fontSize, isHeading)
     const height = lines.length * lineHeight
     laidBlocks.push({
@@ -579,26 +583,28 @@ export function layoutMessageCard(
     bodyHeight += topGap + height
   }
 
-  const roleLabel = input.roleLabel
-  ctx.font = fontSpec(11.5, 600)
-  let headerWidth = ctx.measureText(roleLabel).width + 24
-  if (input.delegatedBadge) headerWidth += ctx.measureText(input.delegatedBadge).width + 22
-  if (input.timestamp?.trim()) headerWidth += ctx.measureText(input.timestamp.trim()).width + 16
-  if (input.modelLabel?.trim()) headerWidth += ctx.measureText(input.modelLabel.trim()).width + 16
+  const externalSource = input.externalSource?.trim() || undefined
+  const timestamp = input.timestamp?.trim() || undefined
+  const sourceHeight = externalSource ? SOURCE_ROW_HEIGHT : 0
+  const timestampHeight = timestamp ? TIMESTAMP_ROW_HEIGHT : 0
 
   const bubbleWidth = isUser
-    ? Math.min(maxBubbleWidth, Math.max(210, Math.ceil(Math.max(maxBlockWidth, headerWidth)) + CARD_PAD_X * 2))
+    ? Math.min(maxBubbleWidth, Math.max(48, Math.ceil(maxBlockWidth) + padX * 2))
     : maxBubbleWidth
+  const bubbleHeight = Math.ceil(padY * 2 + bodyHeight)
 
   return {
     role: input.role,
-    roleLabel,
-    ...(input.delegatedBadge ? { delegatedBadge: input.delegatedBadge } : {}),
-    ...(input.modelLabel?.trim() ? { modelLabel: input.modelLabel.trim() } : {}),
-    ...(input.timestamp?.trim() ? { timestamp: input.timestamp.trim() } : {}),
+    ...(externalSource ? { externalSource } : {}),
+    ...(timestamp ? { timestamp } : {}),
     blocks: laidBlocks,
+    padX,
+    padY,
+    sourceHeight,
     bubbleWidth,
-    bubbleHeight: Math.ceil(CARD_PAD_Y * 2 + 26 + bodyHeight),
-    contentWidth: bubbleWidth - CARD_PAD_X * 2,
+    bubbleHeight,
+    timestampHeight,
+    totalHeight: sourceHeight + bubbleHeight + timestampHeight,
+    contentWidth: bubbleWidth - padX * 2,
   }
 }

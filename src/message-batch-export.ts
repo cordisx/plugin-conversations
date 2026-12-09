@@ -10,12 +10,16 @@ export type SelectableChatMessage = {
   readonly timestamp?: string
   readonly modelLabel?: string
   readonly isDelegated?: boolean
+  /** Explicit third-party platform source caption (omitted for own-platform messages). */
+  readonly externalSource?: string
 }
 
 export type MessageBatchExportMeta = {
   readonly sessionTitle: string
   readonly runtimeLabel?: string
   readonly modelLabel?: string
+  /** Optional conversation deep-link URL rendered as a scannable QR code on the share card. */
+  readonly sessionUrl?: string
 }
 
 export type MessageExportFormat = 'md' | 'json' | 'html' | 'png'

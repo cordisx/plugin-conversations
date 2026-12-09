@@ -22,15 +22,21 @@ const {
 
 const {
   copyPngBlobToClipboard,
+  generateQrCode,
+  layoutMessageCard,
   parseMarkdownBlocksForCard,
   renderMessagesShareImage,
   wrapCanvasTextLines,
 } = await import('../src/message-share-image.ts')
 
+const SAMPLE_SESSION_URL =
+  'http://127.0.0.1:57870/manager/app/conversations%3Aopen-web/web-chat-session?provider=codex&session=019d6cd6-93c6-7733-b7c2-91eb0427f2be'
+
 const SAMPLE_META = {
   sessionTitle: 'CordisX 多选导出与 Canvas 分享图架构讨论',
   runtimeLabel: 'Codex',
   modelLabel: 'gpt-5.4',
+  sessionUrl: SAMPLE_SESSION_URL,
 }
 
 const SAMPLE_MESSAGES = [
@@ -168,6 +174,7 @@ window.__ready = true
     [
       '--headless=new',
       '--disable-gpu',
+      '--disable-dev-shm-usage',
       '--no-sandbox',
       '--remote-debugging-port=0',
       `--user-data-dir=${userDataDir}`,
@@ -179,7 +186,7 @@ window.__ready = true
   try {
     const wsUrl = await new Promise((resolve, reject) => {
       let stderr = ''
-      const timer = setTimeout(() => reject(new Error(`Timed out waiting for Chrome DevTools WS: ${stderr}`)), 15_000)
+      const timer = setTimeout(() => reject(new Error(`Timed out waiting for Chrome WS: ${stderr}`)), 30_000)
       chrome.stderr.on('data', chunk => {
         stderr += String(chunk)
         const match = /DevTools listening on (ws:\/\/[^\s]+)/u.exec(stderr)
@@ -267,9 +274,23 @@ window.__ready = true
       ws.close()
     }
   } finally {
-    chrome.kill('SIGKILL')
+    const exited = new Promise(resolve => {
+      if (chrome.exitCode !== null || chrome.signalCode !== null) return resolve()
+      chrome.once('exit', () => resolve())
+      setTimeout(resolve, 1500)
+    })
+    try {
+      chrome.kill('SIGKILL')
+    } catch {
+      // ignore if already exited
+    }
+    await exited
     server.close()
-    rmSync(userDataDir, { recursive: true, force: true })
+    try {
+      rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    } catch {
+      // ignore transient macOS Chrome cache cleanup race
+    }
   }
 }
 
@@ -501,6 +522,137 @@ test('wrapCanvasTextLines handles mixed CJK + Latin wrapping, kinsoku punctuatio
   assert.ok(codeBlock && codeBlock.lang === 'typescript' && codeBlock.code.includes('renderMessagesShareImage'))
 })
 
+test('generateQrCode builds standards-compliant matrices with finder, timing, and quiet zone for CordisX URLs', () => {
+  const urls = [
+    SAMPLE_SESSION_URL,
+    'https://cordisx.example.com/manager/app/conversations%3Aopen-web/web-chat-session?provider=claude-code&session=abc-123',
+  ]
+  for (const url of urls) {
+    const qr = generateQrCode(url)
+    assert.ok(qr.version >= 1 && qr.version <= 14)
+    assert.equal(qr.size, qr.version * 4 + 17)
+    assert.equal(qr.modules.length, qr.size * qr.size)
+    assert.ok(qr.quietZone >= 2 && qr.quietZone <= 4)
+
+    const at = (x, y) => qr.modules[y * qr.size + x]
+    // Verify 7×7 finder pattern centers (3×3 dark cores) at top-left, top-right, bottom-left
+    for (const [ox, oy] of [[0, 0], [qr.size - 7, 0], [0, qr.size - 7]]) {
+      assert.equal(at(ox, oy), true)
+      assert.equal(at(ox + 1, oy + 1), false)
+      assert.equal(at(ox + 3, oy + 3), true)
+      assert.equal(at(ox + 6, oy + 6), true)
+    }
+    // Verify timing patterns & fixed dark module
+    for (let i = 8; i < qr.size - 8; i += 1) {
+      assert.equal(at(i, 6), i % 2 === 0)
+      assert.equal(at(6, i), i % 2 === 0)
+    }
+    assert.equal(at(8, qr.size - 8), true)
+  }
+
+  assert.throws(() => generateQrCode('x'.repeat(600)), /Version 14 capacity/u)
+})
+
+test('share-card real-UI parity omits role/model/delegated badges and places timestamps outside below bubbles', async () => {
+  const drawnTexts = []
+  const fillRectCalls = []
+  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      createElement: tag => {
+        assert.equal(tag, 'canvas')
+        return {
+          width: 0,
+          height: 0,
+          getContext: () => ({
+            font: '',
+            fillStyle: '',
+            strokeStyle: '',
+            lineWidth: 1,
+            lineCap: 'butt',
+            textBaseline: 'alphabetic',
+            shadowColor: '',
+            shadowBlur: 0,
+            shadowOffsetY: 0,
+            scale: () => {},
+            translate: () => {},
+            setTransform: () => {},
+            save: () => {},
+            restore: () => {},
+            clip: () => {},
+            beginPath: () => {},
+            closePath: () => {},
+            moveTo: () => {},
+            lineTo: () => {},
+            arcTo: () => {},
+            arc: () => {},
+            fill: () => {},
+            stroke: () => {},
+            fillRect: (x, y, w, h) => fillRectCalls.push({ x, y, w, h }),
+            fillText: (text, x, y) => drawnTexts.push({ text: String(text), x, y }),
+            createLinearGradient: () => ({ addColorStop: () => {} }),
+            measureText: text => ({ width: text.length * 8 }),
+          }),
+          toDataURL: () => 'data:image/png;base64,iVBORw0KGgo=',
+          toBlob: cb => cb(new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], { type: 'image/png' })),
+        }
+      },
+    },
+  })
+
+  try {
+    const messagesWithExternal = [
+      ...SAMPLE_MESSAGES,
+      {
+        id: 'msg-ext',
+        turnId: 'turn-3',
+        turnIndex: 3,
+        role: 'user',
+        timestamp: '20:36',
+        externalSource: 'Lark · Alice',
+        text: '来自外部平台的一条消息',
+      },
+    ]
+    await renderMessagesShareImage(messagesWithExternal, SAMPLE_META, {
+      theme: 'dark',
+      scale: 2,
+      now: new Date(2026, 11, 9, 20, 35),
+    })
+
+    const texts = drawnTexts.map(item => item.text)
+    assert.ok(texts.includes('CordisX'), 'expected clean CordisX wordmark')
+    assert.ok(!texts.includes('CORDISX'), 'should not draw legacy uppercase CORDISX badge')
+    assert.ok(!texts.includes('用户'), 'should not draw 用户 role pill inside bubbles')
+    assert.ok(!texts.includes('助手'), 'should not draw 助手 role pill inside bubbles')
+    assert.ok(!texts.includes('委派输入'), 'should not draw 委派输入 badge on own-platform messages')
+    assert.ok(!texts.some(t => t.includes('gpt-5.4')), 'should not expose model name in header or bubbles')
+    assert.ok(texts.includes('Lark · Alice'), 'explicit external third-party source should appear above bubble')
+    assert.ok(texts.includes('20:30') && texts.includes('20:31') && texts.includes('20:36'))
+
+    // Verify externalSource renders strictly ABOVE bubble and timestamp renders strictly BELOW bubble
+    const extSourceDraw = drawnTexts.find(item => item.text === 'Lark · Alice')
+    const extBodyDraw = drawnTexts.find(item => item.text.includes('来'))
+    const extTsDraw = drawnTexts.find(item => item.text === '20:36')
+    assert.ok(extSourceDraw.y < extBodyDraw.y, 'externalSource should sit above bubble text')
+    assert.ok(extTsDraw.y > extBodyDraw.y, 'timestamp should sit outside below bubble text')
+
+    // Verify QR code modules were painted (> 400 crisp module rects)
+    assert.ok(fillRectCalls.length > 400, 'expected QR code module rectangles to be painted in header')
+
+    // Verify layoutMessageCard computes separate source/bubble/timestamp heights cleanly
+    const mockCtx = document.createElement('canvas').getContext('2d')
+    const plainLayout = layoutMessageCard(mockCtx, { role: 'user', text: '短消息', timestamp: '20:30' }, 640)
+    assert.equal(plainLayout.sourceHeight, 0)
+    assert.ok(plainLayout.timestampHeight > 0)
+    assert.equal(plainLayout.totalHeight, plainLayout.bubbleHeight + plainLayout.timestampHeight)
+    assert.ok(plainLayout.bubbleWidth < 200, 'short user bubble should shrink naturally without bloated header width')
+  } finally {
+    if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument)
+    else delete globalThis.document
+  }
+})
+
 test('renderMessagesShareImage produces crisp 2x Retina Dark & Light PNGs with truncation cap', async () => {
   const chromePath = findChromeBinary()
   if (chromePath) {
@@ -555,11 +707,14 @@ test('renderMessagesShareImage produces crisp 2x Retina Dark & Light PNGs with t
             fillStyle: '',
             strokeStyle: '',
             lineWidth: 1,
+            lineCap: 'butt',
             textBaseline: 'alphabetic',
             shadowColor: '',
             shadowBlur: 0,
             shadowOffsetY: 0,
             scale: () => {},
+            translate: () => {},
+            setTransform: () => {},
             save: () => {},
             restore: () => {},
             clip: () => {},
