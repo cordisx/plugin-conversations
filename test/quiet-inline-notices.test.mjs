@@ -1,8 +1,16 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { registerHooks } from 'node:module'
 import test from 'node:test'
 import './source-imports.mjs'
 import { makeDocsMemory, SESSION_REF } from './turn-files-fixtures.mjs'
+
+registerHooks({
+  load(url, context, nextLoad) {
+    if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true }
+    return nextLoad(url, context)
+  },
+})
 
 const { messages } = await import('../src/locales.ts')
 const { Notebook } = await import('../src/session.ts')
@@ -74,8 +82,9 @@ test('ChatPane and ChatStatusTray restore drafts silently and omit routine inlin
     /setTimeout\(\(\) => setStalledPlainReceiptId\(receiptId\), STALLED_ACCEPTED_RECEIPT_MS\)/u,
   )
   assert.match(statusTraySrc, /const showReceiptNotice = shouldShowReceiptNotice\(receipt, stalledPlainReceiptId\)/u)
-  assert.match(statusTraySrc, /releaseReviewedReceipt\(book, receipt\.id\)/u)
-  assert.match(statusTraySrc, /t\('review\.input'\)/u)
+  assert.match(statusTraySrc, /releaseReviewedReceipt\(/u)
+  assert.match(statusTraySrc, /pushToast\(/u)
+  assert.doesNotMatch(statusTraySrc, /cx-notice/u)
   assert.match(statusTraySrc, /t\('accepted'\)/u)
 
   // Genuinely actionable recovery/conflict/queue/approval surfaces remain intact.
@@ -85,10 +94,10 @@ test('ChatPane and ChatStatusTray restore drafts silently and omit routine inlin
   assert.match(statusTraySrc, /cx-draft-conflict/u)
   assert.match(chatPaneSrc, /<QuestionReply\b/u)
 
-  // ChatHeader notices mount only for real errors, unverified creation, or unsupported native questions (not static AGY blurb).
+  // ChatHeader routes errors, unverified creation, and unsupported native questions through floating toasts (zero inline notices).
   assert.doesNotMatch(chatHeaderSrc, /t\('agy\.tools'\)/u)
-  assert.match(chatHeaderSrc, /const hasNotices = !!\(error \|\| creationUnverified \|\| unsupportedQuestion\)/u)
-  assert.match(chatHeaderSrc, /cx-notice-danger/u)
+  assert.doesNotMatch(chatHeaderSrc, /cx-chat-notices|cx-notice-danger|cx-notice-warn/u)
+  assert.match(chatHeaderSrc, /pushToast\(/u)
   assert.match(chatHeaderSrc, /t\('unverified\.session'\)/u)
   assert.match(chatHeaderSrc, /t\('question\.native'\)/u)
 

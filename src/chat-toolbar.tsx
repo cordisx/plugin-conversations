@@ -22,6 +22,7 @@ import type { Copy } from './locales.js'
 import { SearchableMenu, type SearchableMenuItem } from './searchable-menu.js'
 import type { Notebook } from './session.js'
 import type { TargetSelection } from './target-selection.js'
+import { dismissToast, getToastsSnapshot, pushToast } from './toast-notifications.js'
 import { WorkspaceMentionMenuItem } from './workspace-mention-picker.js'
 
 export function ComposerNoteMenuIcon({ className = 'cx-composer-menu-icon' }: { readonly className?: string }) {
@@ -167,6 +168,50 @@ export function ChatToolbar({
   const plusWrapRef = useRef<HTMLDivElement>(null)
   const providerBtnRef = useRef<HTMLButtonElement>(null)
   const modelBtnRef = useRef<HTMLButtonElement>(null)
+  const modelPendingToastIdRef = useRef<string | undefined>(undefined)
+  const lastModelPendingIdRef = useRef<string>('')
+  const modelPendingActionsRef = useRef({ book, read, work })
+  modelPendingActionsRef.current = { book, read, work }
+
+  const pendingModelId = book.data.modelChange?.modelId ?? ''
+  useEffect(() => {
+    if (!pendingModelId) {
+      if (modelPendingToastIdRef.current) {
+        dismissToast(modelPendingToastIdRef.current)
+        modelPendingToastIdRef.current = undefined
+      }
+      lastModelPendingIdRef.current = ''
+      return
+    }
+    const stillVisible = modelPendingToastIdRef.current
+      ? getToastsSnapshot().some(item => item.id === modelPendingToastIdRef.current)
+      : false
+    if (lastModelPendingIdRef.current === pendingModelId && !stillVisible) return
+    lastModelPendingIdRef.current = pendingModelId
+    modelPendingToastIdRef.current = pushToast({
+      tone: 'warning',
+      message: `${t('model.pending')} ${pendingModelId}`,
+      dedupeKey: `chat-toolbar:model-pending:${pendingModelId}`,
+      durationMs: 8000,
+      action: {
+        label: t('ack.input'),
+        disabled: busy,
+        onClick: () => {
+          const actions = modelPendingActionsRef.current
+          void actions.work(async () => {
+            await actions.read()
+            await actions.book.change(d => {
+              delete d.modelChange
+            })
+          })
+        },
+      },
+    })
+  }, [pendingModelId, busy, t])
+
+  useEffect(() => () => {
+    if (modelPendingToastIdRef.current) dismissToast(modelPendingToastIdRef.current)
+  }, [])
 
   const closeMenu = (restoreFocus: boolean) => {
     const current = openMenu
@@ -536,8 +581,8 @@ export function ChatToolbar({
                 </button>
               }
               content={
-                <div className='cx-notice cx-notice-warn' role='status'>
-                  <span className='cx-notice-text'>
+                <div className='cx-model-pending-popover' role='status'>
+                  <span className='cx-model-pending-text'>
                     {t('model.pending')} {book.data.modelChange.modelId}
                   </span>
                   <Button

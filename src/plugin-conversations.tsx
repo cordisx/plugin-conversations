@@ -54,6 +54,7 @@ const webChatHeaderActions: readonly CordisXPageHeaderActionV4[] = [
   },
 ]
 const Page = lazy(async () => ({ default: (await import('./overview-page.js')).OverviewPage }))
+const ToastViewport = lazy(async () => ({ default: (await import('./toast-notifications.js')).ToastViewport }))
 type ReactPageRouteUpdateOptions = Readonly<{ routeUpdates: 'same-page/v1' }>
 const defineReactPage: (
   component: Parameters<typeof defineHostReactPage>[0],
@@ -184,6 +185,7 @@ export function apply(ctx: Context) {
           documents={ctx.documents}
           modelProviders={modelProviders}
         />
+        <ToastViewport dismissLabel={mount.t('attach.staged.dismiss')} />
       </Suspense>
     ), samePageRouteUpdates),
   )
@@ -213,6 +215,7 @@ export function apply(ctx: Context) {
           hasHostHeaderActions={hostedHeaderActions}
           headerBridge={hostedHeaderActions ? headerBridge : undefined}
         />
+        <ToastViewport dismissLabel={mount.t('attach.staged.dismiss')} />
       </Suspense>
     ), samePageRouteUpdates)
   const baseWebChatMetadata = {

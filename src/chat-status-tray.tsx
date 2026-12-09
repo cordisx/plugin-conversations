@@ -7,17 +7,11 @@ import type { EditAsDraftResolutionAction, PendingEditAsDraftConflict } from './
 import type { Copy } from './locales.js'
 import { PendingTargetBar, type PendingTargetInfo } from './pending-target-bar.js'
 import type { RuntimeTarget } from './runtime-targets.js'
-import {
-  dispatch,
-  type Draft,
-  type Notebook,
-  outgoing,
-  type Receipt,
-  releaseReviewedReceipt,
-  removeQueued,
-} from './session.js'
+import { dispatch, type Draft, type Notebook, type Receipt, releaseReviewedReceipt, removeQueued } from './session.js'
+import { dismissToast, getToastsSnapshot, pushToast, type ToastTone } from './toast-notifications.js'
 
 export const STALLED_ACCEPTED_RECEIPT_MS = 8_000
+const RECEIPT_TOAST_DURATION_MS = 8_000
 
 export function isPlainAcceptedSendReceipt(receipt: Receipt | null | undefined): receipt is Receipt {
   return !!(receipt && receipt.state === 'accepted' && receipt.action === 'send' && !receipt.withFiles)
@@ -31,6 +25,46 @@ export function shouldShowReceiptNotice(
   if (receipt.state === 'dispatching' || receipt.withFiles === true) return true
   if (receipt.action === 'steer' && receipt.state === 'accepted') return true
   return isPlainAcceptedSendReceipt(receipt) && stalledPlainReceiptId === receipt.id
+}
+
+function resolveReceiptToastContent(input: {
+  readonly t: Copy
+  readonly receipt: Receipt
+  readonly hasMemoryFiles: boolean
+  readonly receiptTurnState?: CordisXSessionProjection['turns'][number]['state']
+}): { readonly tone: ToastTone; readonly message: string } {
+  const { t, receipt, hasMemoryFiles, receiptTurnState } = input
+  const uncertain = receipt.state === 'dispatching'
+  const isFileReceipt = receipt.withFiles === true
+  const steerPending = receipt.action === 'steer' && receipt.state === 'accepted'
+  const isFailed = isFileReceipt && (receipt.turnOutcome === 'failed' || receiptTurnState === 'failed')
+
+  const message = isFileReceipt
+    ? (uncertain
+      ? (hasMemoryFiles ? t('attach.uncertain') : t('attach.uncertain.reloaded'))
+      : steerPending
+      ? (receipt.turnOutcome === 'completed'
+        ? t('attach.completed.reloaded')
+        : receiptTurnState === 'failed'
+        ? (hasMemoryFiles ? t('attach.turn.failed') : t('attach.turn.failed.reloaded'))
+        : receipt.matchingInputSeen && receiptTurnState === 'in-progress'
+        ? t('attach.steer.observed.running')
+        : (hasMemoryFiles ? t('attach.steer.pending') : t('attach.steer.pending.reloaded')))
+      : receipt.turnOutcome === 'failed'
+      ? (hasMemoryFiles ? t('attach.turn.failed') : t('attach.turn.failed.reloaded'))
+      : receipt.turnOutcome === 'completed'
+      ? t('attach.completed.reloaded')
+      : t('attach.accepted.pending'))
+    : uncertain
+    ? t('uncertain')
+    : steerPending
+    ? (receipt.matchingInputSeen ? t('matching.steer') : t('accepted.steer'))
+    : t('accepted')
+
+  return {
+    tone: isFailed ? 'error' : 'warning',
+    message,
+  }
 }
 
 type Props = {
@@ -96,6 +130,28 @@ export function ChatStatusTray({
   onContinuedSession,
 }: Props) {
   const conflictFocusRef = useRef<HTMLButtonElement>(null)
+  const receiptToastIdRef = useRef<string | undefined>(undefined)
+  const lastReceiptToastKeyRef = useRef<string>('')
+  const omittedToastIdRef = useRef<string | undefined>(undefined)
+  const lastOmittedCountRef = useRef<number>(0)
+
+  const callbacksRef = useRef({
+    work,
+    read,
+    live,
+    book,
+    onReleasedFileReceipt,
+    onDismissOmittedImageNotice,
+  })
+  callbacksRef.current = {
+    work,
+    read,
+    live,
+    book,
+    onReleasedFileReceipt,
+    onDismissOmittedImageNotice,
+  }
+
   const conflictKey = editDraftConflict
     ? `${editDraftConflict.candidate.turnId}:${editDraftConflict.candidate.itemId}`
     : undefined
@@ -106,9 +162,7 @@ export function ChatStatusTray({
   }, [conflictKey])
 
   const receipt = book.data.receipt
-  const uncertain = receipt?.state === 'dispatching'
   const isFileReceipt = receipt?.withFiles === true
-  const steerPending = receipt?.action === 'steer' && receipt.state === 'accepted'
   const plainSendAccepted = isPlainAcceptedSendReceipt(receipt)
   const [stalledPlainReceiptId, setStalledPlainReceiptId] = useState<string | undefined>(undefined)
   useEffect(() => {
@@ -122,13 +176,83 @@ export function ChatStatusTray({
     return () => clearTimeout(timer)
   }, [plainSendAccepted, receipt?.id])
   const showReceiptNotice = shouldShowReceiptNotice(receipt, stalledPlainReceiptId)
+  const receiptContent = showReceiptNotice && receipt
+    ? resolveReceiptToastContent({ t, receipt, hasMemoryFiles, receiptTurnState })
+    : undefined
+  const receiptToastKey = showReceiptNotice && receipt && receiptContent
+    ? `${receipt.id}:${receiptContent.tone}:${receiptContent.message}`
+    : ''
+
+  useEffect(() => {
+    if (!showReceiptNotice || !receipt || !receiptContent) {
+      if (receiptToastIdRef.current) {
+        dismissToast(receiptToastIdRef.current)
+        receiptToastIdRef.current = undefined
+      }
+      lastReceiptToastKeyRef.current = ''
+      return
+    }
+    const stillVisible = receiptToastIdRef.current
+      ? getToastsSnapshot().some(item => item.id === receiptToastIdRef.current)
+      : false
+    if (lastReceiptToastKeyRef.current === receiptToastKey && !stillVisible) return
+    lastReceiptToastKeyRef.current = receiptToastKey
+    const activeReceiptId = receipt.id
+    const activeIsFile = isFileReceipt
+    receiptToastIdRef.current = pushToast({
+      tone: receiptContent.tone,
+      message: receiptContent.message,
+      dedupeKey: `chat-status:receipt:${activeReceiptId}`,
+      durationMs: RECEIPT_TOAST_DURATION_MS,
+      action: {
+        label: t('ack.input'),
+        disabled: busy,
+        onClick: () => {
+          const cb = callbacksRef.current
+          void cb.work(async () => {
+            await cb.read()
+            if (cb.live()) {
+              await releaseReviewedReceipt(cb.book, activeReceiptId)
+              if (activeIsFile) cb.onReleasedFileReceipt?.()
+            }
+          })
+        },
+      },
+    })
+  }, [showReceiptNotice, receipt?.id, receiptToastKey, isFileReceipt, busy, t])
+
+  useEffect(() => {
+    const count = omittedImageCount ?? 0
+    if (count <= 0) {
+      if (omittedToastIdRef.current) {
+        dismissToast(omittedToastIdRef.current)
+        omittedToastIdRef.current = undefined
+      }
+      lastOmittedCountRef.current = 0
+      return
+    }
+    if (lastOmittedCountRef.current === count) return
+    if (omittedToastIdRef.current) dismissToast(omittedToastIdRef.current)
+    lastOmittedCountRef.current = count
+    const suffix = count === 1 ? t('message.images.one') : `${count} ${t('message.images.many')}`
+    omittedToastIdRef.current = pushToast({
+      tone: 'info',
+      message: `${t('message.edit.draft.images.omitted')} (${suffix})`,
+      dedupeKey: `chat-status:omitted-images:${count}`,
+      onDismiss: () => callbacksRef.current.onDismissOmittedImageNotice?.(),
+    })
+  }, [omittedImageCount, t])
+
+  useEffect(() => () => {
+    if (receiptToastIdRef.current) dismissToast(receiptToastIdRef.current)
+    if (omittedToastIdRef.current) dismissToast(omittedToastIdRef.current)
+  }, [])
+
   const continuation = book.data.continuation
   const showStatusStack = !!(
-    showReceiptNotice
-    || continuation
+    continuation
     || pendingTargetInfo
     || editDraftConflict
-    || omittedImageCount
     || canRestoreStashedDraft
     || canUndoEditDraft
   )
@@ -164,62 +288,6 @@ export function ChatStatusTray({
               onError={onError}
               onContinuedSession={onContinuedSession}
             />
-          )}
-          {showReceiptNotice && receipt && (
-            <div className='cx-notice cx-notice-warn cx-receipt-box' role='status'>
-              <span className='cx-notice-text'>
-                {isFileReceipt
-                  ? (uncertain
-                    ? (hasMemoryFiles ? t('attach.uncertain') : t('attach.uncertain.reloaded'))
-                    : steerPending
-                    ? (receipt.turnOutcome === 'completed'
-                      ? t('attach.completed.reloaded')
-                      : receiptTurnState === 'failed'
-                      ? (hasMemoryFiles ? t('attach.turn.failed') : t('attach.turn.failed.reloaded'))
-                      : receipt.matchingInputSeen && receiptTurnState === 'in-progress'
-                      ? t('attach.steer.observed.running')
-                      : (hasMemoryFiles ? t('attach.steer.pending') : t('attach.steer.pending.reloaded')))
-                    : receipt.turnOutcome === 'failed'
-                    ? (hasMemoryFiles ? t('attach.turn.failed') : t('attach.turn.failed.reloaded'))
-                    : receipt.turnOutcome === 'completed'
-                    ? t('attach.completed.reloaded')
-                    : t('attach.accepted.pending'))
-                  : uncertain
-                  ? t('uncertain')
-                  : steerPending
-                  ? (receipt.matchingInputSeen ? t('matching.steer') : t('accepted.steer'))
-                  : t('accepted')}
-              </span>
-              <details className='cx-inline-disclosure'>
-                <summary className='cx-inline-summary'>{t('review.input')}</summary>
-                <div className='cx-receipt-review'>
-                  {isFileReceipt
-                    ? (
-                      <p className='cx-status-line'>
-                        {receipt.fileCount !== undefined
-                          ? `${t('attach.files.count')}: ${receipt.fileCount}`
-                          : t('attach.files.label')}
-                        {receipt.session ? ` · ${receipt.session.providerId}/${receipt.session.remoteSessionId}` : ''}
-                      </p>
-                    )
-                    : <pre className='cx-chat-original cx-original-box'>{outgoing(receipt.draft)}</pre>}
-                  <Button
-                    variant='secondary'
-                    disabled={busy}
-                    onClick={() =>
-                      void work(async () => {
-                        await read()
-                        if (live() && receipt) {
-                          await releaseReviewedReceipt(book, receipt.id)
-                          if (isFileReceipt) onReleasedFileReceipt?.()
-                        }
-                      })}
-                  >
-                    {t('ack.input')}
-                  </Button>
-                </div>
-              </details>
-            </div>
           )}
           {editDraftConflict && onResolveEditDraftConflict && (
             <div
@@ -281,20 +349,6 @@ export function ChatStatusTray({
                   {t('cancel')}
                 </button>
               </div>
-            </div>
-          )}
-          {omittedImageCount !== undefined && omittedImageCount > 0 && (
-            <div className='cx-notice' role='status'>
-              <span className='cx-notice-text'>
-                {t('message.edit.draft.images.omitted')} ({omittedImageCount === 1
-                  ? t('message.images.one')
-                  : `${omittedImageCount} ${t('message.images.many')}`})
-              </span>
-              {onDismissOmittedImageNotice && (
-                <Button variant='ghost' onClick={onDismissOmittedImageNotice}>
-                  {t('attach.paste.dismiss')}
-                </Button>
-              )}
             </div>
           )}
           {(canRestoreStashedDraft || canUndoEditDraft) && (
