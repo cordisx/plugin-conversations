@@ -344,7 +344,7 @@ async function launchChromeCdp(chromeBin, userDataDir, url) {
       '--window-size=640,560',
       '--remote-debugging-port=0',
       `--user-data-dir=${userDataDir}`,
-      url,
+      'about:blank',
     ],
     { stdio: ['ignore', 'pipe', 'pipe'] },
   )
@@ -386,9 +386,15 @@ async function launchChromeCdp(chromeBin, userDataDir, url) {
   let nextId = 1
   const pending = new Map()
   const exceptions = []
+  const eventWaiters = new Map()
   ws.addEventListener('message', event => {
     const msg = JSON.parse(String(event.data))
     if (msg.method === 'Runtime.exceptionThrown') exceptions.push(msg.params)
+    if (msg.method && eventWaiters.has(msg.method)) {
+      const listeners = eventWaiters.get(msg.method)
+      eventWaiters.delete(msg.method)
+      for (const resolve of listeners) resolve(msg.params)
+    }
     if (msg.id && pending.has(msg.id)) {
       const { resolve, reject } = pending.get(msg.id)
       pending.delete(msg.id)
@@ -396,6 +402,17 @@ async function launchChromeCdp(chromeBin, userDataDir, url) {
       else resolve(msg.result)
     }
   })
+
+  const waitForEvent = (method, timeoutMs = 15_000) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`Timed out waiting for CDP event ${method}`)), timeoutMs)
+      const list = eventWaiters.get(method) ?? []
+      list.push(params => {
+        clearTimeout(timer)
+        resolve(params)
+      })
+      eventWaiters.set(method, list)
+    })
 
   const send = (method, params = {}) =>
     new Promise((resolve, reject) => {
@@ -412,6 +429,9 @@ async function launchChromeCdp(chromeBin, userDataDir, url) {
     deviceScaleFactor: 2,
     mobile: false,
   })
+  const loaded = waitForEvent('Page.loadEventFired')
+  await send('Page.navigate', { url })
+  await loaded
 
   const evalJson = async expression => {
     const res = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
@@ -614,7 +634,7 @@ test(
     } finally {
       if (cdp) await cdp.close()
       if (server) await new Promise(resolve => server.close(() => resolve()))
-      await rm(workDir, { recursive: true, force: true })
+      await rm(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   },
 )
