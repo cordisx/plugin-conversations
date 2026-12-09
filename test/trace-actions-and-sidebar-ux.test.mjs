@@ -511,9 +511,8 @@ test('Source wiring contract: turn-end actions, context menus, promoted header s
     readFile(new URL('../src/activity-run.css', import.meta.url), 'utf8'),
   ])
   assert.match(headerSrc, /cx-floating-feedback-toast/u)
-  const noticesMatch = /<div className='cx-chat-notices'>[\s\S]*?<\/div>/u.exec(headerSrc)
-  assert.ok(noticesMatch)
-  assert.doesNotMatch(noticesMatch[0], /\{feedback &&/u)
+  assert.doesNotMatch(headerSrc, /cx-chat-notices|cx-notice/u)
+  assert.match(headerSrc, /pushToast\(/u)
   assert.match(interactionsCss, /\.cx-floating-feedback-toast[\s\S]*?position:\s*fixed/u)
   assert.match(actionBarSrc, /data-copied=\{copied \? 'true' : undefined\}/u)
   assert.match(turnListSrc, /foldFinishedTurnSegments/u)

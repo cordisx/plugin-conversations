@@ -1,4 +1,4 @@
-import { Button } from 'cordisx/ui'
+import { useEffect, useRef } from 'cordisx/react'
 import {
   type FileRejectionReason,
   type FileStageRejection,
@@ -9,6 +9,7 @@ import {
   type TurnFilesSubmitBlockReason,
 } from './composer-attachments.js'
 import type { Copy, CopyKey } from './locales.js'
+import { dismissToast, pushToast } from './toast-notifications.js'
 
 const REJECTION_REASON_KEYS: Readonly<Record<FileRejectionReason, CopyKey>> = {
   'invalid-name': 'attach.reject.name',
@@ -78,93 +79,138 @@ export function ComposerFileTray({
   readonly onDismissNotices: () => void
   readonly onDismissReselectNotice?: () => void
 }) {
-  const incompatibleSet = new Set(sendEvaluation.incompatibleFileIds)
-  const hasContent = files.length > 0
-    || rejections.length > 0
-    || disabledPasteNames.length > 0
-    || pasteRejectionBlocked
-    || !!reselectNotice
+  const pasteDisabledToastIdRef = useRef<string | undefined>(undefined)
+  const lastPasteDisabledKeyRef = useRef<string>('')
+  const rejectionToastIdRef = useRef<string | undefined>(undefined)
+  const lastRejectionKeyRef = useRef<string>('')
+  const blockToastIdRef = useRef<string | undefined>(undefined)
+  const lastBlockKeyRef = useRef<string>('')
 
-  if (!hasContent) return null
+  const callbacksRef = useRef({ onDismissNotices, onDismissReselectNotice })
+  callbacksRef.current = { onDismissNotices, onDismissReselectNotice }
+
+  const disabledPasteText = disabledPasteNames.length > 0
+    ? `${t('attach.paste.disabled')} (${disabledPasteNames.join(', ')})`
+    : ''
+
+  const rejectionParts: string[] = []
+  if (rejections.length > 0) {
+    rejectionParts.push(rejections.map(item => `${item.name}: ${t(REJECTION_REASON_KEYS[item.reason])}`).join(' · '))
+  }
+  if (pasteRejectionBlocked && disabledPasteNames.length === 0) {
+    rejectionParts.push(t('attach.paste.blocked.note'))
+  }
+  const rejectionText = rejectionParts.join(' · ')
+  const blockReason = files.length > 0 && !sendEvaluation.allowed ? sendEvaluation.blockReason : undefined
+
+  // Non-critical reload reselect reminders are intentionally omitted from inline UI.
+  useEffect(() => {
+    if (reselectNotice && files.length === 0) {
+      callbacksRef.current.onDismissReselectNotice?.()
+    }
+  }, [reselectNotice, files.length])
+
+  useEffect(() => {
+    if (!disabledPasteText) {
+      if (pasteDisabledToastIdRef.current) {
+        dismissToast(pasteDisabledToastIdRef.current)
+        pasteDisabledToastIdRef.current = undefined
+      }
+      lastPasteDisabledKeyRef.current = ''
+      return
+    }
+    if (lastPasteDisabledKeyRef.current === disabledPasteText) return
+    if (pasteDisabledToastIdRef.current) dismissToast(pasteDisabledToastIdRef.current)
+    lastPasteDisabledKeyRef.current = disabledPasteText
+    pasteDisabledToastIdRef.current = pushToast({
+      tone: 'warning',
+      message: disabledPasteText,
+      dedupeKey: `composer-files:paste-disabled:${disabledPasteText}`,
+      onDismiss: () => callbacksRef.current.onDismissNotices(),
+    })
+  }, [disabledPasteText])
+
+  useEffect(() => {
+    if (!rejectionText) {
+      if (rejectionToastIdRef.current) {
+        dismissToast(rejectionToastIdRef.current)
+        rejectionToastIdRef.current = undefined
+      }
+      lastRejectionKeyRef.current = ''
+      return
+    }
+    if (lastRejectionKeyRef.current === rejectionText) return
+    if (rejectionToastIdRef.current) dismissToast(rejectionToastIdRef.current)
+    lastRejectionKeyRef.current = rejectionText
+    rejectionToastIdRef.current = pushToast({
+      tone: 'error',
+      message: rejectionText,
+      dedupeKey: `composer-files:rejected:${rejectionText}`,
+      onDismiss: () => callbacksRef.current.onDismissNotices(),
+    })
+  }, [rejectionText])
+
+  useEffect(() => {
+    if (!blockReason) {
+      if (blockToastIdRef.current) {
+        dismissToast(blockToastIdRef.current)
+        blockToastIdRef.current = undefined
+      }
+      lastBlockKeyRef.current = ''
+      return
+    }
+    const blockMessage = t(BLOCK_REASON_KEYS[blockReason])
+    if (lastBlockKeyRef.current === blockReason) return
+    if (blockToastIdRef.current) dismissToast(blockToastIdRef.current)
+    lastBlockKeyRef.current = blockReason
+    blockToastIdRef.current = pushToast({
+      tone: 'warning',
+      message: blockMessage,
+      dedupeKey: `composer-files:blocked:${blockReason}`,
+    })
+  }, [blockReason, t])
+
+  useEffect(() => () => {
+    if (pasteDisabledToastIdRef.current) dismissToast(pasteDisabledToastIdRef.current)
+    if (rejectionToastIdRef.current) dismissToast(rejectionToastIdRef.current)
+    if (blockToastIdRef.current) dismissToast(blockToastIdRef.current)
+  }, [])
+
+  if (files.length === 0) return null
+
+  const incompatibleSet = new Set(sendEvaluation.incompatibleFileIds)
 
   return (
     <div className='cx-file-tray' role='region' aria-label={t('attach.tray.label')}>
-      {reselectNotice && files.length === 0 && (
-        <div className='cx-notice cx-notice-warn' role='status'>
-          <span className='cx-notice-text'>{t('attach.reselect.after.reload')}</span>
-          {onDismissReselectNotice && (
-            <Button variant='ghost' onClick={onDismissReselectNotice}>
-              {t('attach.paste.dismiss')}
-            </Button>
-          )}
-        </div>
-      )}
-
-      {disabledPasteNames.length > 0 && (
-        <div className='cx-notice cx-notice-warn' role='alert'>
-          <span className='cx-notice-text'>
-            {t('attach.paste.disabled')} ({disabledPasteNames.join(', ')})
-          </span>
-          <Button variant='ghost' onClick={onDismissNotices}>
-            {t('attach.paste.dismiss')}
-          </Button>
-        </div>
-      )}
-
-      {(rejections.length > 0 || (pasteRejectionBlocked && disabledPasteNames.length === 0)) && (
-        <div className='cx-notice cx-notice-warn' role='alert'>
-          <span className='cx-notice-text'>
-            {rejections.length > 0
-              ? rejections.map(item =>
-                `${item.name}: ${t(REJECTION_REASON_KEYS[item.reason])}`
-              ).join(' · ')
-              : null}
-            {pasteRejectionBlocked
-              ? `${rejections.length > 0 ? ' · ' : ''}${t('attach.paste.blocked.note')}`
-              : null}
-          </span>
-          <Button variant='ghost' onClick={onDismissNotices}>
-            {t('attach.paste.dismiss')}
-          </Button>
-        </div>
-      )}
-
-      {files.length > 0 && (
-        <div className='cx-file-staged-box'>
-          <div className='cx-file-chips' role='list' aria-label={t('attach.files.label')}>
-            {files.map(file => {
-              const incompatible = incompatibleSet.has(file.id)
-              return (
-                <div
-                  key={file.id}
-                  role='listitem'
-                  className='cx-file-chip'
-                  data-incompatible={incompatible ? 'true' : undefined}
+      <div className='cx-file-staged-box'>
+        <div className='cx-file-chips' role='list' aria-label={t('attach.files.label')}>
+          {files.map(file => {
+            const incompatible = incompatibleSet.has(file.id)
+            return (
+              <div
+                key={file.id}
+                role='listitem'
+                className='cx-file-chip'
+                data-incompatible={incompatible ? 'true' : undefined}
+              >
+                <span className='cx-file-badge'>{mediaBadgeLabel(file.mediaType)}</span>
+                <span className='cx-file-name' title={file.name}>{file.name}</span>
+                <span className='cx-file-size'>{formatByteSize(file.byteLength)}</span>
+                <button
+                  type='button'
+                  className='cx-file-remove'
+                  disabled={busy}
+                  aria-label={`${t('attach.remove')} ${file.name}`}
+                  title={`${t('attach.remove')} ${file.name}`}
+                  onClick={() => onRemoveFile(file.id)}
                 >
-                  <span className='cx-file-badge'>{mediaBadgeLabel(file.mediaType)}</span>
-                  <span className='cx-file-name' title={file.name}>{file.name}</span>
-                  <span className='cx-file-size'>{formatByteSize(file.byteLength)}</span>
-                  <button
-                    type='button'
-                    className='cx-file-remove'
-                    disabled={busy}
-                    aria-label={`${t('attach.remove')} ${file.name}`}
-                    title={`${t('attach.remove')} ${file.name}`}
-                    onClick={() => onRemoveFile(file.id)}
-                  >
-                    <span aria-hidden='true'>×</span>
-                  </button>
-                </div>
-              )
-            })}
-          </div>
-          {!sendEvaluation.allowed && sendEvaluation.blockReason && (
-            <p className='cx-file-block-note' role='status'>
-              {t(BLOCK_REASON_KEYS[sendEvaluation.blockReason])}
-            </p>
-          )}
+                  <span aria-hidden='true'>×</span>
+                </button>
+              </div>
+            )
+          })}
         </div>
-      )}
+      </div>
     </div>
   )
 }
