@@ -14,6 +14,27 @@ import type { OrganizationState } from './organization.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import type { Draft, Ref } from './session.js'
 
+export type InitialLiveTurnHandoff = {
+  readonly targetKey: string
+  readonly turnId?: string
+  readonly draft?: Draft
+  readonly baselineTurnCount: number
+  readonly createdAt: number
+  readonly initialProjection?: CordisXSessionProjection
+}
+
+export function buildLiveTurnHandoff(
+  targetKey: string,
+  opts: {
+    readonly turnId?: string
+    readonly draft?: Draft
+    readonly baselineTurnCount: number
+    readonly initialProjection?: CordisXSessionProjection
+  },
+): InitialLiveTurnHandoff {
+  return { targetKey, ...opts, createdAt: Date.now() }
+}
+
 export type ChatPaneProps = {
   t: Copy
   platform: CordisXPlatform
@@ -28,6 +49,7 @@ export type ChatPaneProps = {
   archiveGuard?: ArchivedMutationTracker
   initialDraft?: Draft
   initialNotice?: string
+  initialLiveTurn?: InitialLiveTurnHandoff
   initialMemoryFiles?: readonly StagedTurnFile[]
   pendingFileBatches?: readonly PendingFileHandoffBatch[]
   fileHandoffCallbacks?: PendingFileHandoffCallbacks

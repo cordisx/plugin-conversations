@@ -8,6 +8,7 @@ import { readNativeSessionMetadata } from './native-session-metadata.js'
 import type { OrganizationState } from './organization.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import { key, type Ref } from './session.js'
+import { reconcileHostTurns } from './turn-reconciliation.js'
 
 export const CATALOG_PAGE_LIMIT = 30
 export const CHAT_TURNS_PAGE_LIMIT = 30
@@ -209,7 +210,12 @@ export function readCachedSessionProjection(
   ) {
     return undefined
   }
-  return hit.projection
+  const pendingQuestions = Reflect.get(hit.projection, 'pendingQuestions')
+  const turns = reconcileHostTurns(
+    hit.projection.turns,
+    Array.isArray(pendingQuestions) ? pendingQuestions : undefined,
+  )
+  return turns === hit.projection.turns ? hit.projection : { ...hit.projection, turns }
 }
 
 export function writeCachedSessionProjection(
@@ -254,15 +260,17 @@ export function writeCachedSessionProjection(
   }
 }
 
-/** Merge prepended older turns with a fresh latest-turns window without duplicating turn IDs. */
+/** Merge prepended older turns with a fresh latest-turns window without duplicating turn IDs or ghost echoes. */
 export function mergePaginatedTurns(
   olderTurns: readonly CordisXTurnProjection[],
   latestTurns: readonly CordisXTurnProjection[],
+  pendingQuestions?: readonly unknown[],
 ): readonly CordisXTurnProjection[] {
-  if (olderTurns.length === 0) return latestTurns
+  if (olderTurns.length === 0) return reconcileHostTurns(latestTurns, pendingQuestions)
   const latestIds = new Set(latestTurns.map(turn => turn.id))
   const uniqueOlder = olderTurns.filter(turn => !latestIds.has(turn.id))
-  return uniqueOlder.length > 0 ? [...uniqueOlder, ...latestTurns] : latestTurns
+  const combined = uniqueOlder.length > 0 ? [...uniqueOlder, ...latestTurns] : latestTurns
+  return reconcileHostTurns(combined, pendingQuestions)
 }
 
 export function resetConversationSwrCacheForTests(): void {

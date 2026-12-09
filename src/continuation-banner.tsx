@@ -21,6 +21,42 @@ type Props = {
   readonly onContinuedSession?: (destination: CordisXSessionProjection, notice?: string) => void
 }
 
+export function formatContinuationDraftPreview(draft: Draft): string {
+  if (draft.text.trim()) {
+    try {
+      return outgoing(draft)
+    } catch {
+      return draft.text
+    }
+  }
+  return draft.note.trim()
+}
+
+export function resolveContinuationBannerNotice(continuation: ContinuationRecord, t: Copy): string {
+  if (continuation.phase === 'send-failed') return t('continuation.send-failed')
+  if (continuation.phase === 'destination-ready') {
+    return t(
+      continuation.errorCode === 'existing.draft'
+        ? 'continuation.destination-draft-conflict'
+        : continuation.errorCode === 'settings.unconfirmed'
+        ? 'continuation.settings-unconfirmed'
+        : 'continuation.ready',
+    )
+  }
+  if (continuation.errorCode === 'permission-denied') return t('continuation.unknown.denied')
+  return t('continuation.unknown')
+}
+
+export async function clearContinuationRecoveryLock(input: {
+  readonly book: Notebook
+  readonly operationId: string
+  readonly onError: (message: string) => void
+  readonly live: () => boolean
+}): Promise<void> {
+  await releaseContinuationRecord(input.book, input.operationId)
+  if (input.live()) input.onError('')
+}
+
 export function ContinuationBanner({
   t,
   platform,
@@ -38,49 +74,54 @@ export function ContinuationBanner({
   const isUnresolved = continuation.phase === 'starting'
     || continuation.phase === 'unknown'
     || continuation.phase === 'transferring'
+  const draftPreview = formatContinuationDraftPreview(continuation.draft)
+  const releaseLock = () =>
+    void work(() =>
+      clearContinuationRecoveryLock({
+        book,
+        operationId: continuation.operationId,
+        onError,
+        live,
+      })
+    )
 
   return (
     <div className='cx-notice cx-notice-warn cx-receipt-box' role='status'>
-      <span className='cx-notice-text'>
-        {continuation.phase === 'send-failed'
-          ? t('continuation.send-failed')
-          : continuation.phase === 'destination-ready'
-          ? t(
-            continuation.errorCode === 'existing.draft'
-              ? 'continuation.destination-draft-conflict'
-              : continuation.errorCode === 'settings.unconfirmed'
-              ? 'continuation.settings-unconfirmed'
-              : 'continuation.ready',
-          )
-          : t('continuation.unknown')}
-      </span>
+      <span className='cx-notice-text'>{resolveContinuationBannerNotice(continuation, t)}</span>
       <div className='cx-queued-actions'>
         {isUnresolved && (
-          <Button
-            variant='secondary'
-            disabled={busy}
-            onClick={() =>
-              void work(async () => {
-                const outcome = await reconcileConversationContinuation({
-                  platform,
-                  documents,
-                  sourceBook: book,
-                  runtimeTargets,
-                  live,
-                })
-                if (!live()) return
-                onDraftSync(book.data.draft)
-                if (outcome?.status === 'rejected') {
-                  onError(`${t('continuation.rejected')} (${outcome.code})`)
-                } else if (outcome?.status === 'destination-draft-conflict') {
-                  onError(t('continuation.destination-draft-conflict'))
-                } else if (outcome?.status === 'settings-unconfirmed') {
-                  onError(t('continuation.settings-unconfirmed'))
-                }
-              })}
-          >
-            {t('continuation.reconcile')}
-          </Button>
+          <>
+            <Button
+              variant='secondary'
+              disabled={busy}
+              onClick={() =>
+                void work(async () => {
+                  const outcome = await reconcileConversationContinuation({
+                    platform,
+                    documents,
+                    sourceBook: book,
+                    runtimeTargets,
+                    live,
+                  })
+                  if (!live()) return
+                  onDraftSync(book.data.draft)
+                  if (outcome?.status === 'rejected') {
+                    onError(`${t('continuation.rejected')} (${outcome.code})`)
+                  } else if (outcome?.status === 'destination-draft-conflict') {
+                    onError(t('continuation.destination-draft-conflict'))
+                  } else if (outcome?.status === 'settings-unconfirmed') {
+                    onError(t('continuation.settings-unconfirmed'))
+                  } else if (outcome?.status === 'unknown') {
+                    onError(t('continuation.reconcile.unknown'))
+                  }
+                })}
+            >
+              {t('continuation.reconcile')}
+            </Button>
+            <Button variant='ghost' disabled={busy} onClick={releaseLock}>
+              {t('continuation.clear-and-continue')}
+            </Button>
+          </>
         )}
         {continuation.destination
           && (continuation.phase === 'destination-ready' || continuation.phase === 'send-failed')
@@ -108,26 +149,18 @@ export function ContinuationBanner({
             {t('continuation.open-destination')}
           </Button>
         )}
-        {continuation.phase === 'destination-ready' && continuation.errorCode === 'existing.draft' && (
-          <Button
-            variant='ghost'
-            disabled={busy}
-            onClick={() => void work(() => releaseContinuationRecord(book, continuation.operationId))}
-          >
+        {(continuation.phase === 'destination-ready' || continuation.phase === 'send-failed') && (
+          <Button variant='ghost' disabled={busy} onClick={releaseLock}>
             {t('continuation.dismiss')}
           </Button>
         )}
       </div>
-      {isUnresolved && (
+      {isUnresolved && draftPreview && (
         <details className='cx-inline-disclosure'>
           <summary className='cx-inline-summary'>{t('review.input')}</summary>
           <div className='cx-receipt-review'>
-            <pre className='cx-chat-original cx-original-box'>{outgoing(continuation.draft)}</pre>
-            <Button
-              variant='secondary'
-              disabled={busy}
-              onClick={() => void work(() => releaseContinuationRecord(book, continuation.operationId))}
-            >
+            <pre className='cx-chat-original cx-original-box'>{draftPreview}</pre>
+            <Button variant='secondary' disabled={busy} onClick={releaseLock}>
               {t('ack.input')}
             </Button>
           </div>

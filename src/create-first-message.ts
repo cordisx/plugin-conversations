@@ -30,6 +30,7 @@ export type CreateFirstMessageResult =
     readonly sendError?: unknown
     readonly fileSendStatus?: 'accepted' | 'rejected' | 'unknown' | 'cancelled'
     readonly turnId?: string
+    readonly initialProjection?: CordisXSessionProjection
     readonly persistedAccepted?: boolean
     readonly destinationDraftEditVersion?: string
     readonly migrationOperationId?: string
@@ -233,6 +234,7 @@ export async function createFirstMessage({
         session,
         fileSendStatus: 'accepted',
         turnId: outcome.turnId,
+        initialProjection: readChat,
         persistedAccepted: outcome.persistedAccepted,
         ...(destinationDraftEditVersion ? { destinationDraftEditVersion } : {}),
         migrationOperationId: id,
@@ -252,7 +254,13 @@ export async function createFirstMessage({
 
   try {
     await dispatch(platform, destination, readChat, draft, 'send', undefined, live)
-    return { status: 'created', session }
+    const turnId = destination.data.receipt?.turn
+    return {
+      status: 'created',
+      session,
+      initialProjection: readChat,
+      ...(turnId ? { turnId } : {}),
+    }
   } catch (sendError) {
     return { status: 'created', session, sendError }
   }

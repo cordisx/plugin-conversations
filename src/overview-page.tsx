@@ -11,6 +11,7 @@ import {
   transitionRouteViewState,
 } from './conversation-route.js'
 import { ChatPane } from './chat-pane.js'
+import { buildLiveTurnHandoff, type InitialLiveTurnHandoff } from './chat-pane-types.js'
 import { readInBackground } from './background-read.js'
 import {
   type Draft,
@@ -31,7 +32,6 @@ import {
   CREATE_DRAFT_FILE_SCOPE,
   finalizeCreateDraftFileMigration,
   hasBlockedCreateMigrationFiles,
-  reconcilePendingCreateFileMigration,
   reconcilePendingDraftFileDeletes,
   resolveDraftFilesService,
   resolveStagedFileDigests,
@@ -39,11 +39,8 @@ import {
 import { useComposerFiles } from './use-composer-files.js'
 import {
   appendPendingFileHandoff,
-  attachAcceptedFileHandoff,
-  type PendingFileHandoffCallbacks,
+  createPendingFileHandoffCallbacks,
   type PendingFileHandoffStore,
-  releasePendingFileHandoff,
-  removePendingFileIds,
   selectSessionPendingFiles,
 } from './file-handoff-store.js'
 import {
@@ -197,6 +194,7 @@ export function OverviewPage({
   const [syncedRouteKey, setSyncedRouteKey] = useState(routeKey)
   const [selected, select] = useState<Ref | undefined>(initialView.selected),
     [continuedNotice, setContinuedNotice] = useState<{ readonly targetKey: string; readonly text: string }>(),
+    [recentLiveTurn, setRecentLiveTurn] = useState<InitialLiveTurnHandoff>(),
     [pendingFileHandoffs, setPendingFileHandoffs] = useState<PendingFileHandoffStore>({}),
     [creating, createMode] = useState(initialView.creating),
     [createDraft, setCreateDraft] = useState<Draft>({ text: '', note: '' }),
@@ -622,6 +620,14 @@ export function OverviewPage({
             })
           )
           if (stillInCreate && allFilesMoved) {
+            setRecentLiveTurn(
+              buildLiveTurnHandoff(targetKey, {
+                turnId: outcome.turnId,
+                draft,
+                baselineTurnCount: 0,
+                initialProjection: outcome.initialProjection,
+              }),
+            )
             activateSession(
               outcome.session.ref,
               outcome.persistedAccepted === false ? t('attach.accepted.reconcile') : undefined,
@@ -631,6 +637,14 @@ export function OverviewPage({
           }
         } else if (stillInCreate) {
           if (outcome.sendError !== undefined) setError(diagnostic(outcome.sendError, t))
+          else {setRecentLiveTurn(
+              buildLiveTurnHandoff(key(outcome.session.ref), {
+                turnId: outcome.turnId,
+                draft,
+                baselineTurnCount: 0,
+                initialProjection: outcome.initialProjection,
+              }),
+            )}
           activateSession(outcome.session.ref)
         }
       } finally {
@@ -717,57 +731,30 @@ export function OverviewPage({
   })
 
   const notices = (
-    <>
-      <CreationNotices
-        t={t}
-        error={error}
-        pending={pending}
-        busy={busy}
-        documents={documents}
-        getJournal={() => journal.current}
-        refresh={() => catalog.refresh()}
-        work={work}
-        live={() => live.current}
-        onRecoveredSession={destination => activateSession(destination)}
-        onRecoveredDraft={recovered => {
-          userInteractedRef.current = true
-          setCreateDraft(recovered)
-          if (navigateTo({ kind: 'create' })) return
-          createMode(true)
-          setMobileList(false)
-        }}
-        onClearedPending={() => setPending(false)}
-      />
-      {pendingCreateMigrations.map((migration, idx) => (
-        <div
-          key={migration.operationId ?? `${key(migration.destination)}:${idx}`}
-          className='cx-notice cx-notice-warn'
-          role='status'
-        >
-          <span className='cx-notice-text'>{t('attach.accepted.reconcile')}</span>
-          <button type='button' disabled={busy} onClick={() => activateSession(migration.destination)}>
-            {t('continuation.open-destination')}
-          </button>
-          {resolveDraftFilesService(platform) && (
-            <button
-              type='button'
-              disabled={busy}
-              onClick={() =>
-                void work(async () => {
-                  const svc = resolveDraftFilesService(platform), book = journal.current
-                  if (!svc || !book) return
-                  const res = await reconcilePendingCreateFileMigration({ draftFiles: svc, journal: book, migration })
-                  if (!live.current) return
-                  if (res.movedIds.length > 0) createFiles.detachLocalFiles(res.movedIds)
-                  setPendingCreateMigrations(readPendingCreateFileMigrations(book.data))
-                })}
-            >
-              {t('refresh')}
-            </button>
-          )}
-        </div>
-      ))}
-    </>
+    <CreationNotices
+      t={t}
+      platform={platform}
+      error={error}
+      pending={pending}
+      pendingCreateMigrations={pendingCreateMigrations}
+      busy={busy}
+      documents={documents}
+      getJournal={() => journal.current}
+      refresh={() => catalog.refresh()}
+      work={work}
+      live={() => live.current}
+      onRecoveredSession={destination => activateSession(destination)}
+      onRecoveredDraft={recovered => {
+        userInteractedRef.current = true
+        setCreateDraft(recovered)
+        if (navigateTo({ kind: 'create' })) return
+        createMode(true)
+        setMobileList(false)
+      }}
+      onClearedPending={() => setPending(false)}
+      onDetachMovedCreateFiles={ids => createFiles.detachLocalFiles(ids)}
+      onUpdatePendingCreateMigrations={setPendingCreateMigrations}
+    />
   )
 
   const findSessionSummary = (ref: Ref) => effectiveSessions.find(s => key(s.ref) === key(ref))
@@ -842,23 +829,15 @@ export function OverviewPage({
   const selectedKey = selected ? key(selected) : undefined
   const selectedFileBatches = selectedKey ? pendingFileHandoffs[selectedKey] : undefined
   const selectedMemoryFiles = selectedKey ? selectSessionPendingFiles(pendingFileHandoffs, selectedKey) : undefined
-  const fileHandoffCallbacks: PendingFileHandoffCallbacks = {
-    onCompleteFileBatch: (ref, ids, id) =>
-      updatePendingFileHandoffs(cur => removePendingFileIds(cur, key(ref), ids, id)),
-    onRemoveMemoryFileIds: (ref, ids) => updatePendingFileHandoffs(cur => removePendingFileIds(cur, key(ref), ids)),
-    onReleaseFileHandoff: (ref, id) => updatePendingFileHandoffs(cur => releasePendingFileHandoff(cur, key(ref), id)),
-    onRecordFileBatch: batch => updatePendingFileHandoffs(cur => appendPendingFileHandoff(cur, batch)),
-    onAttachAcceptedFileHandoff: (ref, id, h) =>
-      updatePendingFileHandoffs(cur => attachAcceptedFileHandoff(cur, key(ref), id, h)),
-    onResolveCompletedFileDigests: (ref, ids) =>
-      resolveStagedFileDigests(
-        (selectSessionPendingFiles(pendingFileHandoffsRef.current, key(ref)) ?? []).filter(f => ids.includes(f.id)),
-      ),
-    onReconcilePersistedDeletes: (book, ref) => {
+  const fileHandoffCallbacks = createPendingFileHandoffCallbacks({
+    updateStore: updatePendingFileHandoffs,
+    getStore: () => pendingFileHandoffsRef.current,
+    resolveDigests: resolveStagedFileDigests,
+    reconcilePersistedDeletes: (book, ref) => {
       const svc = resolveDraftFilesService(platform)
       if (svc) void reconcilePendingDraftFileDeletes(svc, book, ref)
     },
-  }
+  })
 
   const mainPane = (
     <main className='cx-chat-main'>
@@ -909,6 +888,7 @@ export function OverviewPage({
             initialNotice={continuedNotice && continuedNotice.targetKey === selectedKey
               ? continuedNotice.text
               : undefined}
+            initialLiveTurn={recentLiveTurn?.targetKey === selectedKey ? recentLiveTurn : undefined}
             initialMemoryFiles={selectedMemoryFiles}
             pendingFileBatches={selectedFileBatches}
             fileHandoffCallbacks={fileHandoffCallbacks}
@@ -944,6 +924,14 @@ export function OverviewPage({
             onContinuedSession={(destination, notice) => {
               const summary = projectionToSummary(destination)
               setSessions(old => [summary, ...old.filter(v => key(v.ref) !== key(summary.ref))])
+              if (notice === undefined) {
+                setRecentLiveTurn(
+                  buildLiveTurnHandoff(key(destination.ref), {
+                    baselineTurnCount: destination.turns.length,
+                    initialProjection: destination,
+                  }),
+                )
+              }
               activateSession(destination.ref, notice)
             }}
             onOpenLinkedSession={openLinkedSession}

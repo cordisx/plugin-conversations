@@ -271,3 +271,26 @@ export function removeStagedFileWithHandoff(
   removeFile(fileId)
   callbacks?.onRemoveMemoryFileIds(target, [fileId])
 }
+
+export function createPendingFileHandoffCallbacks(input: {
+  readonly updateStore: (fn: (cur: PendingFileHandoffStore) => PendingFileHandoffStore) => void
+  readonly getStore: () => PendingFileHandoffStore
+  readonly resolveDigests: (
+    files: readonly StagedTurnFile[],
+  ) => Promise<readonly { readonly id: string; readonly sha256: string }[]>
+  readonly reconcilePersistedDeletes: (book: Notebook, target: Ref) => void
+}): PendingFileHandoffCallbacks {
+  return {
+    onCompleteFileBatch: (ref, ids, id) => input.updateStore(cur => removePendingFileIds(cur, key(ref), ids, id)),
+    onRemoveMemoryFileIds: (ref, ids) => input.updateStore(cur => removePendingFileIds(cur, key(ref), ids)),
+    onReleaseFileHandoff: (ref, id) => input.updateStore(cur => releasePendingFileHandoff(cur, key(ref), id)),
+    onRecordFileBatch: batch => input.updateStore(cur => appendPendingFileHandoff(cur, batch)),
+    onAttachAcceptedFileHandoff: (ref, id, h) =>
+      input.updateStore(cur => attachAcceptedFileHandoff(cur, key(ref), id, h)),
+    onResolveCompletedFileDigests: (ref, ids) =>
+      input.resolveDigests(
+        (selectSessionPendingFiles(input.getStore(), key(ref)) ?? []).filter(f => ids.includes(f.id)),
+      ),
+    onReconcilePersistedDeletes: input.reconcilePersistedDeletes,
+  }
+}
