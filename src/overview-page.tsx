@@ -486,7 +486,10 @@ export function OverviewPage({
         hasRuntimeCatalog,
       })
       const hasCreateFiles = createFiles.files.length > 0
-      const hasCreateContent = Boolean(createDraft.text.trim() || createQuotes.length > 0 || hasCreateFiles)
+      const stagedToSend = createFiles.readyStagedAttachments
+      const hasCreateContent = Boolean(
+        createDraft.text.trim() || createQuotes.length > 0 || hasCreateFiles || stagedToSend.length > 0,
+      )
       if (hasBlockedCreateMigrationFiles(pendingCreateMigrations, createFiles.files)) {
         setError(t('attach.accepted.reconcile'))
         return
@@ -496,7 +499,7 @@ export function OverviewPage({
         || (matchedTarget !== undefined && isCloudRuntimeTarget(matchedTarget))
       if (
         !book || !model || (hasRuntimeCatalog && !matchedTarget) || !workspaceAllowed || !hasCreateContent
-        || createFiles.reading || createFiles.pasteRejectionBlocked
+        || createFiles.reading || createFiles.stagedUploading || createFiles.pasteRejectionBlocked
         || (hasCreateFiles && !createFiles.sendEvaluation.allowed)
         || !caps.includes('tasks.create') || !caps.includes('turns.submit') || pending || !live.current
       ) return
@@ -525,9 +528,13 @@ export function OverviewPage({
           settings,
           draft,
           files: filesToSend,
+          stagedAttachments: stagedToSend,
           live: () => live.current,
         })
         if (outcome.status === 'cancelled') return
+        if (stagedToSend.length > 0 && outcome.sendError === undefined) {
+          createFiles.consumeStagedAttachments(stagedToSend.map(a => a.id))
+        }
         let allFilesMoved = true
         if (filesToSend) {
           const draftFilesSvc = resolveDraftFilesService(platform)

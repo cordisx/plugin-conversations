@@ -6,6 +6,7 @@ import { attachUnavailableNoteKey, ComposerFileTray } from './composer-file-tray
 import { ComposerQuoteChips } from './composer-quote-chips.js'
 import { ComposerSubcard, RuntimeIconSwitcher } from './composer-subcard.js'
 import type { QuoteChip } from './quote-attachment.js'
+import { ComposerStagedAttachments } from './staged-attachment-chips.js'
 import type { ComposerFilesController } from './use-composer-files.js'
 import { type Choices, defaults } from './create-settings.js'
 import { type CreateOpenMenu, CreateTargetMenus } from './create-target-menus.js'
@@ -359,15 +360,17 @@ export function CreateComposer({
   const runtimeMatched = !hasRuntimeCatalog || !!matchedTarget
   const showNote = noteOpen || !!draft.note
   const hasFiles = filesController.files.length > 0
+  const hasPathAttachments = (filesController.readyStagedAttachments?.length ?? 0) > 0
   const filesBlocked = filesController.reading
+    || Boolean(filesController.stagedUploading)
     || filesController.pasteRejectionBlocked
     || (hasFiles && !filesController.sendEvaluation.allowed)
-  const hasOutgoingContent = Boolean(draft.text.trim() || quotes.length > 0 || hasFiles)
+  const hasOutgoingContent = Boolean(draft.text.trim() || quotes.length > 0 || hasFiles || hasPathAttachments)
   const sendDisabled = busy || pending || !canCreateAndSend || !selectedModel || !runtimeMatched || !cwdValid
     || !hasOutgoingContent || filesBlocked
-  const attachHint = filesController.capability.canSelectImages
-    ? t('attach.hint.text.images')
-    : t('attach.hint.text.only')
+  const attachHint = filesController.stagingMode === 'path-based'
+    ? t('attach.hint.path.files')
+    : undefined
 
   return (
     <div className='cx-create-stage'>
@@ -385,7 +388,12 @@ export function CreateComposer({
           onDismissNotices={filesController.dismissNotices}
         />
         <div className='cx-composer-stack'>
-          <div className='cx-composer-box' onPaste={filesController.handlePaste}>
+          <div
+            className='cx-composer-box'
+            onPaste={filesController.handlePaste}
+            {...(filesController.dropZoneProps ?? {})}
+          >
+            <ComposerStagedAttachments t={t} controller={filesController} busy={busy} />
             {quotes.length > 0 && onRemoveQuote && (
               <ComposerQuoteChips
                 t={t}
@@ -519,16 +527,18 @@ export function CreateComposer({
                             <button
                               type='button'
                               role='menuitem'
-                              className='cx-composer-menu-item cx-composer-menu-item-stacked'
+                              className={attachHint
+                                ? 'cx-composer-menu-item cx-composer-menu-item-stacked'
+                                : 'cx-composer-menu-item'}
                               disabled={busy}
-                              title={attachHint}
+                              title={attachHint ?? t('attach.file')}
                               onClick={() => {
                                 setOpenMenu(null)
                                 filesController.openFilePicker()
                               }}
                             >
                               <span className='cx-menu-item-title'>{t('attach.file')}</span>
-                              <span className='cx-menu-item-note'>{attachHint}</span>
+                              {attachHint && <span className='cx-menu-item-note'>{attachHint}</span>}
                             </button>
                           )
                           : (

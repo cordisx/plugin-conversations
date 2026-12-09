@@ -26,11 +26,25 @@ import {
   shouldGuardUnsavedDraftFiles,
 } from './draft-files-client.js'
 
+import {
+  type CordisXStagedAttachment,
+  type StagedAttachmentError,
+  type StagedAttachmentItem,
+  supportsPathBasedAttachments,
+} from './staged-attachments.js'
+import { type DivDragHandler, useStagedAttachments } from './use-staged-attachments.js'
+
 export type DivPasteHandler = NonNullable<ComponentProps<'div'>['onPaste']>
 export type FileInputChangeHandler = NonNullable<ComponentProps<'input'>['onChange']>
 
 export type ComposerFilesController = {
+  readonly stagingMode: 'path-based' | 'legacy'
   readonly files: readonly StagedTurnFile[]
+  readonly stagedAttachments: readonly StagedAttachmentItem[]
+  readonly readyStagedAttachments: readonly CordisXStagedAttachment[]
+  readonly stagedUploading: boolean
+  readonly stagedErrors: readonly StagedAttachmentError[]
+  readonly dragActive: boolean
   readonly capability: TurnFilesCapabilityState
   readonly steerCapability: TurnSteerFilesCapabilityState
   readonly sendEvaluation: TurnFilesSendEvaluation
@@ -43,8 +57,22 @@ export type ComposerFilesController = {
   readonly openFilePicker: () => void
   readonly handleFileInputChange: FileInputChangeHandler
   readonly handlePaste: DivPasteHandler
+  readonly handleDragEnter: DivDragHandler
+  readonly handleDragOver: DivDragHandler
+  readonly handleDragLeave: DivDragHandler
+  readonly handleDrop: DivDragHandler
+  readonly dropZoneProps: {
+    readonly 'data-drag-active'?: 'true'
+    readonly onDragEnter: DivDragHandler
+    readonly onDragOver: DivDragHandler
+    readonly onDragLeave: DivDragHandler
+    readonly onDrop: DivDragHandler
+  }
   readonly removeFile: (id: string) => void
   readonly removeFiles: (ids: readonly string[]) => void
+  readonly removeStagedAttachment: (localId: string) => void
+  readonly consumeStagedAttachments: (attachmentIds?: readonly string[]) => void
+  readonly dismissStagedErrors: () => void
   readonly detachLocalFiles: (ids: readonly string[]) => void
   readonly clearFiles: () => void
   readonly dismissNotices: () => void
@@ -246,12 +274,42 @@ export function useComposerFiles({
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
   }, [needsUnloadGuard])
 
-  const baseCapability = resolveTurnFilesCapability({
+  const pathBasedSupported = supportsPathBasedAttachments(platform)
+  const stagingMode: 'path-based' | 'legacy' = pathBasedSupported ? 'path-based' : 'legacy'
+  const pathBasedCanSelect = pathBasedSupported
+    && platformMode === 'read-write'
+    && (supportedCapabilities.includes('turns.submit')
+      || (running && supportedCapabilities.includes('turns.control')))
+  const staged = useStagedAttachments({
+    scopeKey,
     platform,
-    supportedCapabilities,
-    platformMode,
-    model,
+    enabled: pathBasedCanSelect,
+    disabled,
   })
+
+  const baseCapability: TurnFilesCapabilityState = pathBasedSupported
+    ? (platformMode !== 'read-write'
+      ? {
+        canSelectText: false,
+        canSelectImages: false,
+        unavailableReason: 'read-only' as const,
+      }
+      : !supportedCapabilities.includes('turns.submit')
+      ? {
+        canSelectText: false,
+        canSelectImages: false,
+        unavailableReason: 'permission-missing' as const,
+      }
+      : {
+        canSelectText: true,
+        canSelectImages: true,
+      })
+    : resolveTurnFilesCapability({
+      platform,
+      supportedCapabilities,
+      platformMode,
+      model,
+    })
   const steerCapability = resolveTurnSteerFilesCapability({
     platform,
     supportedCapabilities,
@@ -260,13 +318,19 @@ export function useComposerFiles({
   })
   const capability: TurnFilesCapabilityState =
     !baseCapability.canSelectText && running && !continuationPending && !targetChangePending
-      && steerCapability.canSteerText
+      && (pathBasedSupported
+        ? platformMode === 'read-write' && supportedCapabilities.includes('turns.control')
+        : steerCapability.canSteerText)
       ? {
         canSelectText: true,
-        canSelectImages: steerCapability.canSteerImages,
-        acceptAttr: steerCapability.canSteerImages
-          ? 'text/plain,.txt,image/png,.png,image/jpeg,.jpg,.jpeg'
-          : 'text/plain,.txt',
+        canSelectImages: pathBasedSupported ? true : steerCapability.canSteerImages,
+        ...(pathBasedSupported
+          ? {}
+          : {
+            acceptAttr: steerCapability.canSteerImages
+              ? 'text/plain,.txt,image/png,.png,image/jpeg,.jpg,.jpeg'
+              : 'text/plain,.txt',
+          }),
       }
       : baseCapability
   const sendEvaluation = evaluateStagedFilesForSend({
@@ -299,6 +363,10 @@ export function useComposerFiles({
     event.currentTarget.value = ''
     if (disabled || picked.length === 0) return
     setDisabledPasteNames([])
+    if (pathBasedSupported) {
+      void staged.enqueueFiles(picked, { allowGeneratedName: false })
+      return
+    }
     void queueRef.current?.enqueue(picked, {
       allowGeneratedName: false,
       allowImages: capability.canSelectImages,
@@ -306,9 +374,21 @@ export function useComposerFiles({
   }
 
   const handlePaste: DivPasteHandler = event => {
+    const clipboardFiles = extractClipboardFiles(event.clipboardData)
+    if (pathBasedSupported) {
+      if (clipboardFiles.length === 0) return
+      const hasPlainText = Boolean(event.clipboardData?.getData('text/plain'))
+      if (disabled) {
+        event.preventDefault()
+        setDisabledPasteNames(clipboardFiles.map((f, idx) => f.name || `file-${idx + 1}`))
+        return
+      }
+      if (!hasPlainText) event.preventDefault()
+      void staged.enqueueFiles(clipboardFiles, { allowGeneratedName: true })
+      return
+    }
     const queue = queueRef.current
     if (!queue) return
-    const clipboardFiles = extractClipboardFiles(event.clipboardData)
     const fallbackFileNames = clipboardFiles.length === 0 ? extractPastedFileNames(event.clipboardData) : []
     const hasPlainText = Boolean(event.clipboardData?.getData('text/plain'))
     void executeComposerPaste({
@@ -330,8 +410,25 @@ export function useComposerFiles({
     })
   }
 
+  const handleDrop: DivDragHandler = event => {
+    staged.handleDrop(event, dropped => {
+      if (!disabled && capability.canSelectText) {
+        void queueRef.current?.enqueue(dropped, {
+          allowGeneratedName: false,
+          allowImages: capability.canSelectImages,
+        })
+      }
+    })
+  }
+
   return {
+    stagingMode,
     files,
+    stagedAttachments: staged.items,
+    readyStagedAttachments: staged.readyAttachments,
+    stagedUploading: staged.uploading,
+    stagedErrors: staged.errors,
+    dragActive: staged.dragActive,
     capability,
     steerCapability,
     sendEvaluation,
@@ -344,6 +441,20 @@ export function useComposerFiles({
     openFilePicker,
     handleFileInputChange,
     handlePaste,
+    handleDragEnter: staged.handleDragEnter,
+    handleDragOver: staged.handleDragOver,
+    handleDragLeave: staged.handleDragLeave,
+    handleDrop,
+    dropZoneProps: {
+      ...(staged.dragActive ? { 'data-drag-active': 'true' as const } : {}),
+      onDragEnter: staged.handleDragEnter,
+      onDragOver: staged.handleDragOver,
+      onDragLeave: staged.handleDragLeave,
+      onDrop: handleDrop,
+    },
+    removeStagedAttachment: staged.removeItem,
+    consumeStagedAttachments: staged.consumeAttachments,
+    dismissStagedErrors: staged.dismissErrors,
     removeFile: id => {
       const targetFile = queueRef.current?.getFiles().find(item => item.id === id)
       queueRef.current?.removeFile(id)
@@ -394,6 +505,7 @@ export function useComposerFiles({
       if (!pasteBlockedRef.current) setRejections([])
     },
     clearFiles: () => {
+      staged.clearAll({ deleteOnHost: true })
       const removed = queueRef.current?.getFiles() ?? []
       pasteBlockedRef.current = false
       queueRef.current?.clearFiles()

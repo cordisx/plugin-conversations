@@ -367,7 +367,9 @@ export function ChatToolbar({
                     <button
                       type='button'
                       role='menuitem'
-                      className='cx-composer-menu-item cx-composer-menu-item-stacked'
+                      className={attachHint
+                        ? 'cx-composer-menu-item cx-composer-menu-item-stacked'
+                        : 'cx-composer-menu-item'}
                       disabled={busy}
                       title={attachHint ?? t('attach.file')}
                       onClick={() => {

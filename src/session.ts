@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { CordisXPlatform, CordisXPlatformSessionRef, CordisXSessionProjection } from 'cordisx/contracts'
 import type { Field } from './prefix.js'
+import type { CordisXStagedAttachment } from './staged-attachments.js'
 
 export type Ref = CordisXPlatformSessionRef
 export const key = (r: Ref) => JSON.stringify([r.providerId, r.remoteSessionId])
@@ -474,7 +475,7 @@ const valid = (v: unknown): v is RecordData => {
         && (d.receipt.session === undefined || refIs(d.receipt.session))
         && (d.receipt.fileCount === undefined
           || (typeof d.receipt.fileCount === 'number' && Number.isInteger(d.receipt.fileCount)
-            && d.receipt.fileCount >= 1 && d.receipt.fileCount <= 2))
+            && d.receipt.fileCount >= 1 && d.receipt.fileCount <= 10))
         && (d.receipt.inputId === undefined || nonEmptyText(d.receipt.inputId, 512))
         && (d.receipt.turnOutcome === undefined
           || d.receipt.turnOutcome === 'completed'
@@ -631,6 +632,29 @@ function definite(code: string) {
     'task-not-found',
   ].includes(code)
 }
+function outgoingAllowingEmpty(draft: Draft): string {
+  if (draft.text.length > 24000 || draft.note.length > 4000) throw Error('invalid.text')
+  const hasText = draft.text.trim().length > 0
+  const hasNote = draft.note.trim().length > 0
+  if (hasText && hasNote) return draft.text + '\n\n[' + (draft.noteLabel ?? '用户批注') + ']\n' + draft.note
+  if (hasText) return draft.text
+  if (hasNote) return '[' + (draft.noteLabel ?? '用户批注') + ']\n' + draft.note
+  return ''
+}
+
+type PlatformTurnsStagedCompat = {
+  submit(
+    input: Parameters<CordisXPlatform['turns']['submit']>[0] & {
+      readonly stagedAttachments?: readonly CordisXStagedAttachment[]
+    },
+  ): ReturnType<CordisXPlatform['turns']['submit']>
+  control(
+    input: Parameters<CordisXPlatform['turns']['control']>[0] & {
+      readonly stagedAttachments?: readonly CordisXStagedAttachment[]
+    },
+  ): ReturnType<CordisXPlatform['turns']['control']>
+}
+
 export async function dispatch(
   platform: CordisXPlatform,
   book: Notebook,
@@ -640,8 +664,10 @@ export async function dispatch(
   queued?: Entry,
   live: () => boolean = () => true,
   draftEditVersion: string = book.currentDraftEditVersion(),
+  stagedAttachments?: readonly CordisXStagedAttachment[],
 ) {
-  const run = active(chat), ref = chat.ref, message = outgoing(draft)
+  const hasStaged = !!stagedAttachments && stagedAttachments.length > 0
+  const run = active(chat), ref = chat.ref, message = hasStaged ? outgoingAllowingEmpty(draft) : outgoing(draft)
   if (chat.state !== 'active' || chat.turns.some(t => t.state === 'unknown') || (mode === 'steer' ? !run : !!run)) {
     throw Error('chat.changed')
   }
@@ -666,9 +692,20 @@ export async function dispatch(
     })
     return
   }
+  const turnsCompat = platform.turns as unknown as PlatformTurnsStagedCompat
   const result = mode === 'send'
-    ? await platform.turns.submit({ session: ref, message })
-    : await platform.turns.control({ action: 'steer', session: ref, turnId: run!.id, message })
+    ? await turnsCompat.submit({
+      session: ref,
+      message,
+      ...(hasStaged ? { stagedAttachments } : {}),
+    })
+    : await turnsCompat.control({
+      action: 'steer',
+      session: ref,
+      turnId: run!.id,
+      message,
+      ...(hasStaged ? { stagedAttachments } : {}),
+    })
   if (!result.ok) {
     if (definite(result.error.code)) {
       await book.change(d => {

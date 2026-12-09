@@ -36,6 +36,7 @@ import { addQuoteChip, type QuoteChip } from './quote-attachment.js'
 import { composeOutgoingDraftForSend, useComposerQuotes } from './use-composer-quotes.js'
 import { dispatchComposedChatSend } from './use-chat-send.js'
 import { SessionTimeline } from './session-timeline.js'
+import { ComposerStagedAttachments } from './staged-attachment-chips.js'
 import { useComposerFiles } from './use-composer-files.js'
 import { sessionDraftFileScope } from './draft-files-client.js'
 import { useComposerRecall } from './use-composer-recall.js'
@@ -346,7 +347,7 @@ export function ChatPane(
     draft,
     commentTarget: messageAnnotations.pendingTarget,
     hasAnnotations: messageAnnotations.annotations.length > 0 || composerQuotes.quotes.length > 0,
-    stagedFileCount: composerFiles.files.length,
+    stagedFileCount: composerFiles.files.length + composerFiles.stagedAttachments.length,
     busy,
     live: () => alive.current,
     onApplyDraft: nextDraft => {
@@ -393,18 +394,22 @@ export function ChatPane(
       if (!book) return
       if (book.data.creationUnverified) throw Error('unverified.session')
       if (book.data.receipt) throw Error('outstanding')
-      if (overrideText === undefined && (composerFiles.reading || composerFiles.pasteRejectionBlocked)) return
+      if (
+        overrideText === undefined
+        && (composerFiles.reading || composerFiles.stagedUploading || composerFiles.pasteRejectionBlocked)
+      ) return
       setReselectNotice(false)
       recall.resetRecall()
       editAsDraft.clearAll()
       const hasFiles = overrideText === undefined && composerFiles.files.length > 0
+      const hasStaged = overrideText === undefined && composerFiles.readyStagedAttachments.length > 0
       const quotesSnapshot = overrideText === undefined ? [...composerQuotes.quotes] : []
       const annotationsSnapshot = overrideText === undefined ? [...messageAnnotations.annotations] : []
       const composed = composeOutgoingDraftForSend({
         draft: overrideText !== undefined ? { text: overrideText, note: '' } : draft,
         quotes: quotesSnapshot,
         annotations: annotationsSnapshot,
-        hasFiles,
+        hasFiles: hasFiles || hasStaged,
         annotationLabels: messageAnnotations.labels,
         t,
       })
@@ -467,12 +472,15 @@ export function ChatPane(
     read,
   })
   const hasFiles = composerFiles.files.length > 0
-  const filesBlocked = composerFiles.reading || composerFiles.pasteRejectionBlocked
+  const hasPathAttachments = composerFiles.readyStagedAttachments.length > 0
+  const filesBlocked = composerFiles.reading || composerFiles.stagedUploading || composerFiles.pasteRejectionBlocked
     || (hasFiles && !composerFiles.sendEvaluation.allowed)
-  const steerFilesBlocked = composerFiles.reading || composerFiles.pasteRejectionBlocked
+  const steerFilesBlocked = composerFiles.reading || composerFiles.stagedUploading
+    || composerFiles.pasteRejectionBlocked
     || (hasFiles && !composerFiles.steerEvaluation.allowed)
   const hasOutgoingContent = Boolean(
-    draft.text.trim() || composerQuotes.quotes.length > 0 || messageAnnotations.annotations.length > 0 || hasFiles,
+    draft.text.trim() || composerQuotes.quotes.length > 0 || messageAnnotations.annotations.length > 0 || hasFiles
+      || hasPathAttachments,
   )
   const submitDisabled = busy || !!book?.data.creationUnverified || !hasOutgoingContent || !!book?.data.modelChange
     || !!continuation
@@ -480,12 +488,12 @@ export function ChatPane(
     || !activeSelection?.modelId
     || !!book?.data.receipt
     || filesBlocked
-    || (hasFiles && !!run)
+    || ((hasFiles || hasPathAttachments) && !!run)
     || (resumeNeeded && !caps.includes('tasks.control')) || (!run && !!book?.data.queue.length)
   const hasOutstanding = !!(book?.data.receipt || book?.data.modelChange || continuation || book?.data.queue.length)
-  const attachHint = composerFiles.capability.canSelectImages
-    ? t('attach.hint.text.images')
-    : t('attach.hint.text.only')
+  const attachHint = composerFiles.stagingMode === 'path-based'
+    ? t('attach.hint.path.files')
+    : undefined
   const unsupportedQuestion = !!(
     questions?.unsupported || (!!questions?.requests.length && !caps.includes('turns.control'))
   )
@@ -570,7 +578,8 @@ export function ChatPane(
     draft,
     canSendDirect: caps.includes('turns.submit') && !busy && !run && !hasOutstanding
       && !!chat && chat.state === 'active' && !!activeSelection?.modelId && !book?.data.creationUnverified
-      && !hasFiles && composerQuotes.quotes.length === 0 && messageAnnotations.annotations.length === 0,
+      && !hasFiles && !hasPathAttachments && composerQuotes.quotes.length === 0
+      && messageAnnotations.annotations.length === 0,
     sendDirect: text => send('send', undefined, text),
     editDraft: edit,
     focusComposer,
@@ -771,7 +780,12 @@ export function ChatPane(
                             setReselectNotice(false)}
                         />
                         <div className='cx-composer-stack'>
-                          <div className='cx-composer-box' onPaste={composerFiles.handlePaste}>
+                          <div
+                            className='cx-composer-box'
+                            onPaste={composerFiles.handlePaste}
+                            {...composerFiles.dropZoneProps}
+                          >
+                            <ComposerStagedAttachments t={t} controller={composerFiles} busy={busy} />
                             <ComposerQuoteChips
                               t={t}
                               quotes={composerQuotes.quotes}

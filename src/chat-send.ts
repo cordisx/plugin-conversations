@@ -20,6 +20,7 @@ import { applyIdleModelChange } from './model-change.js'
 import { prepareSendTarget } from './prepare-send-target.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import { active, dispatch, type Draft, type Notebook, observe, outgoing, type Ref, same, sameDraft } from './session.js'
+import type { CordisXStagedAttachment } from './staged-attachments.js'
 import { planTarget, type TargetSelection } from './target-selection.js'
 
 export type SendSessionWithFilesOutcome =
@@ -80,6 +81,7 @@ async function configureIdleTargetModel(input: {
   readonly book: Notebook
   readonly target: Ref
   readonly source: Draft
+  readonly stagedAttachments?: readonly CordisXStagedAttachment[]
   readonly mode: 'send' | 'steer' | 'queue'
   readonly chat: CordisXSessionProjection
   readonly model: CordisXModelDescriptor
@@ -98,6 +100,7 @@ async function configureIdleTargetModel(input: {
     book,
     target,
     source,
+    stagedAttachments,
     mode,
     chat,
     model,
@@ -366,6 +369,7 @@ export async function sendSessionTextTurn(input: {
   readonly book: Notebook
   readonly target: Ref
   readonly source: Draft
+  readonly stagedAttachments?: readonly CordisXStagedAttachment[]
   readonly mode: 'send' | 'steer' | 'queue'
   readonly models: readonly CordisXModelDescriptor[]
   readonly runtimeTargets: readonly RuntimeTarget[]
@@ -393,6 +397,7 @@ export async function sendSessionTextTurn(input: {
     book,
     target,
     source,
+    stagedAttachments,
     mode,
     models,
     runtimeTargets,
@@ -408,7 +413,13 @@ export async function sendSessionTextTurn(input: {
   } = input
 
   const draftEditVersion = book.currentDraftEditVersion()
-  outgoing(source)
+  const hasStaged = !!stagedAttachments && stagedAttachments.length > 0
+  if (hasStaged) {
+    if (mode === 'queue') throw Error('attach.block.running')
+    formatTurnMessageWithFiles(source)
+  } else {
+    outgoing(source)
+  }
   await book.saveDraft(source, 'system')
   let c = await read()
   if (!live()) return
@@ -505,7 +516,17 @@ export async function sendSessionTextTurn(input: {
     })
     if (book.currentDraftEditVersion() === draftEditVersion) onSubmitted?.()
   } else {
-    await dispatch(platform, book, c, source, mode, undefined, live, draftEditVersion)
+    await dispatch(
+      platform,
+      book,
+      c,
+      source,
+      mode,
+      undefined,
+      live,
+      draftEditVersion,
+      hasStaged ? stagedAttachments : undefined,
+    )
     if (book.currentDraftEditVersion() === draftEditVersion) onSubmitted?.()
   }
   if (live()) {

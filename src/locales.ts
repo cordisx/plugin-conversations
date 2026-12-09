@@ -1,3 +1,4 @@
+import { attachmentStrings } from './locales-attachments.js'
 import { codexCommentStrings } from './locales-codex-comments.js'
 import { mcpAppStrings } from './locales-mcp-apps.js'
 import { multiSelectStrings } from './locales-multiselect.js'
@@ -8,6 +9,7 @@ import { workspaceStrings } from './locales-workspace.js'
 import { workspacePickerStrings } from './locales-workspace-picker.js'
 
 const strings = {
+  ...attachmentStrings,
   ...codexCommentStrings,
   ...mcpAppStrings,
   ...multiSelectStrings,

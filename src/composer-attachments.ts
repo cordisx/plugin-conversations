@@ -94,7 +94,7 @@ export type TurnFilesCapabilityUnavailableReason =
 export type TurnFilesCapabilityState = {
   readonly canSelectText: boolean
   readonly canSelectImages: boolean
-  readonly acceptAttr: string
+  readonly acceptAttr?: string
   readonly unavailableReason?: TurnFilesCapabilityUnavailableReason
 }
 

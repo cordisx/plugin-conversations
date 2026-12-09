@@ -639,11 +639,14 @@ test('reconcilePendingDraftFileDeletes survives unknown/restart, deletes only ex
 
 async function loadUseComposerFilesWithHarness() {
   const source = await readFile(new URL('../src/use-composer-files.ts', import.meta.url), 'utf8')
+  const stagedSource = await readFile(new URL('../src/use-staged-attachments.ts', import.meta.url), 'utf8')
+  const stagedAttachmentsHref = new URL('../src/staged-attachments.ts', import.meta.url).href
   const map = new Map([
     ['./composer-attachments.js', new URL('../src/composer-attachments.ts', import.meta.url).href],
     ['./composer-file-queue.js', new URL('../src/composer-file-queue.ts', import.meta.url).href],
     ['./composer-paste.js', new URL('../src/composer-paste.ts', import.meta.url).href],
     ['./draft-files-client.js', new URL('../src/draft-files-client.ts', import.meta.url).href],
+    ['./staged-attachments.js', stagedAttachmentsHref],
   ])
   const harnessCode = [
     'const hookState = { slots: [], refs: [], effects: [], cleanups: [], idx: 0, refIdx: 0, effIdx: 0, onUpdate: null };',
@@ -688,6 +691,13 @@ async function loadUseComposerFilesWithHarness() {
     '}',
   ].join('\n')
   const reactHarnessUrl = `data:text/javascript;base64,${Buffer.from(harnessCode).toString('base64')}`
+  const compiledStaged = ts.transpileModule(stagedSource, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  }).outputText
+    .replaceAll("'cordisx/react'", `'${reactHarnessUrl}'`)
+    .replaceAll("'./staged-attachments.js'", `'${stagedAttachmentsHref}'`)
+  const stagedHookUrl = `data:text/javascript;base64,${Buffer.from(compiledStaged).toString('base64')}`
+  map.set('./use-staged-attachments.js', stagedHookUrl)
   let compiled = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
   }).outputText.replaceAll("'cordisx/react'", `'${reactHarnessUrl}'`)
