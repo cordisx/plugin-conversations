@@ -1,6 +1,7 @@
 import type { CordisXTaskContentItem } from 'cordisx/contracts'
 import { resolveActivityProjection, type ResolvedActivityProjection } from './history-activity.js'
 import { createRuleId, MAX_DISPLAY_RULE_PATTERN_LENGTH, validateDisplayRulePattern } from './sidebar-display-rules.js'
+import { parseToolActivityDisplay } from './tool-activity-format.js'
 
 export const TURN_FOLDING_RULES_KEY = 'cordisx.conversations.turn-folding-rules.v1'
 export const MAX_TURN_FOLDING_RULES = 50
@@ -21,25 +22,27 @@ export type TurnFoldingRule = {
 const VALID_FIELDS = new Set<string>(['toolName', 'command', 'summary'])
 const VALID_MATCHES = new Set<string>(['contains', 'prefix', 'exact', 'regex'])
 
-/** Editable & toggleable built-in defaults for external messaging and cross-task tools. */
+/** Editable & toggleable built-in defaults for outbound messaging and cross-task delegation tools. */
 export const DEFAULT_TURN_FOLDING_RULES: readonly TurnFoldingRule[] = [
   {
     id: 'builtin-feishu-lark-tool',
     enabled: true,
     builtIn: true,
-    label: '飞书 / Lark 消息工具',
+    label: '飞书 / Lark 发送工具',
     field: 'toolName',
     match: 'regex',
-    pattern: '\\b(?:feishu|lark|im[_.-]?message|send[_.-]?im)\\b|channel[._:/ -]*send|飞书',
+    pattern:
+      '(?:^|[._:/ -])(?:(?:feishu|lark|larkmate|channel|im)[._:/ -]+(?:(?:im|messages?)[._:/ -]+)?(?:send|reply)|(?:send|reply)[._:/ -]+(?:feishu|lark|im|channel))(?:$|[._:/ -])',
   },
   {
     id: 'builtin-feishu-lark-cmd',
     enabled: true,
     builtIn: true,
-    label: '飞书 / Lark 发送指令',
+    label: '飞书 / Lark / Channel 发送指令',
     field: 'command',
     match: 'regex',
-    pattern: 'lark-cli\\s+im\\s+\\+messages-send|feishu.*send|飞书',
+    pattern:
+      '\\b(?:lark-cli\\s+im\\s+(?:\\+?messages[-_\\s]+)?(?:send|reply)|larkmate\\s+(?:send|reply)|cordisx\\s+channel\\s+(?:send|reply)|feishu(?:[-_]?cli)?\\s+(?:im\\s+)?(?:send|reply))\\b',
   },
   {
     id: 'builtin-cross-task-tool',
@@ -49,7 +52,7 @@ export const DEFAULT_TURN_FOLDING_RULES: readonly TurnFoldingRule[] = [
     field: 'toolName',
     match: 'regex',
     pattern:
-      '\\b(?:send[_.-]?message|spawn[_.-]?agent|handoff|post[_.-]?message)\\b|(?:task|chats|agent)[._:/ -]*(?:send|message)',
+      '(?:^|[._:/ -])(?:send[_.-]?(?:message|to[_.-]?session)|post[_.-]?message|spawn[_.-]?agent|dispatch[_.-]?task|handoff|(?:tasks?|chats?|agents?)[._:/ -]+(?:send|message))(?:$|[._:/ -])',
   },
   {
     id: 'builtin-cross-task-cmd',
@@ -58,9 +61,34 @@ export const DEFAULT_TURN_FOLDING_RULES: readonly TurnFoldingRule[] = [
     label: '跨任务 / Agent CLI 指令',
     field: 'command',
     match: 'regex',
-    pattern: 'cordisx\\s+task\\s+send|codex\\s+chats\\s+send|发送到其他任务|发送给其他任务',
+    pattern:
+      '\\b(?:cordisx\\s+tasks?\\s+send|codex\\s+chats\\s+send|send-to-session|tasks\\.send\\s*\\(|(?:[a-z0-9_]+_)?(?:send_message|dispatch_task)\\s*\\(|dispatch_task\\s+\\S)',
   },
 ]
+
+const DEFAULT_RULE_BY_ID = new Map(DEFAULT_TURN_FOLDING_RULES.map(rule => [rule.id, rule]))
+
+/** Legacy v1 built-in patterns that were overly broad (e.g. matching bare `飞书` or non-send Lark doc reads). */
+const LEGACY_BUILTIN_PATTERNS: Readonly<Record<string, readonly string[]>> = {
+  'builtin-feishu-lark-tool': ['\\b(?:feishu|lark|im[_.-]?message|send[_.-]?im)\\b|channel[._:/ -]*send|飞书'],
+  'builtin-feishu-lark-cmd': ['lark-cli\\s+im\\s+\\+messages-send|feishu.*send|飞书'],
+  'builtin-cross-task-tool': [
+    '\\b(?:send[_.-]?message|spawn[_.-]?agent|handoff|post[_.-]?message)\\b|(?:task|chats|agent)[._:/ -]*(?:send|message)',
+  ],
+  'builtin-cross-task-cmd': ['cordisx\\s+task\\s+send|codex\\s+chats\\s+send|发送到其他任务|发送给其他任务'],
+}
+
+function migrateLegacyBuiltInRule(rule: TurnFoldingRule): TurnFoldingRule {
+  if (!rule.builtIn) return rule
+  const currentDefault = DEFAULT_RULE_BY_ID.get(rule.id)
+  const legacyPatterns = LEGACY_BUILTIN_PATTERNS[rule.id]
+  if (!currentDefault || !legacyPatterns) return rule
+  if (!legacyPatterns.includes(rule.pattern)) return rule
+  return {
+    ...rule,
+    pattern: currentDefault.pattern,
+  }
+}
 
 const dynamicRuleRegistry = new Map<string, TurnFoldingRule>()
 const listeners = new Set<() => void>()
@@ -135,7 +163,7 @@ export function readTurnFoldingRules(storage?: Pick<Storage, 'getItem'>): readon
     const out: TurnFoldingRule[] = []
     for (const item of parsed) {
       const normalized = normalizeTurnFoldingRule(item)
-      if (normalized) out.push(normalized)
+      if (normalized) out.push(migrateLegacyBuiltInRule(normalized))
       if (out.length >= MAX_TURN_FOLDING_RULES) break
     }
     return out
@@ -188,8 +216,9 @@ function candidateForField(
   if (field === 'toolName') return projection?.name ?? ''
   const text = item.text ?? ''
   if (field === 'command') {
-    const firstLines = text.split(/\r?\n/u).slice(0, 6).join('\n').slice(0, 600)
-    return firstLines
+    const parsed = parseToolActivityDisplay(item, projection ?? { source: 'legacy', kind: 'tool' })
+    const commandSource = parsed.commandLine ?? parsed.argsText ?? ''
+    return commandSource.split(/\r?\n/u).slice(0, 6).join('\n').slice(0, 600)
   }
   return [projection?.name, text.slice(0, 1200)].filter(Boolean).join('\n')
 }

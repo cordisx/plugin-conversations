@@ -42,6 +42,7 @@ function createMemoryStorage() {
 
 async function loadActivityRunHelpers() {
   const source = await readFile(new URL('../src/activity-run-group.tsx', import.meta.url), 'utf8')
+  const durationUrl = new URL('../src/activity-run-duration.ts', import.meta.url).href
   const historyUrl = new URL('../src/history-activity.ts', import.meta.url).href
   const localesUrl = new URL('../src/locales.ts', import.meta.url).href
   const toolFormatUrl = new URL('../src/tool-activity-format.ts', import.meta.url).href
@@ -53,6 +54,7 @@ async function loadActivityRunHelpers() {
       jsxImportSource: 'cordisx/react',
     },
   }).outputText
+    .replaceAll("'./activity-run-duration.js'", `'${durationUrl}'`)
     .replaceAll("'./history-activity.js'", `'${historyUrl}'`)
     .replaceAll("'./locales.js'", `'${localesUrl}'`)
     .replaceAll("'./tool-activity-format.js'", `'${toolFormatUrl}'`)

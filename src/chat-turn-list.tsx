@@ -438,7 +438,7 @@ export function ChatTurnList({
 
   const { preparedTurns, multiSelectJoinMap } = prepareChatTurnsWithMultiSelect({
     turns: chat?.turns,
-    foldTurn: turn => foldFinishedTurnSegments(turn.items, turn.state, foldingRules, mcpAppItemIds),
+    foldTurn: turn => foldFinishedTurnSegments(turn.items, turn.state, foldingRules, mcpAppItemIds, turn),
     multiSelectActive,
     selectedIds: multiSelect?.selectedIds,
   })
@@ -530,6 +530,7 @@ export function ChatTurnList({
                                 entries={segment.entries}
                                 turnState={turn.state}
                                 isLiveActiveRun={isLiveActiveRun}
+                                durationMs={segment.durationMs}
                                 highlightedStepId={highlightedStepId}
                                 t={t}
                                 onContextMenuRequest={request => openActivityContextMenu(turn.id, request)}

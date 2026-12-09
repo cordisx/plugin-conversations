@@ -96,6 +96,7 @@ export const organizationStrings = {
   'activity.run.reasoning.unit': ['步推理', 'reasoning steps'],
   'activity.run.reasoning.one': ['步推理', 'reasoning step'],
   'activity.run.failed.unit': ['项异常', 'failed'],
+  'activity.run.elapsed': ['用时', 'Elapsed'],
   'activity.run.steps.label': ['执行过程详情', 'Activity details'],
   'permission.mode.readonly': ['只读', 'Read only'],
   'permission.mode.readonly.desc': [
