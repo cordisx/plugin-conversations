@@ -1,6 +1,7 @@
 import { attachmentStrings } from './locales-attachments.js'
 import { codexCommentStrings } from './locales-codex-comments.js'
 import { mcpAppStrings } from './locales-mcp-apps.js'
+import { mentionStrings } from './locales-mentions.js'
 import { multiSelectStrings } from './locales-multiselect.js'
 import { organizationStrings } from './locales-organization.js'
 import { timestampStrings } from './locales-timestamp.js'
@@ -12,6 +13,7 @@ const strings = {
   ...attachmentStrings,
   ...codexCommentStrings,
   ...mcpAppStrings,
+  ...mentionStrings,
   ...multiSelectStrings,
   ...timestampStrings,
   ...traceStrings,

@@ -1,6 +1,13 @@
-import type { CordisXModelDescriptor, CordisXSessionSummary } from 'cordisx/contracts'
-import { type ComponentProps, type ComponentType, useEffect, useRef, useState } from 'cordisx/react'
-import { Button, MarkdownEditor } from 'cordisx/ui'
+import type { CordisXModelDescriptor, CordisXPlatform, CordisXSessionSummary } from 'cordisx/contracts'
+import {
+  type ComponentProps,
+  type ComponentType,
+  type KeyboardEvent as ReactKeyboardEvent,
+  useEffect,
+  useRef,
+  useState,
+} from 'cordisx/react'
+import { Button, MarkdownEditor, type MarkdownEditorHandle } from 'cordisx/ui'
 import { PlusGlyph, type ProviderIconMap, SendArrow } from './brand-icons.js'
 import { attachUnavailableNoteKey, ComposerFileTray } from './composer-file-tray.js'
 import { ComposerQuoteChips } from './composer-quote-chips.js'
@@ -41,6 +48,8 @@ import {
   type RuntimeTarget,
 } from './runtime-targets.js'
 import type { Draft } from './session.js'
+import { useWorkspaceMentions, WorkspaceMentionMenuItem, WorkspaceMentionOverlay } from './workspace-mention-picker.js'
+import type { WorkspaceFileReference } from './workspace-mentions.js'
 import { WorkspacePicker } from './workspace-picker.js'
 import {
   type CloudWorkspaceOption,
@@ -61,6 +70,7 @@ export function modelSelectionKey(model: Pick<CordisXModelDescriptor, 'hostId' |
 
 type Props = {
   t: Copy
+  platform?: CordisXPlatform
   models: readonly CordisXModelDescriptor[]
   sessions?: readonly CordisXSessionSummary[]
   runtimeTargets?: readonly RuntimeTarget[]
@@ -79,6 +89,8 @@ type Props = {
   onDraftChange: (draft: Draft) => void
   quotes?: readonly QuoteChip[]
   onRemoveQuote?: (id: string) => void
+  fileReferences?: readonly WorkspaceFileReference[]
+  onFileReferencesChange?: (next: readonly WorkspaceFileReference[]) => void
   filesController: ComposerFilesController
   busy: boolean
   pending: boolean
@@ -88,6 +100,7 @@ type Props = {
 
 export function CreateComposer({
   t,
+  platform,
   models,
   sessions = [],
   runtimeTargets = [],
@@ -106,6 +119,8 @@ export function CreateComposer({
   onDraftChange,
   quotes = [],
   onRemoveQuote,
+  fileReferences,
+  onFileReferencesChange,
   filesController,
   busy,
   pending,
@@ -125,6 +140,8 @@ export function CreateComposer({
   const workspaceBtnRef = useRef<HTMLButtonElement>(null)
   const permissionBtnRef = useRef<HTMLButtonElement>(null)
   const customPathInputRef = useRef<HTMLInputElement>(null)
+  const editorRef = useRef<MarkdownEditorHandle>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
   const noteRef = useRef<HTMLTextAreaElement>(null)
   const lastLocalTargetKeyRef = useRef<string | undefined>(undefined)
   const lastRemoteSelectionRef = useRef<{ readonly selectionKey: string; readonly cwd: string } | undefined>(undefined)
@@ -365,9 +382,42 @@ export function CreateComposer({
     || Boolean(filesController.stagedUploading)
     || filesController.pasteRejectionBlocked
     || (hasFiles && !filesController.sendEvaluation.allowed)
-  const hasOutgoingContent = Boolean(draft.text.trim() || quotes.length > 0 || hasFiles || hasPathAttachments)
+  const focusComposer = () => {
+    requestAnimationFrame(() => {
+      if (hasHostPopover()) editorRef.current?.focus()
+      else textareaRef.current?.focus()
+    })
+  }
+  const mentionCwd = !isCloudSelected && workspace.kind === 'local' && workspace.valid && workspace.cwd.trim()
+    ? workspace.cwd
+    : undefined
+  const workspaceMentions = useWorkspaceMentions({
+    platform,
+    cwd: mentionCwd,
+    text: draft.text,
+    disabled: busy,
+    references: fileReferences,
+    onReferencesChange: onFileReferencesChange,
+    onReplaceText: nextText => onDraftChange({ ...draft, text: nextText }),
+    onFocusComposer: focusComposer,
+    editorRef,
+    textareaRef,
+  })
+  const hasOutgoingContent = Boolean(
+    draft.text.trim() || quotes.length > 0 || workspaceMentions.references.length > 0 || hasFiles || hasPathAttachments,
+  )
   const sendDisabled = busy || pending || !canCreateAndSend || !selectedModel || !runtimeMatched || !cwdValid
     || !hasOutgoingContent || filesBlocked
+  const handleComposerKeyDown = (
+    e: ReactKeyboardEvent<HTMLTextAreaElement>,
+    readSel?: () => { readonly start: number; readonly end: number },
+  ) => {
+    if (workspaceMentions.handleComposerKeyDown(e, readSel)) return
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing && !sendDisabled) {
+      e.preventDefault()
+      onSend()
+    }
+  }
   const attachHint = filesController.stagingMode === 'path-based'
     ? t('attach.hint.path.files')
     : undefined
@@ -393,6 +443,7 @@ export function CreateComposer({
             onPaste={filesController.handlePaste}
             {...(filesController.dropZoneProps ?? {})}
           >
+            <WorkspaceMentionOverlay t={t} controller={workspaceMentions} disabled={busy} />
             <ComposerStagedAttachments t={t} controller={filesController} busy={busy} />
             {quotes.length > 0 && onRemoveQuote && (
               <ComposerQuoteChips
@@ -415,6 +466,7 @@ export function CreateComposer({
             {hasHostPopover()
               ? (
                 <ComposerMarkdownEditor
+                  ref={editorRef}
                   embedded
                   className='cx-composer-editor'
                   aria-label={t('message')}
@@ -422,34 +474,33 @@ export function CreateComposer({
                   disabled={busy}
                   maxLength={24000}
                   value={draft.text}
-                  onValueChange={text => onDraftChange({ ...draft, text })}
-                  onKeyDown={e => {
-                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                      if (!sendDisabled) {
-                        e.preventDefault()
-                        onSend()
-                      }
-                    }
+                  onValueChange={text => {
+                    onDraftChange({ ...draft, text })
+                    workspaceMentions.handleTextChange(text)
                   }}
+                  onSelectionChange={workspaceMentions.handleSelectionChange}
+                  onKeyDown={e =>
+                    handleComposerKeyDown(
+                      e,
+                      () => editorRef.current?.getSelection() ?? { start: 0, end: 0 },
+                    )}
                 />
               )
               : (
                 <textarea
+                  ref={textareaRef}
                   className='cx-composer-textarea'
                   aria-label={t('message')}
                   placeholder={t('message.placeholder')}
                   disabled={busy}
                   value={draft.text}
                   maxLength={24000}
-                  onChange={e => onDraftChange({ ...draft, text: e.currentTarget.value })}
-                  onKeyDown={e => {
-                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                      if (!sendDisabled) {
-                        e.preventDefault()
-                        onSend()
-                      }
-                    }
+                  onChange={e => {
+                    onDraftChange({ ...draft, text: e.currentTarget.value })
+                    workspaceMentions.handleTextareaChange(e)
                   }}
+                  onSelect={workspaceMentions.handleTextareaSelect}
+                  onKeyDown={e => handleComposerKeyDown(e)}
                 />
               )}
             {showNote && (
@@ -522,6 +573,18 @@ export function CreateComposer({
                         >
                           <span>{t('add.note')}</span>
                         </button>
+                        <WorkspaceMentionMenuItem
+                          t={t}
+                          hasWorkspace={workspaceMentions.hasWorkspace}
+                          disabled={busy}
+                          disabledReason={isCloudSelected || workspace.kind === 'ssh'
+                            ? t('mentions.remote.unavailable')
+                            : t('mentions.no.workspace')}
+                          onSelect={() => {
+                            setOpenMenu(null)
+                            workspaceMentions.openBrowsePicker()
+                          }}
+                        />
                         {filesController.capability.canSelectText
                           ? (
                             <button

@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { CordisXPlatform, CordisXPlatformSessionRef, CordisXSessionProjection } from 'cordisx/contracts'
 import type { Field } from './prefix.js'
 import type { CordisXStagedAttachment } from './staged-attachments.js'
+import type { HostFileReferencePayload } from './workspace-mentions.js'
 
 export type Ref = CordisXPlatformSessionRef
 export const key = (r: Ref) => JSON.stringify([r.providerId, r.remoteSessionId])
@@ -481,9 +482,14 @@ const valid = (v: unknown): v is RecordData => {
           || d.receipt.turnOutcome === 'completed'
           || d.receipt.turnOutcome === 'failed'))
 }
-export function outgoing(draft: Draft) {
-  if (!draft.text.trim() || draft.text.length > 24000 || draft.note.length > 4000) throw Error('invalid.text')
-  return draft.note ? draft.text + '\n\n[' + (draft.noteLabel ?? '用户批注') + ']\n' + draft.note : draft.text
+export function outgoing(draft: Draft, options?: { readonly allowEmptyText?: boolean }) {
+  const allowEmpty = Boolean(options?.allowEmptyText)
+  if ((!allowEmpty && !draft.text.trim()) || draft.text.length > 24000 || draft.note.length > 4000) {
+    throw Error('invalid.text')
+  }
+  if (!draft.note) return draft.text
+  const noteSection = '[' + (draft.noteLabel ?? '用户批注') + ']\n' + draft.note
+  return draft.text ? draft.text + '\n\n' + noteSection : noteSection
 }
 export function handoff(
   chat: CordisXSessionProjection,
@@ -646,11 +652,13 @@ type PlatformTurnsStagedCompat = {
   submit(
     input: Parameters<CordisXPlatform['turns']['submit']>[0] & {
       readonly stagedAttachments?: readonly CordisXStagedAttachment[]
+      readonly fileReferences?: readonly HostFileReferencePayload[]
     },
   ): ReturnType<CordisXPlatform['turns']['submit']>
   control(
     input: Parameters<CordisXPlatform['turns']['control']>[0] & {
       readonly stagedAttachments?: readonly CordisXStagedAttachment[]
+      readonly fileReferences?: readonly HostFileReferencePayload[]
     },
   ): ReturnType<CordisXPlatform['turns']['control']>
 }
@@ -665,9 +673,12 @@ export async function dispatch(
   live: () => boolean = () => true,
   draftEditVersion: string = book.currentDraftEditVersion(),
   stagedAttachments?: readonly CordisXStagedAttachment[],
+  fileReferences?: readonly HostFileReferencePayload[],
 ) {
   const hasStaged = !!stagedAttachments && stagedAttachments.length > 0
-  const run = active(chat), ref = chat.ref, message = hasStaged ? outgoingAllowingEmpty(draft) : outgoing(draft)
+  const hasFileRefs = !!fileReferences && fileReferences.length > 0
+  const run = active(chat), ref = chat.ref
+  const message = hasStaged || hasFileRefs ? outgoingAllowingEmpty(draft) : outgoing(draft)
   if (chat.state !== 'active' || chat.turns.some(t => t.state === 'unknown') || (mode === 'steer' ? !run : !!run)) {
     throw Error('chat.changed')
   }
@@ -698,6 +709,7 @@ export async function dispatch(
       session: ref,
       message,
       ...(hasStaged ? { stagedAttachments } : {}),
+      ...(hasFileRefs ? { fileReferences } : {}),
     })
     : await turnsCompat.control({
       action: 'steer',
@@ -705,6 +717,7 @@ export async function dispatch(
       turnId: run!.id,
       message,
       ...(hasStaged ? { stagedAttachments } : {}),
+      ...(hasFileRefs ? { fileReferences } : {}),
     })
   if (!result.ok) {
     if (definite(result.error.code)) {

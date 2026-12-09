@@ -22,6 +22,7 @@ import type { RuntimeTarget } from './runtime-targets.js'
 import { active, dispatch, type Draft, type Notebook, observe, outgoing, type Ref, same, sameDraft } from './session.js'
 import type { CordisXStagedAttachment } from './staged-attachments.js'
 import { planTarget, type TargetSelection } from './target-selection.js'
+import { composeOutgoingDraftWithFileReferences, type HostFileReferencePayload } from './workspace-mentions.js'
 
 export type SendSessionWithFilesOutcome =
   | {
@@ -370,6 +371,7 @@ export async function sendSessionTextTurn(input: {
   readonly target: Ref
   readonly source: Draft
   readonly stagedAttachments?: readonly CordisXStagedAttachment[]
+  readonly fileReferences?: readonly HostFileReferencePayload[]
   readonly mode: 'send' | 'steer' | 'queue'
   readonly models: readonly CordisXModelDescriptor[]
   readonly runtimeTargets: readonly RuntimeTarget[]
@@ -398,6 +400,7 @@ export async function sendSessionTextTurn(input: {
     target,
     source,
     stagedAttachments,
+    fileReferences,
     mode,
     models,
     runtimeTargets,
@@ -414,11 +417,12 @@ export async function sendSessionTextTurn(input: {
 
   const draftEditVersion = book.currentDraftEditVersion()
   const hasStaged = !!stagedAttachments && stagedAttachments.length > 0
+  const hasFileRefs = Boolean(fileReferences && fileReferences.length > 0)
   if (hasStaged) {
     if (mode === 'queue') throw Error('attach.block.running')
     formatTurnMessageWithFiles(source)
   } else {
-    outgoing(source)
+    outgoing(source, { allowEmptyText: hasFileRefs })
   }
   await book.saveDraft(source, 'system')
   let c = await read()
@@ -429,6 +433,17 @@ export async function sendSessionTextTurn(input: {
   const plan = planTarget(c, activeChoice, models, caps.includes('tasks.control'), latestAppliedEffort)
   if (plan.kind === 'continuation') {
     if (mode !== 'send') throw Error('target.busy')
+    const contDraft = hasFileRefs
+      ? (() => {
+        const folded = composeOutgoingDraftWithFileReferences({
+          draft: source,
+          references: fileReferences!,
+          structuredSupported: false,
+        })
+        if (!folded.ok) throw Error('invalid.text')
+        return folded.source
+      })()
+      : source
     const outcome = await runConversationContinuation({
       platform,
       documents,
@@ -437,7 +452,7 @@ export async function sendSessionTextTurn(input: {
       targetModel: plan.model,
       requestedEffort: plan.effort,
       runtimeTargets,
-      draft: source,
+      draft: contDraft,
       draftEditVersion,
       live,
     })
@@ -507,9 +522,20 @@ export async function sendSessionTextTurn(input: {
   if (mode === 'queue') {
     const turn = active(c)
     if (!turn) throw Error('turn.ended')
+    const queuedDraft = hasFileRefs
+      ? (() => {
+        const folded = composeOutgoingDraftWithFileReferences({
+          draft: source,
+          references: fileReferences!,
+          structuredSupported: false,
+        })
+        if (!folded.ok) throw Error('invalid.text')
+        return folded.source
+      })()
+      : source
     await book.change(d => {
       if (d.queue.length >= 8) throw Error('queue.full')
-      d.queue.push({ id: crypto.randomUUID(), draft: source, after: turn.id })
+      d.queue.push({ id: crypto.randomUUID(), draft: queuedDraft, after: turn.id })
       if (live() && book.currentDraftEditVersion() === draftEditVersion && sameDraft(d.draft, source)) {
         d.draft = { text: '', note: '' }
       }
@@ -526,6 +552,7 @@ export async function sendSessionTextTurn(input: {
       live,
       draftEditVersion,
       hasStaged ? stagedAttachments : undefined,
+      hasFileRefs ? fileReferences : undefined,
     )
     if (book.currentDraftEditVersion() === draftEditVersion) onSubmitted?.()
   }

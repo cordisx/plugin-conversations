@@ -1,4 +1,4 @@
-import type { CordisXModelDescriptor, CordisXSessionSummary } from 'cordisx/contracts'
+import type { CordisXModelDescriptor, CordisXPlatform, CordisXSessionSummary } from 'cordisx/contracts'
 import * as cordisxUi from 'cordisx/ui'
 import type { ProviderIconMap } from './brand-icons.js'
 import { CreateComposer } from './create-composer.js'
@@ -9,6 +9,7 @@ import type { QuoteChip } from './quote-attachment.js'
 import { pickDefaultTarget, pickInitialLocalCwd, type RuntimeTarget } from './runtime-targets.js'
 import type { Draft, Ref } from './session.js'
 import type { ComposerFilesController } from './use-composer-files.js'
+import type { WorkspaceFileReference } from './workspace-mentions.js'
 import { modelSelectionKey } from './create-composer.js'
 
 const { Button, Icon } = cordisxUi
@@ -44,6 +45,7 @@ export function resolveCreateHydrationDefaults(input: {
 
 type Props = {
   readonly t: Copy
+  readonly platform?: CordisXPlatform
   readonly showExpandListButton: boolean
   readonly models: readonly CordisXModelDescriptor[]
   readonly sessions: readonly CordisXSessionSummary[]
@@ -63,6 +65,8 @@ type Props = {
   readonly onDraftChange: (next: Draft) => void
   readonly quotes?: readonly QuoteChip[]
   readonly onRemoveQuote?: (id: string) => void
+  readonly fileReferences?: readonly WorkspaceFileReference[]
+  readonly onFileReferencesChange?: (next: readonly WorkspaceFileReference[]) => void
   readonly filesController: ComposerFilesController
   readonly busy: boolean
   readonly pending: boolean
@@ -75,6 +79,7 @@ type Props = {
 
 export function OverviewCreatePane({
   t,
+  platform,
   showExpandListButton,
   models,
   sessions,
@@ -94,6 +99,8 @@ export function OverviewCreatePane({
   onDraftChange,
   quotes,
   onRemoveQuote,
+  fileReferences,
+  onFileReferencesChange,
   filesController,
   busy,
   pending,
@@ -148,6 +155,7 @@ export function OverviewCreatePane({
       </header>
       <CreateComposer
         t={t}
+        platform={platform}
         models={models}
         sessions={sessions}
         runtimeTargets={runtimeTargets}
@@ -166,6 +174,8 @@ export function OverviewCreatePane({
         onDraftChange={onDraftChange}
         quotes={quotes}
         onRemoveQuote={onRemoveQuote}
+        fileReferences={fileReferences}
+        onFileReferencesChange={onFileReferencesChange}
         filesController={filesController}
         busy={busy}
         pending={pending}
