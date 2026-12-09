@@ -12,6 +12,14 @@ import {
 import { RuntimeGlyph, SelectedCheck, TriggerCaret } from './brand-icons.js'
 import { ExecutionPermissionMenu, readObservedExecutionPolicy } from './execution-permission-menu.js'
 import {
+  lookupRuntimeDefaultPolicy,
+  readLastExecutionPreset,
+  readSessionDefaultExecutionPolicy,
+  type RuntimeDefaultPolicyMap,
+  type SessionExecutionPresetId,
+  writeLastExecutionPreset,
+} from './execution-policy-preference.js'
+import {
   HostSessionExecutionPolicyControl,
   type HostSessionExecutionPolicyObservationRecovery,
   resolveSessionExecutionPolicyControl,
@@ -179,6 +187,7 @@ export function RuntimeIconSwitcher({
             ref={triggerRef}
             type='button'
             className='cx-subcard-runtime-btn'
+            data-icon-only='true'
             aria-label={accessibleLabel}
             aria-describedby={tooltipId}
             aria-haspopup='listbox'
@@ -201,7 +210,6 @@ export function RuntimeIconSwitcher({
             }}
           >
             <RuntimeGlyph runtimeId={activeRuntimeId} size={16} />
-            <span className='cx-subcard-runtime-label'>{activeRuntimeLabel ?? t('runtime.short')}</span>
             <TriggerCaret />
           </button>
         }
@@ -255,12 +263,16 @@ export function ComposerSubcard({
 export function ChatPermissionControl({
   t,
   chat,
+  runtimeTargets = [],
+  runtimeDefaultPolicies,
   busy,
   policyRecovery,
   onPolicyUpdated,
 }: {
   readonly t: Copy
   readonly chat?: CordisXSessionProjection
+  readonly runtimeTargets?: readonly RuntimeTarget[]
+  readonly runtimeDefaultPolicies?: RuntimeDefaultPolicyMap
   readonly busy: boolean
   readonly policyRecovery?: HostSessionExecutionPolicyObservationRecovery
   readonly onPolicyUpdated?: () => void | Promise<void>
@@ -268,6 +280,16 @@ export function ChatPermissionControl({
   const [open, setOpen] = useState(false)
   const anchorRef = useRef<HTMLSpanElement>(null)
   const permissionBtnRef = useRef<HTMLButtonElement>(null)
+
+  const resolvedRuntime = chat ? resolveSessionRuntime(runtimeTargets, chat) : undefined
+  const effectiveRuntimeId = resolvedRuntime?.runtimeId
+  const [selectedPreset, setSelectedPreset] = useState<SessionExecutionPresetId | undefined>(() =>
+    readLastExecutionPreset(effectiveRuntimeId)
+  )
+
+  useEffect(() => {
+    setSelectedPreset(readLastExecutionPreset(effectiveRuntimeId))
+  }, [effectiveRuntimeId, chat?.ref.providerId, chat?.ref.remoteSessionId])
 
   useEffect(() => {
     if (!open || hasHostPopover()) return
@@ -290,8 +312,15 @@ export function ChatPermissionControl({
   }, [open])
 
   const observedPolicy = readObservedExecutionPolicy(chat)
+  const defaultPolicy = readSessionDefaultExecutionPolicy(chat)
+    ?? lookupRuntimeDefaultPolicy(runtimeDefaultPolicies, effectiveRuntimeId)
   const useHostPolicyControl = Boolean(chat && resolveSessionExecutionPolicyControl())
   const inferredLocale = t('send') === '发送' ? 'zh-CN' : 'en'
+
+  const handlePresetChange = (preset: SessionExecutionPresetId) => {
+    writeLastExecutionPreset(preset, effectiveRuntimeId)
+    setSelectedPreset(preset)
+  }
 
   if (useHostPolicyControl && chat) {
     return (
@@ -299,6 +328,10 @@ export function ChatPermissionControl({
         className='cx-permission-trigger-inline'
         session={chat.ref}
         policy={observedPolicy}
+        runtimeId={effectiveRuntimeId}
+        defaultPolicy={defaultPolicy}
+        selectedPreset={selectedPreset}
+        onPresetChange={handlePresetChange}
         locale={inferredLocale}
         disabled={busy}
         observationRecovery={policyRecovery}
@@ -312,6 +345,10 @@ export function ChatPermissionControl({
       <ExecutionPermissionMenu
         t={t}
         policy={observedPolicy}
+        runtimeId={effectiveRuntimeId}
+        defaultPolicy={defaultPolicy}
+        selectedPreset={selectedPreset}
+        onSelectPreset={handlePresetChange}
         open={open}
         onOpenChange={setOpen}
         triggerRef={permissionBtnRef}

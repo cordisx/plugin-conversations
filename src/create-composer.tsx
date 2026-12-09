@@ -8,6 +8,13 @@ import type { ComposerFilesController } from './use-composer-files.js'
 import { type Choices, defaults } from './create-settings.js'
 import { type CreateOpenMenu, CreateTargetMenus } from './create-target-menus.js'
 import { ExecutionPermissionMenu } from './execution-permission-menu.js'
+import {
+  lookupRuntimeDefaultPolicy,
+  readLastExecutionPreset,
+  type RuntimeDefaultPolicyMap,
+  type SessionExecutionPresetId,
+  writeLastExecutionPreset,
+} from './execution-policy-preference.js'
 import { ComposerPopover, hasHostPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
 import {
@@ -48,6 +55,7 @@ type Props = {
   models: readonly CordisXModelDescriptor[]
   sessions?: readonly CordisXSessionSummary[]
   runtimeTargets?: readonly RuntimeTarget[]
+  runtimeDefaultPolicies?: RuntimeDefaultPolicyMap
   providerIcons?: ProviderIconMap
   providerFilter: string
   setProviderFilter: (providerId: string) => void
@@ -72,6 +80,7 @@ export function CreateComposer({
   models,
   sessions = [],
   runtimeTargets = [],
+  runtimeDefaultPolicies,
   providerIcons,
   providerFilter,
   setProviderFilter,
@@ -164,6 +173,13 @@ export function CreateComposer({
     }))
     : []
   const activeRuntimeId = matchedTarget?.runtimeId ?? defaultTarget?.runtimeId
+  const [selectedPermissionPreset, setSelectedPermissionPreset] = useState<SessionExecutionPresetId | undefined>(() =>
+    readLastExecutionPreset(activeRuntimeId)
+  )
+  useEffect(() => {
+    setSelectedPermissionPreset(readLastExecutionPreset(activeRuntimeId))
+  }, [activeRuntimeId])
+  const activeRuntimeDefaultPolicy = lookupRuntimeDefaultPolicy(runtimeDefaultPolicies, activeRuntimeId)
   const runtimeScopedTargets = activeRuntimeId
     ? runtimeTargets.filter(rt => rt.runtimeId === activeRuntimeId)
     : runtimeTargets
@@ -527,6 +543,13 @@ export function CreateComposer({
                 <ExecutionPermissionMenu
                   t={t}
                   policy={undefined}
+                  runtimeId={activeRuntimeId}
+                  defaultPolicy={activeRuntimeDefaultPolicy}
+                  selectedPreset={selectedPermissionPreset}
+                  onSelectPreset={preset => {
+                    writeLastExecutionPreset(preset, activeRuntimeId)
+                    setSelectedPermissionPreset(preset)
+                  }}
                   open={openMenu === 'permission'}
                   onOpenChange={next => setOpenMenu(next ? 'permission' : null)}
                   triggerRef={permissionBtnRef}

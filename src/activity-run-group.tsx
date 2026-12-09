@@ -1,0 +1,378 @@
+import type { CordisXTaskContentItem, CordisXTurnProjection } from 'cordisx/contracts'
+import { useEffect, useRef, useState } from 'cordisx/react'
+import {
+  resolveActivityProjection,
+  type ResolvedActivityDisplayState,
+  type ResolvedActivityProjection,
+} from './history-activity.js'
+import { type Copy, stateLabel } from './locales.js'
+import './activity-run.css'
+
+export type ActivityRunEntry = {
+  readonly item: CordisXTaskContentItem
+  readonly itemIndex: number
+  readonly projection: ResolvedActivityProjection
+}
+
+export type TurnItemSegment =
+  | { readonly kind: 'message'; readonly item: CordisXTaskContentItem; readonly itemIndex: number }
+  | { readonly kind: 'standalone'; readonly item: CordisXTaskContentItem; readonly itemIndex: number }
+  | { readonly kind: 'activity-run'; readonly id: string; readonly entries: readonly ActivityRunEntry[] }
+
+/** Strip leading/trailing markdown emphasis markers so collapsed single-line previews stay clean. */
+export function stripMarkdownPreview(text: string | undefined, max = 72): string | undefined {
+  if (!text) return undefined
+  const raw = text.split(/\r?\n/u).find(line => line.trim().length > 0)?.trim()
+  if (!raw) return undefined
+  const cleaned = raw
+    .replace(/^#{1,6}\s+/u, '')
+    .replace(/\*\*(.+?)\*\*/gu, '$1')
+    .replace(/__(.+?)__/gu, '$1')
+    .replace(/`([^`]+)`/gu, '$1')
+    .replace(/^\*+|\*+$/gu, '')
+    .trim()
+  if (!cleaned) return undefined
+  return cleaned.length > max ? `${cleaned.slice(0, max - 1)}…` : cleaned
+}
+
+/**
+ * Partition turn items into user/assistant messages, collapsible consecutive activity runs
+ * (`tool`, `reasoning`, `compaction`), and standalone hard `error` / `unknown` items.
+ */
+export function groupTurnItems(
+  items: readonly CordisXTaskContentItem[],
+  turnState: CordisXTurnProjection['state'],
+): readonly TurnItemSegment[] {
+  const lastActivityIndex = items.findLastIndex(
+    i => i.kind !== 'user-message' && i.kind !== 'assistant-message',
+  )
+  const segments: TurnItemSegment[] = []
+  let runBuffer: ActivityRunEntry[] = []
+
+  const flushRun = () => {
+    if (runBuffer.length === 0) return
+    segments.push({
+      kind: 'activity-run',
+      id: `run:${runBuffer[0]!.item.id}`,
+      entries: runBuffer,
+    })
+    runBuffer = []
+  }
+
+  for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
+    const item = items[itemIndex]!
+    if (item.kind === 'user-message' || item.kind === 'assistant-message') {
+      flushRun()
+      segments.push({ kind: 'message', item, itemIndex })
+      continue
+    }
+    const projection = resolveActivityProjection(
+      item,
+      turnState,
+      turnState === 'in-progress' && itemIndex === lastActivityIndex,
+    )
+    if (projection.kind === 'error' || projection.kind === 'unknown') {
+      flushRun()
+      segments.push({ kind: 'standalone', item, itemIndex })
+      continue
+    }
+    runBuffer.push({ item, itemIndex, projection })
+  }
+  flushRun()
+  return segments
+}
+
+function formatActivityStatus(status: ResolvedActivityDisplayState, t: Copy): string {
+  if (status === 'declined') return t('activity.status.declined')
+  return stateLabel(status, t)
+}
+
+function isZhCopy(t: Copy): boolean {
+  return t('activity.run.completed') === '已完成'
+}
+
+/** Produce a compact Codex-style single-line summary for a collapsed activity run. */
+export function summarizeActivityRun(
+  entries: readonly ActivityRunEntry[],
+  turnState: CordisXTurnProjection['state'],
+  isLiveActiveRun: boolean,
+  t: Copy,
+): {
+  readonly label: string
+  readonly live: boolean
+  readonly hasIssue: boolean
+} {
+  const zh = isZhCopy(t)
+  const latest = entries.at(-1)
+  const failedCount = entries.filter(
+    e => e.projection.state === 'failed' || e.projection.state === 'declined',
+  ).length
+  const hasIssue = failedCount > 0
+
+  if (isLiveActiveRun && latest) {
+    const latestPreview = stripMarkdownPreview(latest.item.text, 56)
+    const activeBase = latest.projection.kind === 'reasoning'
+      ? (latestPreview ? `${t('activity.run.thinking')} · ${latestPreview}` : `${t('activity.run.thinking')}…`)
+      : latest.projection.kind === 'tool'
+      ? (latest.projection.name
+        ? `${t('activity.run.running')} ${latest.projection.name}`
+        : `${t('activity.run.running')}…`)
+      : t('activity.compaction')
+    const suffix = entries.length > 1
+      ? (zh ? ` · ${entries.length} 步` : ` · ${entries.length} steps`)
+      : ''
+    return { label: `${activeBase}${suffix}`, live: true, hasIssue }
+  }
+
+  if (entries.length === 1 && latest) {
+    const preview = stripMarkdownPreview(latest.item.text, 64)
+    if (latest.projection.kind === 'reasoning') {
+      const prefix = turnState === 'completed' ? t('activity.run.thought') : t('reasoning.event')
+      return {
+        label: preview ? `${prefix} · ${preview}` : prefix,
+        live: false,
+        hasIssue,
+      }
+    }
+    if (latest.projection.kind === 'compaction') {
+      return { label: t('activity.compaction'), live: false, hasIssue }
+    }
+    const toolName = latest.projection.name
+    const isCompleted = latest.projection.state === 'completed' || turnState === 'completed'
+    const base = toolName
+      ? (isCompleted ? `${t('activity.run.ran')} ${toolName}` : `${t('tool.event')} · ${toolName}`)
+      : (preview && preview !== toolName ? `${t('tool.event')} · ${preview}` : t('tool.event'))
+    const issueSuffix = latest.projection.state === 'failed' || latest.projection.state === 'declined'
+      ? ` · ${formatActivityStatus(latest.projection.state, t)}`
+      : ''
+    return { label: `${base}${issueSuffix}`, live: false, hasIssue }
+  }
+
+  let toolCount = 0
+  let reasoningCount = 0
+  let compactionCount = 0
+  for (const entry of entries) {
+    if (entry.projection.kind === 'tool') toolCount += 1
+    else if (entry.projection.kind === 'reasoning') reasoningCount += 1
+    else if (entry.projection.kind === 'compaction') compactionCount += 1
+  }
+
+  const parts: string[] = []
+  if (toolCount > 0) {
+    parts.push(
+      zh
+        ? `${toolCount} ${t('activity.run.tool.unit')}`
+        : `${toolCount} ${toolCount === 1 ? t('activity.run.tool.one') : t('activity.run.tool.unit')}`,
+    )
+  }
+  if (reasoningCount > 0) {
+    parts.push(
+      zh
+        ? `${reasoningCount} ${t('activity.run.reasoning.unit')}`
+        : `${reasoningCount} ${
+          reasoningCount === 1 ? t('activity.run.reasoning.one') : t('activity.run.reasoning.unit')
+        }`,
+    )
+  }
+  if (compactionCount > 0) {
+    parts.push(t('activity.compaction'))
+  }
+  if (failedCount > 0) {
+    parts.push(
+      zh ? `${failedCount} ${t('activity.run.failed.unit')}` : `${failedCount} ${t('activity.run.failed.unit')}`,
+    )
+  }
+
+  const allExplicitlyCompleted = entries.every(e => e.projection.state === 'completed')
+  const showCompletedPrefix = (turnState === 'completed' || allExplicitlyCompleted) && !hasIssue
+  const joined = parts.join(' · ')
+  const label = showCompletedPrefix ? `${t('activity.run.completed')} ${joined}` : joined
+  return { label, live: false, hasIssue }
+}
+
+function RunChevron({ expanded }: { readonly expanded: boolean }) {
+  return (
+    <svg
+      className='cx-activity-run-chevron'
+      data-expanded={expanded ? 'true' : undefined}
+      viewBox='0 0 12 12'
+      fill='none'
+      aria-hidden='true'
+    >
+      <path
+        d='M4.25 2.75L7.5 6L4.25 9.25'
+        stroke='currentColor'
+        strokeWidth='1.5'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}
+
+function StepIcon({ kind }: { readonly kind: ResolvedActivityProjection['kind'] }) {
+  if (kind === 'tool') {
+    return (
+      <svg className='cx-activity-step-glyph' viewBox='0 0 14 14' fill='none' aria-hidden='true'>
+        <path
+          d='M2.5 4.25L5.25 7L2.5 9.75M6.75 9.75H11.5'
+          stroke='currentColor'
+          strokeWidth='1.4'
+          strokeLinecap='round'
+          strokeLinejoin='round'
+        />
+      </svg>
+    )
+  }
+  return (
+    <svg className='cx-activity-step-glyph' viewBox='0 0 14 14' fill='none' aria-hidden='true'>
+      <circle cx='7' cy='7' r='2.5' stroke='currentColor' strokeWidth='1.4' />
+    </svg>
+  )
+}
+
+function ActivityStepRow({
+  entry,
+  t,
+}: {
+  readonly entry: ActivityRunEntry
+  readonly t: Copy
+}) {
+  const { item, projection } = entry
+  const { kind, state: displayStatus, name, exitCode } = projection
+  const preview = stripMarkdownPreview(item.text, 80)
+  const title = kind === 'tool'
+    ? (name ?? t('tool.event'))
+    : kind === 'reasoning'
+    ? t('reasoning.event')
+    : t('activity.compaction')
+  const showPreview = Boolean(preview && preview !== name)
+  const exitText = exitCode !== undefined ? `${t('activity.exit.code')} ${exitCode}` : undefined
+  const showStatusBadge = displayStatus === 'failed' || displayStatus === 'declined' || displayStatus === 'in-progress'
+  const statusText = displayStatus ? formatActivityStatus(displayStatus, t) : undefined
+  const accessibleName = [title, exitText, statusText].filter(Boolean).join(' · ')
+  const defaultOpen = displayStatus === 'failed' || displayStatus === 'declined'
+
+  if (!item.text) {
+    return (
+      <div
+        className='cx-activity-step-static'
+        data-kind={kind}
+        data-status={displayStatus}
+        aria-label={accessibleName}
+      >
+        <StepIcon kind={kind} />
+        <span className='cx-activity-step-title'>{title}</span>
+        {exitText && <span className='cx-activity-exit'>{exitText}</span>}
+        {showStatusBadge && statusText && (
+          <span className='cx-activity-state' data-status={displayStatus}>{statusText}</span>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <details
+      className='cx-activity-step'
+      data-kind={kind}
+      data-status={displayStatus}
+      open={defaultOpen || undefined}
+    >
+      <summary className='cx-activity-step-summary' aria-label={accessibleName}>
+        <StepIcon kind={kind} />
+        <span className='cx-activity-step-title'>{title}</span>
+        {showPreview && <span className='cx-activity-step-preview'>{preview}</span>}
+        {(exitText || (showStatusBadge && statusText)) && (
+          <span className='cx-activity-step-badges'>
+            {exitText && <span className='cx-activity-exit'>{exitText}</span>}
+            {showStatusBadge && statusText && (
+              <span className='cx-activity-state' data-status={displayStatus}>{statusText}</span>
+            )}
+          </span>
+        )}
+      </summary>
+      <pre className='cx-chat-original cx-activity-step-body' data-kind={kind}>
+        {item.text}
+      </pre>
+    </details>
+  )
+}
+
+export function ActivityRunGroup({
+  entries,
+  turnState,
+  isLiveActiveRun,
+  t,
+}: {
+  readonly entries: readonly ActivityRunEntry[]
+  readonly turnState: CordisXTurnProjection['state']
+  readonly isLiveActiveRun: boolean
+  readonly t: Copy
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const userToggledRef = useRef(false)
+  const wasLiveRef = useRef(isLiveActiveRun)
+
+  useEffect(() => {
+    if (wasLiveRef.current && !isLiveActiveRun && !userToggledRef.current) {
+      setExpanded(false)
+    }
+    wasLiveRef.current = isLiveActiveRun
+  }, [isLiveActiveRun])
+
+  const summary = summarizeActivityRun(entries, turnState, isLiveActiveRun, t)
+  const singleEntry = entries.length === 1 ? entries[0] : undefined
+  const singleHasBody = Boolean(singleEntry?.item.text)
+  const isExpandable = entries.length > 1 || singleHasBody
+
+  const toggle = () => {
+    if (!isExpandable) return
+    userToggledRef.current = true
+    setExpanded(current => !current)
+  }
+
+  return (
+    <div
+      className='cx-activity-run'
+      data-expanded={expanded ? 'true' : 'false'}
+      data-live={summary.live ? 'true' : undefined}
+      data-has-issue={summary.hasIssue ? 'true' : undefined}
+      data-step-count={entries.length}
+    >
+      {isExpandable
+        ? (
+          <button
+            type='button'
+            className='cx-activity-run-toggle'
+            aria-expanded={expanded}
+            aria-label={summary.label}
+            onClick={toggle}
+          >
+            {summary.live && <span className='cx-activity-live-dot' aria-hidden='true' />}
+            <span className='cx-activity-run-label'>{summary.label}</span>
+            <RunChevron expanded={expanded} />
+          </button>
+        )
+        : (
+          <div className='cx-activity-run-static' role='status' aria-label={summary.label}>
+            {summary.live && <span className='cx-activity-live-dot' aria-hidden='true' />}
+            <span className='cx-activity-run-label'>{summary.label}</span>
+          </div>
+        )}
+
+      {expanded && singleEntry && singleHasBody && (
+        <div className='cx-activity-run-body' role='region' aria-label={t('activity.run.steps.label')}>
+          <pre className='cx-chat-original cx-activity-step-body' data-kind={singleEntry.projection.kind}>
+            {singleEntry.item.text}
+          </pre>
+        </div>
+      )}
+
+      {expanded && entries.length > 1 && (
+        <div className='cx-activity-run-list' role='region' aria-label={t('activity.run.steps.label')}>
+          {entries.map(entry => <ActivityStepRow key={entry.item.id} entry={entry} t={t} />)}
+        </div>
+      )}
+    </div>
+  )
+}

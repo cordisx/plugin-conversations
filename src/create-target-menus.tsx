@@ -189,7 +189,8 @@ export function CreateTargetMenus({
           <button
             ref={providerBtnRef}
             type='button'
-            className='cx-model-trigger'
+            className='cx-model-trigger cx-trigger-icon-only'
+            data-icon-only='true'
             aria-label={`${t('provider')}: ${providerLabelText}`}
             title={`${t('provider')}: ${providerLabelText}`}
             aria-haspopup='menu'
@@ -201,8 +202,8 @@ export function CreateTargetMenus({
             <ProviderGlyph
               providerId={activeProviderKey}
               icon={providerIcons?.get(activeProviderKey)?.icon}
+              size={16}
             />
-            <span className='cx-model-trigger-label'>{providerLabelText}</span>
             <TriggerCaret />
           </button>
         }

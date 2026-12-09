@@ -157,6 +157,7 @@ export function ConversationCard({
   }
 
   const handleContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
+    event.stopPropagation()
     controllerRef.current?.handleContextMenu(event)
   }
 

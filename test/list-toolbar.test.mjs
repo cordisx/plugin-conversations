@@ -6,8 +6,8 @@ import './source-imports.mjs'
 
 const { messages } = await import('../src/locales.ts')
 
-async function loadListToolbarHelpers() {
-  const source = await readFile(new URL('../src/list-toolbar.tsx', import.meta.url), 'utf8')
+async function loadMoreMenuHelpers() {
+  const source = await readFile(new URL('../src/sidebar-more-menu.tsx', import.meta.url), 'utf8')
   const compiled = ts.transpileModule(source, {
     compilerOptions: {
       module: ts.ModuleKind.ESNext,
@@ -18,13 +18,14 @@ async function loadListToolbarHelpers() {
   }).outputText
   const cleaned = compiled
     .replace(/import[^\n]+;\n?/gu, '')
-    .replace(/export function ListToolbar[\s\S]*$/u, '')
+    .replace(/function SubmenuChevron[\s\S]*?(?=export function nextMenuItemIndex)/u, '')
+    .replace(/export function SidebarMoreMenu[\s\S]*$/u, '')
   return await import(`data:text/javascript;base64,${Buffer.from(cleaned).toString('base64')}`)
 }
 
-const { GROUP_MODES, nextGroupTabIndex, shouldUseCompactGroupTabs } = await loadListToolbarHelpers()
+const { GROUP_MODES, nextMenuItemIndex } = await loadMoreMenuHelpers()
 
-test('GROUP_MODES exposes all five grouping tabs with short visible labels, full accessible labels, and typed public cordisx/ui icon tokens', async () => {
+test('GROUP_MODES exposes all five grouping modes with short visible labels, full accessible labels, and typed public cordisx/ui icon tokens', async () => {
   assert.deepEqual(
     GROUP_MODES.map(item => [item.mode, item.icon, item.labelKey, item.shortLabelKey]),
     [
@@ -49,78 +50,32 @@ test('GROUP_MODES exposes all five grouping tabs with short visible labels, full
     GROUP_MODES.map(item => en[item.shortLabelKey]),
     ['Custom', 'Project', 'Runtime', 'Model', 'Tag'],
   )
-  const source = await readFile(new URL('../src/list-toolbar.tsx', import.meta.url), 'utf8')
-  assert.match(source, /readonly icon: IconProps\['name'\]/u)
-  assert.match(source, /cx-group-tabs-measure[\s\S]*t\(item\.shortLabelKey\)/u)
-  assert.match(source, /aria-label=\{fullLabel\}[\s\S]*title=\{fullLabel\}[\s\S]*\{visibleLabel\}/u)
-  assert.doesNotMatch(source, /\bas any\b|readonly icon: string/u)
+  assert.equal(zh['group.mode.menu'], '分组模式')
+  assert.equal(zh['archived.list'], '归档列表')
+
+  const [toolbarSource, moreMenuSource, toolbarCss] = await Promise.all([
+    readFile(new URL('../src/list-toolbar.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/sidebar-more-menu.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/list-toolbar.css', import.meta.url), 'utf8'),
+  ])
+  assert.match(moreMenuSource, /readonly icon: IconProps\['name'\]/u)
+  assert.doesNotMatch(moreMenuSource, /\bas any\b|readonly icon: string/u)
+  // Row 2 tab bar is completely removed; Grouping Mode submenu & Archived List live inside More menu.
+  assert.doesNotMatch(toolbarSource, /cx-list-toolbar|cx-group-tabs|cx-archived-toggle-btn/u)
+  assert.doesNotMatch(toolbarCss, /\.cx-list-toolbar\b|\.cx-group-tabs\b|\.cx-archived-toggle-btn\b/u)
+  assert.match(moreMenuSource, /t\('group\.mode\.menu'\)/u)
+  assert.match(moreMenuSource, /t\('archived\.list'\)/u)
+  assert.match(moreMenuSource, /role='menuitemradio'/u)
+  assert.match(moreMenuSource, /role='menuitemcheckbox'/u)
+  assert.match(moreMenuSource, /event\.key === 'ArrowRight'/u)
+  assert.match(moreMenuSource, /event\.key === 'ArrowLeft'/u)
 })
 
-test('shouldUseCompactGroupTabs switches all tabs uniformly based on real toolbar container width', () => {
-  // Narrow 280px middle column with 24px inline padding + 66px actions + 6px gap => 184px available < 292px full tabs.
-  assert.equal(
-    shouldUseCompactGroupTabs({
-      toolbarWidth: 280,
-      paddingInline: 24,
-      actionsWidth: 66,
-      tabsFullWidth: 292,
-      gap: 6,
-    }),
-    true,
-  )
-
-  // Wide 420px middle column => 324px available >= 292px full tabs -> show icon + label uniformly.
-  assert.equal(
-    shouldUseCompactGroupTabs({
-      toolbarWidth: 420,
-      paddingInline: 24,
-      actionsWidth: 66,
-      tabsFullWidth: 292,
-      gap: 6,
-    }),
-    false,
-  )
-
-  // Boundary exact fit (available === 292) keeps icon + label; 1px tighter switches uniformly to icon-only.
-  assert.equal(
-    shouldUseCompactGroupTabs({
-      toolbarWidth: 388,
-      paddingInline: 24,
-      actionsWidth: 66,
-      tabsFullWidth: 292,
-      gap: 6,
-    }),
-    false,
-  )
-  assert.equal(
-    shouldUseCompactGroupTabs({
-      toolbarWidth: 387,
-      paddingInline: 24,
-      actionsWidth: 66,
-      tabsFullWidth: 292,
-      gap: 6,
-    }),
-    true,
-  )
-
-  // Unmeasured zero-width container fails safe to compact icon-only.
-  assert.equal(
-    shouldUseCompactGroupTabs({
-      toolbarWidth: 0,
-      paddingInline: 24,
-      actionsWidth: 0,
-      tabsFullWidth: 292,
-      gap: 6,
-    }),
-    true,
-  )
-})
-
-test('nextGroupTabIndex supports wrapping ArrowLeft, ArrowRight, Home, and End navigation', () => {
-  assert.equal(nextGroupTabIndex(0, 'ArrowRight', 5), 1)
-  assert.equal(nextGroupTabIndex(4, 'ArrowRight', 5), 0)
-  assert.equal(nextGroupTabIndex(0, 'ArrowLeft', 5), 4)
-  assert.equal(nextGroupTabIndex(2, 'Home', 5), 0)
-  assert.equal(nextGroupTabIndex(0, 'End', 5), 4)
-  assert.equal(nextGroupTabIndex(1, 'Enter', 5), undefined)
+test('nextMenuItemIndex supports wrapping ArrowDown, ArrowUp, Home, and End navigation', () => {
+  assert.equal(nextMenuItemIndex(0, 'ArrowDown', 5), 1)
+  assert.equal(nextMenuItemIndex(4, 'ArrowDown', 5), 0)
+  assert.equal(nextMenuItemIndex(0, 'ArrowUp', 5), 4)
+  assert.equal(nextMenuItemIndex(2, 'Home', 5), 0)
+  assert.equal(nextMenuItemIndex(0, 'End', 5), 4)
+  assert.equal(nextMenuItemIndex(1, 'Enter', 5), undefined)
 })

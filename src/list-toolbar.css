@@ -1,4 +1,4 @@
-/* Standard two-row conversation sidebar header, collapsible search panel, and grouping sub-bar. */
+/* Single-row conversation sidebar header, More actions menu with grouping submenu, collapsible search panel, and archived banner. */
 
 .cx-sidebar-header {
   display: flex;
@@ -109,207 +109,62 @@
   outline-offset: 1px;
 }
 
-.cx-sidebar-more-menu {
-  min-width: 12.5rem;
+.cx-sidebar-more-popover {
+  position: fixed;
+  z-index: 2147483610;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 12.75rem;
+  max-width: min(17rem, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 16%, transparent));
+  border-radius: 11px;
+  background: var(--cx-surface-raised, var(--cx-surface, Canvas));
+  color: var(--cx-text, CanvasText);
+  box-shadow: 0 10px 30px var(--cx-shadow, rgb(0 0 0 / 28%));
+  visibility: hidden;
+  box-sizing: border-box;
+}
+
+.cx-sidebar-more-submenu {
+  z-index: 2147483611;
+  min-width: 10.5rem;
 }
 
 .cx-sidebar-more-item {
   justify-content: space-between;
+  gap: 10px;
 }
 
-.cx-list-toolbar {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  min-height: 38px;
-  box-sizing: border-box;
-  padding: 4px
-    calc(
-      var(--cx-sidebar-axis-start, 20px) +
-        var(--cx-sidebar-icon-size, 16px) / 2 -
-        14px
-    );
-  border-bottom: 1px solid
-    color-mix(in srgb, var(--cx-border, currentColor) 40%, transparent);
-  flex-shrink: 0;
-  min-width: 0;
-  overflow: visible;
+.cx-sidebar-group-trigger[aria-expanded="true"] {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
 }
 
-.cx-group-tabs {
+.cx-sidebar-more-trailing {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  min-width: 0;
+  gap: 5px;
   flex-shrink: 0;
 }
 
-.cx-group-tabs-measure {
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline-start: 0;
-  visibility: hidden;
-  pointer-events: none;
-  z-index: -1;
-}
-
-.cx-group-tabs-measure .cx-group-tab {
-  font-weight: 600;
-}
-
-.cx-group-tab {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 4px;
-  height: 28px;
-  padding: 0 7px 0 5px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--cx-muted, inherit);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  flex-shrink: 0;
-  box-sizing: border-box;
-  transition:
-    background-color 120ms ease,
-    border-color 120ms ease,
-    color 120ms ease;
-}
-
-.cx-group-tab[data-compact="true"] {
-  justify-content: center;
-  width: 28px;
-  padding: 0;
-  gap: 0;
-}
-
-.cx-group-tab[data-compact="true"] .cx-group-tab-label {
-  display: none;
-}
-
-.cx-group-tab-label {
-  line-height: 1.25;
-}
-
-.cx-group-tab:hover {
-  background: var(--cx-hover, color-mix(in srgb, currentColor 7%, transparent));
-  color: var(--cx-text, inherit);
-}
-
-.cx-group-tab[aria-selected="true"] {
-  border-color: color-mix(
-    in srgb,
-    var(--cx-border, currentColor) 75%,
-    transparent
-  );
-  background: var(
-    --cx-surface-raised,
-    var(--cx-hover, color-mix(in srgb, currentColor 10%, transparent))
-  );
-  color: var(--cx-text, inherit);
-  font-weight: 600;
-}
-
-.cx-group-tab:focus-visible {
-  outline: 2px solid var(--cx-focus, currentColor);
-  outline-offset: 1px;
-}
-
-.cx-group-tab[data-compact="true"]:is(:hover, :focus-visible)::after,
-.cx-archived-toggle-btn:is(:hover, :focus-visible)::after {
-  content: attr(data-tooltip);
-  position: absolute;
-  inset-block-start: calc(100% + 6px);
-  inset-inline-start: 50%;
-  transform: translateX(-50%);
-  z-index: 30;
-  padding: 4px 8px;
-  border: 1px solid
-    var(--cx-border, color-mix(in srgb, currentColor 18%, transparent));
-  border-radius: 7px;
-  background: var(--cx-surface-raised, var(--cx-surface, Canvas));
-  color: var(--cx-text, CanvasText);
-  box-shadow: 0 6px 18px
-    color-mix(in srgb, var(--cx-shadow, #000) 24%, transparent);
+.cx-sidebar-more-hint,
+.cx-sidebar-more-count {
   font-size: 11.5px;
-  font-weight: 500;
-  line-height: 1.3;
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-.cx-group-tab[data-compact="true"]:first-child:is(:hover, :focus-visible)::after {
-  inset-inline-start: 0;
-  transform: none;
-}
-
-.cx-archived-toggle-btn:is(:hover, :focus-visible)::after {
-  inset-inline-start: auto;
-  inset-inline-end: 0;
-  transform: none;
-}
-
-.cx-list-toolbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
-}
-
-.cx-archived-toggle-btn {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  min-width: 28px;
-  height: 28px;
-  min-height: 28px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: transparent;
   color: var(--cx-muted, inherit);
-  font: inherit;
-  cursor: pointer;
+  opacity: 0.85;
+}
+
+.cx-sidebar-submenu-chevron {
+  display: block;
+  width: 12px;
+  height: 12px;
+  color: var(--cx-muted, inherit);
+  opacity: 0.72;
   flex-shrink: 0;
-  box-sizing: border-box;
-  transition:
-    background-color 120ms ease,
-    border-color 120ms ease,
-    color 120ms ease;
-}
-
-.cx-archived-toggle-btn:hover {
-  background: var(--cx-hover, color-mix(in srgb, currentColor 7%, transparent));
-  color: var(--cx-text, inherit);
-}
-
-.cx-archived-toggle-btn[aria-pressed="true"] {
-  border-color: color-mix(
-    in srgb,
-    var(--cx-border, currentColor) 75%,
-    transparent
-  );
-  background: var(
-    --cx-surface-raised,
-    var(--cx-hover, color-mix(in srgb, currentColor 10%, transparent))
-  );
-  color: var(--cx-text, inherit);
-}
-
-.cx-archived-toggle-btn:focus-visible {
-  outline: 2px solid var(--cx-focus, currentColor);
-  outline-offset: 1px;
 }
 
 .cx-toolbar-icon {
@@ -439,9 +294,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cx-sidebar-icon-btn,
-  .cx-group-tab,
-  .cx-archived-toggle-btn {
+  .cx-sidebar-icon-btn {
     transition: none;
   }
 }

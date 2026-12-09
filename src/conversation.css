@@ -59,6 +59,7 @@
   min-width: 0;
 }
 .cx-chat-list {
+  --cx-sidebar-row-height: 34px;
   --cx-sidebar-icon-size: 16px;
   --cx-sidebar-icon-gap: 8px;
   --cx-sidebar-row-inset: 8px;

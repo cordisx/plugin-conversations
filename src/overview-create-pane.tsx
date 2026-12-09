@@ -3,6 +3,7 @@ import * as cordisxUi from 'cordisx/ui'
 import type { ProviderIconMap } from './brand-icons.js'
 import { CreateComposer } from './create-composer.js'
 import type { Choices } from './create-settings.js'
+import type { RuntimeDefaultPolicyMap } from './execution-policy-preference.js'
 import type { Copy } from './locales.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import type { Draft } from './session.js'
@@ -16,6 +17,7 @@ type Props = {
   readonly models: readonly CordisXModelDescriptor[]
   readonly sessions: readonly CordisXSessionSummary[]
   readonly runtimeTargets: readonly RuntimeTarget[]
+  readonly runtimeDefaultPolicies?: RuntimeDefaultPolicyMap
   readonly providerIcons?: ProviderIconMap
   readonly providerFilter: string
   readonly setProviderFilter: (providerId: string) => void
@@ -44,6 +46,7 @@ export function OverviewCreatePane({
   models,
   sessions,
   runtimeTargets,
+  runtimeDefaultPolicies,
   providerIcons,
   providerFilter,
   setProviderFilter,
@@ -113,6 +116,7 @@ export function OverviewCreatePane({
         models={models}
         sessions={sessions}
         runtimeTargets={runtimeTargets}
+        runtimeDefaultPolicies={runtimeDefaultPolicies}
         providerIcons={providerIcons}
         providerFilter={providerFilter}
         setProviderFilter={setProviderFilter}

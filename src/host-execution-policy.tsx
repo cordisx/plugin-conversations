@@ -1,6 +1,7 @@
 import type { ComponentType } from 'cordisx/react'
 import * as HostUI from 'cordisx/ui'
 import type { ObservedExecutionPolicy } from './execution-permission-menu.js'
+import type { RuntimeDefaultExecutionPolicy, SessionExecutionPresetId } from './execution-policy-preference.js'
 import type { ExecutionPolicyRecoveryState } from './execution-policy-recovery.js'
 import type { Ref } from './session.js'
 
@@ -17,6 +18,11 @@ export type HostSessionExecutionPolicyControlProps = {
   readonly className?: string
   readonly session?: Readonly<Ref>
   readonly policy?: ObservedExecutionPolicy
+  readonly runtimeId?: string
+  readonly defaultPolicy?: RuntimeDefaultExecutionPolicy
+  readonly selectedPreset?: SessionExecutionPresetId
+  readonly onPresetChange?: (preset: SessionExecutionPresetId, policy: RuntimeDefaultExecutionPolicy) => void
+  readonly readOnly?: boolean
   readonly locale?: string
   readonly disabled?: boolean
   readonly 'aria-label'?: string

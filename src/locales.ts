@@ -639,7 +639,7 @@ const strings = {
     '由已配置的自动审批/守护策略处理批准，非完全访问',
     'Uses configured auto-review or guardian approval; does not grant full access',
   ],
-  'permission.mode.full': ['完全访问', 'Full access'],
+  'permission.mode.full': ['完全访问权限', 'Full access'],
   'permission.mode.full.desc': [
     '完整访问且不询问审批（高权限）',
     'Full execution access without approval prompts (elevated)',

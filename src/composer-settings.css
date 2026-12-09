@@ -78,6 +78,24 @@
   text-align: start;
   cursor: default;
   opacity: 0.76;
+  box-sizing: border-box;
+}
+.cx-permission-option-selectable {
+  cursor: pointer;
+  opacity: 0.92;
+  transition: background-color 120ms ease, opacity 120ms ease;
+}
+.cx-permission-option-selectable:hover:not(:disabled) {
+  opacity: 1;
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+}
+.cx-permission-option-selectable:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: -2px;
+}
+.cx-permission-option-selectable:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 .cx-permission-option[data-selected="true"] {
   opacity: 1;

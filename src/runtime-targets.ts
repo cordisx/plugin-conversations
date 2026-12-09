@@ -303,9 +303,14 @@ type ModelsWithRuntimeTargets =
   & CordisXPlatform['models']
   & Partial<PlatformRuntimeModelsV1<CordisXModelDescriptor, unknown>>
 
-export async function fetchRuntimeTargets(
+export type RuntimeCatalogResult = {
+  readonly targets: readonly RuntimeTarget[]
+  readonly rawCatalog: unknown
+}
+
+export async function fetchRuntimeCatalog(
   platform: CordisXPlatform,
-): Promise<readonly RuntimeTarget[] | undefined> {
+): Promise<RuntimeCatalogResult | undefined> {
   const modelsApi: ModelsWithRuntimeTargets = platform.models
   if (typeof modelsApi.listRuntimeTargets !== 'function') return undefined
   try {
@@ -316,10 +321,20 @@ export async function fetchRuntimeTargets(
     ) {
       return undefined
     }
-    return result.value.targets
+    return {
+      targets: result.value.targets,
+      rawCatalog: result.value,
+    }
   } catch {
     return undefined
   }
+}
+
+export async function fetchRuntimeTargets(
+  platform: CordisXPlatform,
+): Promise<readonly RuntimeTarget[] | undefined> {
+  const catalog = await fetchRuntimeCatalog(platform)
+  return catalog?.targets
 }
 
 export function mergeRuntimeTargetModels(

@@ -11,8 +11,9 @@ import {
 } from './native-session-metadata.js'
 import type { OrganizationState } from './organization.js'
 import type { OrganizationStore } from './organization-store.js'
+import { readCatalogRuntimeDefaultPolicies, type RuntimeDefaultPolicyMap } from './execution-policy-preference.js'
 import {
-  fetchRuntimeTargets,
+  fetchRuntimeCatalog,
   mergeRuntimeTargetModels,
   pickDefaultTarget,
   type RuntimeTarget,
@@ -54,6 +55,7 @@ export function useOverviewCatalog({
   const [runtimeTargets, setRuntimeTargets] = useState<readonly RuntimeTarget[]>(
     () => initialCache?.runtimeTargets ?? [],
   )
+  const [runtimeDefaultPolicies, setRuntimeDefaultPolicies] = useState<RuntimeDefaultPolicyMap>({})
   const [sessions, setSessions] = useState<readonly CordisXSessionSummary[]>(() => initialCache?.sessions ?? [])
   const [archivedCatalogSessions, setArchivedCatalogSessions] = useState<readonly CordisXSessionSummary[]>(
     () => initialCache?.archivedCatalogSessions ?? [],
@@ -162,10 +164,12 @@ export function useOverviewCatalog({
   const refresh = async (append = false) => {
     const seq = ++refreshSeq.current
     if (!append && caps.includes('models.read')) {
-      void fetchRuntimeTargets(platform).then(targets => {
-        if (!liveRef.current || seq !== refreshSeq.current || targets === undefined) return
+      void fetchRuntimeCatalog(platform).then(catalogResult => {
+        if (!liveRef.current || seq !== refreshSeq.current || catalogResult === undefined) return
+        const { targets, rawCatalog } = catalogResult
         runtimeTargetsRef.current = targets
         setRuntimeTargets(targets)
+        setRuntimeDefaultPolicies(readCatalogRuntimeDefaultPolicies(rawCatalog))
         const merged = mergeRuntimeTargetModels(legacyModelsRef.current, targets)
         setModels(merged)
         writeCachedCatalogSnapshot(hostId, { runtimeTargets: targets, models: merged })
@@ -292,6 +296,7 @@ export function useOverviewCatalog({
     initialCachedOrg: initialCache?.org,
     models,
     runtimeTargets,
+    runtimeDefaultPolicies,
     sessions,
     setSessions,
     archivedCatalogSessions,

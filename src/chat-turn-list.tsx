@@ -1,6 +1,7 @@
 import type { CordisXSessionProjection } from 'cordisx/contracts'
 import { type KeyboardEvent as ReactKeyboardEvent, type RefObject, useEffect, useRef, useState } from 'cordisx/react'
 import { Button, Icon } from 'cordisx/ui'
+import { ActivityRunGroup, groupTurnItems } from './activity-run-group.js'
 import { ContinuationEventCard } from './continuation-event-card.js'
 import type { ResolvedContinuationView } from './continuation-history.js'
 import { extractHistoricalDraftCandidate, type HistoricalDraftCandidate } from './edit-as-draft.js'
@@ -511,9 +512,8 @@ export function ChatTurnList({
                     ? turn.items.findLast(i => i.kind === 'user-message' && Boolean(i.text?.trim()))?.text
                     : undefined
                   const showFooter = turn.state !== 'completed' || !!retryableText
-                  const lastActivityIndex = turn.items.findLastIndex(
-                    i => i.kind !== 'user-message' && i.kind !== 'assistant-message',
-                  )
+                  const segments = groupTurnItems(turn.items, turn.state)
+                  const lastRunIndex = segments.findLastIndex(segment => segment.kind === 'activity-run')
                   return (
                     <section
                       className='cx-turn'
@@ -524,18 +524,33 @@ export function ChatTurnList({
                       tabIndex={-1}
                     >
                       <div className='cx-turn-items'>
-                        {turn.items.map((item, itemIndex) => {
-                          if (item.kind !== 'user-message' && item.kind !== 'assistant-message') {
+                        {segments.map((segment, segmentIndex) => {
+                          if (segment.kind === 'activity-run') {
+                            const isLiveActiveRun = turn.state === 'in-progress'
+                              && segmentIndex === lastRunIndex
+                              && segment.entries.some(entry => entry.projection.state === 'in-progress')
                             return (
-                              <ProjectedActivity
-                                key={item.id}
-                                item={item}
+                              <ActivityRunGroup
+                                key={segment.id}
+                                entries={segment.entries}
                                 turnState={turn.state}
-                                isLatestInActiveTurn={turn.state === 'in-progress' && itemIndex === lastActivityIndex}
+                                isLiveActiveRun={isLiveActiveRun}
                                 t={t}
                               />
                             )
                           }
+                          if (segment.kind === 'standalone') {
+                            return (
+                              <ProjectedActivity
+                                key={segment.item.id}
+                                item={segment.item}
+                                turnState={turn.state}
+                                isLatestInActiveTurn={false}
+                                t={t}
+                              />
+                            )
+                          }
+                          const item = segment.item
                           const p = parseMessage(item.text ?? '')
                           const metadata = p.metadata
                           const shown = metadata ? originFields.filter(f => metadata[f]) : []

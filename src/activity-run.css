@@ -1,0 +1,219 @@
+/* Codex-style lightweight, borderless collapsible tool call and reasoning runs. */
+
+.cx-activity-run {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  max-width: min(46rem, 94%);
+  min-width: 0;
+}
+
+.cx-activity-run-toggle,
+.cx-activity-run-static {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 2px 6px 2px 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cx-muted, inherit);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: start;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.cx-activity-run-toggle {
+  cursor: pointer;
+  user-select: none;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+
+.cx-activity-run-toggle:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 6%, transparent));
+  color: var(--cx-text, inherit);
+}
+
+.cx-activity-run-toggle:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 1px;
+}
+
+.cx-activity-run[data-has-issue="true"] > .cx-activity-run-toggle {
+  color: var(--cx-warning, var(--cx-danger, inherit));
+}
+
+.cx-activity-run-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.cx-activity-run-chevron {
+  display: block;
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  opacity: 0.62;
+  transition:
+    transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 120ms ease;
+}
+
+.cx-activity-run-chevron[data-expanded="true"] {
+  transform: rotate(90deg);
+  opacity: 0.92;
+}
+
+.cx-activity-run-toggle:hover .cx-activity-run-chevron {
+  opacity: 0.92;
+}
+
+.cx-activity-live-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cx-primary, currentColor);
+  flex-shrink: 0;
+  animation: cx-activity-live-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes cx-activity-live-pulse {
+  0%, 100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.cx-activity-run-body,
+.cx-activity-run-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+  margin-inline-start: 6px;
+  padding-inline-start: 12px;
+  border-inline-start: 1.5px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 75%, transparent);
+  box-sizing: border-box;
+}
+
+.cx-activity-step {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.cx-activity-step-summary,
+.cx-activity-step-static {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  color: var(--cx-muted, inherit);
+  font-size: 12px;
+  line-height: 1.4;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.cx-activity-step-summary {
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.cx-activity-step-summary::-webkit-details-marker {
+  display: none;
+}
+
+.cx-activity-step-summary:hover,
+.cx-activity-step[open] > .cx-activity-step-summary {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 6%, transparent));
+  color: var(--cx-text, inherit);
+}
+
+.cx-activity-step-summary:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 1px;
+}
+
+.cx-activity-step-glyph {
+  display: block;
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  opacity: 0.68;
+}
+
+.cx-activity-step-title {
+  font-weight: 550;
+  flex-shrink: 0;
+}
+
+.cx-activity-step-preview {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.72;
+}
+
+.cx-activity-step-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+  flex-shrink: 0;
+}
+
+.cx-activity-step-body {
+  margin: 4px 0 6px 19px;
+  padding: 8px 10px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 65%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, currentColor 2.5%, transparent);
+  max-height: 14rem;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.cx-activity-run-body > .cx-activity-step-body {
+  margin: 2px 0 4px;
+}
+
+.cx-activity-step-body[data-kind="reasoning"] {
+  font-family: inherit;
+  color: var(--cx-muted, inherit);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-activity-run-toggle,
+  .cx-activity-run-chevron,
+  .cx-activity-step-summary {
+    transition: none;
+  }
+
+  .cx-activity-live-dot {
+    animation: none;
+    opacity: 0.8;
+  }
+}
