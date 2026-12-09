@@ -2,6 +2,7 @@ import type { CordisXModelDescriptor, CordisXPlatform, CordisXSessionSummary } f
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from 'cordisx/react'
 import { Button, type MarkdownEditorHandle } from 'cordisx/ui'
 import { PlusGlyph, type ProviderIconMap, SendArrow } from './brand-icons.js'
+import { ComposerAttachMenuIcon, ComposerNoteMenuIcon } from './chat-toolbar.js'
 import { attachUnavailableNoteKey, ComposerFileTray } from './composer-file-tray.js'
 import { ComposerMarkdownEditor } from './composer-markdown-editor.js'
 import { InlineQuotePreviewPopover, useCreateInlineQuotes } from './composer-quote-chips.js'
@@ -580,6 +581,8 @@ export function CreateComposer({
                           type='button'
                           role='menuitem'
                           className='cx-composer-menu-item'
+                          aria-pressed={showNote}
+                          title={t('add.note')}
                           onClick={() => {
                             setOpenMenu(null)
                             if (showNote && !draft.note) {
@@ -590,7 +593,8 @@ export function CreateComposer({
                             }
                           }}
                         >
-                          <span>{t('add.note')}</span>
+                          <ComposerNoteMenuIcon />
+                          <span className='cx-composer-menu-label'>{t('add.note')}</span>
                         </button>
                         <WorkspaceMentionMenuItem
                           t={t}
@@ -609,9 +613,7 @@ export function CreateComposer({
                             <button
                               type='button'
                               role='menuitem'
-                              className={attachHint
-                                ? 'cx-composer-menu-item cx-composer-menu-item-stacked'
-                                : 'cx-composer-menu-item'}
+                              className='cx-composer-menu-item'
                               disabled={busy}
                               title={attachHint ?? t('attach.file')}
                               onClick={() => {
@@ -619,8 +621,8 @@ export function CreateComposer({
                                 filesController.openFilePicker()
                               }}
                             >
-                              <span className='cx-menu-item-title'>{t('attach.file')}</span>
-                              {attachHint && <span className='cx-menu-item-note'>{attachHint}</span>}
+                              <ComposerAttachMenuIcon />
+                              <span className='cx-composer-menu-label'>{t('attach.file')}</span>
                             </button>
                           )
                           : (
@@ -632,9 +634,12 @@ export function CreateComposer({
                               aria-disabled='true'
                               title={t(attachUnavailableNoteKey(filesController.capability.unavailableReason))}
                             >
-                              <span className='cx-menu-item-title'>{t('attach.file')}</span>
-                              <span className='cx-menu-item-note'>
-                                {t(attachUnavailableNoteKey(filesController.capability.unavailableReason))}
+                              <ComposerAttachMenuIcon />
+                              <span className='cx-composer-menu-text'>
+                                <span className='cx-menu-item-title'>{t('attach.file')}</span>
+                                <span className='cx-menu-item-note'>
+                                  {t(attachUnavailableNoteKey(filesController.capability.unavailableReason))}
+                                </span>
                               </span>
                             </button>
                           )}

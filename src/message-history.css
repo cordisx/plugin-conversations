@@ -396,12 +396,6 @@
   border: 0;
 }
 
-.cx-composer-menu-item-stacked {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-}
-
 .cx-file-tray {
   display: flex;
   flex-direction: column;
