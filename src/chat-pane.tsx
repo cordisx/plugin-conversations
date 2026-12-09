@@ -21,7 +21,7 @@ import { ChatHeader } from './chat-header.js'
 import { ChatStatusTray } from './chat-status-tray.js'
 import { useExecutionPolicyRecovery } from './use-execution-policy-recovery.js'
 import { readNativeFastMode } from './reasoning-effort.js'
-import { useLiveSessionTurn } from './live-session-poll.js'
+import { streamScrollSignature, useLiveSessionTurnWithStream } from './live-session-stream.js'
 import { useChatHistory } from './use-chat-history.js'
 import { resolveContinuationService } from './continuation.js'
 import { buildUnifiedSessionTimeline } from './continuation-history.js'
@@ -243,7 +243,7 @@ export function ChatPane(
     runtimeTargets,
     onNavigateRef: onOpenLinkedSession,
   })
-  const liveTurn = useLiveSessionTurn({
+  const liveTurn = useLiveSessionTurnWithStream({
     t,
     platform,
     target,
@@ -306,7 +306,7 @@ export function ChatPane(
   const handleCommentMessage = (nextTarget: MessageCommentTarget) => messageAnnotations.openForTarget(nextTarget)
   const questions = chat ? questionCatalog(chat) : undefined
   const resumeNeeded = !!(chat && 'connectionState' in chat && chat.connectionState === 'resume-required')
-  const run = chat && active(chat)
+  const run = liveTurn.liveChat && active(liveTurn.liveChat)
   const activeSelection = targetState.activeSelection
   const latestSelectionRef = useRef(activeSelection)
   latestSelectionRef.current = activeSelection
@@ -520,9 +520,10 @@ export function ChatPane(
     if (recall.handleRecallKeyDown(e, readSel)) return
     triggerSubmitShortcut(e, caps.includes('turns.submit') && !submitDisabled, () => void send(run ? 'queue' : 'send'))
   }
+  const scrollSig = streamScrollSignature(displayedChat)
   useLayoutEffect(() => {
     if (stickBottom.current && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
-  }, [displayedChat?.turns.length, displayedChat?.turns.at(-1)?.items.length, displayedChat?.turns.at(-1)?.state])
+  }, [scrollSig])
   const showTraceStage = tracePanel.open && !!displayedChat
   const targetSessionKey = key(target)
   const multiSelect = useMessageMultiSelect(targetSessionKey)

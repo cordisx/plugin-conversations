@@ -1,0 +1,433 @@
+import type { CordisXPlatform, CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/contracts'
+import { type Dispatch, type RefObject, type SetStateAction, useEffect, useRef, useState } from 'cordisx/react'
+import type { ProjectedReadGate } from './archived-sessions.js'
+import { useLiveSessionTurn, type UseLiveSessionTurnInput } from './live-session-poll.js'
+import {
+  applySessionStatusEventToList,
+  applyStreamEventToProjection,
+  type CordisXTaskStreamEvent,
+  type CordisXTaskStreamSubscribeFn,
+  type CordisXTaskStreamSubscribeRequest,
+  getPlatformTasksSubscribe,
+  isTerminalTurnStatus,
+} from './live-session-stream-reducer.js'
+import { type PaginatedSessionProjection, readTaskPaginated } from './native-session-metadata.js'
+import type { SessionActions } from './session-actions.js'
+import { CHAT_TURNS_PAGE_LIMIT } from './session-cache.js'
+import { dispatch, nextQueued, type Notebook, observe, type Ref, same } from './session.js'
+
+export {
+  applySessionStatusEventToList,
+  applyStreamEventToProjection,
+  type CordisXSessionStatusStreamEvent,
+  type CordisXTaskStreamDeltaChannel,
+  type CordisXTaskStreamEvent,
+  type CordisXTaskStreamItemStatus,
+  type CordisXTaskStreamItemType,
+  type CordisXTaskStreamResyncReason,
+  type CordisXTaskStreamSessionStatus,
+  type CordisXTaskStreamSubscribeFn,
+  type CordisXTaskStreamSubscribeRequest,
+  type CordisXTaskStreamSubscribeResult,
+  type CordisXTaskStreamTurnStatus,
+  getPlatformTasksSubscribe,
+  isTerminalTurnStatus,
+  type StreamingTaskContentItem,
+  streamScrollSignature,
+} from './live-session-stream-reducer.js'
+
+async function acceptAndObserveProjection(input: {
+  readonly platform: CordisXPlatform
+  readonly book: Notebook | undefined
+  readonly projected: CordisXSessionProjection
+  readonly ticket: ReturnType<ProjectedReadGate['beginRead']>
+  readonly actionsRef: RefObject<SessionActions>
+  readonly aliveRef: RefObject<boolean>
+  readonly isEnded: () => boolean
+  readonly acceptRead: (
+    projected: CordisXSessionProjection,
+    ticket: ReturnType<ProjectedReadGate['beginRead']>,
+  ) => boolean
+  readonly onReadSucceeded?: (chat: CordisXSessionProjection) => void
+  readonly sync: () => void
+}): Promise<void> {
+  if (input.isEnded() || !input.aliveRef.current) return
+  if (!input.acceptRead(input.projected, input.ticket)) return
+  if (input.book) {
+    await observe(input.book, input.projected)
+    const queued = nextQueued(input.book, input.projected)
+    if (queued && !input.isEnded() && input.aliveRef.current && !input.actionsRef.current.pending) {
+      await dispatch(
+        input.platform,
+        input.book,
+        input.projected,
+        queued.draft,
+        'send',
+        queued,
+        () => input.aliveRef.current,
+      )
+    }
+  }
+  input.onReadSucceeded?.(input.projected)
+  input.sync()
+}
+
+function attachManagedSubscription(input: {
+  readonly subscribe: CordisXTaskStreamSubscribeFn
+  readonly request: CordisXTaskStreamSubscribeRequest
+  readonly onEvent: (event: CordisXTaskStreamEvent) => void
+  readonly onConnectedChange: (connected: boolean) => void
+}): () => void {
+  let ended = false
+  let unsubscribe: (() => void) | undefined
+
+  const safeUnsubscribe = (fn: (() => void) | undefined) => {
+    if (!fn) return
+    try {
+      fn()
+    } catch {
+      /* Ignore unsubscribe cleanup errors. */
+    }
+  }
+
+  void Promise.resolve()
+    .then(() => input.subscribe(input.request, input.onEvent))
+    .then(result => {
+      if (ended) {
+        if (result.ok) safeUnsubscribe(result.value.unsubscribe)
+        return
+      }
+      if (result.ok) {
+        unsubscribe = result.value.unsubscribe
+        input.onConnectedChange(true)
+      } else {
+        input.onConnectedChange(false)
+      }
+    })
+    .catch(() => {
+      if (!ended) input.onConnectedChange(false)
+    })
+
+  return () => {
+    ended = true
+    const fn = unsubscribe
+    unsubscribe = undefined
+    safeUnsubscribe(fn)
+  }
+}
+
+function isStreamDisconnectEvent(event: unknown): boolean {
+  if (!event || typeof event !== 'object') return false
+  const kind = Reflect.get(event, 'kind')
+  return kind === 'error' || kind === 'disconnected' || kind === 'closed'
+}
+
+type StreamOverlayState<T extends CordisXSessionProjection> = {
+  readonly baseChat: T | undefined
+  readonly projection: T | undefined
+}
+
+export type UseLiveSessionStreamInput<T extends CordisXSessionProjection = CordisXSessionProjection> = {
+  readonly platform: CordisXPlatform
+  readonly target: Ref
+  readonly book?: Notebook
+  readonly chat: T | undefined
+  readonly actionsRef: RefObject<SessionActions>
+  readonly aliveRef: RefObject<boolean>
+  readonly beginReadTicket: () => ReturnType<ProjectedReadGate['beginRead']>
+  readonly acceptRead: (
+    projected: CordisXSessionProjection,
+    ticket: ReturnType<ProjectedReadGate['beginRead']>,
+  ) => boolean
+  readonly onReadSucceeded?: (chat: CordisXSessionProjection) => void
+  readonly sync: () => void
+  readonly readPaginatedFn?: typeof readTaskPaginated
+}
+
+/**
+ * Subscribe to the Host WebSocket real-time event stream for a single session via
+ * `platform.tasks.subscribe({ kind: 'session', session }, onEvent)`.
+ *
+ * - Applies `snapshot`, `delta`, `item`, and `turn` events immediately onto `liveChat`.
+ * - Schedules ONE lightweight authoritative `tasks.read` reconcile on terminal `turn` status
+ *   or `resync` events.
+ * - Exposes `streamConnected` so `useLiveSessionPoll` suppresses repetitive timers while live
+ *   and falls back silently on older Hosts or disconnect/failure with zero inline banners.
+ */
+export function useLiveSessionStream<T extends CordisXSessionProjection = CordisXSessionProjection>(
+  input: UseLiveSessionStreamInput<T>,
+): {
+  readonly liveChat: T | undefined
+  readonly streamConnected: boolean
+} {
+  const {
+    platform,
+    target,
+    book,
+    chat,
+    actionsRef,
+    aliveRef,
+    beginReadTicket,
+    acceptRead,
+    onReadSucceeded,
+    sync,
+    readPaginatedFn,
+  } = input
+
+  const [streamConnected, setStreamConnected] = useState(false)
+  const [overlay, setOverlay] = useState<StreamOverlayState<T> | undefined>(undefined)
+
+  const chatRef = useRef<T | undefined>(chat)
+  chatRef.current = chat
+  const bookRef = useRef<Notebook | undefined>(book)
+  bookRef.current = book
+  const overlayRef = useRef<StreamOverlayState<T> | undefined>(overlay)
+  if (overlayRef.current && !Object.is(overlayRef.current.baseChat, chat)) {
+    overlayRef.current = undefined
+  }
+  const callbacksRef = useRef({
+    beginReadTicket,
+    acceptRead,
+    onReadSucceeded,
+    sync,
+    readPaginatedFn: readPaginatedFn ?? readTaskPaginated,
+  })
+  callbacksRef.current = {
+    beginReadTicket,
+    acceptRead,
+    onReadSucceeded,
+    sync,
+    readPaginatedFn: readPaginatedFn ?? readTaskPaginated,
+  }
+
+  useEffect(() => {
+    overlayRef.current = undefined
+    setOverlay(undefined)
+    setStreamConnected(false)
+    const subscribe = getPlatformTasksSubscribe(platform)
+    if (!subscribe) return
+
+    let ended = false
+    let reconcileScheduled = false
+    let reconcileInFlight = false
+    let followUpReconcile = false
+
+    const runAuthoritativeReconcile = () => {
+      if (ended || !aliveRef.current) return
+      reconcileInFlight = true
+      void actionsRef.current.refresh(async () => {
+        try {
+          if (ended || !aliveRef.current) return
+          const ticket = callbacksRef.current.beginReadTicket()
+          const result = await callbacksRef.current.readPaginatedFn(platform, {
+            session: target,
+            limit: CHAT_TURNS_PAGE_LIMIT,
+          })
+          if (!result.ok || ended || !aliveRef.current || !same(target, result.value.ref)) return
+          await acceptAndObserveProjection({
+            platform,
+            book: bookRef.current,
+            projected: result.value,
+            ticket,
+            actionsRef,
+            aliveRef,
+            isEnded: () => ended,
+            acceptRead: callbacksRef.current.acceptRead,
+            onReadSucceeded: callbacksRef.current.onReadSucceeded,
+            sync: callbacksRef.current.sync,
+          })
+        } catch {
+          // Keep UI calm; if the stream drops, polling acts as silent fallback.
+        } finally {
+          reconcileInFlight = false
+          if (followUpReconcile && !ended && aliveRef.current) {
+            followUpReconcile = false
+            scheduleReconcile(false)
+          }
+        }
+      })
+    }
+
+    const scheduleReconcile = (queueIfInFlight: boolean) => {
+      if (ended || !aliveRef.current) return
+      if (reconcileInFlight) {
+        if (queueIfInFlight) followUpReconcile = true
+        return
+      }
+      if (reconcileScheduled) return
+      reconcileScheduled = true
+      queueMicrotask(() => {
+        reconcileScheduled = false
+        runAuthoritativeReconcile()
+      })
+    }
+
+    const handleEvent = (event: CordisXTaskStreamEvent) => {
+      if (ended || !aliveRef.current) return
+      if (isStreamDisconnectEvent(event)) {
+        setStreamConnected(false)
+        return
+      }
+      if (event.kind === 'resync') {
+        setStreamConnected(true)
+        scheduleReconcile(true)
+        return
+      }
+      if (event.kind === 'session-status') return
+      if (event.providerId !== target.providerId || event.sessionId !== target.remoteSessionId) return
+
+      setStreamConnected(true)
+
+      if (event.kind === 'snapshot') {
+        if (!event.chat || !same(target, event.chat.ref)) return
+        const nextOverlay: StreamOverlayState<T> = {
+          baseChat: chatRef.current,
+          projection: event.chat as T,
+        }
+        overlayRef.current = nextOverlay
+        setOverlay(nextOverlay)
+        void actionsRef.current.refresh(async () => {
+          try {
+            if (ended || !aliveRef.current) return
+            const ticket = callbacksRef.current.beginReadTicket()
+            await acceptAndObserveProjection({
+              platform,
+              book: bookRef.current,
+              projected: event.chat,
+              ticket,
+              actionsRef,
+              aliveRef,
+              isEnded: () => ended,
+              acceptRead: callbacksRef.current.acceptRead,
+              onReadSucceeded: callbacksRef.current.onReadSucceeded,
+              sync: callbacksRef.current.sync,
+            })
+          } catch {
+            // Silent recovery on transient observe error.
+          }
+        })
+        return
+      }
+
+      const current = overlayRef.current && Object.is(overlayRef.current.baseChat, chatRef.current)
+        ? overlayRef.current.projection
+        : chatRef.current
+      const updated = applyStreamEventToProjection(current, event)
+      if (updated !== current) {
+        const nextOverlay: StreamOverlayState<T> = {
+          baseChat: chatRef.current,
+          projection: updated,
+        }
+        overlayRef.current = nextOverlay
+        setOverlay(nextOverlay)
+      }
+
+      if (event.kind === 'turn' && isTerminalTurnStatus(event.status)) {
+        scheduleReconcile(false)
+      }
+    }
+
+    const dispose = attachManagedSubscription({
+      subscribe,
+      request: {
+        kind: 'session',
+        session: {
+          providerId: target.providerId,
+          sessionId: target.remoteSessionId,
+        },
+      },
+      onEvent: handleEvent,
+      onConnectedChange: setStreamConnected,
+    })
+
+    return () => {
+      ended = true
+      dispose()
+    }
+  }, [platform, target.providerId, target.remoteSessionId])
+
+  const liveChat = overlay && Object.is(overlay.baseChat, chat) ? overlay.projection : chat
+  return { liveChat, streamConnected }
+}
+
+/**
+ * Subscribe once to live sidebar session status transitions (`running` / `idle` / `awaiting-approval` / `error`)
+ * via `platform.tasks.subscribe({ kind: 'status' }, onStatus)`.
+ */
+export function useLiveSidebarStatusStream(input: {
+  readonly platform: CordisXPlatform
+  readonly liveRef: RefObject<boolean>
+  readonly setSessions: Dispatch<SetStateAction<readonly CordisXSessionSummary[]>>
+  readonly sessionsRef?: { current: readonly CordisXSessionSummary[] }
+}): { readonly statusStreamConnected: boolean } {
+  const { platform, liveRef, setSessions, sessionsRef } = input
+  const [statusStreamConnected, setStatusStreamConnected] = useState(false)
+  const settersRef = useRef({ setSessions, sessionsRef })
+  settersRef.current = { setSessions, sessionsRef }
+
+  useEffect(() => {
+    setStatusStreamConnected(false)
+    const subscribe = getPlatformTasksSubscribe(platform)
+    if (!subscribe) return
+    let ended = false
+
+    const handleEvent = (event: CordisXTaskStreamEvent) => {
+      if (ended || !liveRef.current) return
+      if (isStreamDisconnectEvent(event)) {
+        setStatusStreamConnected(false)
+        return
+      }
+      if (event.kind !== 'session-status') return
+      setStatusStreamConnected(true)
+      settersRef.current.setSessions(prev => {
+        const next = applySessionStatusEventToList(prev, event)
+        if (next !== prev && settersRef.current.sessionsRef) {
+          settersRef.current.sessionsRef.current = next
+        }
+        return next
+      })
+    }
+
+    const dispose = attachManagedSubscription({
+      subscribe,
+      request: { kind: 'status' },
+      onEvent: handleEvent,
+      onConnectedChange: setStatusStreamConnected,
+    })
+
+    return () => {
+      ended = true
+      dispose()
+    }
+  }, [platform])
+
+  return { statusStreamConnected }
+}
+
+/**
+ * Combined session live-stream + fallback-polling controller for `ChatPane`.
+ * Keeps `ChatPane` compact while suppressing polling timers whenever WebSocket streaming is active.
+ */
+export function useLiveSessionTurnWithStream(input: UseLiveSessionTurnInput) {
+  const stream = useLiveSessionStream<PaginatedSessionProjection>({
+    platform: input.platform,
+    target: input.target,
+    book: input.book,
+    chat: input.chat,
+    actionsRef: input.actionsRef,
+    aliveRef: input.aliveRef,
+    beginReadTicket: input.beginReadTicket,
+    acceptRead: input.acceptRead,
+    sync: input.sync,
+  })
+  const turn = useLiveSessionTurn({
+    ...input,
+    streamConnected: stream.streamConnected,
+    streamedChat: stream.liveChat,
+  })
+  return {
+    ...turn,
+    liveChat: stream.liveChat,
+    streamConnected: stream.streamConnected,
+  }
+}

@@ -50,7 +50,13 @@ export function resolveSessionIndicatorTone(
   const pendingApproval = readBoolField(session, ['pendingApproval', 'waitingForApproval', 'hasPendingApproval'])
     || (projection ? (questionCatalog(projection)?.requests.length ?? 0) > 0 : false)
   const rawStatus = readStringField(session, ['runState', 'turnState', 'lastTurnState', 'activityState', 'status'])
-  if (pendingApproval || rawStatus === 'waiting-approval' || rawStatus === 'waiting' || rawStatus === 'approval') {
+  if (
+    pendingApproval
+    || rawStatus === 'waiting-approval'
+    || rawStatus === 'awaiting-approval'
+    || rawStatus === 'waiting'
+    || rawStatus === 'approval'
+  ) {
     return 'waiting'
   }
 
