@@ -146,6 +146,41 @@ export function useComposerQuotes(input: {
     return true
   }
 
+  const addQuotes = (
+    quoteInputs: readonly ComposerQuoteInput[],
+  ): { readonly added: number; readonly capped: boolean } => {
+    let nextQuotes = quotesRef.current
+    let added = 0
+    let capped = false
+    for (const quoteInput of quoteInputs) {
+      const roleLabel = resolveQuoteRoleLabel(quoteInput, {
+        user: t('user'),
+        assistant: t('assistant'),
+        tool: t('tool.event'),
+        reasoning: t('reasoning.event'),
+      })
+      const result = addQuoteChip(nextQuotes, {
+        excerpt: quoteInput.excerpt,
+        roleLabel,
+        ...(quoteInput.originSummary ? { originSummary: quoteInput.originSummary } : {}),
+        ...(quoteInput.turnId ? { turnId: quoteInput.turnId } : {}),
+      })
+      if (!result.ok) {
+        if (result.reason === 'limit-count') {
+          capped = true
+          break
+        }
+        continue
+      }
+      if (!result.deduplicated) {
+        nextQuotes = result.quotes
+        added += 1
+      }
+    }
+    if (nextQuotes !== quotesRef.current) persist(nextQuotes)
+    return { added, capped }
+  }
+
   const removeQuote = (id: string) => {
     const next = removeQuoteChip(quotesRef.current, id)
     if (next.length !== quotesRef.current.length) persist(next)
@@ -240,6 +275,7 @@ export function useComposerQuotes(input: {
     quotes,
     loadFromBook,
     addQuote,
+    addQuotes,
     removeQuote,
     removeLastQuote,
     clearSentQuotes,

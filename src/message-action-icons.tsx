@@ -91,3 +91,80 @@ export function ExpandToggleIcon({ className = 'cx-msg-icon' }: { readonly class
     </svg>
   )
 }
+
+/** Crisp checklist icon for entering multi-select mode. */
+export function MultiSelectIcon({ className = 'cx-msg-icon' }: { readonly className?: string }) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M2.5 4.75L4 6.25L6.5 3.5M8.5 5H13.5M2.5 11L4 12.5L6.5 9.75M8.5 11.25H13.5'
+        stroke='currentColor'
+        strokeWidth='1.45'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}
+
+/** Crisp download/export tray icon for batch export popover trigger. */
+export function ExportFileIcon({ className = 'cx-msg-icon' }: { readonly className?: string }) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M8 2.5V10.25M5.25 7.5L8 10.25L10.75 7.5M2.75 11.25V12.5C2.75 13.05 3.2 13.5 3.75 13.5H12.25C12.8 13.5 13.25 13.05 13.25 12.5V11.25'
+        stroke='currentColor'
+        strokeWidth='1.45'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}
+
+/** Crisp image frame icon for rendering shareable PNG cards. */
+export function ShareImageIcon({ className = 'cx-msg-icon' }: { readonly className?: string }) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <rect x='2.25' y='2.75' width='11.5' height='10.5' rx='2' stroke='currentColor' strokeWidth='1.4' />
+      <circle cx='5.75' cy='6' r='1.1' fill='currentColor' />
+      <path
+        d='M3.25 11.75L6.5 8.5L8.75 10.5L10.75 8.5L13 11'
+        stroke='currentColor'
+        strokeWidth='1.35'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}
+
+/** Crisp branch/new-thread icon for starting a new chat from selected messages. */
+export function NewChatBranchIcon({ className = 'cx-msg-icon' }: { readonly className?: string }) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M3 3.75C3 3.2 3.45 2.75 4 2.75H12C12.55 2.75 13 3.2 13 3.75V9.75C13 10.3 12.55 10.75 12 10.75H6.5L3.5 13.25V10.75H4C3.45 10.75 3 10.3 3 9.75V3.75Z'
+        stroke='currentColor'
+        strokeWidth='1.35'
+        strokeLinejoin='round'
+      />
+      <path d='M8 5V8.5M6.25 6.75H9.75' stroke='currentColor' strokeWidth='1.4' strokeLinecap='round' />
+    </svg>
+  )
+}
+
+/** Compact check mark inside circular multi-select indicator. */
+export function CheckGlyphIcon({ className = 'cx-msg-select-check-svg' }: { readonly className?: string }) {
+  return (
+    <svg className={className} viewBox='0 0 14 14' fill='none' aria-hidden='true'>
+      <path
+        d='M3.2 7.2L5.8 9.8L10.8 4.4'
+        stroke='currentColor'
+        strokeWidth='1.9'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}

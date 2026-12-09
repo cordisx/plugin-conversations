@@ -1,0 +1,431 @@
+/* Message multi-select visual state, bottom batch action bar, and share-image preview overlay. */
+
+.cx-chat-log[data-multiselect-active="true"] .cx-message-selectable {
+  user-select: none;
+}
+
+.cx-chat-message[data-multiselect="true"] {
+  position: relative;
+  border-radius: 14px;
+  padding: 6px 10px;
+  cursor: pointer;
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.cx-chat-message[data-multiselect="true"]:hover {
+  background: color-mix(in srgb, currentColor 4%, transparent);
+}
+
+.cx-chat-message[data-multiselect="true"][data-selected="true"] {
+  background: color-mix(
+    in srgb,
+    var(--cx-primary, #3b82f6) 9%,
+    transparent
+  );
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--cx-primary, #3b82f6) 36%, transparent);
+}
+
+.cx-msg-select-shell {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  width: 100%;
+}
+
+.cx-msg-select-shell[data-role="user-message"] {
+  flex-direction: row-reverse;
+}
+
+.cx-msg-select-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.cx-msg-select-shell[data-role="user-message"] > .cx-msg-select-content {
+  align-items: flex-end;
+}
+
+.cx-msg-select-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 6px;
+  padding: 0;
+  border: 1.5px solid
+    var(--cx-border, color-mix(in srgb, currentColor 32%, transparent));
+  border-radius: 999px;
+  background: var(--cx-surface, Canvas);
+  color: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease,
+    transform 120ms ease;
+}
+
+.cx-msg-select-check[aria-checked="true"] {
+  border-color: var(--cx-primary, #3b82f6);
+  background: var(--cx-primary, #3b82f6);
+  color: #fff;
+}
+
+.cx-msg-select-check:hover {
+  border-color: var(--cx-primary, #3b82f6);
+}
+
+.cx-msg-select-check:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 2px;
+}
+
+.cx-msg-select-check-svg {
+  width: 13px;
+  height: 13px;
+  display: block;
+  flex-shrink: 0;
+}
+
+.cx-ms-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px 14px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 16%, transparent));
+  border-radius: 16px;
+  background: var(--cx-surface-raised, var(--cx-surface, Canvas));
+  box-shadow: 0 8px 24px
+    var(--cx-shadow, color-mix(in srgb, #000 12%, transparent));
+  min-width: 0;
+}
+
+.cx-ms-bar-top,
+.cx-ms-summary-group,
+.cx-ms-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cx-ms-bar-top {
+  justify-content: space-between;
+}
+
+.cx-ms-summary-group {
+  display: inline-flex;
+}
+
+.cx-ms-count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cx-primary, #3b82f6) 14%, transparent);
+  color: var(--cx-primary, inherit);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.cx-ms-link-btn,
+.cx-ms-cancel-btn,
+.cx-ms-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
+}
+
+.cx-ms-link-btn,
+.cx-ms-cancel-btn {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cx-muted, inherit);
+}
+
+.cx-ms-cancel-btn {
+  border-color: var(
+    --cx-border,
+    color-mix(in srgb, currentColor 16%, transparent)
+  );
+  color: var(--cx-text, inherit);
+}
+
+.cx-ms-link-btn:hover:not(:disabled),
+.cx-ms-cancel-btn:hover:not(:disabled) {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+  color: var(--cx-text, inherit);
+}
+
+.cx-ms-link-btn:disabled,
+.cx-ms-cancel-btn:disabled,
+.cx-ms-action-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.cx-ms-link-btn:focus-visible,
+.cx-ms-cancel-btn:focus-visible,
+.cx-ms-action-btn:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 1px;
+}
+
+.cx-ms-action-btn {
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 16%, transparent));
+  border-radius: 10px;
+  background: var(--cx-surface, Canvas);
+  color: var(--cx-text, inherit);
+}
+
+.cx-ms-action-btn:hover:not(:disabled),
+.cx-ms-action-btn[aria-expanded="true"] {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+  border-color: color-mix(in srgb, currentColor 28%, transparent);
+}
+
+.cx-ms-action-btn[data-copied="true"] {
+  border-color: color-mix(in srgb, #22c55e 52%, transparent);
+  color: #22c55e;
+}
+
+.cx-ms-action-btn-accent {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-primary, #3b82f6) 36%,
+    transparent
+  );
+  background: color-mix(in srgb, var(--cx-primary, #3b82f6) 8%, transparent);
+}
+
+.cx-ms-action-btn-primary {
+  border-color: var(--cx-primary, #3b82f6);
+  background: var(--cx-primary, #3b82f6);
+  color: #fff;
+}
+
+.cx-ms-action-btn-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cx-primary, #3b82f6) 88%, #000);
+  border-color: color-mix(in srgb, var(--cx-primary, #3b82f6) 88%, #000);
+  color: #fff;
+}
+
+.cx-ms-action-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.cx-ms-action-label {
+  flex-shrink: 0;
+}
+
+.cx-ms-export-menu {
+  min-width: 12.5rem;
+  padding: 4px;
+}
+
+.cx-ms-export-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cx-ms-share-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483618;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: color-mix(in srgb, #000 58%, transparent);
+}
+
+.cx-ms-share-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(820px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 18%, transparent));
+  border-radius: 16px;
+  background: var(--cx-surface-raised, var(--cx-surface, Canvas));
+  color: var(--cx-text, inherit);
+  box-shadow: 0 20px 56px color-mix(in srgb, #000 36%, transparent);
+  overflow: hidden;
+}
+
+.cx-ms-share-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 12%, transparent));
+  flex-shrink: 0;
+}
+
+.cx-ms-share-title-group,
+.cx-ms-share-head-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cx-ms-share-title-group {
+  min-width: 0;
+}
+
+.cx-ms-share-head-controls {
+  flex-shrink: 0;
+}
+
+.cx-ms-share-title {
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.cx-ms-share-meta {
+  font-size: 12px;
+  color: var(--cx-muted, inherit);
+  white-space: nowrap;
+}
+
+.cx-ms-theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 16%, transparent));
+  border-radius: 9px;
+  background: color-mix(in srgb, currentColor 4%, transparent);
+}
+
+.cx-ms-theme-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--cx-muted, inherit);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.cx-ms-theme-btn[data-active="true"] {
+  background: var(--cx-surface, Canvas);
+  color: var(--cx-text, inherit);
+  box-shadow: 0 1px 3px color-mix(in srgb, #000 14%, transparent);
+}
+
+.cx-ms-theme-btn:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: -2px;
+}
+
+.cx-ms-share-truncated {
+  margin: 0;
+  padding: 8px 16px;
+  background: color-mix(in srgb, var(--cx-warning, #f59e0b) 10%, transparent);
+  color: var(--cx-warning, inherit);
+  font-size: 12px;
+  line-height: 1.4;
+  flex-shrink: 0;
+}
+
+.cx-ms-share-body {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  flex: 1;
+  min-height: 220px;
+  overflow: auto;
+  padding: 18px;
+  background: color-mix(in srgb, currentColor 3%, transparent);
+}
+
+.cx-ms-share-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 10px;
+  box-shadow: 0 10px 30px color-mix(in srgb, #000 22%, transparent);
+}
+
+.cx-ms-share-status,
+.cx-ms-share-error {
+  margin: auto;
+  font-size: 13px;
+  color: var(--cx-muted, inherit);
+}
+
+.cx-ms-share-error {
+  color: var(--cx-danger, inherit);
+}
+
+.cx-ms-share-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 12%, transparent));
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-chat-message[data-multiselect="true"],
+  .cx-msg-select-check,
+  .cx-ms-link-btn,
+  .cx-ms-cancel-btn,
+  .cx-ms-action-btn {
+    transition: none;
+  }
+}

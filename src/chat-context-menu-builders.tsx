@@ -9,6 +9,7 @@ import {
   EditDraftIcon,
   ExpandToggleIcon,
   MarkdownIcon,
+  MultiSelectIcon,
   QuoteIcon,
   TraceAnalyticsIcon,
 } from './message-action-icons.js'
@@ -43,6 +44,7 @@ export type MessageContextMenuInput = {
   readonly onComment: (target: MessageCommentTarget) => void
   readonly onClearSelection: () => void
   readonly onEditAsDraft?: (candidate: HistoricalDraftCandidate) => void
+  readonly onEnterMultiSelect?: (itemId: string) => void
   readonly onInspectTurnInTrace?: (turnId: string) => void
 }
 
@@ -66,6 +68,7 @@ export function buildMessageContextMenuItems(input: MessageContextMenuInput): re
     onComment,
     onClearSelection,
     onEditAsDraft,
+    onEnterMultiSelect,
     onInspectTurnInTrace,
   } = input
 
@@ -174,12 +177,21 @@ export function buildMessageContextMenuItems(input: MessageContextMenuInput): re
         onSelect: () => onEditAsDraft(draftCandidate),
       }]
       : []),
+    ...(onEnterMultiSelect
+      ? [{
+        id: 'multi-select',
+        label: t('multiselect.enter'),
+        icon: <MultiSelectIcon />,
+        dividerBefore: true,
+        onSelect: () => onEnterMultiSelect(itemId),
+      }]
+      : []),
     ...(onInspectTurnInTrace
       ? [{
         id: 'view-in-trace',
         label: t('message.view.in.trace'),
         icon: <TraceAnalyticsIcon />,
-        dividerBefore: true,
+        dividerBefore: !onEnterMultiSelect,
         onSelect: () => onInspectTurnInTrace(turnId),
       }]
       : []),

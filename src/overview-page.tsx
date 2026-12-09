@@ -43,12 +43,8 @@ import {
   type PendingFileHandoffStore,
   selectSessionPendingFiles,
 } from './file-handoff-store.js'
-import {
-  findTargetForModel,
-  pickDefaultTarget,
-  pickInitialLocalCwd,
-  resolveCreateWorkspace,
-} from './runtime-targets.js'
+import { findTargetForModel, pickInitialLocalCwd, resolveCreateWorkspace } from './runtime-targets.js'
+import { composeOutgoingDraftWithQuotes, type QuoteChip, removeQuoteChip } from './quote-attachment.js'
 import { ArchivedMutationTracker, mergeSessionLists, projectionToSummary } from './archived-sessions.js'
 import type { ModelProvidersFacade } from './brand-icons.js'
 import { resolveWorkspaceColumns, type WebChatHeaderBridge } from './host-workspace.js'
@@ -77,7 +73,7 @@ import { areJsonValuesEqual, writeCachedCatalogSnapshot } from './session-cache.
 import { useOverviewCatalog } from './use-overview-catalog.js'
 import { ConversationList } from './conversation-list.js'
 import { CreationNotices } from './creation-notices.js'
-import { OverviewCreatePane } from './overview-create-pane.js'
+import { OverviewCreatePane, resolveCreateHydrationDefaults } from './overview-create-pane.js'
 import { OverviewEmptyPane } from './overview-empty-pane.js'
 import { OverviewWorkspaceLayout } from './overview-workspace-layout.js'
 import { useProviderIcons, useWebChatHeaderBridge } from './overview-header-bridge.js'
@@ -199,6 +195,7 @@ export function OverviewPage({
     [pendingFileHandoffs, setPendingFileHandoffs] = useState<PendingFileHandoffStore>({}),
     [creating, createMode] = useState(initialView.creating),
     [createDraft, setCreateDraft] = useState<Draft>({ text: '', note: '' }),
+    [createQuotes, setCreateQuotes] = useState<readonly QuoteChip[]>([]),
     [mobileList, setMobileList] = useState(initialView.mobileList),
     [narrow, setNarrow] = useState(false)
   if (route && routeKey !== syncedRouteKey) {
@@ -314,26 +311,10 @@ export function OverviewPage({
     ) {
       setCreateDraft(saved)
     }
-    if (!latestRef.current.cwd.trim()) {
-      const inheritedCwd = pickInitialLocalCwd(
-        latestRef.current.sessions,
-        latestRef.current.selected,
-        latestRef.current.runtimeTargets,
-      )
-      if (inheritedCwd) setCwd(inheritedCwd)
-    }
-    const currentTargets = latestRef.current.runtimeTargets
-    const matchesTarget = currentTargets.length === 0
-      || currentTargets.some(rt => modelSelectionKey(rt.model) === latestRef.current.chosen)
-    if (!latestRef.current.chosen || !matchesTarget) {
-      const advertisedDefault = pickDefaultTarget(currentTargets)?.model
-        ?? latestRef.current.models.find(m => m.isDefault)
-        ?? latestRef.current.models[0]
-      if (advertisedDefault) {
-        setProviderFilter(advertisedDefault.ref.providerId)
-        chooseModel(modelSelectionKey(advertisedDefault))
-      }
-    }
+    const defaultsResolved = resolveCreateHydrationDefaults(latestRef.current)
+    if (defaultsResolved.cwd) setCwd(defaultsResolved.cwd)
+    if (defaultsResolved.providerId) setProviderFilter(defaultsResolved.providerId)
+    if (defaultsResolved.chosen) chooseModel(defaultsResolved.chosen)
   }
 
   const activateSession = (ref: Ref, notice?: string) => {
@@ -504,7 +485,7 @@ export function OverviewPage({
         hasRuntimeCatalog,
       })
       const hasCreateFiles = createFiles.files.length > 0
-      const hasCreateContent = Boolean(createDraft.text.trim() || hasCreateFiles)
+      const hasCreateContent = Boolean(createDraft.text.trim() || createQuotes.length > 0 || hasCreateFiles)
       if (hasBlockedCreateMigrationFiles(pendingCreateMigrations, createFiles.files)) {
         setError(t('attach.accepted.reconcile'))
         return
@@ -519,10 +500,15 @@ export function OverviewPage({
       const createDraftEditVersion = book.currentDraftEditVersion()
       const initialCreateDraft: Draft = { text: createDraft.text, note: createDraft.note }
       const startRouteKey = latestRef.current.routeKey
+      const quotedCreate = composeOutgoingDraftWithQuotes({ draft: createDraft, quotes: createQuotes })
+      if (!quotedCreate.ok) {
+        setError(t('invalid.text'))
+        return
+      }
       const draft: Draft = {
-        text: createDraft.text,
-        note: createDraft.note,
-        ...(createDraft.note ? { noteLabel: t('annotation.heading') } : {}),
+        text: quotedCreate.source.text,
+        note: quotedCreate.source.note,
+        ...(quotedCreate.source.note ? { noteLabel: t('annotation.heading') } : {}),
       }
       const filesToSend = hasCreateFiles ? [...createFiles.files] : undefined
       setPending(true)
@@ -562,6 +548,7 @@ export function OverviewPage({
           return
         }
         if (allFilesMoved) {
+          setCreateQuotes([])
           setCreateDraft(current =>
             book.currentDraftEditVersion() === createDraftEditVersion && sameDraft(current, initialCreateDraft)
               ? { text: '', note: '' }
@@ -659,6 +646,11 @@ export function OverviewPage({
     hydrateCreateMode(true)
     createMode(true)
     setMobileList(false)
+  }
+
+  const startNewChatWithQuotes = (quotes: readonly QuoteChip[]) => {
+    setCreateQuotes(quotes)
+    openCreate()
   }
 
   const lifecycle = useOverviewSessionLifecycle({
@@ -872,6 +864,8 @@ export function OverviewPage({
             setCwd={setCwd}
             draft={createDraft}
             onDraftChange={editCreateDraft}
+            quotes={createQuotes}
+            onRemoveQuote={id => setCreateQuotes(current => removeQuoteChip(current, id))}
             filesController={createFiles}
             busy={busy}
             pending={pending}
@@ -945,6 +939,7 @@ export function OverviewPage({
               activateSession(destination.ref, notice)
             }}
             onOpenLinkedSession={openLinkedSession}
+            onStartNewChatWithQuotes={startNewChatWithQuotes}
             updateSummary={lifecycle.handleObservedChatSummary}
             models={models}
             catalogSessions={sessions}

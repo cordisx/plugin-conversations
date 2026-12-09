@@ -12,6 +12,7 @@ import type { RuntimeDefaultPolicyMap } from './execution-policy-preference.js'
 import type { PendingFileHandoffBatch, PendingFileHandoffCallbacks } from './file-handoff-store.js'
 import type { Copy } from './locales.js'
 import type { OrganizationState } from './organization.js'
+import type { QuoteChip } from './quote-attachment.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import type { Draft, Ref } from './session.js'
 
@@ -71,4 +72,5 @@ export type ChatPaneProps = {
   onDeletedSession?: (ref: Ref) => void
   onContinuedSession?: (destination: CordisXSessionProjection, notice?: string) => void
   onOpenLinkedSession?: (peerRef: Ref) => Promise<void> | void
+  onStartNewChatWithQuotes?: (quotes: readonly QuoteChip[]) => void
 }
