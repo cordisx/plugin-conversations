@@ -1,3 +1,4 @@
+import type { CordisXSessionProjection } from 'cordisx/contracts'
 import { useEffect, useRef, useState } from 'cordisx/react'
 import { Button } from 'cordisx/ui'
 import { SelectedCheck } from './brand-icons.js'
@@ -18,6 +19,7 @@ export type TracePanelTab = 'overview' | 'timeline' | 'issues'
 
 type Props = {
   readonly t: Copy
+  readonly session?: CordisXSessionProjection
   readonly analytics: SessionTraceAnalytics
   readonly waterfall: TraceWaterfallData
   readonly narrow: boolean
@@ -99,6 +101,7 @@ function issueBadgeLabel(kind: TraceIssueEntry['kind'], t: Copy): string {
 
 export function TraceAnalyticsPanel({
   t,
+  session,
   analytics,
   waterfall,
   narrow,
@@ -255,6 +258,7 @@ export function TraceAnalyticsPanel({
         ? (
           <TraceWaterfall
             t={t}
+            session={session}
             waterfall={waterfall}
             totalSpanMs={analytics.durationMs}
             selectedStepId={selectedStepId}

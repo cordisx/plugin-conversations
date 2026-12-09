@@ -1,9 +1,11 @@
+import type { CordisXSessionProjection } from 'cordisx/contracts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import type { Copy } from './locales.js'
 import { CloseSmallIcon, CopyIcon } from './message-action-icons.js'
 import { formatCompactNumber, formatDurationMs } from './trace-analytics.js'
 import type { OverviewTurnSummary } from './trace-overview-model.js'
 import { TraceOverview } from './trace-overview.js'
+import { TraceTimingBreakdown } from './trace-timing-breakdown-ui.js'
 import {
   computeZoomedRulerTicks,
   filterWaterfallEntries,
@@ -21,10 +23,11 @@ import {
 } from './trace-waterfall-model.js'
 import './trace-waterfall.css'
 
-type InspectorTab = 'payload' | 'response' | 'raw'
+type InspectorTab = 'payload' | 'timing' | 'response' | 'raw'
 
 type Props = {
   readonly t: Copy
+  readonly session?: CordisXSessionProjection
   readonly waterfall: TraceWaterfallData
   readonly totalSpanMs?: number
   readonly selectedStepId?: string
@@ -95,6 +98,7 @@ const FILTER_KINDS: readonly { readonly id: WaterfallFilterKind; readonly labelK
 
 export function TraceWaterfall({
   t,
+  session,
   waterfall,
   totalSpanMs,
   selectedStepId,
@@ -445,6 +449,16 @@ export function TraceWaterfall({
                 type='button'
                 role='tab'
                 className='cx-wf-inspector-tab'
+                aria-selected={inspectorTab === 'timing'}
+                data-active={inspectorTab === 'timing' ? 'true' : undefined}
+                onClick={() => setInspectorTab('timing')}
+              >
+                {t('trace.timing.tab')}
+              </button>
+              <button
+                type='button'
+                role='tab'
+                className='cx-wf-inspector-tab'
                 aria-selected={inspectorTab === 'response'}
                 data-active={inspectorTab === 'response' ? 'true' : undefined}
                 onClick={() => setInspectorTab('response')}
@@ -501,6 +515,12 @@ export function TraceWaterfall({
                         <dd>{entryTimeText(selectedEntry)}</dd>
                       </div>
                     </dl>
+                    <TraceTimingBreakdown
+                      t={t}
+                      entry={selectedEntry}
+                      entries={waterfall.entries}
+                      session={session}
+                    />
                     <div className='cx-wf-code-section'>
                       <div className='cx-wf-code-head'>
                         <span>{t('trace.waterfall.inspector.payload')}</span>
@@ -516,6 +536,15 @@ export function TraceWaterfall({
                       <pre className='cx-wf-code-block'>{selectedEntry.payloadText}</pre>
                     </div>
                   </>
+                )
+                : inspectorTab === 'timing'
+                ? (
+                  <TraceTimingBreakdown
+                    t={t}
+                    entry={selectedEntry}
+                    entries={waterfall.entries}
+                    session={session}
+                  />
                 )
                 : inspectorTab === 'response'
                 ? (

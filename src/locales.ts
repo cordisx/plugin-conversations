@@ -5,6 +5,7 @@ import { mentionStrings } from './locales-mentions.js'
 import { multiSelectStrings } from './locales-multiselect.js'
 import { organizationStrings } from './locales-organization.js'
 import { timestampStrings } from './locales-timestamp.js'
+import { traceTimingStrings } from './locales-trace-timing.js'
 import { traceStrings } from './locales-trace.js'
 import { workspaceStrings } from './locales-workspace.js'
 import { workspacePickerStrings } from './locales-workspace-picker.js'
@@ -17,6 +18,7 @@ const strings = {
   ...multiSelectStrings,
   ...timestampStrings,
   ...traceStrings,
+  ...traceTimingStrings,
   ...workspaceStrings,
   ...workspacePickerStrings,
   'card.remove.group': ['移出当前分组', 'Remove from current group'],
