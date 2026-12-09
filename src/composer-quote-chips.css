@@ -1,0 +1,307 @@
+/* Antigravity-style immutable collapsed quote chips & read-only preview popover inside the composer. */
+
+.cx-quote-chips-bar {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-bottom: 2px;
+  user-select: none;
+}
+
+.cx-quote-chip-wrap {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.cx-quote-chip {
+  --cx-quote-accent: var(--cx-primary, #5b9bd5);
+  display: inline-flex;
+  align-items: center;
+  max-width: min(32rem, 100%);
+  min-width: 0;
+  height: 26px;
+  padding: 0 4px 0 8px;
+  border: 1px solid color-mix(in srgb, var(--cx-quote-accent) 26%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--cx-quote-accent) 11%, transparent);
+  color: color-mix(
+    in srgb,
+    var(--cx-quote-accent) 78%,
+    var(--cx-text, currentColor)
+  );
+  user-select: none;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.cx-quote-chip:hover,
+.cx-quote-chip[data-pinned="true"],
+.cx-quote-chip-wrap[data-preview-open="true"] .cx-quote-chip {
+  border-color: color-mix(in srgb, var(--cx-quote-accent) 44%, transparent);
+  background: color-mix(in srgb, var(--cx-quote-accent) 17%, transparent);
+}
+
+.cx-quote-chip-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  height: 100%;
+  padding: 0 4px 0 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: start;
+  cursor: pointer;
+  user-select: none;
+}
+
+.cx-quote-chip-trigger:focus-visible {
+  outline: 2px solid var(--cx-focus, var(--cx-quote-accent));
+  outline-offset: -1px;
+}
+
+.cx-quote-chip-glyph {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+  display: block;
+  opacity: 0.92;
+}
+
+.cx-quote-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-quote-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.64;
+  cursor: pointer;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.cx-quote-chip-remove:hover:not(:disabled),
+.cx-quote-chip-remove:focus-visible {
+  opacity: 1;
+  background: color-mix(in srgb, var(--cx-quote-accent) 22%, transparent);
+}
+
+.cx-quote-chip-remove:focus-visible {
+  outline: 2px solid var(--cx-focus, var(--cx-quote-accent));
+  outline-offset: -1px;
+}
+
+.cx-quote-chip-remove:disabled {
+  opacity: 0.34;
+  cursor: not-allowed;
+}
+
+.cx-quote-chip-remove-icon {
+  width: 11px;
+  height: 11px;
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cx-quote-preview-popover {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 10px);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(26rem, calc(100vw - 44px));
+  max-width: min(28rem, calc(100vw - 44px));
+  padding: 10px 12px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 95%, transparent);
+  border-radius: 12px;
+  background: var(--cx-surface-raised, var(--cx-surface, Canvas));
+  color: var(--cx-text, CanvasText);
+  box-shadow: 0 12px 30px
+    color-mix(in srgb, var(--cx-shadow, #000) 26%, transparent);
+  user-select: text;
+}
+
+.cx-quote-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.cx-quote-preview-source-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: color-mix(
+    in srgb,
+    var(--cx-primary, #5b9bd5) 82%,
+    var(--cx-text, currentColor)
+  );
+}
+
+.cx-quote-preview-glyph {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+  display: block;
+}
+
+.cx-quote-preview-source {
+  font-size: 12px;
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-quote-preview-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.cx-quote-preview-readonly {
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  color: var(--cx-muted, inherit);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.cx-quote-preview-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cx-muted, inherit);
+  cursor: pointer;
+}
+
+.cx-quote-preview-close:hover,
+.cx-quote-preview-close:focus-visible {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+  color: var(--cx-text, inherit);
+}
+
+.cx-quote-preview-close:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: -1px;
+}
+
+.cx-quote-preview-body {
+  margin: 0;
+  max-height: 13.5rem;
+  overflow-y: auto;
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--cx-text, inherit);
+}
+
+.cx-sent-quote-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.cx-sent-quote-item {
+  border: 1px solid
+    color-mix(in srgb, var(--cx-primary, #5b9bd5) 24%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--cx-primary, #5b9bd5) 9%, transparent);
+  padding: 4px 8px;
+}
+
+.cx-sent-quote-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: color-mix(
+    in srgb,
+    var(--cx-primary, #5b9bd5) 80%,
+    var(--cx-text, currentColor)
+  );
+  cursor: pointer;
+  list-style: none;
+}
+
+.cx-sent-quote-full {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.cx-sent-quote-role {
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.72;
+  margin-bottom: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-quote-chip,
+  .cx-quote-chip-remove {
+    transition: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .cx-quote-chip {
+    max-width: 100%;
+  }
+
+  .cx-quote-preview-popover {
+    width: min(22rem, calc(100vw - 32px));
+    max-width: calc(100vw - 32px);
+  }
+}
