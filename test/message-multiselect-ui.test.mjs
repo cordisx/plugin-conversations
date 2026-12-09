@@ -10,13 +10,16 @@ const { buildMessageContextMenuItems } = await import('../src/chat-context-menu-
 const {
   LONG_PRESS_DELAY_MS,
   LONG_PRESS_MOVE_TOLERANCE_PX,
+  buildTurnMultiSelectSlots,
   canStartLongPress,
   clearMultiSelectState,
   collectSelectableChatMessages,
+  computeMultiSelectJoinMap,
   createInitialMultiSelectState,
   enterMultiSelectState,
   exceededLongPressDrift,
   exitMultiSelectState,
+  prepareChatTurnsWithMultiSelect,
   selectAllMultiSelectState,
   selectTurnMultiSelectState,
   shouldIgnoreLongPressTarget,
@@ -345,8 +348,39 @@ test('Requirement 3: composer hides during multi-select, bottom batch bar expose
 
   const turnListSrc = await readFile(new URL('../src/chat-turn-list.tsx', import.meta.url), 'utf8')
   assert.match(turnListSrc, /data-multiselect-selected=\{canMultiSelectItem && isSelected \? 'true' : undefined\}/u)
+  assert.match(turnListSrc, /data-select-join-top=\{joinState\?\.top \? 'true' : undefined\}/u)
+  assert.match(turnListSrc, /data-select-join-bottom=\{joinState\?\.bottom \? 'true' : undefined\}/u)
   assert.match(turnListSrc, /className='cx-msg-select-content' data-role=\{item\.kind\}/u)
   assert.doesNotMatch(turnListSrc, /cx-msg-select-shell/u)
+
+  // Seamless adjacent join CSS contract (intra-turn + cross-turn bleed, squared corners, invariant checkbox)
+  assert.match(barCss, /--cx-ms-join-item-bleed:\s*0\.375rem/u)
+  assert.match(barCss, /--cx-ms-join-turn-bleed:\s*0\.8rem/u)
+  assert.match(
+    barCss,
+    /\[data-select-join-top="true"\]\s*\{[^}]*border-top-left-radius:\s*0;\s*border-top-right-radius:\s*0/su,
+  )
+  assert.match(
+    barCss,
+    /\[data-select-join-bottom="true"\]\s*\{[^}]*border-bottom-left-radius:\s*0;\s*border-bottom-right-radius:\s*0/su,
+  )
+  assert.match(
+    barCss,
+    /\[data-select-join-top="true"\]:first-child\s*\{[^}]*--cx-ms-pad-top:\s*var\(--cx-ms-join-turn-bleed\)/su,
+  )
+  assert.match(
+    barCss,
+    /\[data-select-join-bottom="true"\]:last-child\s*\{[^}]*--cx-ms-pad-bottom:\s*var\(--cx-ms-join-turn-bleed\)/su,
+  )
+  assert.match(barCss, /top:\s*calc\(var\(--cx-ms-pad-top,\s*var\(--cx-ms-row-pad-y,\s*4px\)\)\s*\+\s*7px\)/u)
+  assert.match(barCss, /top:\s*calc\(var\(--cx-ms-pad-top,\s*var\(--cx-ms-row-pad-y,\s*4px\)\)\s*\+\s*14px\)/u)
+
+  // Bottom action bar Left/Right split & crisp icons on every action button
+  assert.match(barSrc, /data-multiselect-group='secondary'/u)
+  assert.match(barSrc, /data-multiselect-group='primary'/u)
+  assert.match(barCss, /\.cx-ms-actions\s*\{[^}]*justify-content:\s*space-between/su)
+  assert.match(barCss, /\.cx-ms-actions-primary\s*\{[^}]*margin-inline-start:\s*auto/su)
+  assert.match(barCss, /\.cx-ms-action-icon\s*>\s*svg\s*\{[^}]*width:\s*100%;\s*height:\s*100%;\s*display:\s*block/su)
 
   // Locale keys strictly match Host LOCAL_ID_PATTERN
   const hostLocalePattern = /^[a-z0-9][a-z0-9._-]{0,95}$/
@@ -382,4 +416,80 @@ test('Requirement 3: composer hides during multi-select, bottom batch bar expose
   assert.equal(quoteDrafts.length, 2)
   assert.equal(quoteDrafts[0]?.role, 'user')
   assert.equal(quoteDrafts[1]?.role, 'assistant')
+})
+
+test('Seamless multi-select join computes intra-turn, cross-turn, isolated, and barrier-broken adjacency', () => {
+  const turns = [
+    {
+      id: 't1',
+      state: 'completed',
+      items: [
+        { id: 'u1', kind: 'user-message', text: 'Turn 1 user' },
+        { id: 'a1', kind: 'assistant-message', text: 'Turn 1 assistant' },
+      ],
+    },
+    {
+      id: 't2',
+      state: 'completed',
+      items: [
+        { id: 'u2', kind: 'user-message', text: 'Turn 2 user' },
+        { id: 'a2', kind: 'assistant-message', text: 'Turn 2 assistant' },
+      ],
+    },
+    {
+      id: 't3',
+      state: 'completed',
+      items: [
+        { id: 'u3', kind: 'user-message', text: 'Turn 3 isolated user' },
+      ],
+    },
+  ]
+
+  // u1 + a1 + u2 selected across Turn 1 -> Turn 2 boundary; a2 unselected; u3 isolated selected
+  const { multiSelectJoinMap } = prepareChatTurnsWithMultiSelect({
+    turns,
+    foldingRules: [],
+    mcpAppItemIds: new Set(),
+    multiSelectActive: true,
+    selectedIds: new Set(['u1', 'a1', 'u2', 'u3']),
+  })
+  assert.ok(multiSelectJoinMap)
+  assert.deepEqual(multiSelectJoinMap.get('u1'), { top: false, bottom: true })
+  assert.deepEqual(multiSelectJoinMap.get('a1'), { top: true, bottom: true })
+  assert.deepEqual(multiSelectJoinMap.get('u2'), { top: true, bottom: false })
+  assert.equal(multiSelectJoinMap.get('a2'), undefined)
+  assert.equal(multiSelectJoinMap.get('u3'), undefined)
+
+  // Activity barrier between u1 and a1 prevents joining across the visible non-selectable element
+  const barrierMap = computeMultiSelectJoinMap(
+    [
+      [{ kind: 'selectable', id: 'u1' }, { kind: 'barrier' }, { kind: 'selectable', id: 'a1' }],
+      [{ kind: 'selectable', id: 'u2' }],
+    ],
+    new Set(['u1', 'a1', 'u2']),
+  )
+  assert.equal(barrierMap.get('u1'), undefined)
+  assert.deepEqual(barrierMap.get('a1'), { top: false, bottom: true })
+  assert.deepEqual(barrierMap.get('u2'), { top: true, bottom: false })
+
+  // Visible turn footer (turn.state !== 'completed') acts as a barrier across turn boundary
+  const footerSlots = buildTurnMultiSelectSlots(
+    [{ kind: 'message', item: { id: 'a1', kind: 'assistant-message', text: 'Streaming' }, itemIndex: 0 }],
+    new Map(),
+    true,
+  )
+  const footerMap = computeMultiSelectJoinMap(
+    [footerSlots, [{ kind: 'selectable', id: 'u2' }]],
+    new Set(['a1', 'u2']),
+  )
+  assert.equal(footerMap.get('a1'), undefined)
+  assert.equal(footerMap.get('u2'), undefined)
+
+  // Empty turn acts as a barrier so non-adjacent turns never bridge a double turn gap
+  const emptyTurnMap = computeMultiSelectJoinMap(
+    [[{ kind: 'selectable', id: 'a1' }], [], [{ kind: 'selectable', id: 'u3' }]],
+    new Set(['a1', 'u3']),
+  )
+  assert.equal(emptyTurnMap.get('a1'), undefined)
+  assert.equal(emptyTurnMap.get('u3'), undefined)
 })

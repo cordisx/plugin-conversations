@@ -5,6 +5,10 @@
   --cx-ms-end-bleed: 14px;
   --cx-ms-check-inset: 10px;
   --cx-ms-row-pad-y: 4px;
+  --cx-ms-pad-top: var(--cx-ms-row-pad-y);
+  --cx-ms-pad-bottom: var(--cx-ms-row-pad-y);
+  --cx-ms-join-item-bleed: 0.375rem;
+  --cx-ms-join-turn-bleed: 0.8rem;
   padding-inline: 46px;
 }
 
@@ -27,8 +31,9 @@
   margin-inline: calc(var(--cx-ms-gutter) * -1)
     calc(var(--cx-ms-end-bleed) * -1);
   padding-inline: var(--cx-ms-gutter) var(--cx-ms-end-bleed);
-  margin-block: calc(var(--cx-ms-row-pad-y) * -1);
-  padding-block: var(--cx-ms-row-pad-y);
+  margin-block: calc(var(--cx-ms-pad-top) * -1)
+    calc(var(--cx-ms-pad-bottom) * -1);
+  padding-block: var(--cx-ms-pad-top) var(--cx-ms-pad-bottom);
   border-radius: 8px;
   cursor: pointer;
   transition: background-color 120ms ease;
@@ -44,6 +49,30 @@
 
 .cx-chat-message[data-multiselect="true"]:is([data-selected="true"], [data-multiselect-selected="true"]):hover {
   background: color-mix(in srgb, var(--cx-primary, #3b82f6) 15%, transparent);
+}
+
+.cx-chat-log[data-multiselect-active="true"]
+  .cx-chat-message[data-multiselect-selected="true"][data-select-join-top="true"] {
+  --cx-ms-pad-top: var(--cx-ms-join-item-bleed);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.cx-chat-log[data-multiselect-active="true"]
+  .cx-chat-message[data-multiselect-selected="true"][data-select-join-top="true"]:first-child {
+  --cx-ms-pad-top: var(--cx-ms-join-turn-bleed);
+}
+
+.cx-chat-log[data-multiselect-active="true"]
+  .cx-chat-message[data-multiselect-selected="true"][data-select-join-bottom="true"] {
+  --cx-ms-pad-bottom: var(--cx-ms-join-item-bleed);
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.cx-chat-log[data-multiselect-active="true"]
+  .cx-chat-message[data-multiselect-selected="true"][data-select-join-bottom="true"]:last-child {
+  --cx-ms-pad-bottom: var(--cx-ms-join-turn-bleed);
 }
 
 .cx-msg-select-content {
@@ -69,7 +98,7 @@
 
 .cx-msg-select-check {
   position: absolute;
-  top: 11px;
+  top: calc(var(--cx-ms-pad-top, var(--cx-ms-row-pad-y, 4px)) + 7px);
   inset-inline-start: var(--cx-ms-check-inset, 10px);
   display: inline-flex;
   align-items: center;
@@ -92,7 +121,7 @@
 }
 
 .cx-chat-message[data-role="user-message"] > .cx-msg-select-check {
-  top: 18px;
+  top: calc(var(--cx-ms-pad-top, var(--cx-ms-row-pad-y, 4px)) + 14px);
 }
 
 .cx-chat-message[data-multiselect="true"]:hover
@@ -174,7 +203,8 @@
 
 .cx-ms-bar-top,
 .cx-ms-summary-group,
-.cx-ms-actions {
+.cx-ms-actions,
+.cx-ms-actions-group {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -182,8 +212,18 @@
   min-width: 0;
 }
 
-.cx-ms-bar-top {
+.cx-ms-bar-top,
+.cx-ms-actions {
   justify-content: space-between;
+}
+
+.cx-ms-actions-group {
+  max-width: 100%;
+}
+
+.cx-ms-actions-primary {
+  margin-inline-start: auto;
+  justify-content: flex-end;
 }
 
 .cx-ms-summary-group {
@@ -313,6 +353,12 @@
   width: 15px;
   height: 15px;
   flex-shrink: 0;
+}
+
+.cx-ms-action-icon > svg {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .cx-ms-action-label {

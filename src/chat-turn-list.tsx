@@ -3,7 +3,6 @@ import { type KeyboardEvent as ReactKeyboardEvent, type RefObject, useEffect, us
 import { Icon } from 'cordisx/ui'
 import { type ActivityContextMenuRequest, ActivityRunGroup } from './activity-run-group.js'
 import { buildActivityContextMenuItems, buildMessageContextMenuItems } from './chat-context-menu-builders.js'
-import { resolveTurnCodexStructuredItems } from './codex-structured-comments.js'
 import { CodexStructuredCommentBadges } from './codex-structured-comments-ui.js'
 import { foldFinishedTurnSegments } from './turn-process-folding.js'
 import { ContinuationEventCard } from './continuation-event-card.js'
@@ -44,7 +43,11 @@ import {
 import { caption, type Field, parseMessage } from './prefix.js'
 import type { Ref } from './session.js'
 import { resolveLastTurnMessageItemId } from './trace-analytics.js'
-import { type MessageMultiSelectController, shouldShowInlineMessageActionBar } from './use-message-multiselect.js'
+import {
+  type MessageMultiSelectController,
+  prepareChatTurnsWithMultiSelect,
+  shouldShowInlineMessageActionBar,
+} from './use-message-multiselect.js'
 import {
   isExactToolKeptUnfolded,
   readTurnFoldingRules,
@@ -431,6 +434,13 @@ export function ChatTurnList({
 
   itemMetaRef.current.clear()
 
+  const { preparedTurns, multiSelectJoinMap } = prepareChatTurnsWithMultiSelect({
+    turns: chat?.turns,
+    foldTurn: turn => foldFinishedTurnSegments(turn.items, turn.state, foldingRules, mcpAppItemIds),
+    multiSelectActive,
+    selectedIds: multiSelect?.selectedIds,
+  })
+
   return (
     <>
       <div
@@ -494,10 +504,7 @@ export function ChatTurnList({
                   />
                 ))}
                 {chat.turns.length === 0 && <p className='cx-log-empty'>{t('no.messages')}</p>}
-                {chat.turns.map(turn => {
-                  const showFooter = turn.state !== 'completed'
-                  const segments = foldFinishedTurnSegments(turn.items, turn.state, foldingRules, mcpAppItemIds)
-                  const codexUserViews = resolveTurnCodexStructuredItems(turn.items)
+                {preparedTurns.map(({ turn, showFooter, segments, codexUserViews }) => {
                   const lastRunIndex = segments.findLastIndex(segment => segment.kind === 'activity-run')
                   const lastTurnMessageId = resolveLastTurnMessageItemId(turn.items)
                   return (
@@ -670,6 +677,9 @@ export function ChatTurnList({
 
                           const isSelected = multiSelect?.selectedIds.has(item.id) ?? false
                           const canMultiSelectItem = multiSelectActive && hasTextBody
+                          const joinState = canMultiSelectItem && isSelected
+                            ? multiSelectJoinMap?.get(item.id)
+                            : undefined
                           const showInlineBar = shouldShowInlineMessageActionBar({
                             role: messageRole,
                             isLastTurnMessage,
@@ -846,6 +856,8 @@ export function ChatTurnList({
                               data-multiselect={canMultiSelectItem ? 'true' : undefined}
                               data-selected={canMultiSelectItem && isSelected ? 'true' : undefined}
                               data-multiselect-selected={canMultiSelectItem && isSelected ? 'true' : undefined}
+                              data-select-join-top={joinState?.top ? 'true' : undefined}
+                              data-select-join-bottom={joinState?.bottom ? 'true' : undefined}
                               aria-label={articleLabel}
                               aria-selected={canMultiSelectItem ? isSelected : undefined}
                               onPointerDown={event => {

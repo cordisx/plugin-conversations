@@ -7,7 +7,7 @@ export function CopyIcon({ className = 'cx-msg-icon' }: { readonly className?: s
 /** Minimal quotation-mark glyph: the 64-key Protocol icon catalog has no dedicated quote icon. */
 export function QuoteIcon({ className = 'cx-msg-icon' }: { readonly className?: string }) {
   return (
-    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+    <svg className={className} width='15' height='15' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
       <path
         d='M3.5 8.5H6.5V12H3.5V8.5ZM3.5 8.5C3.5 6 4.7 4.4 6.5 3.8M9.5 8.5H12.5V12H9.5V8.5ZM9.5 8.5C9.5 6 10.7 4.4 12.5 3.8'
         stroke='currentColor'
@@ -95,7 +95,7 @@ export function ExpandToggleIcon({ className = 'cx-msg-icon' }: { readonly class
 /** Crisp checklist icon for entering multi-select mode. */
 export function MultiSelectIcon({ className = 'cx-msg-icon' }: { readonly className?: string }) {
   return (
-    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+    <svg className={className} width='15' height='15' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
       <path
         d='M2.5 4.75L4 6.25L6.5 3.5M8.5 5H13.5M2.5 11L4 12.5L6.5 9.75M8.5 11.25H13.5'
         stroke='currentColor'
@@ -110,7 +110,7 @@ export function MultiSelectIcon({ className = 'cx-msg-icon' }: { readonly classN
 /** Crisp download/export tray icon for batch export popover trigger. */
 export function ExportFileIcon({ className = 'cx-msg-icon' }: { readonly className?: string }) {
   return (
-    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+    <svg className={className} width='15' height='15' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
       <path
         d='M8 2.5V10.25M5.25 7.5L8 10.25L10.75 7.5M2.75 11.25V12.5C2.75 13.05 3.2 13.5 3.75 13.5H12.25C12.8 13.5 13.25 13.05 13.25 12.5V11.25'
         stroke='currentColor'
@@ -125,7 +125,7 @@ export function ExportFileIcon({ className = 'cx-msg-icon' }: { readonly classNa
 /** Crisp image frame icon for rendering shareable PNG cards. */
 export function ShareImageIcon({ className = 'cx-msg-icon' }: { readonly className?: string }) {
   return (
-    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+    <svg className={className} width='15' height='15' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
       <rect x='2.25' y='2.75' width='11.5' height='10.5' rx='2' stroke='currentColor' strokeWidth='1.4' />
       <circle cx='5.75' cy='6' r='1.1' fill='currentColor' />
       <path
@@ -142,7 +142,7 @@ export function ShareImageIcon({ className = 'cx-msg-icon' }: { readonly classNa
 /** Crisp branch/new-thread icon for starting a new chat from selected messages. */
 export function NewChatBranchIcon({ className = 'cx-msg-icon' }: { readonly className?: string }) {
   return (
-    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+    <svg className={className} width='15' height='15' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
       <path
         d='M3 3.75C3 3.2 3.45 2.75 4 2.75H12C12.55 2.75 13 3.2 13 3.75V9.75C13 10.3 12.55 10.75 12 10.75H6.5L3.5 13.25V10.75H4C3.45 10.75 3 10.3 3 9.75V3.75Z'
         stroke='currentColor'
