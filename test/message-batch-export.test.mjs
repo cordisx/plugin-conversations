@@ -174,6 +174,7 @@ window.__ready = true
     [
       '--headless=new',
       '--disable-gpu',
+      '--disable-dev-shm-usage',
       '--no-sandbox',
       '--remote-debugging-port=0',
       `--user-data-dir=${userDataDir}`,
@@ -185,7 +186,7 @@ window.__ready = true
   try {
     const wsUrl = await new Promise((resolve, reject) => {
       let stderr = ''
-      const timer = setTimeout(() => reject(new Error(`Timed out waiting for Chrome DevTools WS: ${stderr}`)), 15_000)
+      const timer = setTimeout(() => reject(new Error(`Timed out waiting for Chrome WS: ${stderr}`)), 30_000)
       chrome.stderr.on('data', chunk => {
         stderr += String(chunk)
         const match = /DevTools listening on (ws:\/\/[^\s]+)/u.exec(stderr)
