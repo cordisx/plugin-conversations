@@ -2,7 +2,7 @@ import { type Copy, diagnostic } from './locales.js'
 import { type FC, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'cordisx/react'
 import {
   ChatComposerNotePanel,
-  ChatComposerRunActions,
+  ChatComposerPrimaryAction,
   type FastOpState,
   reconcilePendingContinuationOnMount,
   runInterruptChatTurn,
@@ -45,8 +45,8 @@ import { useFileReceiptReconciliation } from './use-file-receipt-reconciliation.
 import * as fileHandoffStore from './file-handoff-store.js'
 import type { PendingFileHandoffBatch, PendingFileHandoffCallbacks } from './file-handoff-store.js'
 import { useMessageAnnotations } from './use-message-annotations.js'
+import { useTracePanel } from './use-trace-panel.js'
 import { resolvePendingTargetInfo, useChatTargetState } from './pending-target-bar.js'
-import { SendArrow } from './brand-icons.js'
 import { Button, MarkdownEditor, type MarkdownEditorHandle, type MarkdownEditorProps } from 'cordisx/ui'
 import { hasHostPopover } from './host-popover.js'
 
@@ -262,6 +262,16 @@ export function ChatPane(
     logRef,
     stickBottom,
     live: () => alive.current,
+  })
+  const tracePanel = useTracePanel({
+    t,
+    chat: displayedChat,
+    customTitle: org?.sessions[key(target)]?.customTitle,
+    logRef,
+    jumpToTurn: timelineNav.jumpToEntry,
+    live: () => alive.current,
+    onFeedback: setTransientFeedback,
+    onError: showError,
   })
   const userHistory = useMemo(() => extractUserMessageHistory(chat), [chat])
   const recall = useComposerRecall({
@@ -617,7 +627,6 @@ export function ChatPane(
     ? chat?.turns.find(item => item.id === book.data.receipt?.turn)?.state
     : undefined
   const showNote = noteOpen || !!draft.note
-  const sendLabel = run ? t('enqueue') : t('send')
   useLayoutEffect(() => {
     if (stickBottom.current && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
   }, [displayedChat?.turns.length, displayedChat?.turns.at(-1)?.items.length, displayedChat?.turns.at(-1)?.state])
@@ -654,11 +663,15 @@ export function ChatPane(
         live={() => alive.current}
         onFeedback={setTransientFeedback}
         onError={showError}
+        traceOpen={tracePanel.open}
+        traceIssueCount={tracePanel.issueCount}
+        onToggleTrace={tracePanel.toggleOpen}
       />
       <div
         className='cx-chat-stage'
         data-has-timeline={timelineNav.hasTimeline ? 'true' : undefined}
         data-timeline-narrow={narrow && timelineNav.hasTimeline ? 'true' : undefined}
+        data-trace-open={tracePanel.open ? 'true' : undefined}
       >
         <SessionTimeline
           t={t}
@@ -678,6 +691,7 @@ export function ChatPane(
           loadingOlder={history.loadingOlder}
           continuationView={continuationLinks.view}
           highlightedEntryId={timelineNav.highlightedEntryId}
+          highlightedStepId={tracePanel.highlightedStepId}
           onLoadOlderTurns={() => {
             stickBottom.current = false
             void history.loadOlderTurns()
@@ -694,7 +708,10 @@ export function ChatPane(
           onAddAnnotation={(nextTarget, comment) => messageAnnotations.addAnnotation(comment, nextTarget)}
           onEditAsDraft={editAsDraft.requestEditAsDraft}
           onOpenContinuationPeer={continuationLinks.openPeer}
+          onInspectTurnInTrace={tracePanel.inspectTurnInTrace}
+          onLocateStepInTrace={tracePanel.locateStepInTrace}
         />
+        {tracePanel.renderPanel(narrow)}
       </div>
       {book && (
         <div className='cx-composer-dock'>
@@ -896,28 +913,6 @@ export function ChatPane(
                   work={work}
                   read={read}
                 >
-                  {run && caps.includes('turns.control') && (
-                    <ChatComposerRunActions
-                      t={t}
-                      busy={busy}
-                      canSteer={canSteer}
-                      steerDisabled={busy || !!book.data.creationUnverified || !hasOutgoingContent
-                        || !chat || chat.state !== 'active'
-                        || !activeSelection?.modelId
-                        || steerFilesBlocked
-                        || !!book.data.receipt || !!continuation || !!book.data.modelChange}
-                      onSteer={() => void send('steer', run.id)}
-                      onStop={() =>
-                        runInterruptChatTurn({
-                          runId: run.id,
-                          target,
-                          platform,
-                          read,
-                          work,
-                          isAlive: () => alive.current,
-                        })}
-                    />
-                  )}
                   <ChatPermissionControl
                     t={t}
                     chat={chat}
@@ -927,19 +922,33 @@ export function ChatPane(
                     policyRecovery={policyRecovery}
                     onPolicyUpdated={() => void read().catch(() => undefined)}
                   />
-                  {caps.includes('turns.submit') && (
-                    <Button
-                      variant='primary'
-                      presentation='icon'
-                      className='cx-composer-send'
-                      disabled={submitDisabled}
-                      aria-label={sendLabel}
-                      title={`${sendLabel} (${t('shortcut.submit')})`}
-                      onClick={() => void send(run ? 'queue' : 'send')}
-                    >
-                      <SendArrow />
-                    </Button>
-                  )}
+                  <ChatComposerPrimaryAction
+                    t={t}
+                    running={!!run}
+                    hasDraftContent={hasOutgoingContent}
+                    canSteer={canSteer}
+                    canControlTurn={caps.includes('turns.control')}
+                    canSubmitTurn={caps.includes('turns.submit')}
+                    busy={busy}
+                    submitDisabled={submitDisabled}
+                    steerDisabled={busy || !!book.data.creationUnverified || !hasOutgoingContent
+                      || !chat || chat.state !== 'active'
+                      || !activeSelection?.modelId
+                      || steerFilesBlocked
+                      || !!book.data.receipt || !!continuation || !!book.data.modelChange}
+                    onSend={() => void send('send')}
+                    onSteer={() => void send('steer', run?.id)}
+                    onQueue={() => void send('queue')}
+                    onStop={() =>
+                      runInterruptChatTurn({
+                        runId: run?.id,
+                        target,
+                        platform,
+                        read,
+                        work,
+                        isAlive: () => alive.current,
+                      })}
+                  />
                 </ChatToolbar>
               </div>
               <ChatComposerSubcard

@@ -107,7 +107,9 @@
 }
 
 .cx-attachment-summary-icon {
-  font-size: 0.9rem;
+  width: 14px;
+  height: 14px;
+  font-size: 14px;
   opacity: 0.78;
   flex-shrink: 0;
 }

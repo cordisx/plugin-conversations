@@ -1,6 +1,7 @@
-import { useMemo } from 'cordisx/react'
+import { type MouseEvent as ReactMouseEvent, useEffect, useMemo, useState } from 'cordisx/react'
 import { MarkdownViewer } from 'cordisx/ui'
 import type { CordisXTaskContentItem, CordisXTurnProjection } from 'cordisx/contracts'
+import type { ActivityContextMenuRequest } from './activity-run-group.js'
 import {
   resolveActivityProjection,
   type ResolvedActivityDisplayKind,
@@ -60,14 +61,20 @@ export function MessageContent({
 
 export function ProjectedActivity({
   item,
+  itemIndex = 0,
   turnState,
   isLatestInActiveTurn = false,
+  highlighted = false,
   t,
+  onContextMenuRequest,
 }: {
   readonly item: CordisXTaskContentItem
+  readonly itemIndex?: number
   readonly turnState: CordisXTurnProjection['state']
   readonly isLatestInActiveTurn?: boolean
+  readonly highlighted?: boolean
   readonly t: Copy
+  readonly onContextMenuRequest?: (request: ActivityContextMenuRequest) => void
 }) {
   const projection = resolveActivityProjection(item, turnState, isLatestInActiveTurn)
   const { kind, state: displayStatus, name, exitCode } = projection
@@ -76,6 +83,33 @@ export function ProjectedActivity({
   const exitText = exitCode !== undefined ? `${t('activity.exit.code')} ${exitCode}` : undefined
   const statusText = displayStatus ? activityStatusLabel(displayStatus, t) : undefined
   const accessibleName = [kindLabel, exitText, statusText].filter(Boolean).join(' · ')
+  const defaultOpen = kind === 'error'
+    || displayStatus === 'failed'
+    || displayStatus === 'declined'
+    || (kind === 'tool' && displayStatus === 'in-progress')
+  const [open, setOpen] = useState(defaultOpen)
+
+  useEffect(() => {
+    if (highlighted) setOpen(true)
+  }, [highlighted])
+
+  const entry = { item, itemIndex, projection }
+  const openMenu = (event: ReactMouseEvent<HTMLElement>, canToggle: boolean) => {
+    if (!onContextMenuRequest || event.shiftKey) return
+    event.preventDefault()
+    event.stopPropagation()
+    onContextMenuRequest({
+      targetKind: 'step',
+      anchor: { x: event.clientX, y: event.clientY },
+      label: accessibleName,
+      summaryLabel: accessibleName,
+      expanded: open,
+      entries: [entry],
+      entry,
+      returnFocusEl: event.currentTarget,
+      ...(canToggle ? { onToggleExpand: () => setOpen(current => !current) } : {}),
+    })
+  }
 
   if (kind === 'unknown') {
     const unknownState = displayStatus ?? 'unknown'
@@ -84,8 +118,11 @@ export function ProjectedActivity({
         className='cx-chat-activity cx-activity-unknown'
         role='region'
         aria-label={accessibleName}
+        data-step-id={item.id}
         data-kind='unknown'
         data-status={unknownState}
+        data-highlighted={highlighted ? 'true' : undefined}
+        onContextMenu={event => openMenu(event, false)}
       >
         <div className='cx-activity-head'>
           <span className='cx-activity-title'>{kindLabel}</span>
@@ -102,18 +139,21 @@ export function ProjectedActivity({
   }
 
   if (item.text) {
-    const defaultOpen = kind === 'error'
-      || displayStatus === 'failed'
-      || displayStatus === 'declined'
-      || (kind === 'tool' && displayStatus === 'in-progress')
     return (
       <details
         className='cx-chat-activity'
+        data-step-id={item.id}
         data-kind={kind}
         data-status={displayStatus}
-        open={defaultOpen || undefined}
+        data-highlighted={highlighted ? 'true' : undefined}
+        open={open}
+        onToggle={event => setOpen(event.currentTarget.open)}
       >
-        <summary className='cx-activity-summary' aria-label={accessibleName}>
+        <summary
+          className='cx-activity-summary'
+          aria-label={accessibleName}
+          onContextMenu={event => openMenu(event, true)}
+        >
           <span className='cx-activity-summary-main'>
             <span className='cx-activity-title'>{kindLabel}</span>
             {preview && <span className='cx-activity-preview'>{preview}</span>}
@@ -145,8 +185,11 @@ export function ProjectedActivity({
       className='cx-activity-pill'
       role='region'
       aria-label={accessibleName}
+      data-step-id={item.id}
       data-kind={kind}
       data-status={displayStatus}
+      data-highlighted={highlighted ? 'true' : undefined}
+      onContextMenu={event => openMenu(event, false)}
     >
       <span className='cx-activity-title'>{kindLabel}</span>
       {exitText && <span className='cx-activity-exit'>{exitText}</span>}

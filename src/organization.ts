@@ -13,6 +13,7 @@ import { key, normalizeSessionRef, type PersistedSessionRef, type Ref } from './
 
 export const ORGANIZATION_DOC_ID = 'conversations-org-v1'
 export const PINNED_SECTION_ID = '__pinned__'
+export const PROJECTS_ROOT_SECTION_ID = '__projects_root__'
 export const CUSTOM_UNGROUPED_SECTION_ID = 'custom:'
 export const PROJECT_UNASSIGNED_SECTION_ID = 'project:'
 export const TAG_UNTAGGED_SECTION_ID = 'tag:'
@@ -60,6 +61,7 @@ export type ConversationSection = {
     | 'pinned'
     | 'custom'
     | 'native-group'
+    | 'project-root'
     | 'project'
     | 'ungrouped'
     | 'model'
@@ -74,6 +76,7 @@ export type ConversationSection = {
   readonly tagName?: string
   readonly collapsed: boolean
   readonly items: readonly CordisXSessionSummary[]
+  readonly children?: readonly ConversationSection[]
   readonly emptyDroppable: boolean
 }
 
@@ -805,19 +808,6 @@ export function buildConversationSections(input: {
         return 0
       })
 
-    for (const bucket of orderedNativeProjects) {
-      const sectionId = projectSectionId(bucket.key)
-      sections.push({
-        id: sectionId,
-        kind: 'project',
-        label: bucket.label,
-        ...(bucket.rootPath ? { projectPath: bucket.rootPath } : {}),
-        collapsed: isSectionCollapsed(org, sectionId),
-        items: sortByManualOrder(bucket.items, org.order[sectionId]),
-        emptyDroppable: false,
-      })
-    }
-
     const hasPriorSections = org.groups.length > 0
       || orderedNativeGroups.length > 0
       || orderedNativeProjects.length > 0
@@ -829,6 +819,30 @@ export function buildConversationSections(input: {
         collapsed: isSectionCollapsed(org, CUSTOM_UNGROUPED_SECTION_ID),
         items: sortByManualOrder(ungrouped, org.order[CUSTOM_UNGROUPED_SECTION_ID]),
         emptyDroppable: true,
+      })
+    }
+
+    if (orderedNativeProjects.length > 0) {
+      const projectChildren: ConversationSection[] = orderedNativeProjects.map(bucket => {
+        const sectionId = projectSectionId(bucket.key)
+        return {
+          id: sectionId,
+          kind: 'project',
+          label: bucket.label,
+          ...(bucket.rootPath ? { projectPath: bucket.rootPath } : {}),
+          collapsed: isSectionCollapsed(org, sectionId),
+          items: sortByManualOrder(bucket.items, org.order[sectionId]),
+          emptyDroppable: false,
+        }
+      })
+      sections.push({
+        id: PROJECTS_ROOT_SECTION_ID,
+        kind: 'project-root',
+        label: t('group.mode.project.short'),
+        collapsed: isSectionCollapsed(org, PROJECTS_ROOT_SECTION_ID),
+        items: [],
+        children: projectChildren,
+        emptyDroppable: false,
       })
     }
     return sections

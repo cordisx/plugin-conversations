@@ -205,6 +205,24 @@
   color: var(--cx-muted, inherit);
 }
 
+.cx-activity-step[data-highlighted="true"] > .cx-activity-step-summary,
+.cx-activity-step-static[data-highlighted="true"],
+.cx-activity-run[data-highlighted="true"] > .cx-activity-run-toggle {
+  background: color-mix(
+    in srgb,
+    var(--cx-primary, currentColor) 14%,
+    transparent
+  );
+  color: var(--cx-text, inherit);
+  box-shadow: 0 0 0 1px
+    color-mix(in srgb, var(--cx-primary, currentColor) 38%, transparent);
+}
+
+.cx-notable-tool-wrap > .cx-chat-activity {
+  border-inline-start: 2.5px solid
+    color-mix(in srgb, var(--cx-primary, currentColor) 55%, transparent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cx-activity-run-toggle,
   .cx-activity-run-chevron,

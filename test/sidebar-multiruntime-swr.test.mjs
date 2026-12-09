@@ -193,9 +193,17 @@ test('native pins, user pins, persistent unpin override, native folders/projects
     [
       ['pinned', 'group.pinned', ['pin-0', 'pin-1']],
       ['native-group', 'inkra', ['folder-1']],
-      ['project', 'miniappmono', ['proj-1']],
       ['ungrouped', 'group.ungrouped', ['recent-1']],
+      ['project-root', 'group.mode.project.short', []],
     ],
+  )
+  assert.deepEqual(
+    sections.find(s => s.kind === 'project-root')?.children?.map(c => [
+      c.kind,
+      c.label,
+      c.items.map(i => i.ref.remoteSessionId),
+    ]),
+    [['project', 'miniappmono', ['proj-1']]],
   )
 
   // Unpinning a natively pinned session persists `pinned: false` across OrganizationStore reload!

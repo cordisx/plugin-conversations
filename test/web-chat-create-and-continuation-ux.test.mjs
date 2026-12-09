@@ -148,7 +148,8 @@ test('Defect 1: createFirstMessage hands off initialProjection + turnId and live
   assert.equal(reconciledView.turns.length, 1)
   assert.equal(reconciledView.turns[0].id, 'raw-turn-0')
 
-  // Idle / non-self-initiated sessions NEVER fall back to tasks.read.
+  // Idle authorized sessions (allowAuthorizedReadFallback: true) also fall back to tasks.read cleanly
+  // so externally driven sessions auto-update without flashing a false permission banner (#223).
   let fallbackCalledOnIdle = false
   const idlePoll = await pollSessionOnce({
     platform: {
@@ -164,8 +165,28 @@ test('Defect 1: createFirstMessage hands off initialProjection + turnId and live
     running: false,
     allowAuthorizedReadFallback: true,
   })
-  assert.equal(idlePoll.status, 'unauthorized')
-  assert.equal(fallbackCalledOnIdle, false)
+  assert.equal(idlePoll.status, 'read')
+  assert.equal(idlePoll.usedFallback, true)
+  assert.equal(fallbackCalledOnIdle, true)
+
+  // Un-authorized sessions (allowAuthorizedReadFallback: false) NEVER fall back to tasks.read.
+  let fallbackCalledWhenDisallowed = false
+  const disallowedPoll = await pollSessionOnce({
+    platform: {
+      tasks: {
+        readIfAuthorized: async () => ({ ok: false, error: { code: 'permission-denied' } }),
+        read: async () => {
+          fallbackCalledWhenDisallowed = true
+          return { ok: true, value: { ...session, turns: [] } }
+        },
+      },
+    },
+    target: ref,
+    running: false,
+    allowAuthorizedReadFallback: false,
+  })
+  assert.equal(disallowedPoll.status, 'unauthorized')
+  assert.equal(fallbackCalledWhenDisallowed, false)
 
   // If tasks.read itself denies permission, fallback immediately signals stopFallback so it never loops.
   const deniedFallback = await pollSessionOnce({

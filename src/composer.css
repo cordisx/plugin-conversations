@@ -518,16 +518,31 @@
   height: 28px;
   padding: 0 7px;
 }
-.cx-composer-send {
+.cx-composer-primary-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.cx-composer-send,
+.cx-composer-stop-btn {
   width: 28px;
   min-width: 28px;
   height: 28px;
-  border-radius: 8px;
+  border-radius: 999px;
 }
 .cx-send-icon {
   width: 15px;
   height: 15px;
   display: block;
+}
+.cx-composer-spinner {
+  animation: cx-composer-spin 0.85s linear infinite;
+}
+@keyframes cx-composer-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 .cx-composer-subcard {
   position: relative;

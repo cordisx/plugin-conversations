@@ -38,9 +38,11 @@ export function resolveLivePollIntervalMs(input: {
 /**
  * Poll a session once:
  * - Always attempts non-prompting `readInBackground` (`readIfAuthorized`) first.
- * - Only when this tab is actively watching a foreground-initiated turn whose session read
- *   is already authorized (`running && allowAuthorizedReadFallback`), falls back to
- *   `readTaskPaginated` (`tasks.read`) if `readIfAuthorized` returns `unauthorized`/`unsupported`.
+ * - Whenever initial session `tasks.read` already succeeded in this view
+ *   (`allowAuthorizedReadFallback === true`), falls back to `readTaskPaginated` (`tasks.read`)
+ *   if `readIfAuthorized` returns `unauthorized`/`unsupported` (both during active runs and
+ *   on idle ticks so sessions driven externally stay smoothly updated without showing a false
+ *   permission banner).
  * - Stops immediately (`stopFallback: true`) if `tasks.read` itself denies permission so a
  *   poll loop can never prompt repeatedly.
  */
@@ -61,7 +63,6 @@ export async function pollSessionOnce(input: {
   }
   if (
     (bg.status === 'unauthorized' || bg.status === 'unsupported')
-    && input.running
     && input.allowAuthorizedReadFallback
   ) {
     const fallback = await readPaginatedFn(input.platform, {

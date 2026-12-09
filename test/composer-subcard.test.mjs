@@ -325,7 +325,7 @@ test('composer subcard, icon-only runtime switch, Codex slider, and read-only pe
     createComposer,
     /<div className='cx-composer-actions'[\s\S]*?<ExecutionPermissionMenu[\s\S]*?cx-composer-send/u,
   )
-  assert.match(chatPane, /<ChatPermissionControl[\s\S]*?cx-composer-send/u)
+  assert.match(chatPane, /<ChatPermissionControl[\s\S]*?<ChatComposerPrimaryAction/u)
   assert.doesNotMatch(subcard, /export function ChatComposerSubcard[\s\S]*?ExecutionPermissionMenu/u)
   assert.match(subcard, /export function ChatPermissionControl/u)
 

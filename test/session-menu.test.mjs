@@ -420,6 +420,7 @@ test('supportedControlActions and plugin display alias round-trip through Organi
 
 test('header menu, card menu, and archived list share unified supportedControlActions policy, safe new-tab links, and async delete confirmation', async () => {
   const actionsSource = await readFile(new URL('../src/session-menu-actions.ts', import.meta.url), 'utf8')
+  const headerSource = await readFile(new URL('../src/chat-header.tsx', import.meta.url), 'utf8')
   const headerMenuSource = await readFile(new URL('../src/session-header-menu.tsx', import.meta.url), 'utf8')
   const cardMenuSource = await readFile(new URL('../src/conversation-card-menu.tsx', import.meta.url), 'utf8')
   const archivedListSource = await readFile(new URL('../src/archived-list.tsx', import.meta.url), 'utf8')
@@ -434,7 +435,7 @@ test('header menu, card menu, and archived list share unified supportedControlAc
   assert.match(actionsSource, /rename-v1/u)
 
   // All 3 surfaces wire unified capabilities, safe new-tab links with noopener noreferrer, and shared DeleteSessionDialog.
-  assert.match(headerMenuSource, /rel='noopener noreferrer'/u)
+  assert.match(headerSource, /rel='noopener noreferrer'/u)
   assert.match(headerMenuSource, /DeleteSessionDialog/u)
   assert.match(headerMenuSource, /createActionCooldownGate/u)
   assert.match(cardMenuSource, /rel='noopener noreferrer'/u)
@@ -442,6 +443,7 @@ test('header menu, card menu, and archived list share unified supportedControlAc
   assert.match(overviewSource, /resolveSessionLink \?\? route\?\.resolveSessionLink/u)
 
   // Never reads clipboard or fabricates file pickers.
+  assert.doesNotMatch(headerSource, /readText|clipboard\.read|webkitdirectory|showDirectoryPicker/u)
   assert.doesNotMatch(headerMenuSource, /readText|clipboard\.read|webkitdirectory|showDirectoryPicker/u)
   assert.doesNotMatch(cardMenuSource, /readText|clipboard\.read|webkitdirectory|showDirectoryPicker/u)
 })

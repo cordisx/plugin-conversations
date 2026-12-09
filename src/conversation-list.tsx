@@ -14,11 +14,12 @@ import { ListToolbar } from './list-toolbar.js'
 import type { Copy } from './locales.js'
 import { SidebarContextMenu, type SidebarContextMenuState } from './sidebar-context-menu.js'
 import {
-  addHideGroupRule,
   applyDisplayRulesToSections,
-  readSidebarDisplayRules,
-  type SidebarDisplayRule,
-  writeSidebarDisplayRules,
+  isGroupInWhitelist,
+  readSidebarDisplayRulesConfig,
+  type SidebarDisplayRulesConfig,
+  toggleGroupRuleForMode,
+  writeSidebarDisplayRulesConfig,
 } from './sidebar-display-rules.js'
 import {
   type NativeGroupDescriptor,
@@ -191,7 +192,9 @@ export function ConversationList({
   const [swipedCardId, setSwipedCardId] = useState<string | null>(null)
   const [openCardMenu, setOpenCardMenu] = useState<OpenCardMenu | null>(null)
   const [sidebarContextMenu, setSidebarContextMenu] = useState<SidebarContextMenuState | null>(null)
-  const [displayRules, setDisplayRules] = useState<readonly SidebarDisplayRule[]>(() => readSidebarDisplayRules())
+  const [displayRulesConfig, setDisplayRulesConfig] = useState<SidebarDisplayRulesConfig>(
+    () => readSidebarDisplayRulesConfig(),
+  )
   const [rulesBypass, setRulesBypass] = useState(false)
   const [rulesDialogOpen, setRulesDialogOpen] = useState(false)
   const [pendingDeleteSession, setPendingDeleteSession] = useState<CordisXSessionSummary | null>(null)
@@ -220,7 +223,8 @@ export function ConversationList({
   })
   const rulesResult = applyDisplayRulesToSections({
     sections: rawSections,
-    rules: displayRules,
+    rules: displayRulesConfig.rules,
+    mode: displayRulesConfig.mode,
     bypass: rulesBypass,
     org,
     runtimeTargets,
@@ -229,15 +233,15 @@ export function ConversationList({
   const sectionsRef = useRef(sections)
   sectionsRef.current = sections
 
-  const updateDisplayRules = (next: readonly SidebarDisplayRule[]) => {
-    setDisplayRules(next)
-    writeSidebarDisplayRules(next)
-    if (next.length === 0) setRulesBypass(false)
+  const updateDisplayRulesConfig = (next: SidebarDisplayRulesConfig) => {
+    setDisplayRulesConfig(next)
+    writeSidebarDisplayRulesConfig(next)
+    if (next.rules.length === 0) setRulesBypass(false)
   }
 
   const handleHideGroup = (groupLabel: string) => {
-    const next = addHideGroupRule(displayRules, groupLabel)
-    updateDisplayRules(next)
+    const next = toggleGroupRuleForMode(displayRulesConfig, groupLabel)
+    updateDisplayRulesConfig(next)
     setRulesBypass(false)
   }
 
@@ -330,6 +334,7 @@ export function ConversationList({
     setActiveDrag(null)
     if (!commit || !current.dropTarget) return
     const targetSection = sectionsRef.current.find(s => s.id === current.dropTarget!.sectionId)
+      ?? sectionsRef.current.flatMap(s => s.children ?? []).find(s => s.id === current.dropTarget!.sectionId)
     if (!targetSection) return
     onMoveSession({
       ref: current.session.ref,
@@ -393,6 +398,9 @@ export function ConversationList({
 
   const renderSectionIcon = (section: ConversationSection) => {
     if (section.kind === 'pinned') return <Icon name='host:pinned' className='cx-group-icon' aria-hidden='true' />
+    if (section.kind === 'project-root') {
+      return <Icon name='host:layers' className='cx-group-icon' aria-hidden='true' />
+    }
     if (section.kind === 'custom' || section.kind === 'native-group' || section.kind === 'project') {
       return (
         <Icon
@@ -414,9 +422,91 @@ export function ConversationList({
     return <Icon name='host:tags' className='cx-group-icon' aria-hidden='true' />
   }
 
-  const totalVisibleSessions = sections.reduce((sum, s) => sum + s.items.length, 0)
-  const sectionIds = sections.map(s => s.id)
+  const totalVisibleSessions = sections.reduce(
+    (sum, s) => sum + s.items.length + (s.children?.reduce((childSum, c) => childSum + c.items.length, 0) ?? 0),
+    0,
+  )
+  const sectionIds = sections.flatMap(s => [s.id, ...(s.children?.map(c => c.id) ?? [])])
   const showInitialLoading = !unavailable && !catalogLoaded && sessions.length === 0
+
+  const renderSectionItems = (section: ConversationSection, orderedKeys: readonly string[]) => (
+    <div className='cx-group-items'>
+      {section.items.length === 0
+        ? (
+          <p className='cx-group-empty-drop'>
+            {t('group.empty')}
+          </p>
+        )
+        : section.items.map((session, index) => {
+          const canonical = key(session.ref)
+          const cardInstanceId = `${section.id}::${canonical}`
+          const meta = org.sessions[canonical]
+          const nativePinned = readNativeSessionMetadata(session).pinned
+          const pinned = isSessionPinned(org, session)
+          const runtime = resolveSessionRuntime(runtimeTargets, session)
+          const cardControlCaps = resolveSessionControlCapabilities({
+            supportedCapabilities: canTaskControl ? ['tasks.control'] : [],
+            session,
+          })
+          const canArchiveOrRestoreCard = cardControlCaps.canArchive || cardControlCaps.canRestore
+          const dropIndicator = activeDrag?.dropTarget?.sectionId === section.id
+            ? (activeDrag.dropTarget.index === index
+              ? 'before'
+              : index === section.items.length - 1
+                  && activeDrag.dropTarget.index >= section.items.length
+              ? 'after'
+              : null)
+            : null
+          return (
+            <ConversationCard
+              key={cardInstanceId}
+              t={t}
+              session={session}
+              customTitle={meta?.customTitle}
+              sectionId={section.id}
+              cardIndex={index}
+              runtime={runtime}
+              isSelected={selectedKey === canonical}
+              isPinned={pinned}
+              tags={meta?.tags ?? []}
+              isSwipedOpen={swipedCardId === cardInstanceId}
+              isMenuOpen={openCardMenu !== null && key(openCardMenu.session.ref) === canonical
+                && openCardMenu.sectionId === section.id}
+              isDraggingSource={activeDrag?.sessionKey === canonical
+                && activeDrag.sourceSectionId === section.id}
+              dropIndicator={dropIndicator}
+              canTaskControl={canArchiveOrRestoreCard}
+              canDrag={true}
+              canMoveUp={index > 0}
+              canMoveDown={index < section.items.length - 1}
+              busy={busy}
+              onSelect={() => {
+                setSwipedCardId(null)
+                onSelectSession(session.ref)
+              }}
+              onTogglePin={() => onTogglePin(session.ref, nativePinned)}
+              onArchiveOrRestore={() => onArchiveOrRestore(session)}
+              onSwipeOpenChange={open => setSwipedCardId(open ? cardInstanceId : null)}
+              onOpenMenu={anchor =>
+                setOpenCardMenu({
+                  session,
+                  sectionId: section.id,
+                  orderedSectionKeys: orderedKeys,
+                  anchor,
+                })}
+              onStartDrag={({ pointerId, y }) => startCardDrag(session, canonical, section.id, pointerId, y)}
+              onMoveDelta={delta =>
+                onMoveSessionByDelta({
+                  ref: session.ref,
+                  sectionId: section.id,
+                  orderedSectionKeys: orderedKeys,
+                  delta,
+                })}
+            />
+          )
+        })}
+    </div>
+  )
 
   return (
     <aside ref={sidebarRef} className='cx-chat-list' aria-label={t('sessions')}>
@@ -452,6 +542,7 @@ export function ConversationList({
       {!archivedOpen && (
         <DisplayRulesActiveBar
           t={t}
+          mode={displayRulesConfig.mode}
           totalHiddenCount={rulesResult.totalHiddenCount}
           activeRuleCount={rulesResult.activeRuleCount}
           bypass={rulesBypass}
@@ -545,15 +636,20 @@ export function ConversationList({
               )
               : sections.map(section => {
                 const orderedKeys = section.items.map(item => key(item.ref))
+                const isProjectRoot = section.kind === 'project-root' && Boolean(section.children?.length)
+                const projectChildCount = section.children?.length ?? 0
+                const projectSessionCount = section.children?.reduce((sum, child) => sum + child.items.length, 0) ?? 0
+                const badgeCount = isProjectRoot ? projectChildCount : section.items.length
                 const isDropSectionTarget = activeDrag?.dropTarget?.sectionId === section.id
                 const isRenaming = section.groupId !== undefined && renamingGroupId === section.groupId
                 return (
                   <section
                     key={section.id}
                     className='cx-group-section'
-                    data-drop-section={section.id}
+                    data-depth='1'
+                    data-drop-section={isProjectRoot ? undefined : section.id}
                     data-section-kind={section.kind}
-                    data-section-count={section.items.length}
+                    data-section-count={badgeCount}
                     data-drop-over={isDropSectionTarget && section.items.length === 0 ? 'true' : undefined}
                   >
                     <div
@@ -602,8 +698,18 @@ export function ConversationList({
                               type='button'
                               className='cx-group-toggle'
                               aria-expanded={!section.collapsed}
-                              aria-label={`${section.label} (${section.items.length})`}
-                              title={section.projectPath ? `${section.label} · ${section.projectPath}` : section.label}
+                              aria-label={isProjectRoot
+                                ? `${section.label} (${projectChildCount} ${
+                                  t('rules.projects.count')
+                                } · ${projectSessionCount})`
+                                : `${section.label} (${section.items.length})`}
+                              title={isProjectRoot
+                                ? `${section.label} · ${projectChildCount} ${
+                                  t('rules.projects.count')
+                                } (${projectSessionCount})`
+                                : section.projectPath
+                                ? `${section.label} · ${section.projectPath}`
+                                : section.label}
                               onClick={() => onToggleSectionCollapsed(section.id)}
                             >
                               <span className='cx-group-icon-slot' aria-hidden='true'>
@@ -611,7 +717,7 @@ export function ConversationList({
                               </span>
                               <span className='cx-group-heading'>
                                 <span className='cx-group-title'>{section.label}</span>
-                                <span className='cx-group-count'>{section.items.length}</span>
+                                <span className='cx-group-count'>{badgeCount}</span>
                                 <SectionChevron collapsed={section.collapsed} />
                               </span>
                             </button>
@@ -679,85 +785,63 @@ export function ConversationList({
                         )}
                     </div>
 
-                    {!section.collapsed && (
-                      <div className='cx-group-items'>
-                        {section.items.length === 0
-                          ? (
-                            <p className='cx-group-empty-drop'>
-                              {t('group.empty')}
-                            </p>
-                          )
-                          : section.items.map((session, index) => {
-                            const canonical = key(session.ref)
-                            const cardInstanceId = `${section.id}::${canonical}`
-                            const meta = org.sessions[canonical]
-                            const nativePinned = readNativeSessionMetadata(session).pinned
-                            const pinned = isSessionPinned(org, session)
-                            const runtime = resolveSessionRuntime(runtimeTargets, session)
-                            const cardControlCaps = resolveSessionControlCapabilities({
-                              supportedCapabilities: canTaskControl ? ['tasks.control'] : [],
-                              session,
-                            })
-                            const canArchiveOrRestoreCard = cardControlCaps.canArchive || cardControlCaps.canRestore
-                            const dropIndicator = activeDrag?.dropTarget?.sectionId === section.id
-                              ? (activeDrag.dropTarget.index === index
-                                ? 'before'
-                                : index === section.items.length - 1
-                                    && activeDrag.dropTarget.index >= section.items.length
-                                ? 'after'
-                                : null)
-                              : null
-                            return (
-                              <ConversationCard
-                                key={cardInstanceId}
-                                t={t}
-                                session={session}
-                                customTitle={meta?.customTitle}
-                                sectionId={section.id}
-                                cardIndex={index}
-                                runtime={runtime}
-                                isSelected={selectedKey === canonical}
-                                isPinned={pinned}
-                                tags={meta?.tags ?? []}
-                                isSwipedOpen={swipedCardId === cardInstanceId}
-                                isMenuOpen={openCardMenu !== null && key(openCardMenu.session.ref) === canonical
-                                  && openCardMenu.sectionId === section.id}
-                                isDraggingSource={activeDrag?.sessionKey === canonical
-                                  && activeDrag.sourceSectionId === section.id}
-                                dropIndicator={dropIndicator}
-                                canTaskControl={canArchiveOrRestoreCard}
-                                canDrag={true}
-                                canMoveUp={index > 0}
-                                canMoveDown={index < section.items.length - 1}
-                                busy={busy}
-                                onSelect={() => {
-                                  setSwipedCardId(null)
-                                  onSelectSession(session.ref)
+                    {!section.collapsed && isProjectRoot && section.children && (
+                      <div className='cx-project-tree-children'>
+                        {section.children.map(child => {
+                          const childOrderedKeys = child.items.map(item => key(item.ref))
+                          const childDropTarget = activeDrag?.dropTarget?.sectionId === child.id
+                          return (
+                            <section
+                              key={child.id}
+                              className='cx-group-section'
+                              data-depth='2'
+                              data-drop-section={child.id}
+                              data-section-kind={child.kind}
+                              data-section-count={child.items.length}
+                              data-drop-over={childDropTarget && child.items.length === 0 ? 'true' : undefined}
+                            >
+                              <div
+                                className='cx-group-header'
+                                onContextMenu={event => {
+                                  if (event.shiftKey) return
+                                  event.preventDefault()
+                                  event.stopPropagation()
+                                  setOpenCardMenu(null)
+                                  setSidebarContextMenu({
+                                    kind: 'group',
+                                    x: event.clientX,
+                                    y: event.clientY,
+                                    section: child,
+                                  })
                                 }}
-                                onTogglePin={() => onTogglePin(session.ref, nativePinned)}
-                                onArchiveOrRestore={() => onArchiveOrRestore(session)}
-                                onSwipeOpenChange={open => setSwipedCardId(open ? cardInstanceId : null)}
-                                onOpenMenu={anchor =>
-                                  setOpenCardMenu({
-                                    session,
-                                    sectionId: section.id,
-                                    orderedSectionKeys: orderedKeys,
-                                    anchor,
-                                  })}
-                                onStartDrag={({ pointerId, y }) =>
-                                  startCardDrag(session, canonical, section.id, pointerId, y)}
-                                onMoveDelta={delta =>
-                                  onMoveSessionByDelta({
-                                    ref: session.ref,
-                                    sectionId: section.id,
-                                    orderedSectionKeys: orderedKeys,
-                                    delta,
-                                  })}
-                              />
-                            )
-                          })}
+                              >
+                                <button
+                                  type='button'
+                                  className='cx-group-toggle'
+                                  aria-expanded={!child.collapsed}
+                                  aria-label={`${child.label} (${child.items.length})`}
+                                  title={child.projectPath ? `${child.label} · ${child.projectPath}` : child.label}
+                                  onClick={() =>
+                                    onToggleSectionCollapsed(child.id)}
+                                >
+                                  <span className='cx-group-icon-slot' aria-hidden='true'>
+                                    {renderSectionIcon(child)}
+                                  </span>
+                                  <span className='cx-group-heading'>
+                                    <span className='cx-group-title'>{child.label}</span>
+                                    <span className='cx-group-count'>{child.items.length}</span>
+                                    <SectionChevron collapsed={child.collapsed} />
+                                  </span>
+                                </button>
+                              </div>
+                              {!child.collapsed && renderSectionItems(child, childOrderedKeys)}
+                            </section>
+                          )
+                        })}
                       </div>
                     )}
+
+                    {!section.collapsed && !isProjectRoot && renderSectionItems(section, orderedKeys)}
                   </section>
                 )
               })}
@@ -861,6 +945,8 @@ export function ConversationList({
           }}
           onDeleteGroup={onDeleteGroup}
           onHideGroup={handleHideGroup}
+          rulesMode={displayRulesConfig.mode}
+          isGroupWhitelisted={label => isGroupInWhitelist(displayRulesConfig, label)}
           onExpandAllSections={onSetAllSectionsCollapsed
             ? () => onSetAllSectionsCollapsed(sectionIds, false)
             : undefined}
@@ -875,8 +961,8 @@ export function ConversationList({
       <DisplayRulesDialog
         t={t}
         open={rulesDialogOpen}
-        rules={displayRules}
-        onChangeRules={updateDisplayRules}
+        config={displayRulesConfig}
+        onChangeConfig={updateDisplayRulesConfig}
         onClose={() => setRulesDialogOpen(false)}
       />
 
