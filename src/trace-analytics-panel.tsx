@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'cordisx/react'
+import { Button } from 'cordisx/ui'
+import { SelectedCheck } from './brand-icons.js'
 import type { Copy } from './locales.js'
 import { CopyIcon } from './message-action-icons.js'
 import {
@@ -35,9 +37,9 @@ type Props = {
   readonly onExportJson: (filename: string, jsonText: string) => void
 }
 
-function DownloadIcon() {
+function DownloadIcon({ className }: { readonly className?: string }) {
   return (
-    <svg className='cx-trace-action-icon' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+    <svg className={className} width='16' height='16' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
       <path
         d='M8 2.75V10.25M5.25 7.75L8 10.5L10.75 7.75M3 12.75H13'
         stroke='currentColor'
@@ -45,6 +47,45 @@ function DownloadIcon() {
         strokeLinecap='round'
         strokeLinejoin='round'
       />
+    </svg>
+  )
+}
+
+function OverviewTabIcon() {
+  return (
+    <svg className='cx-trace-tab-icon' width='14' height='14' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <rect x='2.25' y='2.25' width='4.5' height='4.5' rx='1' stroke='currentColor' strokeWidth='1.4' />
+      <rect x='9.25' y='2.25' width='4.5' height='4.5' rx='1' stroke='currentColor' strokeWidth='1.4' />
+      <rect x='2.25' y='9.25' width='4.5' height='4.5' rx='1' stroke='currentColor' strokeWidth='1.4' />
+      <rect x='9.25' y='9.25' width='4.5' height='4.5' rx='1' stroke='currentColor' strokeWidth='1.4' />
+    </svg>
+  )
+}
+
+function TimelineTabIcon() {
+  return (
+    <svg className='cx-trace-tab-icon' width='14' height='14' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M2.5 4H7.5M5 8H11.5M8.5 12H13.5'
+        stroke='currentColor'
+        strokeWidth='1.55'
+        strokeLinecap='round'
+      />
+    </svg>
+  )
+}
+
+function IssuesTabIcon() {
+  return (
+    <svg className='cx-trace-tab-icon' width='14' height='14' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M8 2.4L13.6 12.6C13.85 13.05 13.52 13.6 13 13.6H3C2.48 13.6 2.15 13.05 2.4 12.6L8 2.4Z'
+        stroke='currentColor'
+        strokeWidth='1.35'
+        strokeLinejoin='round'
+      />
+      <path d='M8 6.2V9.3' stroke='currentColor' strokeWidth='1.4' strokeLinecap='round' />
+      <circle cx='8' cy='11.45' r='0.75' fill='currentColor' />
     </svg>
   )
 }
@@ -136,6 +177,7 @@ export function TraceAnalyticsPanel({
               data-active={activeTab === 'overview' ? 'true' : undefined}
               onClick={() => onTabChange('overview')}
             >
+              <OverviewTabIcon />
               <span>{t('trace.tab.overview')}</span>
             </button>
             <button
@@ -146,6 +188,7 @@ export function TraceAnalyticsPanel({
               data-active={activeTab === 'timeline' ? 'true' : undefined}
               onClick={() => onTabChange('timeline')}
             >
+              <TimelineTabIcon />
               <span>{t('trace.tab.timeline')}</span>
               <span className='cx-trace-tab-count'>{waterfall.entries.length}</span>
             </button>
@@ -158,6 +201,7 @@ export function TraceAnalyticsPanel({
               data-has-issues={analytics.issueCount > 0 ? 'true' : undefined}
               onClick={() => onTabChange('issues')}
             >
+              <IssuesTabIcon />
               <span>{t('trace.tab.issues')}</span>
               <span className='cx-trace-tab-count' data-danger={analytics.issueCount > 0 ? 'true' : undefined}>
                 {analytics.issueCount}
@@ -171,24 +215,34 @@ export function TraceAnalyticsPanel({
           )}
         </div>
         <div className='cx-trace-toolbar-actions'>
-          <button
-            type='button'
-            className='cx-trace-footer-btn'
+          <Button
+            variant='ghost'
+            presentation='icon'
+            className='cx-header-quick-btn cx-trace-toolbar-icon-btn'
+            data-trace-action='copy-summary'
             data-copied={copiedAction === 'summary' ? 'true' : undefined}
+            aria-label={t('trace.copy.summary')}
+            title={t('trace.copy.summary')}
             onClick={triggerCopySummary}
           >
-            <CopyIcon className='cx-trace-action-icon' />
-            <span>{t('trace.copy.summary')}</span>
-          </button>
-          <button
-            type='button'
-            className='cx-trace-footer-btn'
+            {copiedAction === 'summary'
+              ? <SelectedCheck />
+              : <CopyIcon className='cx-btn-icon' />}
+          </Button>
+          <Button
+            variant='ghost'
+            presentation='icon'
+            className='cx-header-quick-btn cx-trace-toolbar-icon-btn'
+            data-trace-action='export-json'
             data-copied={copiedAction === 'json' ? 'true' : undefined}
+            aria-label={t('trace.export.json')}
+            title={t('trace.export.json')}
             onClick={triggerExportJson}
           >
-            <DownloadIcon />
-            <span>{t('trace.export.json')}</span>
-          </button>
+            {copiedAction === 'json'
+              ? <SelectedCheck />
+              : <DownloadIcon className='cx-btn-icon' />}
+          </Button>
         </div>
       </div>
 

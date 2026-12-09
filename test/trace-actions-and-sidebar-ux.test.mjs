@@ -803,6 +803,21 @@ test('Refinements (#229): full-pane Trace view, header breadcrumb, no panel head
     /<SessionRuntimeStatusIcon[\s\S]*?placement='below'[\s\S]*?className='cx-header-runtime-icon'/u,
   )
   assert.match(cardSrc, /<SessionRuntimeStatusIcon[\s\S]*?placement='right'/u)
+
+  // 4. Trace toolbar polish (#238): shared --cx-column-inset axis, 14px tab icons, and header-matched icon-only actions
+  const [traceCss, wfCss] = await Promise.all([
+    readFile(new URL('../src/trace-analytics.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/trace-waterfall.css', import.meta.url), 'utf8'),
+  ])
+  assert.match(tracePanelSrc, /<OverviewTabIcon \/>/u)
+  assert.match(tracePanelSrc, /<TimelineTabIcon \/>/u)
+  assert.match(tracePanelSrc, /<IssuesTabIcon \/>/u)
+  assert.match(tracePanelSrc, /data-trace-action='copy-summary'/u)
+  assert.match(tracePanelSrc, /data-trace-action='export-json'/u)
+  assert.match(tracePanelSrc, /cx-header-quick-btn cx-trace-toolbar-icon-btn/u)
+  assert.match(traceCss, /\.cx-trace-toolbar[\s\S]*?padding:\s*8px var\(--cx-column-inset, 12px\)/u)
+  assert.match(traceCss, /\.cx-trace-body[\s\S]*?padding:\s*16px var\(--cx-column-inset, 12px\) 28px/u)
+  assert.match(wfCss, /\.cx-wf-filter-bar[\s\S]*?padding:\s*8px var\(--cx-column-inset, 12px\)/u)
 })
 
 test('Refinements (#231 & #233): Chrome DevTools Network Waterfall model, top overview brush zoom, and split inspector', async () => {

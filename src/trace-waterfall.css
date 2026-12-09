@@ -17,7 +17,7 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 12px;
-  padding: 8px 16px;
+  padding: 8px var(--cx-column-inset, 12px);
   border-bottom: 1px solid
     var(--cx-border, color-mix(in srgb, currentColor 10%, transparent));
   background: color-mix(in srgb, currentColor 1.8%, transparent);
@@ -168,7 +168,7 @@
   align-items: center;
   justify-content: space-between;
   height: 16px;
-  padding: 0 12px;
+  padding: 0 var(--cx-column-inset, 12px);
   border-bottom: 1px solid
     var(--cx-border, color-mix(in srgb, currentColor 8%, transparent));
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -181,7 +181,7 @@
 .cx-wf-overview-canvas {
   position: relative;
   flex: 1;
-  margin: 0 12px;
+  margin: 0 var(--cx-column-inset, 12px);
   cursor: crosshair;
   overflow: hidden;
   touch-action: none;
@@ -425,6 +425,7 @@
 
 .cx-wf-col-name {
   gap: 8px;
+  padding-inline-start: var(--cx-column-inset, 12px);
   padding-block: 4px;
 }
 
