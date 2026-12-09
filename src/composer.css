@@ -250,10 +250,6 @@
   justify-content: center;
 }
 .cx-model-trigger .cx-brand-icon {
-  width: 14px;
-  height: 14px;
-}
-.cx-model-trigger.cx-trigger-icon-only .cx-brand-icon {
   width: 16px;
   height: 16px;
 }
