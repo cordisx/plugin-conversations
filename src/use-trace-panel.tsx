@@ -4,6 +4,7 @@ import { type Copy, diagnostic } from './locales.js'
 import { writeTextToClipboard } from './session-menu-actions.js'
 import { analyzeSessionTrace } from './trace-analytics.js'
 import { TraceAnalyticsPanel, type TracePanelTab } from './trace-analytics-panel.js'
+import { buildTraceWaterfall } from './trace-waterfall-model.js'
 
 /** Manage Trace Analytics panel state, step/turn cross-highlighting, and summary/JSON export. */
 export function useTracePanel(input: {
@@ -40,6 +41,19 @@ export function useTracePanel(input: {
     () => (chat ? analyzeSessionTrace(chat, customTitle) : undefined),
     [chat, customTitle],
   )
+  const waterfall = useMemo(
+    () =>
+      chat
+        ? buildTraceWaterfall(chat, {
+          userMessage: t('trace.waterfall.msg.user'),
+          assistantMessage: t('trace.waterfall.msg.assistant'),
+          reasoning: t('reasoning.event'),
+          compaction: t('trace.compaction.badge'),
+          error: t('activity.error.event'),
+        })
+        : undefined,
+    [chat, t],
+  )
 
   const inspectTurnInTrace = (turnId: string) => {
     setOpen(true)
@@ -56,11 +70,22 @@ export function useTracePanel(input: {
     setSelectedToolFilter(undefined)
   }
 
+  const selectTurnInChat = (turnId: string) => {
+    setSelectedTurnId(turnId)
+    setOpen(false)
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (!live()) return
+        jumpToTurn(turnId)
+      })
+    })
+  }
+
   const locateStepInChat = (turnId: string, stepId: string) => {
     setSelectedTurnId(turnId)
     setSelectedStepId(stepId)
     setHighlightedStepId(stepId)
-    jumpToTurn(turnId)
+    setOpen(false)
     if (stepHighlightTimerRef.current !== undefined) clearTimeout(stepHighlightTimerRef.current)
     stepHighlightTimerRef.current = setTimeout(() => {
       stepHighlightTimerRef.current = undefined
@@ -68,19 +93,26 @@ export function useTracePanel(input: {
     }, 2400)
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        const container = logRef.current
-        if (!container) return
-        const stepEl = Array.from(container.querySelectorAll<HTMLElement>('[data-step-id]'))
-          .find(el => el.dataset.stepId === stepId)
-        if (!stepEl) return
-        const reduceMotion = typeof window !== 'undefined'
-          && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-        stepEl.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' })
+        if (!live()) return
+        jumpToTurn(turnId)
+        requestAnimationFrame(() => {
+          const container = logRef.current
+          if (!container) return
+          const stepEl = Array.from(container.querySelectorAll<HTMLElement>('[data-step-id]'))
+            .find(el => el.dataset.stepId === stepId)
+          if (!stepEl) return
+          const reduceMotion = typeof window !== 'undefined'
+            && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+          stepEl.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' })
+        })
       })
     })
   }
 
-  const copyTraceText = (text: string, feedbackKey: 'trace.copied.summary' | 'trace.exported.json') => {
+  const copyTraceText = (
+    text: string,
+    feedbackKey: 'trace.copied.summary' | 'trace.exported.json' | 'message.copied',
+  ) => {
     void writeTextToClipboard(text).then(
       () => {
         if (live()) onFeedback(t(feedbackKey))
@@ -112,11 +144,12 @@ export function useTracePanel(input: {
   }
 
   const renderPanel = (narrow: boolean) =>
-    open && analytics
+    open && analytics && waterfall
       ? (
         <TraceAnalyticsPanel
           t={t}
           analytics={analytics}
+          waterfall={waterfall}
           narrow={narrow}
           activeTab={activeTab}
           selectedTurnId={selectedTurnId}
@@ -124,14 +157,10 @@ export function useTracePanel(input: {
           selectedToolFilter={selectedToolFilter}
           onTabChange={setActiveTab}
           onToolFilterChange={setSelectedToolFilter}
-          onSelectTurn={turnId => {
-            setSelectedTurnId(turnId)
-            jumpToTurn(turnId)
-          }}
+          onSelectTurn={selectTurnInChat}
           onLocateStepInChat={locateStepInChat}
           onCopyText={copyTraceText}
           onExportJson={exportTraceJson}
-          onClose={() => setOpen(false)}
         />
       )
       : null
@@ -141,6 +170,7 @@ export function useTracePanel(input: {
     highlightedStepId,
     issueCount: analytics?.issueCount ?? 0,
     toggleOpen: () => setOpen(current => !current),
+    close: () => setOpen(false),
     inspectTurnInTrace,
     locateStepInTrace,
     renderPanel,

@@ -49,6 +49,14 @@ const {
   writeTurnFoldingRules,
 } = await import('../src/turn-folding-rules.ts')
 const { resolveComposerPrimaryAction } = await import('../src/chat-composer-controls.tsx')
+const {
+  buildTraceWaterfall,
+  computeZoomedRulerTicks,
+  filterWaterfallEntries,
+  formatByteSize,
+  normalizeWaterfallRange,
+  projectBarToRange,
+} = await import('../src/trace-waterfall-model.ts')
 
 function makeT(lang = 0) {
   const dict = messages(lang)
@@ -481,8 +489,10 @@ test('Source wiring contract: turn-end actions, context menus, promoted header s
   assert.match(tracePanelSrc, /cx-trace-turn-list/u)
 
   // Deliverable 5 (#216) & 6 (#218)
-  assert.match(cardSrc, /cx-row-status-dot/u)
-  assert.match(cardSrc, /cx-status-hover-tooltip/u)
+  const statusIconSrc = await readFile(new URL('../src/session-status-icon.tsx', import.meta.url), 'utf8')
+  assert.match(cardSrc, /SessionRuntimeStatusIcon/u)
+  assert.match(statusIconSrc, /cx-row-status-dot/u)
+  assert.match(statusIconSrc, /cx-status-hover-tooltip/u)
   assert.match(listSrc, /cx-project-tree-children/u)
   assert.match(listSrc, /data-depth='2'/u)
 
@@ -753,4 +763,176 @@ test('Addendum #224: smart context-aware composer primary action adapts across i
     }),
     { mode: 'pending', disabled: true, showSecondaryStop: false },
   )
+})
+
+test('Refinements (#229): full-pane Trace view, header breadcrumb, no panel heading, and header Runtime+Status icon', async () => {
+  const [chatPaneSrc, chatHeaderSrc, tracePanelSrc, useTraceSrc, cardSrc] = await Promise.all([
+    readFile(new URL('../src/chat-pane.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/chat-header.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/trace-analytics-panel.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/use-trace-panel.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/conversation-card.tsx', import.meta.url), 'utf8'),
+  ])
+
+  // 1. Full-pane Trace replaces both message list and composer below ChatHeader
+  assert.match(chatPaneSrc, /const showTraceStage = tracePanel\.open && !!displayedChat/u)
+  assert.match(chatPaneSrc, /showTraceStage\s*\?\s*\(\s*<div className='cx-trace-stage' data-trace-open='true'>/u)
+  assert.match(
+    useTraceSrc,
+    /const selectTurnInChat = \(turnId: string\) => \{\s*setSelectedTurnId\(turnId\)\s*setOpen\(false\)/u,
+  )
+  assert.match(
+    useTraceSrc,
+    /const locateStepInChat = \(turnId: string, stepId: string\) => \{[\s\S]*?setOpen\(false\)/u,
+  )
+
+  // 2. Header breadcrumb `会话名 / Trace` and removed internal Trace title bar
+  assert.match(chatHeaderSrc, /className='cx-header-breadcrumb'/u)
+  assert.match(
+    chatHeaderSrc,
+    /className='cx-header-breadcrumb-link'[\s\S]*?onClick=\{onCloseTrace \?\? onToggleTrace\}/u,
+  )
+  assert.match(chatHeaderSrc, /className='cx-header-breadcrumb-current' aria-current='page'>Trace<\/span>/u)
+  assert.doesNotMatch(tracePanelSrc, /cx-trace-header/u)
+  assert.doesNotMatch(tracePanelSrc, /cx-trace-heading/u)
+  assert.match(tracePanelSrc, /className='cx-trace-toolbar'/u)
+
+  // 3. Shared SessionRuntimeStatusIcon rendered left of chat title in ChatHeader and in ConversationCard
+  assert.match(
+    chatHeaderSrc,
+    /<SessionRuntimeStatusIcon[\s\S]*?placement='below'[\s\S]*?className='cx-header-runtime-icon'/u,
+  )
+  assert.match(cardSrc, /<SessionRuntimeStatusIcon[\s\S]*?placement='right'/u)
+})
+
+test('Refinements (#231 & #233): Chrome DevTools Network Waterfall model, top overview brush zoom, and split inspector', async () => {
+  const projection = {
+    contract: 'cordisx.platform-session/v1',
+    schemaVersion: 1,
+    ref: { providerId: 'openai', remoteSessionId: 'sess-wf' },
+    hostId: 'codex-local',
+    model: { providerId: 'openai', modelId: 'gpt-5.4' },
+    cwd: '/repo',
+    title: 'Waterfall Session',
+    state: 'active',
+    turns: [
+      {
+        id: 'turn-1',
+        state: 'completed',
+        items: [
+          {
+            id: 'u-1',
+            kind: 'user-message',
+            text: 'Check status and notify Lark',
+            startedAt: '2026-12-09T07:00:00.000Z',
+            completedAt: '2026-12-09T07:00:01.000Z',
+          },
+          {
+            id: 'r-1',
+            kind: 'reasoning',
+            text: 'Planning command and Lark broadcast',
+            startedAt: '2026-12-09T07:00:01.000Z',
+            completedAt: '2026-12-09T07:00:03.000Z',
+          },
+          {
+            id: 't-1',
+            kind: 'tool',
+            text: 'npm test\nOutput:\nFAIL',
+            startedAt: '2026-12-09T07:00:03.000Z',
+            completedAt: '2026-12-09T07:00:05.000Z',
+            activity: {
+              contract: HISTORY_ACTIVITY_CONTRACT_V1,
+              schemaVersion: 1,
+              kind: 'tool',
+              state: 'failed',
+              name: 'functions / exec',
+              exitCode: 1,
+            },
+          },
+          {
+            id: 't-2',
+            kind: 'tool',
+            text: 'npm test\nOutput:\nPASS',
+            startedAt: '2026-12-09T07:00:05.000Z',
+            completedAt: '2026-12-09T07:00:07.000Z',
+            activity: {
+              contract: HISTORY_ACTIVITY_CONTRACT_V1,
+              schemaVersion: 1,
+              kind: 'tool',
+              state: 'completed',
+              name: 'functions / exec',
+              exitCode: 0,
+            },
+          },
+          {
+            id: 't-3',
+            kind: 'tool',
+            text: 'lark-cli im +messages-send --chat oc_1 --text "done"\nOutput:\n{"ok":true}',
+            startedAt: '2026-12-09T07:00:07.000Z',
+            completedAt: '2026-12-09T07:00:09.000Z',
+            activity: {
+              contract: HISTORY_ACTIVITY_CONTRACT_V1,
+              schemaVersion: 1,
+              kind: 'tool',
+              state: 'completed',
+              name: 'lark / im_send',
+              exitCode: 0,
+            },
+          },
+          {
+            id: 'a-1',
+            kind: 'assistant-message',
+            text: 'All checks passed and notified Lark.',
+            startedAt: '2026-12-09T07:00:09.000Z',
+            completedAt: '2026-12-09T07:00:10.000Z',
+          },
+        ],
+      },
+    ],
+  }
+
+  const wf = buildTraceWaterfall(projection)
+  assert.equal(wf.hasRealTiming, true)
+  assert.equal(wf.totalSpanMs, 10_000)
+  assert.deepEqual(wf.rulerTicks, ['0ms', '2.5s', '5.0s', '7.5s', '10s'])
+  assert.equal(wf.entries.length, 6)
+  assert.equal(wf.entries[0]?.category, 'message')
+  assert.equal(wf.entries[1]?.category, 'reasoning')
+  assert.equal(wf.entries[2]?.status, 'failed')
+  assert.equal(wf.entries[3]?.status, 'retry')
+  assert.equal(wf.entries[4]?.category, 'notable-tool')
+  assert.equal(wf.entries[5]?.category, 'message')
+  assert.equal(formatByteSize(1536), '1.5 KB')
+
+  // DevTools filters: type, tool, keyword, and brushed range
+  assert.equal(filterWaterfallEntries(wf.entries, { typeFilter: 'reasoning' }).length, 1)
+  assert.equal(filterWaterfallEntries(wf.entries, { typeFilter: 'tool' }).length, 3)
+  assert.equal(filterWaterfallEntries(wf.entries, { typeFilter: 'message' }).length, 2)
+  assert.equal(filterWaterfallEntries(wf.entries, { typeFilter: 'error' }).length, 2)
+  assert.equal(filterWaterfallEntries(wf.entries, { typeFilter: 'all', query: 'lark' }).length, 4)
+
+  // Overview strip brush zoom & ruler re-projection
+  const brushed = normalizeWaterfallRange(30, 70)
+  assert.deepEqual(brushed, { startPct: 30, endPct: 70 })
+  const inBrush = filterWaterfallEntries(wf.entries, { typeFilter: 'all', range: brushed })
+  assert.ok(inBrush.some(e => e.stepId === 't-1'))
+  assert.ok(inBrush.some(e => e.stepId === 't-2'))
+  assert.ok(!inBrush.some(e => e.stepId === 'u-1'))
+  const projected = projectBarToRange(wf.entries[2], brushed)
+  assert.equal(projected.leftPct, 0)
+  assert.equal(projected.widthPct, 50)
+  assert.deepEqual(computeZoomedRulerTicks(brushed, true, 10_000), ['3.0s', '4.0s', '5.0s', '6.0s', '7.0s'])
+
+  // UI wiring: Top Overview strip + DevTools table + Split Inspector tabs + Locate in chat
+  const [wfSrc, wfCss] = await Promise.all([
+    readFile(new URL('../src/trace-waterfall.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/trace-waterfall.css', import.meta.url), 'utf8'),
+  ])
+  assert.match(wfSrc, /data-wf-overview='true'/u)
+  assert.match(wfSrc, /onPointerDown=\{handleOverviewPointerDown\}/u)
+  assert.match(wfSrc, /data-wf-reset-range='true'/u)
+  assert.match(wfSrc, /data-wf-inspector='true'/u)
+  assert.match(wfSrc, /data-wf-locate='true'/u)
+  assert.match(wfCss, /\.cx-wf-overview-strip/u)
+  assert.match(wfCss, /\.cx-wf-inspector/u)
 })

@@ -12,6 +12,7 @@ import { ExternalTabIcon, TraceAnalyticsIcon } from './message-action-icons.js'
 import { collectAllTags, isSessionPinned, type OrganizationState } from './organization.js'
 import { displayTitle } from './prefix.js'
 import { SessionHeaderMenu } from './session-header-menu.js'
+import { SessionRuntimeStatusIcon } from './session-status-icon.js'
 import {
   deleteNativeSession,
   forkNativeSession,
@@ -27,6 +28,7 @@ type Props = {
   readonly platform: CordisXPlatform
   readonly target: Ref
   readonly chat?: CordisXSessionProjection
+  readonly runtime?: { readonly runtimeId: string; readonly runtimeLabel: string }
   readonly run?: CordisXTurnProjection
   readonly supportedCapabilities: readonly string[]
   readonly creationUnverified: boolean
@@ -56,6 +58,7 @@ type Props = {
   readonly traceOpen?: boolean
   readonly traceIssueCount?: number
   readonly onToggleTrace?: () => void
+  readonly onCloseTrace?: () => void
 }
 
 export function ChatHeader({
@@ -63,6 +66,7 @@ export function ChatHeader({
   platform,
   target,
   chat,
+  runtime,
   run,
   supportedCapabilities,
   creationUnverified,
@@ -92,6 +96,7 @@ export function ChatHeader({
   traceOpen = false,
   traceIssueCount = 0,
   onToggleTrace,
+  onCloseTrace,
 }: Props) {
   const [safeSessionUrl, setSafeSessionUrl] = useState<string | undefined>(undefined)
   const [linkCopied, setLinkCopied] = useState(false)
@@ -244,9 +249,38 @@ export function ChatHeader({
             </span>
           )}
           <div className='cx-header-identity'>
-            <h2 className='cx-pane-title' title={titleText || undefined}>
-              {titleText || t('sessions')}
-            </h2>
+            {chat && (
+              <SessionRuntimeStatusIcon
+                t={t}
+                session={chat}
+                projection={chat}
+                runtime={runtime}
+                placement='below'
+                size={16}
+                className='cx-header-runtime-icon'
+                tabIndex={0}
+              />
+            )}
+            {traceOpen && chat
+              ? (
+                <nav className='cx-header-breadcrumb' aria-label={t('trace.breadcrumb.nav')}>
+                  <button
+                    type='button'
+                    className='cx-header-breadcrumb-link'
+                    title={t('trace.back.chat')}
+                    onClick={onCloseTrace ?? onToggleTrace}
+                  >
+                    {titleText || t('sessions')}
+                  </button>
+                  <span className='cx-header-breadcrumb-sep' aria-hidden='true'>/</span>
+                  <span className='cx-header-breadcrumb-current' aria-current='page'>Trace</span>
+                </nav>
+              )
+              : (
+                <h2 className='cx-pane-title' title={titleText || undefined}>
+                  {titleText || t('sessions')}
+                </h2>
+              )}
             {chat && (chat.state !== 'active' || run) && (
               <div className='cx-header-status'>
                 {chat.state !== 'active' && (

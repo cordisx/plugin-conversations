@@ -8,7 +8,6 @@ import {
 } from 'cordisx/react'
 import type { CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/contracts'
 import { Icon, StatusBadge } from 'cordisx/ui'
-import { RuntimeGlyph } from './brand-icons.js'
 import { attachCardGestureController, type CardGestureController } from './card-gesture-controller.js'
 import type { CardMenuAnchor } from './conversation-card-menu.js'
 import { type Copy, stateLabel } from './locales.js'
@@ -17,6 +16,7 @@ import { PINNED_SECTION_ID } from './organization.js'
 import { displayTitle } from './prefix.js'
 import { workspaceDisplayName } from './runtime-targets.js'
 import { buildSessionStatusIndicator } from './session-status.js'
+import { SessionRuntimeStatusIcon } from './session-status-icon.js'
 
 type DivPointerEvent = Parameters<NonNullable<DOMAttributes<HTMLDivElement>['onPointerDown']>>[0]
 
@@ -92,7 +92,6 @@ export function ConversationCard({
 
   const [dragSwipeOffset, setDragSwipeOffset] = useState<number | null>(null)
   const [longPressArmed, setLongPressArmed] = useState(false)
-  const [statusTooltipPos, setStatusTooltipPos] = useState<{ readonly left: number; readonly top: number } | null>(null)
 
   const activeSwipeOffset = dragSwipeOffset !== null ? dragSwipeOffset : (isSwipedOpen ? maxSwipeOffset : 0)
 
@@ -189,7 +188,6 @@ export function ConversationCard({
 
   const native = readNativeSessionMetadata(session)
   const title = customTitle || displayTitle(session.title, session.ref.remoteSessionId)
-  const effectiveRuntimeId = runtime?.runtimeId ?? native.runtimeId
   const effectiveRuntimeName = runtime?.runtimeLabel ?? native.runtimeLabel
   const statusIndicator = buildSessionStatusIndicator({
     session,
@@ -209,15 +207,6 @@ export function ConversationCard({
   const extraTagCount = tags.length > 1 ? tags.length - 1 : 0
   const archiveLabel = session.state === 'archived' ? t('card.restore') : t('card.archive')
   const showPinMark = isPinned && sectionId !== PINNED_SECTION_ID
-
-  const showStatusTooltip = (el: HTMLElement) => {
-    const rect = el.getBoundingClientRect()
-    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
-    const vh = typeof window !== 'undefined' ? window.innerHeight : 800
-    const left = Math.min(Math.max(8, rect.right + 10), Math.max(8, vw - 260))
-    const top = Math.min(Math.max(8, rect.top - 8), Math.max(8, vh - 120))
-    setStatusTooltipPos({ left: Math.round(left), top: Math.round(top) })
-  }
 
   return (
     <div
@@ -253,24 +242,14 @@ export function ConversationCard({
           onClick={handleRowClick}
           onKeyDown={handleRowKeyDown}
         >
-          <span
-            className='cx-row-runtime-icon'
-            role='img'
-            aria-label={statusIndicator.ariaLabel}
-            title={statusIndicator.titleText}
-            data-status-tone={statusIndicator.tone}
-            onMouseEnter={event => showStatusTooltip(event.currentTarget)}
-            onMouseLeave={() => setStatusTooltipPos(null)}
-            onFocus={event => showStatusTooltip(event.currentTarget)}
-            onBlur={() => setStatusTooltipPos(null)}
-          >
-            <RuntimeGlyph runtimeId={effectiveRuntimeId} size={16} />
-            <span
-              className='cx-row-status-dot'
-              data-tone={statusIndicator.tone}
-              aria-hidden='true'
-            />
-          </span>
+          <SessionRuntimeStatusIcon
+            t={t}
+            session={session}
+            projection={sessionProjection}
+            runtime={runtime}
+            placement='right'
+            size={16}
+          />
           <span className='cx-row-title-wrap'>
             <span className='cx-row-title'>{title}</span>
             {showPinMark && (
@@ -362,29 +341,6 @@ export function ConversationCard({
         </button>
       </div>
       {dropIndicator === 'after' && <div className='cx-drop-indicator cx-drop-indicator-after' aria-hidden='true' />}
-      {statusTooltipPos && (
-        <div
-          className='cx-status-hover-tooltip'
-          role='tooltip'
-          style={{ left: `${statusTooltipPos.left}px`, top: `${statusTooltipPos.top}px` }}
-        >
-          <div className='cx-status-tooltip-head'>
-            <span className='cx-status-tooltip-dot' data-tone={statusIndicator.tone} aria-hidden='true' />
-            <strong className='cx-status-tooltip-label'>{statusIndicator.label}</strong>
-            <span className='cx-status-tooltip-desc'>{statusIndicator.description}</span>
-          </div>
-          <div className='cx-status-tooltip-meta'>
-            {[statusIndicator.runtimeName, statusIndicator.serviceName, statusIndicator.modelId]
-              .filter(Boolean)
-              .join(' · ')}
-          </div>
-          {statusIndicator.lastActiveLabel && (
-            <div className='cx-status-tooltip-time'>
-              {t('status.tooltip.active')}: {statusIndicator.lastActiveLabel}
-            </div>
-          )}
-        </div>
-      )}
     </div>
   )
 }
