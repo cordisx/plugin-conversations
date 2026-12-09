@@ -518,10 +518,32 @@ test('createFirstMessage omits cwd cleanly when creating a session in no-workspa
 })
 
 test('workspace-picker.css follows CSS ownership rules (no !important, no Host piercing, focus-visible & reduced motion)', async () => {
-  const css = await readFile(new URL('../src/workspace-picker.css', import.meta.url), 'utf8')
+  const [css, settingsCss, pickerSource] = await Promise.all([
+    readFile(new URL('../src/workspace-picker.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/composer-settings.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/workspace-picker.tsx', import.meta.url), 'utf8'),
+  ])
   assert.doesNotMatch(css, /!important/u)
   assert.doesNotMatch(css, /\.cxr-|\.cxh-/u)
   assert.match(css, /:focus-visible/u)
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/u)
   assert.match(css, /@media\s*\(forced-colors:\s*active\)/u)
+
+  // Fixed popover box dimensions prevent top-anchored jumps when switching between populated and empty tabs.
+  assert.match(css, /\.cx-composer-menu\.cx-workspace-menu\s*\{[\s\S]*?width:\s*min\(372px/u)
+  assert.match(css, /\.cx-composer-menu\.cx-workspace-menu\s*\{[\s\S]*?height:\s*min\(296px/u)
+  assert.doesNotMatch(settingsCss, /\.cx-workspace-menu\s*\{|\.cx-workspace-option\s*\{/u)
+
+  // Single-line horizontal flex option rows with non-shrinking height, centered leading icon, and right-side small path.
+  assert.match(
+    css,
+    /\.cx-workspace-option\s*\{[\s\S]*?display:\s*flex;[\s\S]*?align-items:\s*center;[\s\S]*?flex:\s*0 0 auto;/u,
+  )
+  assert.match(css, /\.cx-workspace-option-name\[data-has-sub="true"\]\s*\{[\s\S]*?max-width:\s*45%;/u)
+  assert.match(css, /\.cx-workspace-option-sub\s*\{[\s\S]*?flex:\s*1 1 0;[\s\S]*?min-width:\s*0;/u)
+  assert.doesNotMatch(pickerSource, /cx-workspace-option-text|cx-model-option/u)
+
+  // Opening effect must depend only on `open` so parent re-renders never snap an active SSH/Cloud tab back to Local.
+  assert.match(pickerSource, /initialCategoryRef\.current = initialCategory/u)
+  assert.match(pickerSource, /searchInputRef\.current\?\.focus\(\{\s*preventScroll:\s*true\s*\}\)/u)
 })

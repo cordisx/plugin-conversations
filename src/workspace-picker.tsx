@@ -190,10 +190,12 @@ export function WorkspacePicker({
   )
   const isNoWorkspace = !activeCloudOption && workspace.kind === 'local' && !cwd.trim()
 
+  const initialCategory = resolveInitialCategory(workspace, activeCloudOption)
+  const initialCategoryRef = useRef(initialCategory)
+  initialCategoryRef.current = initialCategory
+
   const [searchQuery, setSearchQuery] = useState('')
-  const [activeCategory, setActiveCategory] = useState<WorkspaceCategoryTab>(() =>
-    resolveInitialCategory(workspace, activeCloudOption)
-  )
+  const [activeCategory, setActiveCategory] = useState<WorkspaceCategoryTab>(() => initialCategory)
   const [activeIndex, setActiveIndex] = useState<number>(-1)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const railRef = useRef<HTMLDivElement>(null)
@@ -203,16 +205,16 @@ export function WorkspacePicker({
   useEffect(() => {
     if (!open) {
       setSearchQuery('')
-      setActiveCategory(resolveInitialCategory(workspace, activeCloudOption))
+      setActiveCategory(initialCategoryRef.current)
       setActiveIndex(-1)
       return
     }
-    setActiveCategory(resolveInitialCategory(workspace, activeCloudOption))
+    setActiveCategory(initialCategoryRef.current)
     const raf = requestAnimationFrame(() => {
-      searchInputRef.current?.focus()
+      searchInputRef.current?.focus({ preventScroll: true })
     })
     return () => cancelAnimationFrame(raf)
-  }, [open, workspace, activeCloudOption])
+  }, [open])
 
   const filtered = useMemo(
     () =>
@@ -284,9 +286,12 @@ export function WorkspacePicker({
     const nextTab = WORKSPACE_CATEGORY_TABS[nextIdx] ?? 'local'
     setActiveCategory(nextTab)
     setActiveIndex(-1)
+    if (scrollRef.current) scrollRef.current.scrollTop = 0
     if (focusTabButton) {
       requestAnimationFrame(() => {
-        railRef.current?.querySelector<HTMLButtonElement>(`[data-category="${nextTab}"]`)?.focus()
+        railRef.current?.querySelector<HTMLButtonElement>(`[data-category="${nextTab}"]`)?.focus({
+          preventScroll: true,
+        })
       })
     }
   }
@@ -521,7 +526,8 @@ export function WorkspacePicker({
                       onClick={() => {
                         setActiveCategory(tab.id)
                         setActiveIndex(-1)
-                        searchInputRef.current?.focus()
+                        if (scrollRef.current) scrollRef.current.scrollTop = 0
+                        searchInputRef.current?.focus({ preventScroll: true })
                       }}
                     >
                       {tab.icon}
@@ -547,7 +553,7 @@ export function WorkspacePicker({
                       type='button'
                       role='option'
                       aria-selected={isNoWorkspace}
-                      className='cx-model-option cx-workspace-option cx-workspace-none-option'
+                      className='cx-workspace-option cx-workspace-none-option'
                       data-option-id='workspace:none'
                       data-option-index={idx}
                       data-selected={isNoWorkspace ? 'true' : undefined}
@@ -559,12 +565,12 @@ export function WorkspacePicker({
                       <span className='cx-workspace-option-leading' aria-hidden='true'>
                         <NoWorkspaceIcon />
                       </span>
-                      <span className='cx-workspace-option-text'>
-                        <span className='cx-workspace-option-name'>{t('workspace.picker.none')}</span>
-                      </span>
-                      <span className='cx-workspace-option-trailing'>
-                        {isNoWorkspace && <SelectedCheck />}
-                      </span>
+                      <span className='cx-workspace-option-name'>{t('workspace.picker.none')}</span>
+                      {isNoWorkspace && (
+                        <span className='cx-workspace-option-trailing'>
+                          <SelectedCheck />
+                        </span>
+                      )}
                     </button>
                   )
                 })()}
@@ -590,7 +596,7 @@ export function WorkspacePicker({
                               type='button'
                               role='option'
                               aria-selected={isSelected}
-                              className='cx-model-option cx-workspace-option'
+                              className='cx-workspace-option'
                               data-option-id={item.id}
                               data-option-index={idx}
                               data-selected={isSelected ? 'true' : undefined}
@@ -602,13 +608,15 @@ export function WorkspacePicker({
                               <span className='cx-workspace-option-leading' aria-hidden='true'>
                                 <LocalFolderIcon />
                               </span>
-                              <span className='cx-workspace-option-text'>
-                                <span className='cx-workspace-option-name'>{item.name}</span>
-                                <span className='cx-workspace-option-sub'>{item.path}</span>
+                              <span className='cx-workspace-option-name' data-has-sub='true'>
+                                {item.name}
                               </span>
-                              <span className='cx-workspace-option-trailing'>
-                                {isSelected && <SelectedCheck />}
-                              </span>
+                              <span className='cx-workspace-option-sub'>{item.path}</span>
+                              {isSelected && (
+                                <span className='cx-workspace-option-trailing'>
+                                  <SelectedCheck />
+                                </span>
+                              )}
                             </button>
                           )
                         })}
@@ -625,7 +633,7 @@ export function WorkspacePicker({
                               role='option'
                               aria-selected={false}
                               aria-label={`${t('workspace.custom.input')}: ${candidate.displayPath}`}
-                              className='cx-model-option cx-workspace-option cx-workspace-custom-option'
+                              className='cx-workspace-option cx-workspace-custom-option'
                               data-option-id={customActionId}
                               data-option-index={idx}
                               data-custom-path='true'
@@ -637,13 +645,15 @@ export function WorkspacePicker({
                               <span className='cx-workspace-option-leading' aria-hidden='true'>
                                 <UsePathIcon />
                               </span>
-                              <span className='cx-workspace-option-text'>
-                                <span className='cx-workspace-option-name'>{usePathLabel}</span>
-                                {candidate.resolvedPath !== candidate.displayPath && (
-                                  <span className='cx-workspace-option-sub'>{candidate.resolvedPath}</span>
-                                )}
+                              <span
+                                className='cx-workspace-option-name'
+                                data-has-sub={candidate.resolvedPath !== candidate.displayPath ? 'true' : undefined}
+                              >
+                                {usePathLabel}
                               </span>
-                              <span className='cx-workspace-option-trailing' />
+                              {candidate.resolvedPath !== candidate.displayPath && (
+                                <span className='cx-workspace-option-sub'>{candidate.resolvedPath}</span>
+                              )}
                             </button>
                           )
                         })()}
@@ -668,7 +678,7 @@ export function WorkspacePicker({
                   <>
                     {showDisconnectedSshRow && (
                       <div
-                        className='cx-model-option cx-workspace-option'
+                        className='cx-workspace-option'
                         data-selected='true'
                         role='status'
                         title={t('workspace.ssh.disconnected')}
@@ -676,12 +686,10 @@ export function WorkspacePicker({
                         <span className='cx-workspace-option-leading' aria-hidden='true'>
                           <SshWorkspaceIcon />
                         </span>
-                        <span className='cx-workspace-option-text'>
-                          <span className='cx-workspace-option-name'>
-                            {workspaceDisplayName(workspace.cwd) || t('workspace.ssh.disconnected.badge')}
-                          </span>
-                          <span className='cx-workspace-option-sub'>{workspace.cwd}</span>
+                        <span className='cx-workspace-option-name' data-has-sub='true'>
+                          {workspaceDisplayName(workspace.cwd) || t('workspace.ssh.disconnected.badge')}
                         </span>
+                        <span className='cx-workspace-option-sub'>{workspace.cwd}</span>
                         <span className='cx-workspace-option-trailing'>
                           <span className='cx-workspace-status-dot' data-status='disconnected' />
                           <span className='cx-workspace-status-tag'>{t('workspace.picker.status.disconnected')}</span>
@@ -696,6 +704,7 @@ export function WorkspacePicker({
                         && workspace.cwd === option.cwd
                       const isActive = idx >= 0 && idx === activeIndex
                       const metaLabel = formatSshOptionMeta(option)
+                      const sshSubLabel = metaLabel ? `${metaLabel} · ${option.cwd}` : option.cwd
                       return (
                         <button
                           key={option.id}
@@ -703,7 +712,7 @@ export function WorkspacePicker({
                           type='button'
                           role='option'
                           aria-selected={isSelected}
-                          className='cx-model-option cx-workspace-option'
+                          className='cx-workspace-option'
                           data-option-id={option.id}
                           data-option-index={idx}
                           data-selected={isSelected ? 'true' : undefined}
@@ -715,13 +724,10 @@ export function WorkspacePicker({
                           <span className='cx-workspace-option-leading' aria-hidden='true'>
                             <SshWorkspaceIcon />
                           </span>
-                          <span className='cx-workspace-option-text'>
-                            <span className='cx-workspace-option-name'>
-                              {option.name}
-                              {metaLabel && <span className='cx-workspace-option-meta'>· {metaLabel}</span>}
-                            </span>
-                            <span className='cx-workspace-option-sub'>{option.cwd}</span>
+                          <span className='cx-workspace-option-name' data-has-sub='true'>
+                            {option.name}
                           </span>
+                          <span className='cx-workspace-option-sub'>{sshSubLabel}</span>
                           <span className='cx-workspace-option-trailing'>
                             <span
                               className='cx-workspace-status-dot'
@@ -748,7 +754,9 @@ export function WorkspacePicker({
                       const idx = indexByActionId.get(option.id) ?? -1
                       const isSelected = activeCloudOption?.id === option.id
                       const isActive = idx >= 0 && idx === activeIndex
-                      const subLabel = option.cwd ?? option.environment ?? option.serviceLabels.join(' · ')
+                      const subLabel = option.environment && option.cwd
+                        ? `${option.environment} · ${option.cwd}`
+                        : (option.cwd ?? option.environment ?? option.serviceLabels.join(' · '))
                       return (
                         <button
                           key={option.id}
@@ -756,7 +764,7 @@ export function WorkspacePicker({
                           type='button'
                           role='option'
                           aria-selected={isSelected}
-                          className='cx-model-option cx-workspace-option'
+                          className='cx-workspace-option'
                           data-option-id={option.id}
                           data-option-index={idx}
                           data-selected={isSelected ? 'true' : undefined}
@@ -768,15 +776,13 @@ export function WorkspacePicker({
                           <span className='cx-workspace-option-leading' aria-hidden='true'>
                             <CloudWorkspaceIcon />
                           </span>
-                          <span className='cx-workspace-option-text'>
-                            <span className='cx-workspace-option-name'>
-                              {option.name}
-                              {option.environment && (
-                                <span className='cx-workspace-option-meta'>· {option.environment}</span>
-                              )}
-                            </span>
-                            {subLabel && <span className='cx-workspace-option-sub'>{subLabel}</span>}
+                          <span
+                            className='cx-workspace-option-name'
+                            data-has-sub={subLabel ? 'true' : undefined}
+                          >
+                            {option.name}
                           </span>
+                          {subLabel && <span className='cx-workspace-option-sub'>{subLabel}</span>}
                           <span className='cx-workspace-option-trailing'>
                             <span
                               className='cx-workspace-status-dot'
@@ -807,7 +813,7 @@ export function WorkspacePicker({
               className='cx-workspace-search'
               onClick={event => {
                 if (!(event.target as HTMLElement).closest('button,input')) {
-                  searchInputRef.current?.focus()
+                  searchInputRef.current?.focus({ preventScroll: true })
                 }
               }}
             >
@@ -835,7 +841,7 @@ export function WorkspacePicker({
                 disabled={searchQuery.length === 0}
                 onClick={() => {
                   setSearchQuery('')
-                  searchInputRef.current?.focus()
+                  searchInputRef.current?.focus({ preventScroll: true })
                 }}
               >
                 <ClearGlyph />
