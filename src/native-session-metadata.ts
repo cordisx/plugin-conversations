@@ -43,7 +43,7 @@ export type NativeSessionMetadata = {
   readonly preview?: string
 }
 
-export type PaginatedSessionPage = CordisXSessionPage & {
+export type PaginatedSessionPage = Omit<CordisXSessionPage, 'nativeGroups' | 'nativeProjects'> & {
   readonly totalCount?: number
   readonly ungroupedCount?: number
   readonly nativeGroups: readonly NativeGroupDescriptor[]

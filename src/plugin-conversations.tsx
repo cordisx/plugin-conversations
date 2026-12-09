@@ -54,7 +54,7 @@ const webChatHeaderActions: readonly CordisXPageHeaderActionV4[] = [
   },
 ]
 const Page = lazy(async () => ({ default: (await import('./overview-page.js')).OverviewPage }))
-type ReactPageRouteUpdateOptions = Readonly<{ routeUpdates?: 'same-page/v1' }>
+type ReactPageRouteUpdateOptions = Readonly<{ routeUpdates: 'same-page/v1' }>
 const defineReactPage: (
   component: Parameters<typeof defineHostReactPage>[0],
   options?: ReactPageRouteUpdateOptions,
