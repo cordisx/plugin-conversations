@@ -12,10 +12,8 @@ import {
   formatSessionAsMarkdown,
   normalizeNativeSessionTitle,
   type SessionControlCapabilities,
-  validateSameOriginSessionUrl,
   writeTextToClipboard,
 } from './session-menu-actions.js'
-import type { Ref } from './session.js'
 
 type Props = {
   readonly t: Copy
@@ -24,12 +22,9 @@ type Props = {
   readonly customTitle?: string
   readonly groups: readonly UserGroup[]
   readonly currentGroupId: string | null
-  readonly isPinned: boolean
   readonly tags: readonly string[]
   readonly allTags: readonly string[]
   readonly busy: boolean
-  readonly resolveSessionLink?: (ref: Ref) => Promise<string | undefined>
-  readonly onTogglePin?: () => void
   readonly onSetCustomTitle?: (title: string) => void
   readonly onSetGroup?: (groupId: string | null) => void
   readonly onCreateGroupAndMove?: (name: string) => void
@@ -50,12 +45,9 @@ export function SessionHeaderMenu({
   customTitle,
   groups,
   currentGroupId,
-  isPinned,
   tags,
   allTags,
   busy,
-  resolveSessionLink,
-  onTogglePin,
   onSetCustomTitle,
   onSetGroup,
   onCreateGroupAndMove,
@@ -76,7 +68,6 @@ export function SessionHeaderMenu({
   const [creatingGroup, setCreatingGroup] = useState(false)
   const [newGroupName, setNewGroupName] = useState('')
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
-  const [safeSessionUrl, setSafeSessionUrl] = useState<string | undefined>(undefined)
   const triggerWrapRef = useRef<HTMLSpanElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const aliasInputRef = useRef<HTMLInputElement>(null)
@@ -98,25 +89,6 @@ export function SessionHeaderMenu({
       requestAnimationFrame(() => triggerWrapRef.current?.closest('button')?.focus())
     }
   }
-
-  useEffect(() => {
-    if (!open || !resolveSessionLink) {
-      setSafeSessionUrl(undefined)
-      return
-    }
-    let active = true
-    void resolveSessionLink(chat.ref)
-      .then(url => {
-        if (!active) return
-        setSafeSessionUrl(validateSameOriginSessionUrl(url))
-      })
-      .catch(() => {
-        if (active) setSafeSessionUrl(undefined)
-      })
-    return () => {
-      active = false
-    }
-  }, [open, resolveSessionLink, chat.ref.providerId, chat.ref.remoteSessionId])
 
   useEffect(() => {
     if (!open) return
@@ -240,7 +212,7 @@ export function SessionHeaderMenu({
     closeMenu(true)
   }
 
-  const hasOrgSection = Boolean(onSetCustomTitle || onTogglePin || onSetGroup || onSetTags)
+  const hasOrgSection = Boolean(onSetCustomTitle || onSetGroup || onSetTags)
   const hasCwd = Boolean(chat.cwd?.trim())
   const showRenameNative = capabilities.canRenameNative && Boolean(onRenameNative)
   const showFork = capabilities.canFork && Boolean(onFork)
@@ -311,24 +283,6 @@ export function SessionHeaderMenu({
                         <span className='cx-card-menu-chevron' aria-hidden='true'>›</span>
                       </button>
                     )}
-                    {onTogglePin && (
-                      <button
-                        type='button'
-                        role='menuitem'
-                        className='cx-card-menu-item'
-                        onClick={() => {
-                          onTogglePin()
-                          closeMenu(true)
-                        }}
-                      >
-                        <Icon
-                          name={isPinned ? 'host:pinned' : 'host:pin'}
-                          className='cx-menu-icon'
-                          aria-hidden='true'
-                        />
-                        <span>{isPinned ? t('card.unpin') : t('card.pin')}</span>
-                      </button>
-                    )}
                     {onSetGroup && (
                       <button
                         type='button'
@@ -358,39 +312,6 @@ export function SessionHeaderMenu({
                 )}
 
                 <div className='cx-menu-section-label'>{t('session.menu.copy.section')}</div>
-                {safeSessionUrl && (
-                  <a
-                    role='menuitem'
-                    className='cx-card-menu-item cx-card-menu-link'
-                    href={safeSessionUrl}
-                    target='_blank'
-                    rel='noopener noreferrer'
-                    onClick={() => closeMenu(false)}
-                  >
-                    <Icon name='host:link' className='cx-menu-icon' aria-hidden='true' />
-                    <span className='cx-card-menu-label'>{t('session.open.new.tab')}</span>
-                  </a>
-                )}
-                {resolveSessionLink && (
-                  <button
-                    type='button'
-                    role='menuitem'
-                    className='cx-card-menu-item'
-                    onClick={() =>
-                      void runCopy(
-                        async () => {
-                          if (safeSessionUrl) return safeSessionUrl
-                          const resolved = await resolveSessionLink(chat.ref)
-                          return validateSameOriginSessionUrl(resolved)
-                        },
-                        'session.copied.link',
-                        'session.link.unavailable',
-                      )}
-                  >
-                    <Icon name='host:link' className='cx-menu-icon' aria-hidden='true' />
-                    <span className='cx-card-menu-label'>{t('session.copy.link')}</span>
-                  </button>
-                )}
                 <button
                   type='button'
                   role='menuitem'

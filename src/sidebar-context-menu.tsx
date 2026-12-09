@@ -31,6 +31,8 @@ type Props = {
   readonly onStartRenameGroup?: (groupId: string, currentLabel: string) => void
   readonly onDeleteGroup?: (groupId: string) => void
   readonly onHideGroup: (groupLabel: string) => void
+  readonly rulesMode?: 'blacklist' | 'whitelist'
+  readonly isGroupWhitelisted?: (groupLabel: string) => boolean
   readonly onExpandAllSections?: () => void
   readonly onCollapseAllSections?: () => void
   readonly onOpenDisplayRules: () => void
@@ -49,6 +51,8 @@ export function SidebarContextMenu({
   onStartRenameGroup,
   onDeleteGroup,
   onHideGroup,
+  rulesMode = 'blacklist',
+  isGroupWhitelisted,
   onExpandAllSections,
   onCollapseAllSections,
   onOpenDisplayRules,
@@ -351,8 +355,18 @@ export function SidebarContextMenu({
                 onHideGroup(state.section.label)
               }}
             >
-              <Icon name='host:close' className='cx-menu-icon' aria-hidden='true' />
-              <span className='cx-card-menu-label'>{t('group.hide.one')}</span>
+              <Icon
+                name={rulesMode === 'whitelist' ? 'host:layers' : 'host:close'}
+                className='cx-menu-icon'
+                aria-hidden='true'
+              />
+              <span className='cx-card-menu-label'>
+                {rulesMode === 'whitelist'
+                  ? (isGroupWhitelisted?.(state.section.label)
+                    ? t('rules.whitelist.remove.group')
+                    : t('rules.whitelist.add.group'))
+                  : t('group.hide.one')}
+              </span>
             </button>
             {(onExpandAllSections || onCollapseAllSections) && <div className='cx-card-menu-sep' role='separator' />}
             {onExpandAllSections && (

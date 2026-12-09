@@ -85,6 +85,31 @@ svg.cx-msg-icon {
   cursor: not-allowed;
 }
 
+.cx-msg-icon-btn[data-copied="true"] {
+  color: #22c55e;
+}
+
+.cx-floating-feedback-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 2147483620;
+  padding: 6px 14px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 16%, transparent));
+  border-radius: 999px;
+  background: var(--cx-surface-raised, var(--cx-surface, Canvas));
+  color: var(--cx-text, inherit);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  box-shadow: 0 8px 24px
+    var(--cx-shadow, color-mix(in srgb, #000 22%, transparent));
+  pointer-events: none;
+  white-space: nowrap;
+}
+
 .cx-msg-more-menu {
   min-width: 10.5rem;
   padding: 4px;
@@ -98,7 +123,7 @@ svg.cx-msg-icon {
 
 .cx-context-menu {
   position: fixed;
-  z-index: 2147483605;
+  z-index: 2147483615;
   display: flex;
   flex-direction: column;
   gap: 2px;

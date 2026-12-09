@@ -6,9 +6,8 @@ import {
   useRef,
   useState,
 } from 'cordisx/react'
-import type { CordisXSessionSummary } from 'cordisx/contracts'
+import type { CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/contracts'
 import { Icon, StatusBadge } from 'cordisx/ui'
-import { RuntimeGlyph } from './brand-icons.js'
 import { attachCardGestureController, type CardGestureController } from './card-gesture-controller.js'
 import type { CardMenuAnchor } from './conversation-card-menu.js'
 import { type Copy, stateLabel } from './locales.js'
@@ -16,6 +15,8 @@ import { readNativeSessionMetadata } from './native-session-metadata.js'
 import { PINNED_SECTION_ID } from './organization.js'
 import { displayTitle } from './prefix.js'
 import { workspaceDisplayName } from './runtime-targets.js'
+import { buildSessionStatusIndicator } from './session-status.js'
+import { SessionRuntimeStatusIcon } from './session-status-icon.js'
 
 type DivPointerEvent = Parameters<NonNullable<DOMAttributes<HTMLDivElement>['onPointerDown']>>[0]
 
@@ -25,6 +26,7 @@ const ACTION_TRAY_PADDING = 8
 type Props = {
   readonly t: Copy
   readonly session: CordisXSessionSummary
+  readonly sessionProjection?: CordisXSessionProjection
   readonly customTitle?: string
   readonly sectionId: string
   readonly cardIndex: number
@@ -53,6 +55,7 @@ type Props = {
 export function ConversationCard({
   t,
   session,
+  sessionProjection,
   customTitle,
   sectionId,
   cardIndex,
@@ -185,14 +188,17 @@ export function ConversationCard({
 
   const native = readNativeSessionMetadata(session)
   const title = customTitle || displayTitle(session.title, session.ref.remoteSessionId)
-  const effectiveRuntimeId = runtime?.runtimeId ?? native.runtimeId
   const effectiveRuntimeName = runtime?.runtimeLabel ?? native.runtimeLabel
-  const runtimeLabel = effectiveRuntimeName
-    ? `${t('runtime.short')}: ${effectiveRuntimeName}`
-    : t('runtime.short')
+  const statusIndicator = buildSessionStatusIndicator({
+    session,
+    projection: sessionProjection,
+    runtimeName: effectiveRuntimeName,
+    t,
+  })
   const projectHint = native.projectName || workspaceDisplayName(session.cwd)
   const rowTooltip = [
     title,
+    statusIndicator.label,
     effectiveRuntimeName,
     projectHint,
     session.model.modelId,
@@ -236,9 +242,14 @@ export function ConversationCard({
           onClick={handleRowClick}
           onKeyDown={handleRowKeyDown}
         >
-          <span className='cx-row-runtime-icon' role='img' aria-label={runtimeLabel}>
-            <RuntimeGlyph runtimeId={effectiveRuntimeId} size={16} />
-          </span>
+          <SessionRuntimeStatusIcon
+            t={t}
+            session={session}
+            projection={sessionProjection}
+            runtime={runtime}
+            placement='right'
+            size={16}
+          />
           <span className='cx-row-title-wrap'>
             <span className='cx-row-title'>{title}</span>
             {showPinMark && (

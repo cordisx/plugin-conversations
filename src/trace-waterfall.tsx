@@ -1,0 +1,676 @@
+import { type DOMAttributes, useEffect, useMemo, useRef, useState } from 'cordisx/react'
+import type { Copy } from './locales.js'
+import { CloseSmallIcon, CopyIcon } from './message-action-icons.js'
+import { formatCompactNumber, formatDurationMs } from './trace-analytics.js'
+import {
+  computeZoomedRulerTicks,
+  filterWaterfallEntries,
+  formatByteSize,
+  formatWaterfallSummary,
+  FULL_WATERFALL_RANGE,
+  isWaterfallRangeBrushed,
+  normalizeWaterfallRange,
+  projectBarToRange,
+  type TraceWaterfallData,
+  type WaterfallEntry,
+  type WaterfallEntryCategory,
+  type WaterfallEntryStatus,
+  type WaterfallFilterKind,
+  type WaterfallRange,
+} from './trace-waterfall-model.js'
+import './trace-waterfall.css'
+
+type DivPointerEvent = Parameters<NonNullable<DOMAttributes<HTMLDivElement>['onPointerDown']>>[0]
+
+type InspectorTab = 'payload' | 'response' | 'raw'
+
+type Props = {
+  readonly t: Copy
+  readonly waterfall: TraceWaterfallData
+  readonly totalSpanMs?: number
+  readonly selectedStepId?: string
+  readonly selectedToolFilter?: string
+  readonly narrow: boolean
+  readonly onToolFilterChange: (toolName: string | undefined) => void
+  readonly onSelectTurn: (turnId: string) => void
+  readonly onLocateStepInChat: (turnId: string, stepId: string) => void
+  readonly onCopyText: (text: string) => void
+}
+
+function LocateIcon() {
+  return (
+    <svg className='cx-wf-btn-icon' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <circle cx='8' cy='8' r='4.25' stroke='currentColor' strokeWidth='1.4' />
+      <path
+        d='M8 1.75V3.5M8 12.5V14.25M1.75 8H3.5M12.5 8H14.25'
+        stroke='currentColor'
+        strokeWidth='1.4'
+        strokeLinecap='round'
+      />
+    </svg>
+  )
+}
+
+function categoryTone(entry: WaterfallEntry): WaterfallEntryCategory {
+  if (entry.isError) return 'error'
+  return entry.category
+}
+
+function categoryLabel(category: WaterfallEntryCategory, t: Copy): string {
+  if (category === 'reasoning') return t('trace.waterfall.type.reasoning')
+  if (category === 'notable-tool') return t('trace.waterfall.type.notable')
+  if (category === 'message') return t('trace.waterfall.type.message')
+  if (category === 'error') return t('trace.waterfall.type.error')
+  return t('trace.waterfall.type.tool')
+}
+
+function statusLabel(status: WaterfallEntryStatus, exitCode: number | undefined, t: Copy): string {
+  if (status === 'failed') {
+    return exitCode !== undefined && exitCode !== 0
+      ? `exit ${exitCode}`
+      : t('trace.waterfall.status.failed')
+  }
+  if (status === 'declined') return t('trace.waterfall.status.declined')
+  if (status === 'retry') return t('trace.waterfall.status.retry')
+  if (status === 'in-progress') return t('trace.waterfall.status.inProgress')
+  return t('trace.waterfall.status.completed')
+}
+
+function entryTimeText(entry: WaterfallEntry): string {
+  if (entry.durationMs !== undefined) return formatDurationMs(entry.durationMs) ?? '0ms'
+  return `~${Math.max(1, Math.round(entry.widthPct))}%`
+}
+
+function entryOffsetText(entry: WaterfallEntry): string {
+  if (entry.startOffsetMs !== undefined) return `+${formatDurationMs(entry.startOffsetMs) ?? '0ms'}`
+  return `${Math.round(entry.startPct)}%`
+}
+
+const FILTER_KINDS: readonly { readonly id: WaterfallFilterKind; readonly labelKey: Parameters<Copy>[0] }[] = [
+  { id: 'all', labelKey: 'trace.waterfall.filter.all' },
+  { id: 'reasoning', labelKey: 'trace.waterfall.filter.reasoning' },
+  { id: 'tool', labelKey: 'trace.waterfall.filter.tool' },
+  { id: 'message', labelKey: 'trace.waterfall.filter.message' },
+  { id: 'error', labelKey: 'trace.waterfall.filter.error' },
+]
+
+export function TraceWaterfall({
+  t,
+  waterfall,
+  totalSpanMs,
+  selectedStepId,
+  selectedToolFilter,
+  narrow,
+  onToolFilterChange,
+  onSelectTurn,
+  onLocateStepInChat,
+  onCopyText,
+}: Props) {
+  const [typeFilter, setTypeFilter] = useState<WaterfallFilterKind>('all')
+  const [query, setQuery] = useState('')
+  const [range, setRange] = useState<WaterfallRange>(FULL_WATERFALL_RANGE)
+  const [selectedId, setSelectedId] = useState<string | undefined>(undefined)
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('payload')
+  const [hoverTip, setHoverTip] = useState<
+    {
+      readonly entry: WaterfallEntry
+      readonly left: number
+      readonly top: number
+    } | null
+  >(null)
+  const rowsRef = useRef<HTMLDivElement>(null)
+  const overviewCanvasRef = useRef<HTMLDivElement>(null)
+  const brushAnchorRef = useRef<{ readonly pointerId: number; readonly anchorPct: number; moved: boolean } | null>(
+    null,
+  )
+
+  useEffect(() => {
+    setRange(FULL_WATERFALL_RANGE)
+  }, [waterfall])
+
+  useEffect(() => {
+    if (!selectedStepId) return
+    const match = waterfall.entries.find(e => e.stepId === selectedStepId)
+    if (!match) return
+    setSelectedId(match.id)
+    setInspectorTab('payload')
+    requestAnimationFrame(() => {
+      const container = rowsRef.current
+      if (!container) return
+      const el = Array.from(container.querySelectorAll<HTMLElement>('[data-wf-id]'))
+        .find(node => node.dataset.wfId === match.id)
+      el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    })
+  }, [selectedStepId, waterfall.entries])
+
+  const isBrushed = isWaterfallRangeBrushed(range)
+
+  const filteredEntries = useMemo(
+    () =>
+      filterWaterfallEntries(waterfall.entries, {
+        typeFilter,
+        toolFilter: selectedToolFilter,
+        query,
+        range,
+      }),
+    [waterfall.entries, typeFilter, selectedToolFilter, query, range],
+  )
+
+  const detailedRulerTicks = useMemo(
+    () => computeZoomedRulerTicks(range, waterfall.hasRealTiming, waterfall.totalSpanMs),
+    [range, waterfall.hasRealTiming, waterfall.totalSpanMs],
+  )
+
+  const turnMarkers = useMemo(() => {
+    const seen = new Set<number>()
+    const markers: Array<{ readonly turnNumber: number; readonly leftPct: number }> = []
+    for (const entry of waterfall.entries) {
+      if (seen.has(entry.turnNumber)) continue
+      seen.add(entry.turnNumber)
+      markers.push({ turnNumber: entry.turnNumber, leftPct: entry.startPct })
+    }
+    return markers
+  }, [waterfall.entries])
+
+  const pointerToPct = (clientX: number): number => {
+    const rect = overviewCanvasRef.current?.getBoundingClientRect()
+    if (!rect || rect.width <= 0) return 0
+    return Math.min(100, Math.max(0, ((clientX - rect.left) / rect.width) * 100))
+  }
+
+  const handleOverviewPointerDown = (event: DivPointerEvent) => {
+    if (event.button !== 0) return
+    const anchorPct = pointerToPct(event.clientX)
+    brushAnchorRef.current = { pointerId: event.pointerId, anchorPct, moved: false }
+    event.currentTarget.setPointerCapture?.(event.pointerId)
+  }
+
+  const handleOverviewPointerMove = (event: DivPointerEvent) => {
+    const state = brushAnchorRef.current
+    if (!state || state.pointerId !== event.pointerId) return
+    const currentPct = pointerToPct(event.clientX)
+    if (Math.abs(currentPct - state.anchorPct) >= 1.2) {
+      state.moved = true
+      setRange(normalizeWaterfallRange(state.anchorPct, currentPct))
+    }
+  }
+
+  const handleOverviewPointerUp = (event: DivPointerEvent) => {
+    const state = brushAnchorRef.current
+    if (!state || state.pointerId !== event.pointerId) return
+    brushAnchorRef.current = null
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+  }
+
+  const errorCount = useMemo(
+    () => waterfall.entries.filter(e => e.isError || e.isRetry).length,
+    [waterfall.entries],
+  )
+
+  const selectedEntry = useMemo(
+    () => (selectedId ? waterfall.entries.find(e => e.id === selectedId) : undefined),
+    [selectedId, waterfall.entries],
+  )
+
+  const summaryText = formatWaterfallSummary(
+    filteredEntries.length,
+    waterfall.entries.length,
+    waterfall.totalTokens,
+    waterfall.totalSpanMs ?? totalSpanMs,
+    t('trace.waterfall.summary.items'),
+  )
+
+  const showHoverTip = (entry: WaterfallEntry, el: HTMLElement) => {
+    const rect = el.getBoundingClientRect()
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800
+    const left = Math.min(Math.max(10, rect.left + 12), Math.max(10, vw - 260))
+    const top = rect.top > 120 ? rect.top - 96 : Math.min(rect.bottom + 8, Math.max(10, vh - 110))
+    setHoverTip({ entry, left: Math.round(left), top: Math.round(top) })
+  }
+
+  const handleLocateSelected = (entry: WaterfallEntry) => {
+    if (entry.isActivityStep) onLocateStepInChat(entry.turnId, entry.stepId)
+    else onSelectTurn(entry.turnId)
+  }
+
+  return (
+    <div
+      className='cx-wf-shell'
+      data-narrow={narrow ? 'true' : undefined}
+      data-inspector-open={selectedEntry ? 'true' : undefined}
+    >
+      <div className='cx-wf-filter-bar'>
+        <div className='cx-wf-filter-pills' role='group' aria-label={t('trace.tab.timeline')}>
+          {FILTER_KINDS.map(item => {
+            const active = typeFilter === item.id
+            const showCount = item.id === 'error' && errorCount > 0
+            return (
+              <button
+                key={item.id}
+                type='button'
+                className='cx-wf-filter-pill'
+                data-filter-kind={item.id}
+                data-active={active ? 'true' : undefined}
+                aria-pressed={active}
+                onClick={() => setTypeFilter(item.id)}
+              >
+                <span>{t(item.labelKey)}</span>
+                {showCount && <span className='cx-wf-filter-badge'>{errorCount}</span>}
+              </button>
+            )
+          })}
+          {selectedToolFilter && (
+            <button
+              type='button'
+              className='cx-trace-filter-chip'
+              onClick={() => onToolFilterChange(undefined)}
+            >
+              <span>{selectedToolFilter}</span>
+              <span aria-hidden='true'>×</span>
+            </button>
+          )}
+          {isBrushed && (
+            <button
+              type='button'
+              className='cx-trace-filter-chip cx-wf-reset-range-btn'
+              data-wf-reset-range='true'
+              onClick={() => setRange(FULL_WATERFALL_RANGE)}
+            >
+              <span>
+                {Math.round(range.startPct)}%–{Math.round(range.endPct)}% · {t('trace.waterfall.reset.range')}
+              </span>
+              <span aria-hidden='true'>×</span>
+            </button>
+          )}
+        </div>
+
+        <div className='cx-wf-filter-right'>
+          <div className='cx-wf-search-wrap'>
+            <input
+              type='search'
+              className='cx-wf-search-input'
+              value={query}
+              placeholder={t('trace.waterfall.search.placeholder')}
+              aria-label={t('trace.waterfall.search.placeholder')}
+              onChange={event => setQuery(event.currentTarget.value)}
+            />
+            {query && (
+              <button
+                type='button'
+                className='cx-wf-search-clear'
+                aria-label={t('trace.filter.clear')}
+                onClick={() => setQuery('')}
+              >
+                ×
+              </button>
+            )}
+          </div>
+          <span className='cx-wf-summary'>{summaryText}</span>
+        </div>
+      </div>
+
+      <div
+        className='cx-wf-overview-strip'
+        data-wf-overview='true'
+        data-brushed={isBrushed ? 'true' : undefined}
+        aria-label={t('trace.waterfall.overview.label')}
+      >
+        <div className='cx-wf-overview-ruler' aria-hidden='true'>
+          {waterfall.rulerTicks.map((tick, idx) => (
+            <span key={`ov:${idx}:${tick}`} className='cx-wf-overview-tick'>
+              {tick}
+            </span>
+          ))}
+        </div>
+        <div
+          ref={overviewCanvasRef}
+          className='cx-wf-overview-canvas'
+          title={t('trace.waterfall.overview.label')}
+          onPointerDown={handleOverviewPointerDown}
+          onPointerMove={handleOverviewPointerMove}
+          onPointerUp={handleOverviewPointerUp}
+          onPointerCancel={handleOverviewPointerUp}
+          onDoubleClick={() => setRange(FULL_WATERFALL_RANGE)}
+        >
+          <span className='cx-wf-overview-grid' aria-hidden='true'>
+            <span className='cx-wf-gridline' style={{ left: '25%' }} />
+            <span className='cx-wf-gridline' style={{ left: '50%' }} />
+            <span className='cx-wf-gridline' style={{ left: '75%' }} />
+          </span>
+          {turnMarkers.map(marker => (
+            <span
+              key={`turn-m:${marker.turnNumber}`}
+              className='cx-wf-overview-turn-marker'
+              style={{ left: `${marker.leftPct}%` }}
+            >
+              #{marker.turnNumber}
+            </span>
+          ))}
+          <div className='cx-wf-overview-bars' aria-hidden='true'>
+            {waterfall.entries.map((entry, idx) => {
+              const count = Math.max(1, waterfall.entries.length)
+              const topPct = count === 1 ? 45 : 8 + (idx / (count - 1)) * 78
+              return (
+                <span
+                  key={`ov-bar:${entry.id}`}
+                  className='cx-wf-overview-bar'
+                  data-tone={categoryTone(entry)}
+                  style={{
+                    top: `${topPct.toFixed(1)}%`,
+                    left: `${entry.startPct}%`,
+                    width: `${Math.max(1.2, entry.widthPct)}%`,
+                  }}
+                />
+              )
+            })}
+          </div>
+          {isBrushed && (
+            <>
+              <span className='cx-wf-overview-mask' style={{ left: 0, width: `${range.startPct}%` }} />
+              <span
+                className='cx-wf-overview-mask'
+                style={{ left: `${range.endPct}%`, width: `${Math.max(0, 100 - range.endPct)}%` }}
+              />
+              <span
+                className='cx-wf-overview-selection'
+                style={{ left: `${range.startPct}%`, width: `${Math.max(1, range.endPct - range.startPct)}%` }}
+              />
+            </>
+          )}
+        </div>
+      </div>
+
+      <div className='cx-wf-split'>
+        <div className='cx-wf-table-pane'>
+          <div className='cx-wf-grid-head' role='row'>
+            <div className='cx-wf-col cx-wf-col-name'>{t('trace.waterfall.col.name')}</div>
+            <div className='cx-wf-col cx-wf-col-status'>{t('trace.waterfall.col.status')}</div>
+            <div className='cx-wf-col cx-wf-col-type'>{t('trace.waterfall.col.type')}</div>
+            <div className='cx-wf-col cx-wf-col-size'>{t('trace.waterfall.col.size')}</div>
+            <div className='cx-wf-col cx-wf-col-time'>{t('trace.waterfall.col.time')}</div>
+            <div className='cx-wf-col cx-wf-col-ruler'>
+              <div className='cx-wf-ruler-ticks' aria-label={t('trace.waterfall.col.waterfall')}>
+                {detailedRulerTicks.map((tick, idx) => (
+                  <span key={`${idx}:${tick}`} className='cx-wf-ruler-tick'>
+                    {tick}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div ref={rowsRef} className='cx-wf-rows' role='list'>
+            {filteredEntries.length === 0
+              ? <p className='cx-wf-empty'>{t('trace.waterfall.empty.filter')}</p>
+              : filteredEntries.map(entry => {
+                const tone = categoryTone(entry)
+                const isSelected = selectedEntry?.id === entry.id
+                const sizeLabel = `~${formatCompactNumber(entry.estTokens)} tok`
+                const byteLabel = formatByteSize(entry.byteSize)
+                const timeLabel = entryTimeText(entry)
+                const offsetLabel = entryOffsetText(entry)
+                const barPos = projectBarToRange(entry, range)
+                return (
+                  <button
+                    key={entry.id}
+                    type='button'
+                    role='listitem'
+                    className='cx-wf-row'
+                    data-wf-id={entry.id}
+                    data-wf-step-id={entry.stepId}
+                    data-wf-category={entry.category}
+                    data-selected={isSelected ? 'true' : undefined}
+                    data-error={entry.isError ? 'true' : undefined}
+                    aria-pressed={isSelected}
+                    onClick={() => setSelectedId(current => (current === entry.id ? undefined : entry.id))}
+                  >
+                    <span className='cx-wf-col cx-wf-col-name'>
+                      <span className='cx-wf-type-dot' data-tone={tone} aria-hidden='true' />
+                      <span className='cx-wf-name-stack'>
+                        <span className='cx-wf-name-line'>
+                          <span className='cx-wf-name-text'>{entry.name}</span>
+                          <span className='cx-wf-turn-tag'>#{entry.turnNumber}</span>
+                        </span>
+                        {entry.sublabel && <span className='cx-wf-sublabel'>{entry.sublabel}</span>}
+                      </span>
+                    </span>
+
+                    <span className='cx-wf-col cx-wf-col-status'>
+                      <span className='cx-wf-status-pill' data-status={entry.status}>
+                        {statusLabel(entry.status, entry.exitCode, t)}
+                      </span>
+                    </span>
+
+                    <span className='cx-wf-col cx-wf-col-type'>
+                      <span className='cx-wf-type-label' data-tone={tone}>
+                        {categoryLabel(entry.category, t)}
+                      </span>
+                    </span>
+
+                    <span className='cx-wf-col cx-wf-col-size'>
+                      <span className='cx-wf-size-primary'>{sizeLabel}</span>
+                      <span className='cx-wf-size-secondary'>{byteLabel}</span>
+                    </span>
+
+                    <span className='cx-wf-col cx-wf-col-time'>{timeLabel}</span>
+
+                    <span
+                      className='cx-wf-col cx-wf-col-bar'
+                      title={`${entry.name} · ${
+                        t('trace.waterfall.inspector.offset')
+                      } ${offsetLabel} · ${timeLabel} · ${sizeLabel} (${byteLabel})`}
+                      onMouseEnter={event => showHoverTip(entry, event.currentTarget)}
+                      onMouseLeave={() => setHoverTip(null)}
+                    >
+                      <span className='cx-wf-bar-grid' aria-hidden='true'>
+                        <span className='cx-wf-gridline' style={{ left: '25%' }} />
+                        <span className='cx-wf-gridline' style={{ left: '50%' }} />
+                        <span className='cx-wf-gridline' style={{ left: '75%' }} />
+                      </span>
+                      <span
+                        className='cx-wf-bar'
+                        data-tone={tone}
+                        style={{ left: `${barPos.leftPct}%`, width: `${barPos.widthPct}%` }}
+                      />
+                    </span>
+                  </button>
+                )
+              })}
+          </div>
+        </div>
+
+        {selectedEntry && (
+          <aside className='cx-wf-inspector' data-wf-inspector='true' aria-label={selectedEntry.name}>
+            <div className='cx-wf-inspector-head'>
+              <div className='cx-wf-inspector-title'>
+                <span className='cx-wf-type-dot' data-tone={categoryTone(selectedEntry)} aria-hidden='true' />
+                <strong className='cx-wf-inspector-name'>{selectedEntry.name}</strong>
+                <span className='cx-wf-turn-tag'>#{selectedEntry.turnNumber}</span>
+                <span className='cx-wf-status-pill' data-status={selectedEntry.status}>
+                  {statusLabel(selectedEntry.status, selectedEntry.exitCode, t)}
+                </span>
+              </div>
+              <div className='cx-wf-inspector-head-actions'>
+                <button
+                  type='button'
+                  className='cx-wf-locate-btn'
+                  data-wf-locate='true'
+                  onClick={() => handleLocateSelected(selectedEntry)}
+                >
+                  <LocateIcon />
+                  <span>{t('trace.waterfall.inspector.locate')}</span>
+                </button>
+                <button
+                  type='button'
+                  className='cx-wf-close-btn'
+                  aria-label={t('trace.waterfall.inspector.close')}
+                  title={t('trace.waterfall.inspector.close')}
+                  onClick={() => setSelectedId(undefined)}
+                >
+                  <CloseSmallIcon className='cx-wf-btn-icon' />
+                </button>
+              </div>
+            </div>
+
+            <div className='cx-wf-inspector-tabs' role='tablist'>
+              <button
+                type='button'
+                role='tab'
+                className='cx-wf-inspector-tab'
+                aria-selected={inspectorTab === 'payload'}
+                data-active={inspectorTab === 'payload' ? 'true' : undefined}
+                onClick={() => setInspectorTab('payload')}
+              >
+                {t('trace.waterfall.inspector.payload')}
+              </button>
+              <button
+                type='button'
+                role='tab'
+                className='cx-wf-inspector-tab'
+                aria-selected={inspectorTab === 'response'}
+                data-active={inspectorTab === 'response' ? 'true' : undefined}
+                onClick={() => setInspectorTab('response')}
+              >
+                {t('trace.waterfall.inspector.response')}
+              </button>
+              <button
+                type='button'
+                role='tab'
+                className='cx-wf-inspector-tab'
+                aria-selected={inspectorTab === 'raw'}
+                data-active={inspectorTab === 'raw' ? 'true' : undefined}
+                onClick={() => setInspectorTab('raw')}
+              >
+                {t('trace.waterfall.inspector.raw')}
+              </button>
+            </div>
+
+            <div className='cx-wf-inspector-body'>
+              {inspectorTab === 'payload'
+                ? (
+                  <>
+                    <dl className='cx-wf-meta-list'>
+                      <div className='cx-wf-meta-row'>
+                        <dt>{t('trace.waterfall.inspector.turn')}</dt>
+                        <dd>#{selectedEntry.turnNumber}</dd>
+                      </div>
+                      <div className='cx-wf-meta-row'>
+                        <dt>{t('trace.waterfall.col.type')}</dt>
+                        <dd>{categoryLabel(selectedEntry.category, t)}</dd>
+                      </div>
+                      <div className='cx-wf-meta-row'>
+                        <dt>{t('trace.waterfall.col.status')}</dt>
+                        <dd>{statusLabel(selectedEntry.status, selectedEntry.exitCode, t)}</dd>
+                      </div>
+                      {selectedEntry.exitCode !== undefined && (
+                        <div className='cx-wf-meta-row'>
+                          <dt>{t('trace.waterfall.inspector.exitCode')}</dt>
+                          <dd>{selectedEntry.exitCode}</dd>
+                        </div>
+                      )}
+                      <div className='cx-wf-meta-row'>
+                        <dt>{t('trace.waterfall.col.size')}</dt>
+                        <dd>
+                          ~{formatCompactNumber(selectedEntry.estTokens)} tok ({formatByteSize(selectedEntry.byteSize)})
+                        </dd>
+                      </div>
+                      <div className='cx-wf-meta-row'>
+                        <dt>{t('trace.waterfall.inspector.offset')}</dt>
+                        <dd>{entryOffsetText(selectedEntry)}</dd>
+                      </div>
+                      <div className='cx-wf-meta-row'>
+                        <dt>{t('trace.waterfall.inspector.duration')}</dt>
+                        <dd>{entryTimeText(selectedEntry)}</dd>
+                      </div>
+                    </dl>
+                    <div className='cx-wf-code-section'>
+                      <div className='cx-wf-code-head'>
+                        <span>{t('trace.waterfall.inspector.payload')}</span>
+                        <button
+                          type='button'
+                          className='cx-wf-copy-btn'
+                          onClick={() => onCopyText(selectedEntry.payloadText)}
+                        >
+                          <CopyIcon className='cx-wf-btn-icon' />
+                          <span>{t('message.copy')}</span>
+                        </button>
+                      </div>
+                      <pre className='cx-wf-code-block'>{selectedEntry.payloadText}</pre>
+                    </div>
+                  </>
+                )
+                : inspectorTab === 'response'
+                ? (
+                  selectedEntry.responseText
+                    ? (
+                      <div className='cx-wf-code-section'>
+                        <div className='cx-wf-code-head'>
+                          <span>{t('trace.waterfall.inspector.response')}</span>
+                          <button
+                            type='button'
+                            className='cx-wf-copy-btn'
+                            onClick={() => onCopyText(selectedEntry.responseText ?? '')}
+                          >
+                            <CopyIcon className='cx-wf-btn-icon' />
+                            <span>{t('message.copy')}</span>
+                          </button>
+                        </div>
+                        <pre className='cx-wf-code-block'>{selectedEntry.responseText}</pre>
+                      </div>
+                    )
+                    : <p className='cx-wf-empty'>{t('trace.waterfall.inspector.noOutput')}</p>
+                )
+                : (
+                  <div className='cx-wf-code-section'>
+                    <div className='cx-wf-code-head'>
+                      <span>{t('trace.waterfall.inspector.raw')}</span>
+                      <button
+                        type='button'
+                        className='cx-wf-copy-btn'
+                        onClick={() => onCopyText(selectedEntry.rawJson)}
+                      >
+                        <CopyIcon className='cx-wf-btn-icon' />
+                        <span>{t('message.copy')}</span>
+                      </button>
+                    </div>
+                    <pre className='cx-wf-code-block'>{selectedEntry.rawJson}</pre>
+                  </div>
+                )}
+            </div>
+          </aside>
+        )}
+      </div>
+
+      {hoverTip && (
+        <div
+          className='cx-wf-hover-tip'
+          role='tooltip'
+          style={{ left: `${hoverTip.left}px`, top: `${hoverTip.top}px` }}
+        >
+          <div className='cx-wf-hover-head'>
+            <span className='cx-wf-type-dot' data-tone={categoryTone(hoverTip.entry)} aria-hidden='true' />
+            <strong>{hoverTip.entry.name}</strong>
+            <span className='cx-wf-turn-tag'>#{hoverTip.entry.turnNumber}</span>
+          </div>
+          <div className='cx-wf-hover-row'>
+            <span>{t('trace.waterfall.inspector.offset')}</span>
+            <span>{entryOffsetText(hoverTip.entry)}</span>
+          </div>
+          <div className='cx-wf-hover-row'>
+            <span>{t('trace.waterfall.inspector.duration')}</span>
+            <span>{entryTimeText(hoverTip.entry)}</span>
+          </div>
+          <div className='cx-wf-hover-row'>
+            <span>{t('trace.waterfall.col.size')}</span>
+            <span>
+              ~{formatCompactNumber(hoverTip.entry.estTokens)} tok · {formatByteSize(hoverTip.entry.byteSize)}
+            </span>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

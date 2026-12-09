@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { KeyboardEvent, RefObject } from 'cordisx/react'
 import { Button } from 'cordisx/ui'
 import type { CordisXPlatform, CordisXSessionProjection } from 'cordisx/contracts'
+import { SendArrow } from './brand-icons.js'
 import { reconcileConversationContinuation } from './continuation.js'
 import type { Copy } from './locales.js'
 import { configureSessionFastMode, type FastModeControlPlatform } from './reasoning-effort.js'
@@ -162,31 +163,179 @@ export function ChatComposerNotePanel({
   )
 }
 
-export function ChatComposerRunActions({
+export type ComposerPrimaryActionMode = 'pending' | 'stop' | 'steer' | 'queue' | 'send'
+
+export type ResolvedComposerAction = {
+  readonly mode: ComposerPrimaryActionMode
+  readonly disabled: boolean
+  readonly showSecondaryStop: boolean
+}
+
+/**
+ * Resolve the smart context-aware rightmost circular composer button state based on
+ * `(running, hasDraftContent, canSteer, canControlTurn, canSubmitTurn, busy)`.
+ */
+export function resolveComposerPrimaryAction(input: {
+  readonly running: boolean
+  readonly hasDraftContent: boolean
+  readonly canSteer: boolean
+  readonly canControlTurn: boolean
+  readonly canSubmitTurn: boolean
+  readonly busy: boolean
+  readonly submitDisabled: boolean
+  readonly steerDisabled: boolean
+}): ResolvedComposerAction {
+  if (input.busy) {
+    return { mode: 'pending', disabled: true, showSecondaryStop: false }
+  }
+  if (input.running) {
+    if (!input.hasDraftContent) {
+      return input.canControlTurn
+        ? { mode: 'stop', disabled: false, showSecondaryStop: false }
+        : { mode: 'send', disabled: true, showSecondaryStop: false }
+    }
+    if (input.canControlTurn && input.canSteer && !input.steerDisabled) {
+      return { mode: 'steer', disabled: false, showSecondaryStop: true }
+    }
+    if (input.canSubmitTurn) {
+      return { mode: 'queue', disabled: input.submitDisabled, showSecondaryStop: input.canControlTurn }
+    }
+    return input.canControlTurn
+      ? { mode: 'stop', disabled: false, showSecondaryStop: false }
+      : { mode: 'send', disabled: true, showSecondaryStop: false }
+  }
+  return {
+    mode: 'send',
+    disabled: !input.canSubmitTurn || input.submitDisabled,
+    showSecondaryStop: false,
+  }
+}
+
+function StopSquareIcon() {
+  return (
+    <svg className='cx-send-icon' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <rect x='4.25' y='4.25' width='7.5' height='7.5' rx='1.5' fill='currentColor' />
+    </svg>
+  )
+}
+
+function SteerArrowIcon() {
+  return (
+    <svg className='cx-send-icon' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M4 12.25V7.5C4 6.12 5.12 5 6.5 5H12.25M9.5 2.5L12.5 5L9.5 7.5'
+        stroke='currentColor'
+        strokeWidth='1.75'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}
+
+function PendingSpinnerIcon() {
+  return (
+    <svg className='cx-send-icon cx-composer-spinner' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <circle cx='8' cy='8' r='5.25' stroke='currentColor' strokeOpacity='0.26' strokeWidth='1.75' />
+      <path d='M8 2.75A5.25 5.25 0 0 1 13.25 8' stroke='currentColor' strokeWidth='1.75' strokeLinecap='round' />
+    </svg>
+  )
+}
+
+export function ChatComposerPrimaryAction({
   t,
-  busy,
+  running,
+  hasDraftContent,
   canSteer,
+  canControlTurn,
+  canSubmitTurn,
+  busy,
+  submitDisabled,
   steerDisabled,
+  onSend,
   onSteer,
+  onQueue,
   onStop,
 }: {
-  t: Copy
-  busy: boolean
-  canSteer: boolean
-  steerDisabled: boolean
-  onSteer: () => void
-  onStop: () => void
+  readonly t: Copy
+  readonly running: boolean
+  readonly hasDraftContent: boolean
+  readonly canSteer: boolean
+  readonly canControlTurn: boolean
+  readonly canSubmitTurn: boolean
+  readonly busy: boolean
+  readonly submitDisabled: boolean
+  readonly steerDisabled: boolean
+  readonly onSend: () => void
+  readonly onSteer: () => void
+  readonly onQueue: () => void
+  readonly onStop: () => void
 }) {
+  const action = resolveComposerPrimaryAction({
+    running,
+    hasDraftContent,
+    canSteer,
+    canControlTurn,
+    canSubmitTurn,
+    busy,
+    submitDisabled,
+    steerDisabled,
+  })
+  if (!canSubmitTurn && !canControlTurn) return null
+
+  const label = action.mode === 'stop'
+    ? t('stop')
+    : action.mode === 'steer'
+    ? t('steer')
+    : action.mode === 'queue'
+    ? t('enqueue')
+    : t('send')
+  const title = action.mode === 'send' || action.mode === 'steer' || action.mode === 'queue'
+    ? `${label} (${t('shortcut.submit')})`
+    : label
+
+  const handlePrimaryClick = () => {
+    if (action.disabled) return
+    if (action.mode === 'stop') onStop()
+    else if (action.mode === 'steer') onSteer()
+    else if (action.mode === 'queue') onQueue()
+    else if (action.mode === 'send') onSend()
+  }
+
   return (
-    <>
-      {canSteer && (
-        <Button variant='secondary' disabled={steerDisabled} onClick={onSteer}>
-          {t('steer')}
+    <span className='cx-composer-primary-group'>
+      {action.showSecondaryStop && (
+        <Button
+          variant='secondary'
+          presentation='icon'
+          className='cx-composer-stop-btn'
+          data-composer-action='secondary-stop'
+          disabled={busy}
+          aria-label={t('stop')}
+          title={t('stop')}
+          onClick={onStop}
+        >
+          <StopSquareIcon />
         </Button>
       )}
-      <Button variant='secondary' disabled={busy} onClick={onStop}>
-        {t('stop')}
+      <Button
+        variant='primary'
+        presentation='icon'
+        className='cx-composer-send'
+        data-composer-action={action.mode}
+        disabled={action.disabled}
+        aria-label={label}
+        title={title}
+        onClick={handlePrimaryClick}
+      >
+        {action.mode === 'pending'
+          ? <PendingSpinnerIcon />
+          : action.mode === 'stop'
+          ? <StopSquareIcon />
+          : action.mode === 'steer'
+          ? <SteerArrowIcon />
+          : <SendArrow />}
       </Button>
-    </>
+    </span>
   )
 }

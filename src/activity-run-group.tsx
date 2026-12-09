@@ -1,5 +1,5 @@
 import type { CordisXTaskContentItem, CordisXTurnProjection } from 'cordisx/contracts'
-import { useEffect, useRef, useState } from 'cordisx/react'
+import { type MouseEvent as ReactMouseEvent, useEffect, useRef, useState } from 'cordisx/react'
 import {
   resolveActivityProjection,
   type ResolvedActivityDisplayState,
@@ -12,6 +12,19 @@ export type ActivityRunEntry = {
   readonly item: CordisXTaskContentItem
   readonly itemIndex: number
   readonly projection: ResolvedActivityProjection
+  readonly commentary?: boolean
+}
+
+export type ActivityContextMenuRequest = {
+  readonly targetKind: 'run' | 'step'
+  readonly anchor: { readonly x: number; readonly y: number }
+  readonly label: string
+  readonly summaryLabel: string
+  readonly expanded: boolean
+  readonly entries: readonly ActivityRunEntry[]
+  readonly entry?: ActivityRunEntry
+  readonly returnFocusEl: HTMLElement | null
+  readonly onToggleExpand?: () => void
 }
 
 export type TurnItemSegment =
@@ -126,6 +139,14 @@ export function summarizeActivityRun(
 
   if (entries.length === 1 && latest) {
     const preview = stripMarkdownPreview(latest.item.text, 64)
+    if (latest.commentary) {
+      const unit = zh ? t('activity.run.commentary.unit') : t('activity.run.commentary.one')
+      return {
+        label: preview ? `1 ${unit} · ${preview}` : `1 ${unit}`,
+        live: false,
+        hasIssue,
+      }
+    }
     if (latest.projection.kind === 'reasoning') {
       const prefix = turnState === 'completed' ? t('activity.run.thought') : t('reasoning.event')
       return {
@@ -150,9 +171,11 @@ export function summarizeActivityRun(
 
   let toolCount = 0
   let reasoningCount = 0
+  let commentaryCount = 0
   let compactionCount = 0
   for (const entry of entries) {
-    if (entry.projection.kind === 'tool') toolCount += 1
+    if (entry.commentary) commentaryCount += 1
+    else if (entry.projection.kind === 'tool') toolCount += 1
     else if (entry.projection.kind === 'reasoning') reasoningCount += 1
     else if (entry.projection.kind === 'compaction') compactionCount += 1
   }
@@ -171,6 +194,15 @@ export function summarizeActivityRun(
         ? `${reasoningCount} ${t('activity.run.reasoning.unit')}`
         : `${reasoningCount} ${
           reasoningCount === 1 ? t('activity.run.reasoning.one') : t('activity.run.reasoning.unit')
+        }`,
+    )
+  }
+  if (commentaryCount > 0) {
+    parts.push(
+      zh
+        ? `${commentaryCount} ${t('activity.run.commentary.unit')}`
+        : `${commentaryCount} ${
+          commentaryCount === 1 ? t('activity.run.commentary.one') : t('activity.run.commentary.unit')
         }`,
     )
   }
@@ -233,15 +265,21 @@ function StepIcon({ kind }: { readonly kind: ResolvedActivityProjection['kind'] 
 
 function ActivityStepRow({
   entry,
+  highlighted,
   t,
+  onContextMenuRequest,
 }: {
   readonly entry: ActivityRunEntry
+  readonly highlighted: boolean
   readonly t: Copy
+  readonly onContextMenuRequest?: (request: ActivityContextMenuRequest) => void
 }) {
   const { item, projection } = entry
   const { kind, state: displayStatus, name, exitCode } = projection
   const preview = stripMarkdownPreview(item.text, 80)
-  const title = kind === 'tool'
+  const title = entry.commentary
+    ? t('assistant')
+    : kind === 'tool'
     ? (name ?? t('tool.event'))
     : kind === 'reasoning'
     ? t('reasoning.event')
@@ -252,14 +290,39 @@ function ActivityStepRow({
   const statusText = displayStatus ? formatActivityStatus(displayStatus, t) : undefined
   const accessibleName = [title, exitText, statusText].filter(Boolean).join(' · ')
   const defaultOpen = displayStatus === 'failed' || displayStatus === 'declined'
+  const [stepOpen, setStepOpen] = useState(defaultOpen)
+
+  useEffect(() => {
+    if (highlighted) setStepOpen(true)
+  }, [highlighted])
+
+  const openStepMenu = (event: ReactMouseEvent<HTMLElement>, canToggle: boolean) => {
+    if (!onContextMenuRequest || event.shiftKey) return
+    event.preventDefault()
+    event.stopPropagation()
+    onContextMenuRequest({
+      targetKind: 'step',
+      anchor: { x: event.clientX, y: event.clientY },
+      label: accessibleName,
+      summaryLabel: accessibleName,
+      expanded: stepOpen,
+      entries: [entry],
+      entry,
+      returnFocusEl: event.currentTarget,
+      ...(canToggle ? { onToggleExpand: () => setStepOpen(current => !current) } : {}),
+    })
+  }
 
   if (!item.text) {
     return (
       <div
         className='cx-activity-step-static'
+        data-step-id={item.id}
         data-kind={kind}
         data-status={displayStatus}
+        data-highlighted={highlighted ? 'true' : undefined}
         aria-label={accessibleName}
+        onContextMenu={event => openStepMenu(event, false)}
       >
         <StepIcon kind={kind} />
         <span className='cx-activity-step-title'>{title}</span>
@@ -274,11 +337,20 @@ function ActivityStepRow({
   return (
     <details
       className='cx-activity-step'
+      data-step-id={item.id}
       data-kind={kind}
       data-status={displayStatus}
-      open={defaultOpen || undefined}
+      data-highlighted={highlighted ? 'true' : undefined}
+      open={stepOpen}
+      onToggle={event => {
+        setStepOpen(event.currentTarget.open)
+      }}
     >
-      <summary className='cx-activity-step-summary' aria-label={accessibleName}>
+      <summary
+        className='cx-activity-step-summary'
+        aria-label={accessibleName}
+        onContextMenu={event => openStepMenu(event, true)}
+      >
         <StepIcon kind={kind} />
         <span className='cx-activity-step-title'>{title}</span>
         {showPreview && <span className='cx-activity-step-preview'>{preview}</span>}
@@ -302,12 +374,16 @@ export function ActivityRunGroup({
   entries,
   turnState,
   isLiveActiveRun,
+  highlightedStepId,
   t,
+  onContextMenuRequest,
 }: {
   readonly entries: readonly ActivityRunEntry[]
   readonly turnState: CordisXTurnProjection['state']
   readonly isLiveActiveRun: boolean
+  readonly highlightedStepId?: string
   readonly t: Copy
+  readonly onContextMenuRequest?: (request: ActivityContextMenuRequest) => void
 }) {
   const [expanded, setExpanded] = useState(false)
   const userToggledRef = useRef(false)
@@ -320,6 +396,17 @@ export function ActivityRunGroup({
     wasLiveRef.current = isLiveActiveRun
   }, [isLiveActiveRun])
 
+  const containsHighlightedStep = Boolean(
+    highlightedStepId && entries.some(entry => entry.item.id === highlightedStepId),
+  )
+
+  useEffect(() => {
+    if (containsHighlightedStep) {
+      userToggledRef.current = true
+      setExpanded(true)
+    }
+  }, [containsHighlightedStep, highlightedStepId])
+
   const summary = summarizeActivityRun(entries, turnState, isLiveActiveRun, t)
   const singleEntry = entries.length === 1 ? entries[0] : undefined
   const singleHasBody = Boolean(singleEntry?.item.text)
@@ -331,12 +418,31 @@ export function ActivityRunGroup({
     setExpanded(current => !current)
   }
 
+  const openRunMenu = (event: ReactMouseEvent<HTMLElement>) => {
+    if (!onContextMenuRequest || event.shiftKey) return
+    event.preventDefault()
+    event.stopPropagation()
+    onContextMenuRequest({
+      targetKind: singleEntry ? 'step' : 'run',
+      anchor: { x: event.clientX, y: event.clientY },
+      label: summary.label,
+      summaryLabel: summary.label,
+      expanded,
+      entries,
+      ...(singleEntry ? { entry: singleEntry } : {}),
+      returnFocusEl: event.currentTarget,
+      ...(isExpandable ? { onToggleExpand: toggle } : {}),
+    })
+  }
+
   return (
     <div
       className='cx-activity-run'
+      data-step-id={singleEntry?.item.id}
       data-expanded={expanded ? 'true' : 'false'}
       data-live={summary.live ? 'true' : undefined}
       data-has-issue={summary.hasIssue ? 'true' : undefined}
+      data-highlighted={singleEntry && highlightedStepId === singleEntry.item.id ? 'true' : undefined}
       data-step-count={entries.length}
     >
       {isExpandable
@@ -347,6 +453,7 @@ export function ActivityRunGroup({
             aria-expanded={expanded}
             aria-label={summary.label}
             onClick={toggle}
+            onContextMenu={openRunMenu}
           >
             {summary.live && <span className='cx-activity-live-dot' aria-hidden='true' />}
             <span className='cx-activity-run-label'>{summary.label}</span>
@@ -354,14 +461,24 @@ export function ActivityRunGroup({
           </button>
         )
         : (
-          <div className='cx-activity-run-static' role='status' aria-label={summary.label}>
+          <div
+            className='cx-activity-run-static'
+            role='status'
+            aria-label={summary.label}
+            onContextMenu={openRunMenu}
+          >
             {summary.live && <span className='cx-activity-live-dot' aria-hidden='true' />}
             <span className='cx-activity-run-label'>{summary.label}</span>
           </div>
         )}
 
       {expanded && singleEntry && singleHasBody && (
-        <div className='cx-activity-run-body' role='region' aria-label={t('activity.run.steps.label')}>
+        <div
+          className='cx-activity-run-body'
+          role='region'
+          aria-label={t('activity.run.steps.label')}
+          onContextMenu={openRunMenu}
+        >
           <pre className='cx-chat-original cx-activity-step-body' data-kind={singleEntry.projection.kind}>
             {singleEntry.item.text}
           </pre>
@@ -370,7 +487,15 @@ export function ActivityRunGroup({
 
       {expanded && entries.length > 1 && (
         <div className='cx-activity-run-list' role='region' aria-label={t('activity.run.steps.label')}>
-          {entries.map(entry => <ActivityStepRow key={entry.item.id} entry={entry} t={t} />)}
+          {entries.map(entry => (
+            <ActivityStepRow
+              key={entry.item.id}
+              entry={entry}
+              highlighted={highlightedStepId === entry.item.id}
+              t={t}
+              onContextMenuRequest={onContextMenuRequest}
+            />
+          ))}
         </div>
       )}
     </div>

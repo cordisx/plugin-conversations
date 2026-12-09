@@ -2,7 +2,7 @@ import { type Copy, diagnostic } from './locales.js'
 import { type FC, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'cordisx/react'
 import {
   ChatComposerNotePanel,
-  ChatComposerRunActions,
+  ChatComposerPrimaryAction,
   type FastOpState,
   reconcilePendingContinuationOnMount,
   runInterruptChatTurn,
@@ -45,8 +45,9 @@ import { useFileReceiptReconciliation } from './use-file-receipt-reconciliation.
 import * as fileHandoffStore from './file-handoff-store.js'
 import type { PendingFileHandoffBatch, PendingFileHandoffCallbacks } from './file-handoff-store.js'
 import { useMessageAnnotations } from './use-message-annotations.js'
+import { useTracePanel } from './use-trace-panel.js'
+import { resolveSessionRuntime } from './runtime-targets.js'
 import { resolvePendingTargetInfo, useChatTargetState } from './pending-target-bar.js'
-import { SendArrow } from './brand-icons.js'
 import { Button, MarkdownEditor, type MarkdownEditorHandle, type MarkdownEditorProps } from 'cordisx/ui'
 import { hasHostPopover } from './host-popover.js'
 
@@ -262,6 +263,16 @@ export function ChatPane(
     logRef,
     stickBottom,
     live: () => alive.current,
+  })
+  const tracePanel = useTracePanel({
+    t,
+    chat: displayedChat,
+    customTitle: org?.sessions[key(target)]?.customTitle,
+    logRef,
+    jumpToTurn: timelineNav.jumpToEntry,
+    live: () => alive.current,
+    onFeedback: setTransientFeedback,
+    onError: showError,
   })
   const userHistory = useMemo(() => extractUserMessageHistory(chat), [chat])
   const recall = useComposerRecall({
@@ -617,10 +628,10 @@ export function ChatPane(
     ? chat?.turns.find(item => item.id === book.data.receipt?.turn)?.state
     : undefined
   const showNote = noteOpen || !!draft.note
-  const sendLabel = run ? t('enqueue') : t('send')
   useLayoutEffect(() => {
     if (stickBottom.current && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
   }, [displayedChat?.turns.length, displayedChat?.turns.at(-1)?.items.length, displayedChat?.turns.at(-1)?.state])
+  const showTraceStage = tracePanel.open && !!displayedChat
   return (
     <section className='cx-chat-pane'>
       <ChatHeader
@@ -628,6 +639,7 @@ export function ChatPane(
         platform={platform}
         target={target}
         chat={displayedChat}
+        runtime={displayedChat ? resolveSessionRuntime(runtimeTargets, displayedChat) : undefined}
         run={run}
         supportedCapabilities={caps}
         creationUnverified={!!book?.data.creationUnverified}
@@ -654,316 +666,333 @@ export function ChatPane(
         live={() => alive.current}
         onFeedback={setTransientFeedback}
         onError={showError}
+        traceOpen={showTraceStage}
+        traceIssueCount={tracePanel.issueCount}
+        onToggleTrace={tracePanel.toggleOpen}
+        onCloseTrace={tracePanel.close}
       />
-      <div
-        className='cx-chat-stage'
-        data-has-timeline={timelineNav.hasTimeline ? 'true' : undefined}
-        data-timeline-narrow={narrow && timelineNav.hasTimeline ? 'true' : undefined}
-      >
-        <SessionTimeline
-          t={t}
-          entries={timelineEntries}
-          activeEntryId={timelineNav.effectiveActiveEntryId}
-          narrow={narrow}
-          onSelectEntry={timelineNav.jumpToEntry}
-        />
-        <ChatTurnList
-          t={t}
-          chat={displayedChat}
-          error={error}
-          logRef={logRef}
-          retryDisabled={busy || !!draft.text || !!draft.note || !!book?.data.receipt || !!continuation}
-          busy={busy}
-          hasOlderTurns={history.hasOlderTurns}
-          loadingOlder={history.loadingOlder}
-          continuationView={continuationLinks.view}
-          highlightedEntryId={timelineNav.highlightedEntryId}
-          onLoadOlderTurns={() => {
-            stickBottom.current = false
-            void history.loadOlderTurns()
-          }}
-          onClearOlderLoadFailure={history.clearFailedOlderCursor}
-          onScrollStickChange={stick => {
-            stickBottom.current = stick
-          }}
-          onActiveEntryChange={timelineNav.setActiveEntryId}
-          onRetryDraft={edit}
-          onCopyMessage={handleCopyMessage}
-          onQuoteMessage={handleQuoteMessage}
-          onCommentMessage={handleCommentMessage}
-          onAddAnnotation={(nextTarget, comment) => messageAnnotations.addAnnotation(comment, nextTarget)}
-          onEditAsDraft={editAsDraft.requestEditAsDraft}
-          onOpenContinuationPeer={continuationLinks.openPeer}
-        />
-      </div>
-      {book && (
-        <div className='cx-composer-dock'>
-          <div className='cx-composer-inner'>
-            {caps.includes('turns.control') && questions?.requests.map(q => (
-              <QuestionReply
-                key={q.requestKey}
-                request={q}
-                session={target}
-                platform={platform}
+      {showTraceStage
+        ? (
+          <div className='cx-trace-stage' data-trace-open='true'>
+            {tracePanel.renderPanel(narrow)}
+          </div>
+        )
+        : (
+          <>
+            <div
+              className='cx-chat-stage'
+              data-has-timeline={timelineNav.hasTimeline ? 'true' : undefined}
+              data-timeline-narrow={narrow && timelineNav.hasTimeline ? 'true' : undefined}
+            >
+              <SessionTimeline
                 t={t}
-                busy={busy}
-                work={work}
-                read={read}
-                live={() => alive.current}
+                entries={timelineEntries}
+                activeEntryId={timelineNav.effectiveActiveEntryId}
+                narrow={narrow}
+                onSelectEntry={timelineNav.jumpToEntry}
               />
-            ))}
-            <ChatStatusTray
-              t={t}
-              platform={platform}
-              documents={documents}
-              book={book}
-              runtimeTargets={runtimeTargets}
-              pendingTargetInfo={pendingTargetInfo}
-              running={!!run}
-              busy={busy}
-              restoredDraft={restoredDraft}
-              canRestoreStashedDraft={recall.canRestoreStashedDraft}
-              editDraftConflict={editAsDraft.pendingConflict}
-              canUndoEditDraft={editAsDraft.canUndo}
-              omittedImageCount={editAsDraft.omittedImageCount}
-              hasMemoryFiles={hasFiles}
-              receiptTurnState={receiptTurnState}
-              work={work}
-              read={read}
-              live={() => alive.current}
-              onResetPendingSelection={targetState.resetPendingSelection}
-              onDraftSync={setDraft}
-              onRestoreStashedDraft={() => {
-                recall.restoreStashedDraft()
-                focusComposer()
-              }}
-              onResolveEditDraftConflict={editAsDraft.resolveConflict}
-              onUndoEditDraft={editAsDraft.undoLastEdit}
-              onDismissOmittedImageNotice={editAsDraft.dismissOmittedImageNotice}
-              onReleasedFileReceipt={() => {
-                fileReceiptReconciliation.clearSnapshot()
-                if (matchedFileBatch?.id) fileHandoffCallbacks?.onReleaseFileHandoff(target, matchedFileBatch.id)
-                if (!composerFiles.files.length && (draft.text.trim() || draft.note.trim())) setReselectNotice(true)
-              }}
-              onError={showError}
-              onContinuedSession={onContinuedSession}
-            />
-            <ComposerFileTray
-              t={t}
-              files={composerFiles.files}
-              sendEvaluation={run ? composerFiles.steerEvaluation : composerFiles.sendEvaluation}
-              rejections={composerFiles.rejections}
-              disabledPasteNames={composerFiles.disabledPasteNames}
-              pasteRejectionBlocked={composerFiles.pasteRejectionBlocked}
-              reselectNotice={reselectNotice && !book.data.receipt}
-              busy={busy}
-              onRemoveFile={id =>
-                fileHandoffStore.removeStagedFileWithHandoff(
-                  target,
-                  id,
-                  composerFiles.removeFile,
-                  fileHandoffCallbacks,
-                )}
-              onDismissNotices={composerFiles.dismissNotices}
-              onDismissReselectNotice={() => setReselectNotice(false)}
-            />
-            <div className='cx-composer-stack'>
-              <div className='cx-composer-box' onPaste={composerFiles.handlePaste}>
-                <ComposerAnnotationsBar
-                  t={t}
-                  annotations={messageAnnotations.annotations}
-                  pendingTarget={messageAnnotations.pendingTarget}
-                  composerOpen={messageAnnotations.popoverOpen}
-                  openAddSeq={messageAnnotations.openAddSeq}
-                  disabled={busy}
-                  onOpenChange={messageAnnotations.setPopoverOpen}
-                  onClearPendingTarget={() => messageAnnotations.setPendingTarget(undefined)}
-                  onAddAnnotation={(comment, nextTarget) => messageAnnotations.addAnnotation(comment, nextTarget)}
-                  onUpdateAnnotation={messageAnnotations.updateAnnotation}
-                  onDeleteAnnotation={messageAnnotations.deleteAnnotation}
-                  onFocusComposer={focusComposer}
-                />
-                <input
-                  ref={composerFiles.inputRef}
-                  type='file'
-                  multiple
-                  accept={composerFiles.capability.acceptAttr}
-                  className='cx-visually-hidden'
-                  tabIndex={-1}
-                  aria-hidden='true'
-                  onChange={composerFiles.handleFileInputChange}
-                />
-                {hasHostPopover()
-                  ? (
-                    <ComposerMarkdownEditor
-                      ref={editorRef}
-                      embedded
-                      className='cx-composer-editor'
-                      aria-label={t('message')}
-                      placeholder={t('message.placeholder')}
-                      disabled={busy}
-                      maxLength={24000}
-                      value={draft.text}
-                      onValueChange={text => edit({ ...draft, text })}
-                      onKeyDown={e => {
-                        if (
-                          recall.handleRecallKeyDown(e, () => editorRef.current?.getSelection() ?? { start: 0, end: 0 })
-                        ) return
-                        triggerSubmitShortcut(e, caps.includes('turns.submit') && !submitDisabled, () => {
-                          void send(run ? 'queue' : 'send')
-                        })
-                      }}
-                    />
-                  )
-                  : (
-                    <textarea
-                      ref={textareaRef}
-                      className='cx-composer-textarea'
-                      aria-label={t('message')}
-                      placeholder={t('message.placeholder')}
-                      disabled={busy}
-                      value={draft.text}
-                      maxLength={24000}
-                      onChange={e => edit({ ...draft, text: e.currentTarget.value })}
-                      onKeyDown={e => {
-                        if (recall.handleRecallKeyDown(e)) return
-                        triggerSubmitShortcut(e, caps.includes('turns.submit') && !submitDisabled, () => {
-                          void send(run ? 'queue' : 'send')
-                        })
-                      }}
-                    />
-                  )}
-                {showNote && (
-                  <ChatComposerNotePanel
-                    t={t}
-                    draft={draft}
-                    busy={busy}
-                    noteRef={noteRef}
-                    onEditDraft={edit}
-                    onCloseNote={() => setNoteOpen(false)}
-                    onShortcutKeyDown={e =>
-                      triggerSubmitShortcut(e, caps.includes('turns.submit') && !submitDisabled, () => {
-                        void send(run ? 'queue' : 'send')
-                      })}
-                  />
-                )}
-                <ChatToolbar
-                  t={t}
-                  models={models}
-                  runtimeTargets={runtimeTargets}
-                  providerIcons={providerIcons}
-                  chat={chat}
-                  book={book}
-                  selection={activeSelection}
-                  appliedEffort={targetState.effectiveAppliedEffort}
-                  targetEfforts={targetState.targetEfforts}
-                  fastMode={readNativeFastMode(chat)}
-                  fastOpStatus={chat && fastOp?.targetKey === `${key(chat.ref)}:${chat.model.modelId}`
-                    ? fastOp.status
-                    : undefined}
-                  onToggleFastMode={nextFast =>
-                    runToggleChatFastMode({
-                      chat,
-                      nextFast,
-                      platform,
-                      t,
-                      read,
-                      work,
-                      isAlive: () => alive.current,
-                      setFastOp,
-                      showError,
-                    })}
-                  onSelectionChange={targetState.handleSelectionChange}
-                  canControl={caps.includes('tasks.control')}
-                  running={!!run}
-                  busy={busy}
-                  showNote={messageAnnotations.popoverOpen || messageAnnotations.annotations.length > 0 || showNote}
-                  onToggleNote={() => {
-                    messageAnnotations.openAddGeneral()
-                  }}
-                  canRecallPrevious={recall.canRecallPrevious}
-                  onRecallPrevious={() => {
-                    editAsDraft.clearPendingConflict()
-                    recall.recallPrevious()
-                    focusComposer()
-                  }}
-                  canAttachFiles={composerFiles.capability.canSelectText && !book.data.receipt}
-                  attachHint={attachHint}
-                  attachDisabledReason={composerFiles.capability.canSelectText && book.data.receipt
-                    ? t('outstanding')
-                    : t(attachUnavailableNoteKey(composerFiles.capability.unavailableReason))}
-                  onAttachFiles={composerFiles.openFilePicker}
-                  work={work}
-                  read={read}
-                >
-                  {run && caps.includes('turns.control') && (
-                    <ChatComposerRunActions
-                      t={t}
-                      busy={busy}
-                      canSteer={canSteer}
-                      steerDisabled={busy || !!book.data.creationUnverified || !hasOutgoingContent
-                        || !chat || chat.state !== 'active'
-                        || !activeSelection?.modelId
-                        || steerFilesBlocked
-                        || !!book.data.receipt || !!continuation || !!book.data.modelChange}
-                      onSteer={() => void send('steer', run.id)}
-                      onStop={() =>
-                        runInterruptChatTurn({
-                          runId: run.id,
-                          target,
-                          platform,
-                          read,
-                          work,
-                          isAlive: () => alive.current,
-                        })}
-                    />
-                  )}
-                  <ChatPermissionControl
-                    t={t}
-                    chat={chat}
-                    runtimeTargets={runtimeTargets}
-                    runtimeDefaultPolicies={runtimeDefaultPolicies}
-                    busy={busy}
-                    policyRecovery={policyRecovery}
-                    onPolicyUpdated={() => void read().catch(() => undefined)}
-                  />
-                  {caps.includes('turns.submit') && (
-                    <Button
-                      variant='primary'
-                      presentation='icon'
-                      className='cx-composer-send'
-                      disabled={submitDisabled}
-                      aria-label={sendLabel}
-                      title={`${sendLabel} (${t('shortcut.submit')})`}
-                      onClick={() => void send(run ? 'queue' : 'send')}
-                    >
-                      <SendArrow />
-                    </Button>
-                  )}
-                </ChatToolbar>
-              </div>
-              <ChatComposerSubcard
+              <ChatTurnList
                 t={t}
-                chat={chat}
-                runtimeTargets={runtimeTargets}
-                selection={activeSelection}
+                chat={displayedChat}
+                error={error}
+                logRef={logRef}
+                retryDisabled={busy || !!draft.text || !!draft.note || !!book?.data.receipt || !!continuation}
                 busy={busy}
-                buildTargetSelection={(nextModel, preserveCurrent) =>
-                  buildChatTargetSelection({
-                    nextModel,
-                    preserveCurrent,
-                    chat,
-                    selection: activeSelection,
-                    appliedEffort: targetState.effectiveAppliedEffort,
-                    targetEfforts: targetState.targetEfforts,
-                    canControl: caps.includes('tasks.control'),
-                  })}
-                onSelectionChange={next => targetState.handleSelectionChange(next)}
+                hasOlderTurns={history.hasOlderTurns}
+                loadingOlder={history.loadingOlder}
+                continuationView={continuationLinks.view}
+                highlightedEntryId={timelineNav.highlightedEntryId}
+                highlightedStepId={tracePanel.highlightedStepId}
+                onLoadOlderTurns={() => {
+                  stickBottom.current = false
+                  void history.loadOlderTurns()
+                }}
+                onClearOlderLoadFailure={history.clearFailedOlderCursor}
+                onScrollStickChange={stick => {
+                  stickBottom.current = stick
+                }}
+                onActiveEntryChange={timelineNav.setActiveEntryId}
+                onRetryDraft={edit}
+                onCopyMessage={handleCopyMessage}
+                onQuoteMessage={handleQuoteMessage}
+                onCommentMessage={handleCommentMessage}
+                onAddAnnotation={(nextTarget, comment) => messageAnnotations.addAnnotation(comment, nextTarget)}
+                onEditAsDraft={editAsDraft.requestEditAsDraft}
+                onOpenContinuationPeer={continuationLinks.openPeer}
+                onInspectTurnInTrace={tracePanel.inspectTurnInTrace}
+                onLocateStepInTrace={tracePanel.locateStepInTrace}
               />
             </div>
-          </div>
-        </div>
-      )}
+            {book && (
+              <div className='cx-composer-dock'>
+                <div className='cx-composer-inner'>
+                  {caps.includes('turns.control') && questions?.requests.map(q => (
+                    <QuestionReply
+                      key={q.requestKey}
+                      request={q}
+                      session={target}
+                      platform={platform}
+                      t={t}
+                      busy={busy}
+                      work={work}
+                      read={read}
+                      live={() => alive.current}
+                    />
+                  ))}
+                  <ChatStatusTray
+                    t={t}
+                    platform={platform}
+                    documents={documents}
+                    book={book}
+                    runtimeTargets={runtimeTargets}
+                    pendingTargetInfo={pendingTargetInfo}
+                    running={!!run}
+                    busy={busy}
+                    restoredDraft={restoredDraft}
+                    canRestoreStashedDraft={recall.canRestoreStashedDraft}
+                    editDraftConflict={editAsDraft.pendingConflict}
+                    canUndoEditDraft={editAsDraft.canUndo}
+                    omittedImageCount={editAsDraft.omittedImageCount}
+                    hasMemoryFiles={hasFiles}
+                    receiptTurnState={receiptTurnState}
+                    work={work}
+                    read={read}
+                    live={() => alive.current}
+                    onResetPendingSelection={targetState.resetPendingSelection}
+                    onDraftSync={setDraft}
+                    onRestoreStashedDraft={() => {
+                      recall.restoreStashedDraft()
+                      focusComposer()
+                    }}
+                    onResolveEditDraftConflict={editAsDraft.resolveConflict}
+                    onUndoEditDraft={editAsDraft.undoLastEdit}
+                    onDismissOmittedImageNotice={editAsDraft.dismissOmittedImageNotice}
+                    onReleasedFileReceipt={() => {
+                      fileReceiptReconciliation.clearSnapshot()
+                      if (matchedFileBatch?.id) fileHandoffCallbacks?.onReleaseFileHandoff(target, matchedFileBatch.id)
+                      if (!composerFiles.files.length && (draft.text.trim() || draft.note.trim())) {
+                        setReselectNotice(true)
+                      }
+                    }}
+                    onError={showError}
+                    onContinuedSession={onContinuedSession}
+                  />
+                  <ComposerFileTray
+                    t={t}
+                    files={composerFiles.files}
+                    sendEvaluation={run ? composerFiles.steerEvaluation : composerFiles.sendEvaluation}
+                    rejections={composerFiles.rejections}
+                    disabledPasteNames={composerFiles.disabledPasteNames}
+                    pasteRejectionBlocked={composerFiles.pasteRejectionBlocked}
+                    reselectNotice={reselectNotice && !book.data.receipt}
+                    busy={busy}
+                    onRemoveFile={id =>
+                      fileHandoffStore.removeStagedFileWithHandoff(
+                        target,
+                        id,
+                        composerFiles.removeFile,
+                        fileHandoffCallbacks,
+                      )}
+                    onDismissNotices={composerFiles.dismissNotices}
+                    onDismissReselectNotice={() => setReselectNotice(false)}
+                  />
+                  <div className='cx-composer-stack'>
+                    <div className='cx-composer-box' onPaste={composerFiles.handlePaste}>
+                      <ComposerAnnotationsBar
+                        t={t}
+                        annotations={messageAnnotations.annotations}
+                        pendingTarget={messageAnnotations.pendingTarget}
+                        composerOpen={messageAnnotations.popoverOpen}
+                        openAddSeq={messageAnnotations.openAddSeq}
+                        disabled={busy}
+                        onOpenChange={messageAnnotations.setPopoverOpen}
+                        onClearPendingTarget={() => messageAnnotations.setPendingTarget(undefined)}
+                        onAddAnnotation={(comment, nextTarget) => messageAnnotations.addAnnotation(comment, nextTarget)}
+                        onUpdateAnnotation={messageAnnotations.updateAnnotation}
+                        onDeleteAnnotation={messageAnnotations.deleteAnnotation}
+                        onFocusComposer={focusComposer}
+                      />
+                      <input
+                        ref={composerFiles.inputRef}
+                        type='file'
+                        multiple
+                        accept={composerFiles.capability.acceptAttr}
+                        className='cx-visually-hidden'
+                        tabIndex={-1}
+                        aria-hidden='true'
+                        onChange={composerFiles.handleFileInputChange}
+                      />
+                      {hasHostPopover()
+                        ? (
+                          <ComposerMarkdownEditor
+                            ref={editorRef}
+                            embedded
+                            className='cx-composer-editor'
+                            aria-label={t('message')}
+                            placeholder={t('message.placeholder')}
+                            disabled={busy}
+                            maxLength={24000}
+                            value={draft.text}
+                            onValueChange={text => edit({ ...draft, text })}
+                            onKeyDown={e => {
+                              if (
+                                recall.handleRecallKeyDown(
+                                  e,
+                                  () => editorRef.current?.getSelection() ?? { start: 0, end: 0 },
+                                )
+                              ) {
+                                return
+                              }
+                              triggerSubmitShortcut(e, caps.includes('turns.submit') && !submitDisabled, () => {
+                                void send(run ? 'queue' : 'send')
+                              })
+                            }}
+                          />
+                        )
+                        : (
+                          <textarea
+                            ref={textareaRef}
+                            className='cx-composer-textarea'
+                            aria-label={t('message')}
+                            placeholder={t('message.placeholder')}
+                            disabled={busy}
+                            value={draft.text}
+                            maxLength={24000}
+                            onChange={e => edit({ ...draft, text: e.currentTarget.value })}
+                            onKeyDown={e => {
+                              if (recall.handleRecallKeyDown(e)) return
+                              triggerSubmitShortcut(e, caps.includes('turns.submit') && !submitDisabled, () => {
+                                void send(run ? 'queue' : 'send')
+                              })
+                            }}
+                          />
+                        )}
+                      {showNote && (
+                        <ChatComposerNotePanel
+                          t={t}
+                          draft={draft}
+                          busy={busy}
+                          noteRef={noteRef}
+                          onEditDraft={edit}
+                          onCloseNote={() => setNoteOpen(false)}
+                          onShortcutKeyDown={e =>
+                            triggerSubmitShortcut(e, caps.includes('turns.submit') && !submitDisabled, () => {
+                              void send(run ? 'queue' : 'send')
+                            })}
+                        />
+                      )}
+                      <ChatToolbar
+                        t={t}
+                        models={models}
+                        runtimeTargets={runtimeTargets}
+                        providerIcons={providerIcons}
+                        chat={chat}
+                        book={book}
+                        selection={activeSelection}
+                        appliedEffort={targetState.effectiveAppliedEffort}
+                        targetEfforts={targetState.targetEfforts}
+                        fastMode={readNativeFastMode(chat)}
+                        fastOpStatus={chat && fastOp?.targetKey === `${key(chat.ref)}:${chat.model.modelId}`
+                          ? fastOp.status
+                          : undefined}
+                        onToggleFastMode={nextFast =>
+                          runToggleChatFastMode({
+                            chat,
+                            nextFast,
+                            platform,
+                            t,
+                            read,
+                            work,
+                            isAlive: () => alive.current,
+                            setFastOp,
+                            showError,
+                          })}
+                        onSelectionChange={targetState.handleSelectionChange}
+                        canControl={caps.includes('tasks.control')}
+                        running={!!run}
+                        busy={busy}
+                        showNote={messageAnnotations.popoverOpen || messageAnnotations.annotations.length > 0
+                          || showNote}
+                        onToggleNote={() => {
+                          messageAnnotations.openAddGeneral()
+                        }}
+                        canRecallPrevious={recall.canRecallPrevious}
+                        onRecallPrevious={() => {
+                          editAsDraft.clearPendingConflict()
+                          recall.recallPrevious()
+                          focusComposer()
+                        }}
+                        canAttachFiles={composerFiles.capability.canSelectText && !book.data.receipt}
+                        attachHint={attachHint}
+                        attachDisabledReason={composerFiles.capability.canSelectText && book.data.receipt
+                          ? t('outstanding')
+                          : t(attachUnavailableNoteKey(composerFiles.capability.unavailableReason))}
+                        onAttachFiles={composerFiles.openFilePicker}
+                        work={work}
+                        read={read}
+                      >
+                        <ChatPermissionControl
+                          t={t}
+                          chat={chat}
+                          runtimeTargets={runtimeTargets}
+                          runtimeDefaultPolicies={runtimeDefaultPolicies}
+                          busy={busy}
+                          policyRecovery={policyRecovery}
+                          onPolicyUpdated={() => void read().catch(() => undefined)}
+                        />
+                        <ChatComposerPrimaryAction
+                          t={t}
+                          running={!!run}
+                          hasDraftContent={hasOutgoingContent}
+                          canSteer={canSteer}
+                          canControlTurn={caps.includes('turns.control')}
+                          canSubmitTurn={caps.includes('turns.submit')}
+                          busy={busy}
+                          submitDisabled={submitDisabled}
+                          steerDisabled={busy || !!book.data.creationUnverified || !hasOutgoingContent
+                            || !chat || chat.state !== 'active'
+                            || !activeSelection?.modelId
+                            || steerFilesBlocked
+                            || !!book.data.receipt || !!continuation || !!book.data.modelChange}
+                          onSend={() => void send('send')}
+                          onSteer={() => void send('steer', run?.id)}
+                          onQueue={() => void send('queue')}
+                          onStop={() =>
+                            runInterruptChatTurn({
+                              runId: run?.id,
+                              target,
+                              platform,
+                              read,
+                              work,
+                              isAlive: () => alive.current,
+                            })}
+                        />
+                      </ChatToolbar>
+                    </div>
+                    <ChatComposerSubcard
+                      t={t}
+                      chat={chat}
+                      runtimeTargets={runtimeTargets}
+                      selection={activeSelection}
+                      busy={busy}
+                      buildTargetSelection={(nextModel, preserveCurrent) =>
+                        buildChatTargetSelection({
+                          nextModel,
+                          preserveCurrent,
+                          chat,
+                          selection: activeSelection,
+                          appliedEffort: targetState.effectiveAppliedEffort,
+                          targetEfforts: targetState.targetEfforts,
+                          canControl: caps.includes('tasks.control'),
+                        })}
+                      onSelectionChange={next => targetState.handleSelectionChange(next)}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        )}
     </section>
   )
 }

@@ -4,16 +4,22 @@ import type {
   CordisXSessionSummary,
   CordisXTurnProjection,
 } from 'cordisx/contracts'
+import { useEffect, useRef, useState } from 'cordisx/react'
 import { Button, Icon } from 'cordisx/ui'
+import { SelectedCheck } from './brand-icons.js'
 import { type Copy, diagnostic, stateLabel } from './locales.js'
+import { ExternalTabIcon, TraceAnalyticsIcon } from './message-action-icons.js'
 import { collectAllTags, isSessionPinned, type OrganizationState } from './organization.js'
 import { displayTitle } from './prefix.js'
 import { SessionHeaderMenu } from './session-header-menu.js'
+import { SessionRuntimeStatusIcon } from './session-status-icon.js'
 import {
   deleteNativeSession,
   forkNativeSession,
   renameNativeSession,
   resolveSessionControlCapabilities,
+  validateSameOriginSessionUrl,
+  writeTextToClipboard,
 } from './session-menu-actions.js'
 import { key, type Ref, same } from './session.js'
 
@@ -22,6 +28,7 @@ type Props = {
   readonly platform: CordisXPlatform
   readonly target: Ref
   readonly chat?: CordisXSessionProjection
+  readonly runtime?: { readonly runtimeId: string; readonly runtimeLabel: string }
   readonly run?: CordisXTurnProjection
   readonly supportedCapabilities: readonly string[]
   readonly creationUnverified: boolean
@@ -48,6 +55,10 @@ type Props = {
   readonly live: () => boolean
   readonly onFeedback: (message: string) => void
   readonly onError: (message: string) => void
+  readonly traceOpen?: boolean
+  readonly traceIssueCount?: number
+  readonly onToggleTrace?: () => void
+  readonly onCloseTrace?: () => void
 }
 
 export function ChatHeader({
@@ -55,6 +66,7 @@ export function ChatHeader({
   platform,
   target,
   chat,
+  runtime,
   run,
   supportedCapabilities,
   creationUnverified,
@@ -81,10 +93,64 @@ export function ChatHeader({
   live,
   onFeedback,
   onError,
+  traceOpen = false,
+  traceIssueCount = 0,
+  onToggleTrace,
+  onCloseTrace,
 }: Props) {
+  const [safeSessionUrl, setSafeSessionUrl] = useState<string | undefined>(undefined)
+  const [linkCopied, setLinkCopied] = useState(false)
+  const linkCopiedTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const targetOrg = org?.sessions[key(target)]
   const customTitle = targetOrg?.customTitle
   const titleText = customTitle || (chat ? displayTitle(chat.title, chat.ref.remoteSessionId) : '')
+  const isPinned = chat && org ? isSessionPinned(org, chat) : false
+
+  useEffect(() => () => {
+    if (linkCopiedTimerRef.current !== undefined) clearTimeout(linkCopiedTimerRef.current)
+  }, [])
+
+  useEffect(() => {
+    setLinkCopied(false)
+    if (!chat || !resolveSessionLink) {
+      setSafeSessionUrl(undefined)
+      return
+    }
+    let active = true
+    void resolveSessionLink(chat.ref)
+      .then(url => {
+        if (!active) return
+        setSafeSessionUrl(validateSameOriginSessionUrl(url))
+      })
+      .catch(() => {
+        if (active) setSafeSessionUrl(undefined)
+      })
+    return () => {
+      active = false
+    }
+  }, [resolveSessionLink, chat?.ref.providerId, chat?.ref.remoteSessionId])
+
+  const handleCopySessionLink = async () => {
+    if (!chat || !resolveSessionLink) return
+    try {
+      const resolvedUrl = safeSessionUrl ?? validateSameOriginSessionUrl(await resolveSessionLink(chat.ref))
+      if (!resolvedUrl) {
+        onError(diagnostic(Error('session.link.unavailable'), t))
+        return
+      }
+      await writeTextToClipboard(resolvedUrl)
+      if (!live()) return
+      setLinkCopied(true)
+      if (linkCopiedTimerRef.current !== undefined) clearTimeout(linkCopiedTimerRef.current)
+      linkCopiedTimerRef.current = setTimeout(() => {
+        linkCopiedTimerRef.current = undefined
+        if (live()) setLinkCopied(false)
+      }, 1800)
+      onFeedback(t('session.copied.link'))
+    } catch (err) {
+      if (live()) onError(diagnostic(err, t))
+    }
+  }
   const sessionControlCaps = chat
     ? resolveSessionControlCapabilities({
       supportedCapabilities,
@@ -149,7 +215,7 @@ export function ChatHeader({
   }
 
   const hasNotices = !!(
-    error || feedback || creationUnverified || chat?.hostId === 'agy-local' || unsupportedQuestion
+    error || creationUnverified || chat?.hostId === 'agy-local' || unsupportedQuestion
   )
 
   return (
@@ -183,9 +249,38 @@ export function ChatHeader({
             </span>
           )}
           <div className='cx-header-identity'>
-            <h2 className='cx-pane-title' title={titleText || undefined}>
-              {titleText || t('sessions')}
-            </h2>
+            {chat && (
+              <SessionRuntimeStatusIcon
+                t={t}
+                session={chat}
+                projection={chat}
+                runtime={runtime}
+                placement='below'
+                size={16}
+                className='cx-header-runtime-icon'
+                tabIndex={0}
+              />
+            )}
+            {traceOpen && chat
+              ? (
+                <nav className='cx-header-breadcrumb' aria-label={t('trace.breadcrumb.nav')}>
+                  <button
+                    type='button'
+                    className='cx-header-breadcrumb-link'
+                    title={t('trace.back.chat')}
+                    onClick={onCloseTrace ?? onToggleTrace}
+                  >
+                    {titleText || t('sessions')}
+                  </button>
+                  <span className='cx-header-breadcrumb-sep' aria-hidden='true'>/</span>
+                  <span className='cx-header-breadcrumb-current' aria-current='page'>Trace</span>
+                </nav>
+              )
+              : (
+                <h2 className='cx-pane-title' title={titleText || undefined}>
+                  {titleText || t('sessions')}
+                </h2>
+              )}
             {chat && (chat.state !== 'active' || run) && (
               <div className='cx-header-status'>
                 {chat.state !== 'active' && (
@@ -206,12 +301,76 @@ export function ChatHeader({
               <Button
                 variant='ghost'
                 presentation='icon'
+                className='cx-header-quick-btn'
                 disabled={busy}
                 aria-label={t('restore')}
                 title={t('restore')}
                 onClick={() => void work(runRestore)}
               >
                 <Icon name='reset' className='cx-btn-icon' aria-hidden='true' />
+              </Button>
+            )}
+            {onTogglePin && (
+              <Button
+                variant='ghost'
+                presentation='icon'
+                className='cx-header-quick-btn'
+                data-header-action='pin'
+                data-active={isPinned ? 'true' : undefined}
+                aria-label={isPinned ? t('card.unpin') : t('card.pin')}
+                title={isPinned ? t('card.unpin') : t('card.pin')}
+                aria-pressed={isPinned}
+                onClick={() => onTogglePin(chat.ref)}
+              >
+                <Icon name={isPinned ? 'host:pinned' : 'host:pin'} className='cx-btn-icon' aria-hidden='true' />
+              </Button>
+            )}
+            {resolveSessionLink && (
+              <Button
+                variant='ghost'
+                presentation='icon'
+                className='cx-header-quick-btn'
+                data-header-action='copy-link'
+                data-copied={linkCopied ? 'true' : undefined}
+                aria-label={linkCopied ? t('session.copied.link.short') : t('session.copy.link')}
+                title={linkCopied ? t('session.copied.link.short') : t('session.copy.link')}
+                onClick={() => void handleCopySessionLink()}
+              >
+                {linkCopied
+                  ? <SelectedCheck />
+                  : <Icon name='host:link' className='cx-btn-icon' aria-hidden='true' />}
+              </Button>
+            )}
+            {safeSessionUrl && (
+              <a
+                className='cx-header-quick-link'
+                data-header-action='open-new-tab'
+                href={safeSessionUrl}
+                target='_blank'
+                rel='noopener noreferrer'
+                aria-label={t('session.open.new.tab')}
+                title={t('session.open.new.tab')}
+              >
+                <ExternalTabIcon className='cx-btn-icon' />
+              </a>
+            )}
+            {onToggleTrace && (
+              <Button
+                variant='ghost'
+                presentation='icon'
+                className='cx-header-quick-btn cx-header-trace-btn'
+                data-header-action='trace'
+                data-active={traceOpen ? 'true' : undefined}
+                data-has-issues={traceIssueCount > 0 ? 'true' : undefined}
+                aria-label={t('trace.toggle')}
+                title={t('trace.toggle')}
+                aria-pressed={traceOpen}
+                onClick={onToggleTrace}
+              >
+                <span className='cx-header-trace-icon-wrap'>
+                  <TraceAnalyticsIcon className='cx-btn-icon' />
+                  {traceIssueCount > 0 && <span className='cx-header-trace-issue-dot' aria-hidden='true' />}
+                </span>
               </Button>
             )}
             <SessionHeaderMenu
@@ -221,12 +380,9 @@ export function ChatHeader({
               customTitle={customTitle}
               groups={org?.groups ?? []}
               currentGroupId={targetOrg?.groupId ?? null}
-              isPinned={org ? isSessionPinned(org, chat) : false}
               tags={targetOrg?.tags ?? []}
               allTags={allTags}
               busy={busy}
-              resolveSessionLink={resolveSessionLink}
-              onTogglePin={onTogglePin ? () => onTogglePin(chat.ref) : undefined}
               onSetCustomTitle={onSetCustomTitle ? next => onSetCustomTitle(chat.ref, next) : undefined}
               onSetGroup={onSetSessionGroup ? groupId => onSetSessionGroup(chat.ref, groupId) : undefined}
               onCreateGroupAndMove={onCreateGroupAndMove
@@ -247,10 +403,14 @@ export function ChatHeader({
       {hasNotices && (
         <div className='cx-chat-notices'>
           {error && <p className='cx-notice cx-notice-danger' role='alert'>{error}</p>}
-          {feedback && <p className='cx-notice cx-notice-subtle' role='status'>{feedback}</p>}
           {creationUnverified && <p className='cx-notice cx-notice-warn' role='status'>{t('unverified.session')}</p>}
           {chat?.hostId === 'agy-local' && <p className='cx-notice cx-notice-subtle'>{t('agy.tools')}</p>}
           {unsupportedQuestion && <p className='cx-notice cx-notice-warn' role='status'>{t('question.native')}</p>}
+        </div>
+      )}
+      {feedback && (
+        <div className='cx-floating-feedback-toast' role='status' aria-live='polite'>
+          {feedback}
         </div>
       )}
     </div>

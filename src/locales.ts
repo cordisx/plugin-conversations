@@ -1,6 +1,8 @@
 import { organizationStrings } from './locales-organization.js'
+import { traceStrings } from './locales-trace.js'
 
 const strings = {
+  ...traceStrings,
   'card.remove.group': ['移出当前分组', 'Remove from current group'],
   'question.native': [
     '此会话有问题无法在这里回复，请在原生界面处理。',

@@ -1,20 +1,23 @@
 import type { CordisXSessionProjection } from 'cordisx/contracts'
 import { type KeyboardEvent as ReactKeyboardEvent, type RefObject, useEffect, useRef, useState } from 'cordisx/react'
 import { Button, Icon } from 'cordisx/ui'
-import { ActivityRunGroup, groupTurnItems } from './activity-run-group.js'
+import { type ActivityContextMenuRequest, ActivityRunGroup } from './activity-run-group.js'
+import { buildActivityContextMenuItems, buildMessageContextMenuItems } from './chat-context-menu-builders.js'
+import { parseCodexStructuredUserMessage } from './codex-structured-comments.js'
+import { CodexStructuredCommentBadges } from './codex-structured-comments-ui.js'
+import { foldFinishedTurnSegments } from './turn-process-folding.js'
 import { ContinuationEventCard } from './continuation-event-card.js'
 import type { ResolvedContinuationView } from './continuation-history.js'
+import { DisplayRulesDialog } from './display-rules-dialog.js'
 import { extractHistoricalDraftCandidate, type HistoricalDraftCandidate } from './edit-as-draft.js'
 import { type CapturedMessageSelection, FloatingSelectionBar, type SelectionRect } from './floating-selection-bar.js'
 import { parseUserAttachmentSummary } from './history-activity.js'
 import { type Copy, stateLabel } from './locales.js'
 import { MessageActionBar } from './message-action-bar.js'
 import { buildWholeMessageAnnotationTarget } from './message-annotations.js'
-import { CodeIcon, CommentIcon, CopyIcon, EditDraftIcon, QuoteIcon } from './message-action-icons.js'
 import { type ContextMenuAction, MessageContextMenu } from './message-context-menu.js'
 import { MessageContent, ProjectedActivity } from './message-content.js'
 import {
-  extractFencedCodeBlocks,
   extractMessageCopyBody,
   type MessageCommentTarget,
   type ResolvedSelectionAnchor,
@@ -23,6 +26,15 @@ import {
 } from './message-interactions.js'
 import { caption, type Field, parseMessage } from './prefix.js'
 import type { Draft, Ref } from './session.js'
+import { resolveLastTurnMessageItemId } from './trace-analytics.js'
+import {
+  isExactToolKeptUnfolded,
+  readTurnFoldingRules,
+  subscribeTurnFoldingRules,
+  toggleKeepToolUnfoldedRule,
+  type TurnFoldingRule,
+  writeTurnFoldingRules,
+} from './turn-folding-rules.js'
 
 const originFields: Field[] = ['source', 'sender', 'chat']
 
@@ -90,6 +102,7 @@ type Props = {
   readonly loadingOlder?: boolean
   readonly continuationView?: ResolvedContinuationView
   readonly highlightedEntryId?: string
+  readonly highlightedStepId?: string
   readonly onLoadOlderTurns?: () => void
   readonly onClearOlderLoadFailure?: () => void
   readonly onScrollStickChange: (stickBottom: boolean) => void
@@ -105,6 +118,8 @@ type Props = {
   readonly onAddAnnotation?: (target: MessageCommentTarget, comment: string) => string | undefined
   readonly onEditAsDraft?: (candidate: HistoricalDraftCandidate) => void
   readonly onOpenContinuationPeer?: (peerRef: Ref) => Promise<string | undefined>
+  readonly onInspectTurnInTrace?: (turnId: string) => void
+  readonly onLocateStepInTrace?: (turnId: string, stepId: string) => void
 }
 
 export function ChatTurnList({
@@ -118,6 +133,7 @@ export function ChatTurnList({
   loadingOlder = false,
   continuationView,
   highlightedEntryId,
+  highlightedStepId,
   onLoadOlderTurns,
   onClearOlderLoadFailure,
   onScrollStickChange,
@@ -129,10 +145,16 @@ export function ChatTurnList({
   onAddAnnotation,
   onEditAsDraft,
   onOpenContinuationPeer,
+  onInspectTurnInTrace,
+  onLocateStepInTrace,
 }: Props) {
   const [selection, setSelection] = useState<CapturedMessageSelection | undefined>(undefined)
   const [contextMenu, setContextMenu] = useState<OpenContextMenuState | undefined>(undefined)
+  const [foldingRules, setFoldingRules] = useState<readonly TurnFoldingRule[]>(() => readTurnFoldingRules())
+  const [foldingDialogOpen, setFoldingDialogOpen] = useState(false)
   const scrollFrameRef = useRef<number | undefined>(undefined)
+
+  useEffect(() => subscribeTurnFoldingRules(() => setFoldingRules(readTurnFoldingRules())), [])
   const selectionBarRef = useRef<HTMLDivElement>(null)
   const olderSentinelRef = useRef<HTMLDivElement>(null)
   const onLoadOlderRef = useRef(onLoadOlderTurns)
@@ -299,6 +321,7 @@ export function ChatTurnList({
     readonly role: 'user-message' | 'assistant-message'
     readonly roleLabel: string
     readonly body: string
+    readonly markdownBody: string
     readonly originSummary?: string
     readonly draftCandidate?: HistoricalDraftCandidate
     readonly articleEl: HTMLElement
@@ -336,111 +359,58 @@ export function ChatTurnList({
       }
     }
 
-    const codeBlocks = extractFencedCodeBlocks(input.body)
-    const items: ContextMenuAction[] = []
-    if (selectedExcerpt) {
-      const excerpt = selectedExcerpt
-      const anchor = selectedAnchor
-      items.push(
-        {
-          id: 'copy-selection',
-          label: t('message.copy.selection'),
-          icon: <CopyIcon />,
-          onSelect: () => onCopyMessage(excerpt),
-        },
-        {
-          id: 'quote-selection',
-          label: t('message.quote.selection'),
-          icon: <QuoteIcon />,
-          disabled: busy,
-          onSelect: () => {
-            onQuoteMessage({ excerpt, role: input.role, originSummary: input.originSummary })
-            setSelection(undefined)
-          },
-        },
-        {
-          id: 'comment-selection',
-          label: t('message.comment.selection'),
-          icon: <CommentIcon />,
-          disabled: busy,
-          onSelect: () => {
-            onCommentMessage({
-              sessionRef: chat.ref,
-              turnId: input.turnId,
-              itemId: input.itemId,
-              role: input.role,
-              excerpt,
-              ...(input.originSummary ? { originSummary: input.originSummary } : {}),
-              ...(anchor?.startOffset !== undefined && anchor.endOffset !== undefined
-                ? { startOffset: anchor.startOffset, endOffset: anchor.endOffset }
-                : {}),
-              ...(anchor?.occurrenceIndex !== undefined && anchor.occurrenceCount !== undefined
-                ? { occurrenceIndex: anchor.occurrenceIndex, occurrenceCount: anchor.occurrenceCount }
-                : {}),
-              ...(anchor?.occurrenceContext ? { occurrenceContext: anchor.occurrenceContext } : {}),
-            })
-            setSelection(undefined)
-          },
-        },
-      )
-    }
-
-    items.push(
-      {
-        id: 'copy',
-        label: t('message.copy'),
-        icon: <CopyIcon />,
-        dividerBefore: selectedExcerpt !== undefined,
-        onSelect: () => onCopyMessage(input.body),
-      },
-      ...(codeBlocks.length > 0
-        ? [{
-          id: 'copy-code',
-          label: t('message.copy.code'),
-          icon: <CodeIcon />,
-          onSelect: () => onCopyMessage(codeBlocks.join('\n\n')),
-        }]
-        : []),
-      {
-        id: 'quote',
-        label: t('message.quote'),
-        icon: <QuoteIcon />,
-        disabled: busy,
-        onSelect: () => onQuoteMessage({ excerpt: input.body, role: input.role, originSummary: input.originSummary }),
-      },
-      {
-        id: 'comment',
-        label: t('message.comment'),
-        icon: <CommentIcon />,
-        disabled: busy,
-        onSelect: () =>
-          onCommentMessage(
-            buildWholeMessageAnnotationTarget({
-              sessionRef: chat.ref,
-              turnId: input.turnId,
-              itemId: input.itemId,
-              role: input.role,
-              body: input.body,
-              ...(input.originSummary ? { originSummary: input.originSummary } : {}),
-            }),
-          ),
-      },
-      ...(input.draftCandidate && onEditAsDraft
-        ? [{
-          id: 'edit-draft',
-          label: t('message.edit.draft'),
-          icon: <EditDraftIcon />,
-          disabled: busy,
-          onSelect: () => onEditAsDraft(input.draftCandidate!),
-        }]
-        : []),
-    )
+    const items = buildMessageContextMenuItems({
+      t,
+      sessionRef: chat.ref,
+      turnId: input.turnId,
+      itemId: input.itemId,
+      role: input.role,
+      body: input.body,
+      markdownBody: input.markdownBody,
+      originSummary: input.originSummary,
+      draftCandidate: input.draftCandidate,
+      selectedExcerpt,
+      selectedAnchor,
+      busy,
+      onCopy: onCopyMessage,
+      onQuote: onQuoteMessage,
+      onComment: onCommentMessage,
+      onClearSelection: () => setSelection(undefined),
+      onEditAsDraft,
+      onInspectTurnInTrace,
+    })
 
     setContextMenu({
       anchor: input.anchor,
       label: `${input.roleLabel} ${t('message.actions')}`,
       items,
       returnFocusEl: input.returnFocusEl,
+    })
+  }
+
+  const openActivityContextMenu = (turnId: string, request: ActivityContextMenuRequest) => {
+    const items = buildActivityContextMenuItems({
+      t,
+      turnId,
+      request,
+      busy,
+      isToolKeptUnfolded: toolName => isExactToolKeptUnfolded(foldingRules, toolName),
+      onToggleKeepToolUnfolded: toolName => {
+        const next = toggleKeepToolUnfoldedRule(foldingRules, toolName)
+        writeTurnFoldingRules(next.rules)
+        setFoldingRules(next.rules)
+      },
+      onOpenFoldingRules: () => setFoldingDialogOpen(true),
+      onCopy: onCopyMessage,
+      onQuote: onQuoteMessage,
+      onLocateStepInTrace,
+    })
+    if (items.length === 0) return
+    setContextMenu({
+      anchor: request.anchor,
+      label: `${request.label} · ${t('activity.context.menu')}`,
+      items,
+      returnFocusEl: request.returnFocusEl,
     })
   }
 
@@ -512,8 +482,9 @@ export function ChatTurnList({
                     ? turn.items.findLast(i => i.kind === 'user-message' && Boolean(i.text?.trim()))?.text
                     : undefined
                   const showFooter = turn.state !== 'completed' || !!retryableText
-                  const segments = groupTurnItems(turn.items, turn.state)
+                  const segments = foldFinishedTurnSegments(turn.items, turn.state, foldingRules)
                   const lastRunIndex = segments.findLastIndex(segment => segment.kind === 'activity-run')
+                  const lastTurnMessageId = resolveLastTurnMessageItemId(turn.items)
                   return (
                     <section
                       className='cx-turn'
@@ -535,8 +506,29 @@ export function ChatTurnList({
                                 entries={segment.entries}
                                 turnState={turn.state}
                                 isLiveActiveRun={isLiveActiveRun}
+                                highlightedStepId={highlightedStepId}
                                 t={t}
+                                onContextMenuRequest={request => openActivityContextMenu(turn.id, request)}
                               />
+                            )
+                          }
+                          if (segment.kind === 'notable-tool') {
+                            return (
+                              <div
+                                key={segment.item.id}
+                                className='cx-notable-tool-wrap'
+                                data-notable-tool='true'
+                              >
+                                <ProjectedActivity
+                                  item={segment.item}
+                                  itemIndex={segment.itemIndex}
+                                  turnState={turn.state}
+                                  isLatestInActiveTurn={false}
+                                  highlighted={highlightedStepId === segment.item.id}
+                                  t={t}
+                                  onContextMenuRequest={request => openActivityContextMenu(turn.id, request)}
+                                />
+                              </div>
                             )
                           }
                           if (segment.kind === 'standalone') {
@@ -544,18 +536,28 @@ export function ChatTurnList({
                               <ProjectedActivity
                                 key={segment.item.id}
                                 item={segment.item}
+                                itemIndex={segment.itemIndex}
                                 turnState={turn.state}
                                 isLatestInActiveTurn={false}
+                                highlighted={highlightedStepId === segment.item.id}
                                 t={t}
+                                onContextMenuRequest={request => openActivityContextMenu(turn.id, request)}
                               />
                             )
                           }
                           const item = segment.item
+                          const isLastTurnMessage = item.id === lastTurnMessageId
                           const p = parseMessage(item.text ?? '')
                           const metadata = p.metadata
                           const shown = metadata ? originFields.filter(f => metadata[f]) : []
                           const { body, literal, originSummary } = extractMessageCopyBody(item.text)
+                          const codexStructured = item.kind === 'user-message' && !literal
+                            ? parseCodexStructuredUserMessage(body)
+                            : undefined
+                          const displayBody = codexStructured ? codexStructured.requestText : p.body
+                          const markdownBody = literal ? p.raw : (p.body || body)
                           const hasTextBody = body.trim().length > 0
+                          const hasDisplayBody = displayBody.trim().length > 0
                           const attachmentSummary = parseUserAttachmentSummary(item)
                           const imageCount = attachmentSummary?.images
                           const imageCountLabel = imageCount !== undefined
@@ -608,6 +610,7 @@ export function ChatTurnList({
                               role: messageRole,
                               roleLabel,
                               body,
+                              markdownBody,
                               originSummary,
                               draftCandidate,
                               articleEl: event.currentTarget,
@@ -623,6 +626,7 @@ export function ChatTurnList({
                               key={item.id}
                               data-role={item.kind}
                               data-item-id={item.id}
+                              data-turn-last-message={isLastTurnMessage ? 'true' : undefined}
                               aria-label={articleLabel}
                               onKeyDown={handleArticleKeyDown}
                               onContextMenu={event => {
@@ -641,6 +645,7 @@ export function ChatTurnList({
                                   role: messageRole,
                                   roleLabel,
                                   body,
+                                  markdownBody,
                                   originSummary,
                                   draftCandidate,
                                   articleEl: event.currentTarget,
@@ -687,44 +692,59 @@ export function ChatTurnList({
                                 )
                                 : (
                                   <>
-                                    <div
-                                      className='cx-message-selectable'
-                                      onMouseUp={e =>
-                                        captureBubbleSelection({
-                                          turnId: turn.id,
-                                          itemId: item.id,
-                                          role: messageRole,
-                                          body,
-                                          originSummary,
-                                          container: e.currentTarget,
-                                        })}
-                                      onKeyUp={e =>
-                                        captureBubbleSelection({
-                                          turnId: turn.id,
-                                          itemId: item.id,
-                                          role: messageRole,
-                                          body,
-                                          originSummary,
-                                          container: e.currentTarget,
-                                        })}
-                                      onTouchEnd={e =>
-                                        captureBubbleSelection({
-                                          turnId: turn.id,
-                                          itemId: item.id,
-                                          role: messageRole,
-                                          body,
-                                          originSummary,
-                                          container: e.currentTarget,
-                                        })}
-                                    >
-                                      <MessageContent
-                                        text={p.body}
-                                        literal={literal}
-                                        streaming={isStreaming}
-                                        t={t}
-                                      />
-                                    </div>
-                                    {imageCountLabel && imageSummaryA11y && (
+                                    {imageCountLabel && imageSummaryA11y && codexStructured && (
+                                      <div
+                                        className='cx-user-attachment-summary'
+                                        role='note'
+                                        tabIndex={0}
+                                        aria-label={imageSummaryA11y}
+                                        title={imageSummaryA11y}
+                                      >
+                                        <Icon name='file' className='cx-attachment-summary-icon' aria-hidden='true' />
+                                        <span>{imageCountLabel}</span>
+                                      </div>
+                                    )}
+                                    {codexStructured && <CodexStructuredCommentBadges parsed={codexStructured} t={t} />}
+                                    {(!codexStructured || hasDisplayBody) && (
+                                      <div
+                                        className='cx-message-selectable'
+                                        onMouseUp={e =>
+                                          captureBubbleSelection({
+                                            turnId: turn.id,
+                                            itemId: item.id,
+                                            role: messageRole,
+                                            body,
+                                            originSummary,
+                                            container: e.currentTarget,
+                                          })}
+                                        onKeyUp={e =>
+                                          captureBubbleSelection({
+                                            turnId: turn.id,
+                                            itemId: item.id,
+                                            role: messageRole,
+                                            body,
+                                            originSummary,
+                                            container: e.currentTarget,
+                                          })}
+                                        onTouchEnd={e =>
+                                          captureBubbleSelection({
+                                            turnId: turn.id,
+                                            itemId: item.id,
+                                            role: messageRole,
+                                            body,
+                                            originSummary,
+                                            container: e.currentTarget,
+                                          })}
+                                      >
+                                        <MessageContent
+                                          text={displayBody}
+                                          literal={literal}
+                                          streaming={isStreaming}
+                                          t={t}
+                                        />
+                                      </div>
+                                    )}
+                                    {imageCountLabel && imageSummaryA11y && !codexStructured && (
                                       <div
                                         className='cx-user-attachment-summary'
                                         role='note'
@@ -738,34 +758,36 @@ export function ChatTurnList({
                                     )}
                                   </>
                                 )}
-                              <MessageActionBar
-                                t={t}
-                                body={body}
-                                role={messageRole}
-                                originSummary={originSummary}
-                                disabled={busy}
-                                onCopy={onCopyMessage}
-                                onQuote={excerpt =>
-                                  onQuoteMessage({
-                                    excerpt,
-                                    role: messageRole,
-                                    originSummary,
-                                  })}
-                                onComment={excerpt =>
-                                  onCommentMessage(
-                                    buildWholeMessageAnnotationTarget({
-                                      sessionRef: chat.ref,
-                                      turnId: turn.id,
-                                      itemId: item.id,
+                              {isLastTurnMessage && (
+                                <MessageActionBar
+                                  t={t}
+                                  body={body}
+                                  role={messageRole}
+                                  originSummary={originSummary}
+                                  disabled={busy}
+                                  onCopy={onCopyMessage}
+                                  onQuote={excerpt =>
+                                    onQuoteMessage({
+                                      excerpt,
                                       role: messageRole,
-                                      body: excerpt,
-                                      ...(originSummary ? { originSummary } : {}),
-                                    }),
-                                  )}
-                                onEditAsDraft={draftCandidate && onEditAsDraft
-                                  ? () => onEditAsDraft(draftCandidate)
-                                  : undefined}
-                              />
+                                      originSummary,
+                                    })}
+                                  onComment={excerpt =>
+                                    onCommentMessage(
+                                      buildWholeMessageAnnotationTarget({
+                                        sessionRef: chat.ref,
+                                        turnId: turn.id,
+                                        itemId: item.id,
+                                        role: messageRole,
+                                        body: excerpt,
+                                        ...(originSummary ? { originSummary } : {}),
+                                      }),
+                                    )}
+                                  onEditAsDraft={draftCandidate && onEditAsDraft
+                                    ? () => onEditAsDraft(draftCandidate)
+                                    : undefined}
+                                />
+                              )}
                               {p.metadata && (
                                 <details className='cx-inline-disclosure'>
                                   <summary className='cx-inline-summary'>{t('original')}</summary>
@@ -833,6 +855,12 @@ export function ChatTurnList({
         items={contextMenu?.items ?? []}
         returnFocusEl={contextMenu?.returnFocusEl}
         onClose={() => setContextMenu(undefined)}
+      />
+      <DisplayRulesDialog
+        t={t}
+        open={foldingDialogOpen}
+        initialTab='folding'
+        onClose={() => setFoldingDialogOpen(false)}
       />
     </>
   )

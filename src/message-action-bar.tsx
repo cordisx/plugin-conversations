@@ -1,6 +1,6 @@
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import { Button } from 'cordisx/ui'
-import { TriggerCaret } from './brand-icons.js'
+import { SelectedCheck, TriggerCaret } from './brand-icons.js'
 import { ComposerPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
 import {
@@ -44,9 +44,24 @@ export function MessageActionBar({
   onEditAsDraft,
 }: Props) {
   const [moreOpen, setMoreOpen] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const moreBtnRef = useRef<HTMLButtonElement>(null)
   const codeBlocks = useMemo(() => extractFencedCodeBlocks(body), [body])
+  useEffect(() => () => {
+    if (copyTimerRef.current !== undefined) clearTimeout(copyTimerRef.current)
+  }, [])
   if (!body.trim()) return null
+
+  const triggerCopy = () => {
+    onCopy(body)
+    setCopied(true)
+    if (copyTimerRef.current !== undefined) clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = setTimeout(() => {
+      copyTimerRef.current = undefined
+      setCopied(false)
+    }, 1500)
+  }
 
   const roleLabel = role === 'user-message' ? t('user') : t('assistant')
   const { overflow } = partitionMessageActions({
@@ -93,11 +108,12 @@ export function MessageActionBar({
         <button
           type='button'
           className='cx-msg-icon-btn'
-          aria-label={`${t('message.copy')} (${roleLabel})`}
-          title={t('message.copy')}
-          onClick={() => onCopy(body)}
+          data-copied={copied ? 'true' : undefined}
+          aria-label={`${copied ? t('message.copied') : t('message.copy')} (${roleLabel})`}
+          title={copied ? t('message.copied') : t('message.copy')}
+          onClick={triggerCopy}
         >
-          <CopyIcon />
+          {copied ? <SelectedCheck /> : <CopyIcon />}
         </button>
         <button
           type='button'
