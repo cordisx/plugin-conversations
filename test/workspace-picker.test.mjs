@@ -31,6 +31,8 @@ const {
   filterWorkspacePickerItems,
   isCloudRuntimeTarget,
   pickTargetForCloudWorkspace,
+  resolveCustomLocalPath,
+  WORKSPACE_CATEGORY_TABS,
 } = await import('../src/workspace-picker-model.ts')
 const { CreateComposer } = await import('../src/create-composer.tsx')
 const { createFirstMessage } = await import('../src/create-first-message.ts')
@@ -125,7 +127,9 @@ test('collectCloudWorkspaces and pickTargetForCloudWorkspace detect cloud target
   assert.equal(picked?.model.hostId, 'cloud-us-1')
 })
 
-test('filterWorkspacePickerItems searches across cloud, SSH, local, and no-workspace options in visual order', () => {
+test('filterWorkspacePickerItems scopes strictly to active Local/SSH/Cloud tab and resolves dynamic custom paths', () => {
+  assert.deepEqual(WORKSPACE_CATEGORY_TABS, ['local', 'ssh', 'cloud'])
+
   const cloudOptions = [
     {
       id: 'cloud-1',
@@ -153,34 +157,23 @@ test('filterWorkspacePickerItems searches across cloud, SSH, local, and no-works
   ]
   const localDirectories = ['/Users/dev/cordisxmono', '/Users/dev/plugin-conversations']
 
-  const all = filterWorkspacePickerItems({
+  const localEmptyQuery = filterWorkspacePickerItems({
     query: '',
-    category: 'all',
+    category: 'local',
     cloudOptions,
     sshOptions,
     localDirectories,
     canUseLocalWorkspace: true,
   })
-  assert.equal(all.showNone, true)
+  assert.equal(localEmptyQuery.showNone, true)
+  assert.equal(localEmptyQuery.ssh.length, 0)
+  assert.equal(localEmptyQuery.cloud.length, 0)
   assert.deepEqual(
-    all.flatNavigable.map(item => item.kind),
-    ['none', 'cloud', 'ssh', 'local', 'local'],
+    localEmptyQuery.flatNavigable.map(item => item.kind),
+    ['none', 'local', 'local'],
   )
 
-  const sshMatch = filterWorkspacePickerItems({
-    query: 'prod gateway',
-    category: 'all',
-    cloudOptions,
-    sshOptions,
-    localDirectories,
-    canUseLocalWorkspace: true,
-  })
-  assert.equal(sshMatch.showNone, false)
-  assert.equal(sshMatch.cloud.length, 0)
-  assert.equal(sshMatch.ssh.length, 1)
-  assert.equal(sshMatch.local.length, 0)
-
-  const localOnly = filterWorkspacePickerItems({
+  const localFilter = filterWorkspacePickerItems({
     query: 'plugin',
     category: 'local',
     cloudOptions,
@@ -188,13 +181,85 @@ test('filterWorkspacePickerItems searches across cloud, SSH, local, and no-works
     localDirectories,
     canUseLocalWorkspace: true,
   })
-  assert.equal(localOnly.showNone, false)
-  assert.equal(localOnly.local.length, 1)
-  assert.equal(localOnly.local[0].name, 'plugin-conversations')
+  assert.equal(localFilter.showNone, false)
+  assert.equal(localFilter.local.length, 1)
+  assert.equal(localFilter.local[0].name, 'plugin-conversations')
+  assert.equal(localFilter.customLocalPath, undefined)
+
+  // Typing an unlisted absolute path on Local tab surfaces dynamic "Use path" option.
+  const customAbs = filterWorkspacePickerItems({
+    query: '/Users/dev/new-service',
+    category: 'local',
+    cloudOptions,
+    sshOptions,
+    localDirectories,
+    canUseLocalWorkspace: true,
+  })
+  assert.equal(customAbs.local.length, 0)
+  assert.deepEqual(customAbs.customLocalPath, {
+    displayPath: '/Users/dev/new-service',
+    resolvedPath: '/Users/dev/new-service',
+  })
+  assert.deepEqual(
+    customAbs.flatNavigable.map(item => item.kind),
+    ['custom-local'],
+  )
+
+  // Typing an already-listed path does not duplicate a custom-local row.
+  const duplicateAbs = filterWorkspacePickerItems({
+    query: '/Users/dev/cordisxmono',
+    category: 'local',
+    cloudOptions,
+    sshOptions,
+    localDirectories,
+    canUseLocalWorkspace: true,
+  })
+  assert.equal(duplicateAbs.local.length, 1)
+  assert.equal(duplicateAbs.customLocalPath, undefined)
+
+  // Typing ~/... expands using inferred home directory on Local tab.
+  const tildePath = resolveCustomLocalPath('~/fresh-repo', localDirectories)
+  assert.deepEqual(tildePath, {
+    displayPath: '~/fresh-repo',
+    resolvedPath: '/Users/dev/fresh-repo',
+  })
+
+  // Typing an absolute path on SSH or Cloud tab does NOT offer a local custom path row.
+  const sshTabCustom = filterWorkspacePickerItems({
+    query: '/Users/dev/new-service',
+    category: 'ssh',
+    cloudOptions,
+    sshOptions,
+    localDirectories,
+    canUseLocalWorkspace: true,
+  })
+  assert.equal(sshTabCustom.customLocalPath, undefined)
+
+  const sshMatch = filterWorkspacePickerItems({
+    query: 'prod gateway',
+    category: 'ssh',
+    cloudOptions,
+    sshOptions,
+    localDirectories,
+    canUseLocalWorkspace: true,
+  })
+  assert.equal(sshMatch.showNone, false)
+  assert.equal(sshMatch.ssh.length, 1)
+  assert.equal(sshMatch.local.length, 0)
+
+  const cloudMatch = filterWorkspacePickerItems({
+    query: 'miniapp',
+    category: 'cloud',
+    cloudOptions,
+    sshOptions,
+    localDirectories,
+    canUseLocalWorkspace: true,
+  })
+  assert.equal(cloudMatch.cloud.length, 1)
 
   const noneMatch = filterWorkspacePickerItems({
     query: '无工作',
-    category: 'all',
+    category: 'local',
     cloudOptions,
     sshOptions,
     localDirectories,
@@ -205,7 +270,7 @@ test('filterWorkspacePickerItems searches across cloud, SSH, local, and no-works
 
   const noResults = filterWorkspacePickerItems({
     query: 'nonexistent-xyz-999',
-    category: 'all',
+    category: 'local',
     cloudOptions,
     sshOptions,
     localDirectories,
@@ -215,7 +280,7 @@ test('filterWorkspacePickerItems searches across cloud, SSH, local, and no-works
   assert.equal(noResults.hasQuery, true)
 })
 
-test('WorkspacePicker SSR renders no-workspace trigger, search bar, category tabs, and all 3 Cloud/SSH/Local sections', () => {
+test('WorkspacePicker SSR renders left vertical icon rail (Local/SSH/Cloud), flat list with zero counts/headers, and bottom search bar', () => {
   const tZh = makeT(0)
   const tEn = makeT(1)
   const baseProps = {
@@ -227,10 +292,7 @@ test('WorkspacePicker SSR renders no-workspace trigger, search bar, category tab
     cloudOptions: [],
     localDirectoryOptions: ['/Users/dev/cordisxmono', '/Users/dev/plugin-conversations'],
     pairedSshOptions: [],
-    customPathDraft: '',
-    onCustomPathDraftChange() {},
     workspaceBtnRef: { current: null },
-    customPathInputRef: { current: null },
     onOpenWorkspacePicker() {},
     onClose() {},
     onClearWorkspace() {},
@@ -239,47 +301,66 @@ test('WorkspacePicker SSR renders no-workspace trigger, search bar, category tab
     onSelectPairedSshOption() {},
   }
 
-  // Empty / No-workspace state with empty Cloud & SSH still displays all 3 explicit sections + concise empty hints.
-  const emptyZh = renderToStaticMarkup(React.createElement(WorkspacePicker, { ...baseProps, t: tZh }))
-  assert.match(emptyZh, /class="cx-workspace-trigger"[^>]*data-empty="true"/u)
-  assert.match(emptyZh, /aria-label="工作目录: 无工作项目"/u)
-  assert.match(emptyZh, /class="cx-workspace-name">无工作项目</u)
-  assert.doesNotMatch(emptyZh, /cx-workspace-clear-btn/u)
-  assert.match(emptyZh, /role="combobox"[^>]*placeholder="搜索云端、SSH 或本地工作目录…"/u)
-  assert.match(emptyZh, /aria-selected="true"[^>]*data-category="all"/u)
-  assert.match(emptyZh, /data-category="cloud"/u)
-  assert.match(emptyZh, /data-category="ssh"/u)
-  assert.match(emptyZh, /data-category="local"/u)
-  assert.match(emptyZh, /data-option-id="workspace:none"[^>]*data-selected="true"/u)
-  assert.match(emptyZh, /data-section="cloud"[\s\S]*?暂无已连接云端工作区/u)
-  assert.match(emptyZh, /data-section="ssh"[\s\S]*?暂无已配对 SSH 工作区/u)
-  assert.match(emptyZh, /data-section="local"[\s\S]*?cordisxmono[\s\S]*?\/Users\/dev\/cordisxmono/u)
+  const localZh = renderToStaticMarkup(React.createElement(WorkspacePicker, { ...baseProps, t: tZh }))
+  assert.match(localZh, /class="cx-workspace-trigger"[^>]*data-empty="true"/u)
+  assert.match(localZh, /aria-label="工作目录: 无工作项目"/u)
+  assert.match(localZh, /class="cx-workspace-name">无工作项目</u)
+  assert.doesNotMatch(localZh, /cx-workspace-clear-btn/u)
 
-  const emptyEn = renderToStaticMarkup(React.createElement(WorkspacePicker, { ...baseProps, t: tEn }))
-  assert.match(emptyEn, /class="cx-workspace-name">No workspace</u)
-  assert.match(emptyEn, /No cloud workspaces connected/u)
-  assert.match(emptyEn, /No paired SSH workspaces/u)
+  // Vertical left icon rail with exact 3 tabs (Local -> SSH -> Cloud), NO "all" tab, NO counts, NO section headers, NO bottom custom-input box.
+  assert.match(localZh, /class="cx-workspace-rail"[^>]*role="tablist"[^>]*aria-orientation="vertical"/u)
+  assert.match(localZh, /aria-selected="true"[^>]*aria-label="本地"[^>]*title="本地"[^>]*data-category="local"/u)
+  assert.match(localZh, /aria-selected="false"[^>]*aria-label="SSH"[^>]*title="SSH"[^>]*data-category="ssh"/u)
+  assert.match(localZh, /aria-selected="false"[^>]*aria-label="云端"[^>]*title="云端"[^>]*data-category="cloud"/u)
+  assert.doesNotMatch(localZh, /data-category="all"/u)
+  assert.doesNotMatch(localZh, /cx-workspace-tab-count|cx-workspace-section-count|cx-workspace-section-header/u)
+  assert.doesNotMatch(localZh, /cx-workspace-custom-row|cx-workspace-custom-input|cx-workspace-apply-btn/u)
 
-  // Selected local directory shows inline clear button + populated Cloud/SSH/Local sections with status dots.
-  const populatedZh = renderToStaticMarkup(
+  // Flat list has no-workspace row at top + local directory rows.
+  assert.match(localZh, /data-option-id="workspace:none"[^>]*data-selected="true"/u)
+  assert.match(
+    localZh,
+    /data-option-id="local:\/Users\/dev\/cordisxmono"[\s\S]*?cordisxmono[\s\S]*?\/Users\/dev\/cordisxmono/u,
+  )
+
+  // Bottom search bar sits AFTER the split main body in DOM order with dynamic Local placeholder.
+  const mainPos = localZh.indexOf('class="cx-workspace-main"')
+  const searchPos = localZh.indexOf('class="cx-workspace-search"')
+  assert.ok(mainPos > 0 && searchPos > mainPos, 'bottom search bar must follow main split body')
+  assert.match(localZh, /type="search"[^>]*role="combobox"[^>]*placeholder="搜索本地项目"/u)
+
+  // English localization check.
+  const localEn = renderToStaticMarkup(React.createElement(WorkspacePicker, { ...baseProps, t: tEn }))
+  assert.match(localEn, /class="cx-workspace-name">No workspace</u)
+  assert.match(localEn, /aria-label="Local"[^>]*title="Local"/u)
+  assert.match(localEn, /placeholder="Search local projects"/u)
+
+  // Selected local directory shows inline clear button + checkmark on matching row.
+  const populatedLocalZh = renderToStaticMarkup(
     React.createElement(WorkspacePicker, {
       ...baseProps,
       t: tZh,
       cwd: '/Users/dev/cordisxmono',
       workspace: { kind: 'local', cwd: '/Users/dev/cordisxmono', editable: true, valid: true },
-      cloudOptions: [
-        {
-          id: 'cloud-1',
-          hostId: 'cloud-us',
-          name: 'miniapp-mono',
-          environment: 'US West',
-          cwd: '/workspace/miniapp-mono',
-          runtimeId: 'codex-cloud',
-          runtimeLabel: 'Codex Cloud',
-          serviceLabels: ['US West'],
-          connected: true,
-        },
-      ],
+    }),
+  )
+  assert.match(populatedLocalZh, /class="cx-workspace-clear-btn"[^>]*aria-label="清除工作目录"/u)
+  assert.match(populatedLocalZh, /data-option-id="local:\/Users\/dev\/cordisxmono"[^>]*data-selected="true"/u)
+
+  // Active SSH workspace opens directly on SSH tab with SSH placeholder and paired SSH row.
+  const sshTarget = makeTarget({
+    runtimeId: 'codex-ssh',
+    serviceId: 'ssh-prod',
+    serviceLabel: 'Prod Box',
+    workspace: { kind: 'ssh', cwd: '/srv/app' },
+    model: { ...makeTarget().model, hostId: 'ssh-prod' },
+  })
+  const sshZh = renderToStaticMarkup(
+    React.createElement(WorkspacePicker, {
+      ...baseProps,
+      t: tZh,
+      matchedTarget: sshTarget,
+      workspace: { kind: 'ssh', cwd: '/srv/app', editable: false, valid: true },
       pairedSshOptions: [
         {
           id: 'ssh-1',
@@ -294,12 +375,11 @@ test('WorkspacePicker SSR renders no-workspace trigger, search bar, category tab
       ],
     }),
   )
-  assert.match(populatedZh, /class="cx-workspace-clear-btn"[^>]*aria-label="清除工作目录"/u)
-  assert.match(populatedZh, /data-section="cloud"[\s\S]*?miniapp-mono[\s\S]*?data-status="connected"/u)
-  assert.match(populatedZh, /data-section="ssh"[\s\S]*?Prod Box[\s\S]*?\/srv\/app[\s\S]*?data-status="connected"/u)
-  assert.match(populatedZh, /data-option-id="local:\/Users\/dev\/cordisxmono"[^>]*data-selected="true"/u)
+  assert.match(sshZh, /aria-selected="true"[^>]*data-category="ssh"/u)
+  assert.match(sshZh, /placeholder="搜索 SSH"/u)
+  assert.match(sshZh, /Prod Box[\s\S]*?\/srv\/app[\s\S]*?data-status="connected"/u)
 
-  // Disconnected SSH workspace surfaces honest disconnected status row inside SSH section.
+  // Disconnected SSH workspace opens on SSH tab and surfaces honest disconnected status row.
   const disconnectedZh = renderToStaticMarkup(
     React.createElement(WorkspacePicker, {
       ...baseProps,
@@ -308,7 +388,41 @@ test('WorkspacePicker SSR renders no-workspace trigger, search bar, category tab
     }),
   )
   assert.match(disconnectedZh, /data-workspace-kind="disconnected-remote"/u)
-  assert.match(disconnectedZh, /data-section="ssh"[\s\S]*?\/srv\/offline-app[\s\S]*?data-status="disconnected"/u)
+  assert.match(disconnectedZh, /aria-selected="true"[^>]*data-category="ssh"/u)
+  assert.match(disconnectedZh, /\/srv\/offline-app[\s\S]*?data-status="disconnected"/u)
+
+  // Active Cloud workspace opens on Cloud tab with Cloud placeholder and cloud row.
+  const cloudTarget = makeTarget({
+    runtimeId: 'codex-cloud',
+    runtimeLabel: 'Codex Cloud',
+    serviceId: 'cloud-us',
+    serviceLabel: 'US West',
+    workspace: { kind: 'cloud', environment: 'US West', projectName: 'miniapp-mono', cwd: '/workspace/miniapp-mono' },
+    model: { ...makeTarget().model, hostId: 'cloud-us-1', ref: { providerId: 'cloud-us', modelId: 'gpt-5.4' } },
+  })
+  const cloudZh = renderToStaticMarkup(
+    React.createElement(WorkspacePicker, {
+      ...baseProps,
+      t: tZh,
+      matchedTarget: cloudTarget,
+      cloudOptions: [
+        {
+          id: 'cloud-1',
+          hostId: 'cloud-us-1',
+          name: 'miniapp-mono',
+          environment: 'US West',
+          cwd: '/workspace/miniapp-mono',
+          runtimeId: 'codex-cloud',
+          runtimeLabel: 'Codex Cloud',
+          serviceLabels: ['US West'],
+          connected: true,
+        },
+      ],
+    }),
+  )
+  assert.match(cloudZh, /aria-selected="true"[^>]*data-category="cloud"/u)
+  assert.match(cloudZh, /placeholder="搜索云端"/u)
+  assert.match(cloudZh, /miniapp-mono[\s\S]*?data-status="connected"/u)
 })
 
 test('CreateComposer allows sending in no-workspace mode while still blocking invalid non-empty paths', () => {

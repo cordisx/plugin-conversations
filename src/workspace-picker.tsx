@@ -1,5 +1,6 @@
 import {
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactElement,
   type RefObject,
   useEffect,
   useId,
@@ -7,12 +8,11 @@ import {
   useRef,
   useState,
 } from 'cordisx/react'
-import { Button, Icon } from 'cordisx/ui'
+import { Icon } from 'cordisx/ui'
 import { SelectedCheck, TriggerCaret } from './brand-icons.js'
 import { ComposerPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
 import {
-  isAbsoluteCwd,
   type PairedSshWorkspaceOption,
   type ResolvedCreateWorkspace,
   type RuntimeTarget,
@@ -22,6 +22,7 @@ import {
   type CloudWorkspaceOption,
   filterWorkspacePickerItems,
   formatSshOptionMeta,
+  WORKSPACE_CATEGORY_TABS,
   type WorkspaceCategoryTab,
   type WorkspacePickerActionItem,
 } from './workspace-picker-model.js'
@@ -48,8 +49,8 @@ export function handleListboxKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) 
 function SearchGlyph() {
   return (
     <svg className='cx-workspace-search-icon' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-      <circle cx='7.25' cy='7.25' r='4.75' stroke='currentColor' strokeWidth='1.4' />
-      <path d='M10.75 10.75L14 14' stroke='currentColor' strokeWidth='1.4' strokeLinecap='round' />
+      <circle cx='7.25' cy='7.25' r='4.75' stroke='currentColor' strokeWidth='1.45' />
+      <path d='M10.75 10.75L14 14' stroke='currentColor' strokeWidth='1.45' strokeLinecap='round' />
     </svg>
   )
 }
@@ -82,7 +83,7 @@ function CloudWorkspaceIcon({ className = 'cx-workspace-option-icon' }: { readon
       <path
         d='M4.75 12.25H11.5C12.88 12.25 14 11.16 14 9.82C14 8.56 13.02 7.53 11.78 7.41C11.46 5.47 9.78 4 7.75 4C5.7 4 4.02 5.5 3.72 7.47C2.74 7.72 2 8.61 2 9.68C2 11.1 3.23 12.25 4.75 12.25Z'
         stroke='currentColor'
-        strokeWidth='1.35'
+        strokeWidth='1.4'
         strokeLinecap='round'
         strokeLinejoin='round'
       />
@@ -93,11 +94,11 @@ function CloudWorkspaceIcon({ className = 'cx-workspace-option-icon' }: { readon
 function SshWorkspaceIcon({ className = 'cx-workspace-option-icon' }: { readonly className?: string }) {
   return (
     <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-      <rect x='2' y='2.75' width='12' height='10.5' rx='2' stroke='currentColor' strokeWidth='1.35' />
+      <rect x='2' y='2.75' width='12' height='10.5' rx='2' stroke='currentColor' strokeWidth='1.4' />
       <path
         d='M5 6.25L7.25 8L5 9.75M8.5 9.75H11'
         stroke='currentColor'
-        strokeWidth='1.35'
+        strokeWidth='1.4'
         strokeLinecap='round'
         strokeLinejoin='round'
       />
@@ -111,11 +112,34 @@ function LocalFolderIcon({ className = 'cx-workspace-option-icon' }: { readonly 
       <path
         d='M2.25 4.25C2.25 3.7 2.7 3.25 3.25 3.25H6.15L7.45 4.75H12.75C13.3 4.75 13.75 5.2 13.75 5.75V11.75C13.75 12.3 13.3 12.75 12.75 12.75H3.25C2.7 12.75 2.25 12.3 2.25 11.75V4.25Z'
         stroke='currentColor'
-        strokeWidth='1.35'
+        strokeWidth='1.4'
         strokeLinejoin='round'
       />
     </svg>
   )
+}
+
+function UsePathIcon({ className = 'cx-workspace-option-icon' }: { readonly className?: string }) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M2.25 4.25C2.25 3.7 2.7 3.25 3.25 3.25H6.15L7.45 4.75H12.75C13.3 4.75 13.75 5.2 13.75 5.75V11.75C13.75 12.3 13.3 12.75 12.75 12.75H3.25C2.7 12.75 2.25 12.3 2.25 11.75V4.25Z'
+        stroke='currentColor'
+        strokeWidth='1.35'
+        strokeLinejoin='round'
+      />
+      <path d='M8 6.75V10.75M6 8.75H10' stroke='currentColor' strokeWidth='1.35' strokeLinecap='round' />
+    </svg>
+  )
+}
+
+function resolveInitialCategory(
+  workspace: ResolvedCreateWorkspace,
+  activeCloudOption: CloudWorkspaceOption | undefined,
+): WorkspaceCategoryTab {
+  if (activeCloudOption) return 'cloud'
+  if (workspace.kind === 'ssh' || workspace.kind === 'disconnected-remote') return 'ssh'
+  return 'local'
 }
 
 export type WorkspacePickerProps = {
@@ -129,10 +153,10 @@ export type WorkspacePickerProps = {
   readonly cloudOptions?: readonly CloudWorkspaceOption[]
   readonly localDirectoryOptions: readonly string[]
   readonly pairedSshOptions: readonly PairedSshWorkspaceOption[]
-  readonly customPathDraft: string
-  readonly onCustomPathDraftChange: (value: string) => void
+  readonly customPathDraft?: string
+  readonly onCustomPathDraftChange?: (value: string) => void
   readonly workspaceBtnRef: RefObject<HTMLButtonElement | null>
-  readonly customPathInputRef: RefObject<HTMLInputElement | null>
+  readonly customPathInputRef?: RefObject<HTMLInputElement | null>
   readonly onOpenWorkspacePicker: () => void
   readonly onClose: (restoreFocus: boolean) => void
   readonly onClearWorkspace?: () => void
@@ -152,10 +176,7 @@ export function WorkspacePicker({
   cloudOptions = [],
   localDirectoryOptions,
   pairedSshOptions,
-  customPathDraft,
-  onCustomPathDraftChange,
   workspaceBtnRef,
-  customPathInputRef,
   onOpenWorkspacePicker,
   onClose,
   onClearWorkspace,
@@ -163,31 +184,35 @@ export function WorkspacePicker({
   onSelectLocalDirectory,
   onSelectPairedSshOption,
 }: WorkspacePickerProps) {
-  const [searchQuery, setSearchQuery] = useState('')
-  const [activeCategory, setActiveCategory] = useState<WorkspaceCategoryTab>('all')
-  const [activeIndex, setActiveIndex] = useState<number>(-1)
-  const searchInputRef = useRef<HTMLInputElement>(null)
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const listboxId = useId()
-
   const activeCloudOption = useMemo(
     () => cloudOptions.find(opt => matchedTarget && opt.hostId === matchedTarget.model.hostId),
     [cloudOptions, matchedTarget],
   )
   const isNoWorkspace = !activeCloudOption && workspace.kind === 'local' && !cwd.trim()
 
+  const [searchQuery, setSearchQuery] = useState('')
+  const [activeCategory, setActiveCategory] = useState<WorkspaceCategoryTab>(() =>
+    resolveInitialCategory(workspace, activeCloudOption)
+  )
+  const [activeIndex, setActiveIndex] = useState<number>(-1)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const railRef = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const listboxId = useId()
+
   useEffect(() => {
     if (!open) {
       setSearchQuery('')
-      setActiveCategory('all')
+      setActiveCategory(resolveInitialCategory(workspace, activeCloudOption))
       setActiveIndex(-1)
       return
     }
+    setActiveCategory(resolveInitialCategory(workspace, activeCloudOption))
     const raf = requestAnimationFrame(() => {
       searchInputRef.current?.focus()
     })
     return () => cancelAnimationFrame(raf)
-  }, [open])
+  }, [open, workspace, activeCloudOption])
 
   const filtered = useMemo(
     () =>
@@ -198,8 +223,9 @@ export function WorkspacePicker({
         sshOptions: pairedSshOptions,
         localDirectories: localDirectoryOptions,
         canUseLocalWorkspace,
+        currentCwd: cwd,
       }),
-    [searchQuery, activeCategory, cloudOptions, pairedSshOptions, localDirectoryOptions, canUseLocalWorkspace],
+    [searchQuery, activeCategory, cloudOptions, pairedSshOptions, localDirectoryOptions, canUseLocalWorkspace, cwd],
   )
 
   useEffect(() => {
@@ -226,6 +252,10 @@ export function WorkspacePicker({
       onClearWorkspace?.()
       return
     }
+    if (item.kind === 'custom-local') {
+      onSelectLocalDirectory(item.resolvedPath)
+      return
+    }
     if (item.kind === 'cloud') {
       onSelectCloudOption?.(item.option)
       return
@@ -248,6 +278,19 @@ export function WorkspacePicker({
     })
   }
 
+  const stepCategory = (delta: number, focusTabButton: boolean) => {
+    const currentIdx = WORKSPACE_CATEGORY_TABS.indexOf(activeCategory)
+    const nextIdx = (currentIdx + delta + WORKSPACE_CATEGORY_TABS.length) % WORKSPACE_CATEGORY_TABS.length
+    const nextTab = WORKSPACE_CATEGORY_TABS[nextIdx] ?? 'local'
+    setActiveCategory(nextTab)
+    setActiveIndex(-1)
+    if (focusTabButton) {
+      requestAnimationFrame(() => {
+        railRef.current?.querySelector<HTMLButtonElement>(`[data-category="${nextTab}"]`)?.focus()
+      })
+    }
+  }
+
   const workspaceTriggerName = activeCloudOption
     ? activeCloudOption.name
     : workspace.kind === 'ssh'
@@ -265,7 +308,7 @@ export function WorkspacePicker({
     ? cwd.trim()
     : ''
   const workspaceKindLabel = activeCloudOption
-    ? t('workspace.picker.cloud.section')
+    ? t('workspace.picker.tab.cloud')
     : isNoWorkspace
     ? t('workspace.picker.none')
     : workspace.kind === 'ssh'
@@ -281,7 +324,7 @@ export function WorkspacePicker({
     ? 'host:link'
     : 'host:warning'
   const workspaceTriggerAria = activeCloudOption
-    ? `${t('directory')}: ${t('workspace.picker.cloud.section')} · ${activeCloudOption.name}`
+    ? `${t('directory')}: ${t('workspace.picker.tab.cloud')} · ${activeCloudOption.name}`
     : workspace.kind === 'ssh'
     ? `${t('workspace.ssh.directory')}: ${workspace.cwd}`
     : workspace.kind === 'disconnected-remote'
@@ -292,52 +335,84 @@ export function WorkspacePicker({
     ? `${t('directory')}: ${workspaceTriggerPath}`
     : `${t('directory')}: ${t('workspace.picker.none')}`
 
-  const showCloudSection = activeCategory === 'cloud'
-    || (activeCategory === 'all' && (!filtered.hasQuery || filtered.cloud.length > 0))
-  const showDisconnectedSshRow = workspace.kind === 'disconnected-remote'
-    && (activeCategory === 'all' || activeCategory === 'ssh')
-    && (!filtered.hasQuery || workspace.cwd.toLowerCase().includes(searchQuery.trim().toLowerCase()))
-  const showSshSection = activeCategory === 'ssh'
-    || (activeCategory === 'all' && (!filtered.hasQuery || filtered.ssh.length > 0 || showDisconnectedSshRow))
-  const showLocalSection = activeCategory === 'local'
-    || (activeCategory === 'all' && (!filtered.hasQuery || filtered.local.length > 0))
-  const showGlobalNoMatches = filtered.hasQuery
-    && filtered.totalMatches === 0
-    && !showDisconnectedSshRow
-    && activeCategory === 'all'
+  const searchPlaceholder = activeCategory === 'ssh'
+    ? t('workspace.picker.search.ssh')
+    : activeCategory === 'cloud'
+    ? t('workspace.picker.search.cloud')
+    : t('workspace.picker.search.local')
 
-  const tabs: readonly {
+  const showDisconnectedSshRow = activeCategory === 'ssh'
+    && workspace.kind === 'disconnected-remote'
+    && (!filtered.hasQuery || workspace.cwd.toLowerCase().includes(searchQuery.trim().toLowerCase()))
+
+  const railTabs: readonly {
     readonly id: WorkspaceCategoryTab
     readonly label: string
-    readonly count?: number
+    readonly icon: ReactElement
   }[] = [
-    { id: 'all', label: t('workspace.picker.tab.all') },
-    { id: 'cloud', label: t('workspace.picker.tab.cloud'), count: cloudOptions.length },
-    { id: 'ssh', label: t('workspace.picker.tab.ssh'), count: pairedSshOptions.length },
     {
       id: 'local',
       label: t('workspace.picker.tab.local'),
-      count: canUseLocalWorkspace ? localDirectoryOptions.length : 0,
+      icon: <LocalFolderIcon className='cx-workspace-rail-icon' />,
+    },
+    {
+      id: 'ssh',
+      label: t('workspace.picker.tab.ssh'),
+      icon: <SshWorkspaceIcon className='cx-workspace-rail-icon' />,
+    },
+    {
+      id: 'cloud',
+      label: t('workspace.picker.tab.cloud'),
+      icon: <CloudWorkspaceIcon className='cx-workspace-rail-icon' />,
     },
   ]
 
   const activeItem = activeIndex >= 0 ? filtered.flatNavigable[activeIndex] : undefined
   const activeDescendantId = activeItem ? `${listboxId}-opt-${activeIndex}` : undefined
+  const customActionId = filtered.customLocalPath
+    ? `custom-local:${filtered.customLocalPath.resolvedPath}`
+    : undefined
+
+  const hasListContentBelowNone = activeCategory === 'local'
+    ? (!canUseLocalWorkspace || filtered.local.length > 0 || Boolean(filtered.customLocalPath) || !filtered.hasQuery)
+    : activeCategory === 'ssh'
+    ? (showDisconnectedSshRow || filtered.ssh.length > 0 || !filtered.hasQuery)
+    : (filtered.cloud.length > 0 || !filtered.hasQuery)
 
   const handlePickerKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement
-    const isCustomPathInput = target === customPathInputRef.current
+    const isSearchInput = target === searchInputRef.current
+    const isRailTab = target.getAttribute('role') === 'tab'
+
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
-      if (target === searchInputRef.current && searchQuery.length > 0) {
+      if (isSearchInput && searchQuery.length > 0) {
         setSearchQuery('')
         return
       }
       onClose(true)
       return
     }
-    if (isCustomPathInput) return
+
+    if (isRailTab) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
+        event.preventDefault()
+        stepCategory(1, true)
+        return
+      }
+      if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+        event.preventDefault()
+        stepCategory(-1, true)
+        return
+      }
+    }
+
+    if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && (!isSearchInput || searchQuery.length === 0)) {
+      event.preventDefault()
+      stepCategory(event.key === 'ArrowRight' ? 1 : -1, false)
+      return
+    }
 
     if (event.key === 'ArrowDown') {
       event.preventDefault()
@@ -349,20 +424,21 @@ export function WorkspacePicker({
       moveActive(activeIndex <= 0 ? filtered.flatNavigable.length - 1 : activeIndex - 1)
       return
     }
-    if (event.key === 'Home' && target !== searchInputRef.current) {
+    if (event.key === 'Home' && !isSearchInput) {
       event.preventDefault()
       moveActive(0)
       return
     }
-    if (event.key === 'End' && target !== searchInputRef.current) {
+    if (event.key === 'End' && !isSearchInput) {
       event.preventDefault()
       moveActive(filtered.flatNavigable.length - 1)
       return
     }
-    if (event.key === 'Enter' && target === searchInputRef.current && !event.nativeEvent.isComposing) {
-      if (activeItem) {
+    if (event.key === 'Enter' && isSearchInput && !event.nativeEvent.isComposing) {
+      const targetItem = activeItem ?? (filtered.hasQuery ? filtered.flatNavigable[0] : undefined)
+      if (targetItem) {
         event.preventDefault()
-        activateItem(activeItem)
+        activateItem(targetItem)
       }
       return
     }
@@ -422,54 +498,15 @@ export function WorkspacePicker({
         }
         content={
           <div className='cx-workspace-picker' onKeyDown={handlePickerKeyDown}>
-            <div className='cx-workspace-header'>
+            <div className='cx-workspace-main'>
               <div
-                className='cx-workspace-search-field'
-                onClick={event => {
-                  if (!(event.target as HTMLElement).closest('button,input')) {
-                    searchInputRef.current?.focus()
-                  }
-                }}
-              >
-                <SearchGlyph />
-                <input
-                  ref={searchInputRef}
-                  type='text'
-                  inputMode='search'
-                  autoComplete='off'
-                  spellCheck={false}
-                  role='combobox'
-                  aria-expanded={open}
-                  aria-controls={listboxId}
-                  aria-activedescendant={activeDescendantId}
-                  aria-label={t('workspace.picker.search')}
-                  className='cx-workspace-search-input'
-                  placeholder={t('workspace.picker.search')}
-                  value={searchQuery}
-                  onChange={e => setSearchQuery(e.currentTarget.value)}
-                />
-                {searchQuery.length > 0 && (
-                  <button
-                    type='button'
-                    className='cx-workspace-search-clear'
-                    aria-label={t('search.clear')}
-                    title={t('search.clear')}
-                    onClick={() => {
-                      setSearchQuery('')
-                      searchInputRef.current?.focus()
-                    }}
-                  >
-                    <ClearGlyph />
-                  </button>
-                )}
-              </div>
-
-              <div
-                className='cx-workspace-tabs'
+                ref={railRef}
+                className='cx-workspace-rail'
                 role='tablist'
+                aria-orientation='vertical'
                 aria-label={t('workspace.picker.categories')}
               >
-                {tabs.map(tab => {
+                {railTabs.map(tab => {
                   const selected = activeCategory === tab.id
                   return (
                     <button
@@ -477,332 +514,332 @@ export function WorkspacePicker({
                       type='button'
                       role='tab'
                       aria-selected={selected}
-                      className='cx-workspace-tab'
+                      aria-label={tab.label}
+                      title={tab.label}
+                      className='cx-workspace-rail-tab'
                       data-category={tab.id}
                       onClick={() => {
                         setActiveCategory(tab.id)
+                        setActiveIndex(-1)
                         searchInputRef.current?.focus()
                       }}
                     >
-                      <span>{tab.label}</span>
-                      {tab.count !== undefined && tab.count > 0 && (
-                        <span className='cx-workspace-tab-count'>{tab.count}</span>
-                      )}
+                      {tab.icon}
                     </button>
                   )
                 })}
               </div>
-            </div>
 
-            <div
-              ref={scrollRef}
-              id={listboxId}
-              className='cx-workspace-scroll'
-              role='listbox'
-              aria-label={t('workspace.choose')}
-            >
-              {filtered.showNone && (() => {
-                const idx = indexByActionId.get('workspace:none') ?? -1
-                const isActive = idx >= 0 && idx === activeIndex
-                return (
-                  <button
-                    id={idx >= 0 ? `${listboxId}-opt-${idx}` : undefined}
-                    type='button'
-                    role='option'
-                    aria-selected={isNoWorkspace}
-                    className='cx-model-option cx-workspace-option cx-workspace-none-option'
-                    data-option-id='workspace:none'
-                    data-option-index={idx}
-                    data-selected={isNoWorkspace ? 'true' : undefined}
-                    data-active={isActive ? 'true' : undefined}
-                    onMouseEnter={() => setActiveIndex(idx)}
-                    onClick={() => onClearWorkspace?.()}
-                  >
-                    <span className='cx-workspace-option-body'>
-                      <NoWorkspaceIcon />
+              <div
+                ref={scrollRef}
+                id={listboxId}
+                className='cx-workspace-scroll'
+                role='listbox'
+                aria-label={t('workspace.choose')}
+                data-active-category={activeCategory}
+              >
+                {filtered.showNone && (() => {
+                  const idx = indexByActionId.get('workspace:none') ?? -1
+                  const isActive = idx >= 0 && idx === activeIndex
+                  return (
+                    <button
+                      id={idx >= 0 ? `${listboxId}-opt-${idx}` : undefined}
+                      type='button'
+                      role='option'
+                      aria-selected={isNoWorkspace}
+                      className='cx-model-option cx-workspace-option cx-workspace-none-option'
+                      data-option-id='workspace:none'
+                      data-option-index={idx}
+                      data-selected={isNoWorkspace ? 'true' : undefined}
+                      data-active={isActive ? 'true' : undefined}
+                      title={t('workspace.picker.none.desc')}
+                      onMouseEnter={() => setActiveIndex(idx)}
+                      onClick={() => onClearWorkspace?.()}
+                    >
+                      <span className='cx-workspace-option-leading' aria-hidden='true'>
+                        <NoWorkspaceIcon />
+                      </span>
                       <span className='cx-workspace-option-text'>
                         <span className='cx-workspace-option-name'>{t('workspace.picker.none')}</span>
-                        <span className='cx-workspace-option-sub'>{t('workspace.picker.none.desc')}</span>
                       </span>
-                    </span>
-                    {isNoWorkspace && <SelectedCheck />}
-                  </button>
-                )
-              })()}
+                      <span className='cx-workspace-option-trailing'>
+                        {isNoWorkspace && <SelectedCheck />}
+                      </span>
+                    </button>
+                  )
+                })()}
 
-              {filtered.showNone && (showCloudSection || showSshSection || showLocalSection) && (
-                <div className='cx-workspace-divider' role='separator' />
-              )}
+                {filtered.showNone && hasListContentBelowNone && (
+                  <div className='cx-workspace-divider' role='separator' />
+                )}
 
-              {showGlobalNoMatches && (
-                <p className='cx-workspace-no-matches' role='status'>{t('workspace.picker.search.empty')}</p>
-              )}
-
-              {showCloudSection && (
-                <div className='cx-workspace-section' data-section='cloud'>
-                  <div className='cx-workspace-section-header'>
-                    <span className='cx-workspace-section-heading'>
-                      <CloudWorkspaceIcon className='cx-workspace-section-icon' />
-                      <span>{t('workspace.picker.cloud.section')}</span>
-                    </span>
-                    {filtered.cloud.length > 0 && (
-                      <span className='cx-workspace-section-count'>{filtered.cloud.length}</span>
-                    )}
-                  </div>
-                  {filtered.cloud.length > 0
+                {activeCategory === 'local' && (
+                  canUseLocalWorkspace
                     ? (
-                      <div className='cx-workspace-section-items'>
-                        {filtered.cloud.map(option => {
-                          const idx = indexByActionId.get(option.id) ?? -1
-                          const isSelected = activeCloudOption?.id === option.id
+                      <>
+                        {filtered.local.map(item => {
+                          const idx = indexByActionId.get(item.id) ?? -1
+                          const isSelected = !activeCloudOption
+                            && workspace.kind === 'local'
+                            && cwd.trim() === item.path
                           const isActive = idx >= 0 && idx === activeIndex
-                          const subLabel = option.cwd ?? option.environment ?? option.serviceLabels.join(' · ')
                           return (
                             <button
-                              key={option.id}
+                              key={item.id}
                               id={idx >= 0 ? `${listboxId}-opt-${idx}` : undefined}
                               type='button'
                               role='option'
                               aria-selected={isSelected}
                               className='cx-model-option cx-workspace-option'
-                              data-option-id={option.id}
+                              data-option-id={item.id}
                               data-option-index={idx}
                               data-selected={isSelected ? 'true' : undefined}
                               data-active={isActive ? 'true' : undefined}
-                              title={`${option.name}${subLabel ? ` — ${subLabel}` : ''}`}
+                              title={item.path}
                               onMouseEnter={() => setActiveIndex(idx)}
-                              onClick={() => onSelectCloudOption?.(option)}
+                              onClick={() => onSelectLocalDirectory(item.path)}
                             >
-                              <span className='cx-workspace-option-body'>
-                                <CloudWorkspaceIcon />
-                                <span className='cx-workspace-option-text'>
-                                  <span className='cx-workspace-option-name'>
-                                    {option.name}
-                                    {option.environment && (
-                                      <span className='cx-workspace-option-meta'>· {option.environment}</span>
-                                    )}
-                                  </span>
-                                  {subLabel && <span className='cx-workspace-option-path'>{subLabel}</span>}
-                                </span>
+                              <span className='cx-workspace-option-leading' aria-hidden='true'>
+                                <LocalFolderIcon />
+                              </span>
+                              <span className='cx-workspace-option-text'>
+                                <span className='cx-workspace-option-name'>{item.name}</span>
+                                <span className='cx-workspace-option-sub'>{item.path}</span>
                               </span>
                               <span className='cx-workspace-option-trailing'>
-                                <span
-                                  className='cx-workspace-status-dot'
-                                  data-status={option.connected ? 'connected' : 'disconnected'}
-                                  title={t(
-                                    option.connected
-                                      ? 'workspace.picker.status.connected'
-                                      : 'workspace.picker.status.disconnected',
-                                  )}
-                                />
                                 {isSelected && <SelectedCheck />}
                               </span>
                             </button>
                           )
                         })}
-                      </div>
+
+                        {filtered.customLocalPath && customActionId && (() => {
+                          const candidate = filtered.customLocalPath
+                          const idx = indexByActionId.get(customActionId) ?? -1
+                          const isActive = idx >= 0 && idx === activeIndex
+                          const usePathLabel = `${t('workspace.picker.use.path')}: ${candidate.displayPath}`
+                          return (
+                            <button
+                              id={idx >= 0 ? `${listboxId}-opt-${idx}` : undefined}
+                              type='button'
+                              role='option'
+                              aria-selected={false}
+                              aria-label={`${t('workspace.custom.input')}: ${candidate.displayPath}`}
+                              className='cx-model-option cx-workspace-option cx-workspace-custom-option'
+                              data-option-id={customActionId}
+                              data-option-index={idx}
+                              data-custom-path='true'
+                              data-active={isActive ? 'true' : undefined}
+                              title={candidate.resolvedPath}
+                              onMouseEnter={() => setActiveIndex(idx)}
+                              onClick={() => onSelectLocalDirectory(candidate.resolvedPath)}
+                            >
+                              <span className='cx-workspace-option-leading' aria-hidden='true'>
+                                <UsePathIcon />
+                              </span>
+                              <span className='cx-workspace-option-text'>
+                                <span className='cx-workspace-option-name'>{usePathLabel}</span>
+                                {candidate.resolvedPath !== candidate.displayPath && (
+                                  <span className='cx-workspace-option-sub'>{candidate.resolvedPath}</span>
+                                )}
+                              </span>
+                              <span className='cx-workspace-option-trailing' />
+                            </button>
+                          )
+                        })()}
+
+                        {filtered.local.length === 0 && !filtered.customLocalPath && (!filtered.hasQuery
+                          ? (
+                            <p className='cx-workspace-empty-state' role='status'>
+                              {t('workspace.picker.local.empty')}
+                            </p>
+                          )
+                          : !filtered.showNone && (
+                            <p className='cx-workspace-empty-state' role='status'>
+                              {t('workspace.picker.search.empty')}
+                            </p>
+                          ))}
+                      </>
                     )
-                    : (
-                      <p className='cx-workspace-section-empty'>
-                        {filtered.hasQuery ? t('workspace.picker.search.empty') : t('workspace.picker.cloud.empty')}
-                      </p>
-                    )}
-                </div>
-              )}
+                    : <p className='cx-workspace-empty-state' role='status'>{t('workspace.none')}</p>
+                )}
 
-              {showCloudSection && (showSshSection || showLocalSection) && (
-                <div className='cx-workspace-divider' role='separator' />
-              )}
-
-              {showSshSection && (
-                <div className='cx-workspace-section' data-section='ssh'>
-                  <div className='cx-workspace-section-header'>
-                    <span className='cx-workspace-section-heading'>
-                      <SshWorkspaceIcon className='cx-workspace-section-icon' />
-                      <span>{t('workspace.picker.ssh.section')}</span>
-                    </span>
-                    {filtered.ssh.length > 0 && (
-                      <span className='cx-workspace-section-count'>{filtered.ssh.length}</span>
-                    )}
-                  </div>
-                  {showDisconnectedSshRow && (
-                    <div
-                      className='cx-model-option cx-workspace-option'
-                      data-selected='true'
-                      role='status'
-                      title={t('workspace.ssh.disconnected')}
-                    >
-                      <span className='cx-workspace-option-body'>
-                        <SshWorkspaceIcon />
+                {activeCategory === 'ssh' && (
+                  <>
+                    {showDisconnectedSshRow && (
+                      <div
+                        className='cx-model-option cx-workspace-option'
+                        data-selected='true'
+                        role='status'
+                        title={t('workspace.ssh.disconnected')}
+                      >
+                        <span className='cx-workspace-option-leading' aria-hidden='true'>
+                          <SshWorkspaceIcon />
+                        </span>
                         <span className='cx-workspace-option-text'>
                           <span className='cx-workspace-option-name'>
                             {workspaceDisplayName(workspace.cwd) || t('workspace.ssh.disconnected.badge')}
                           </span>
-                          <span className='cx-workspace-option-path'>{workspace.cwd}</span>
+                          <span className='cx-workspace-option-sub'>{workspace.cwd}</span>
                         </span>
-                      </span>
-                      <span className='cx-workspace-option-trailing'>
-                        <span className='cx-workspace-status-dot' data-status='disconnected' />
-                        <span className='cx-workspace-status-tag'>{t('workspace.picker.status.disconnected')}</span>
-                      </span>
-                    </div>
-                  )}
-                  {filtered.ssh.length > 0
-                    ? (
-                      <div className='cx-workspace-section-items'>
-                        {filtered.ssh.map(option => {
-                          const idx = indexByActionId.get(option.id) ?? -1
-                          const isSelected = workspace.kind === 'ssh'
-                            && matchedTarget?.model.hostId === option.hostId
-                            && workspace.cwd === option.cwd
-                          const isActive = idx >= 0 && idx === activeIndex
-                          const metaLabel = formatSshOptionMeta(option)
-                          return (
-                            <button
-                              key={option.id}
-                              id={idx >= 0 ? `${listboxId}-opt-${idx}` : undefined}
-                              type='button'
-                              role='option'
-                              aria-selected={isSelected}
-                              className='cx-model-option cx-workspace-option'
-                              data-option-id={option.id}
-                              data-option-index={idx}
-                              data-selected={isSelected ? 'true' : undefined}
-                              data-active={isActive ? 'true' : undefined}
-                              title={`${option.runtimeLabel}${metaLabel ? ` · ${metaLabel}` : ''} — ${option.cwd}`}
-                              onMouseEnter={() => setActiveIndex(idx)}
-                              onClick={() => onSelectPairedSshOption(option)}
-                            >
-                              <span className='cx-workspace-option-body'>
-                                <SshWorkspaceIcon />
-                                <span className='cx-workspace-option-text'>
-                                  <span className='cx-workspace-option-name'>
-                                    {option.name}
-                                    {metaLabel && <span className='cx-workspace-option-meta'>· {metaLabel}</span>}
-                                  </span>
-                                  <span className='cx-workspace-option-path'>{option.cwd}</span>
-                                </span>
-                              </span>
-                              <span className='cx-workspace-option-trailing'>
-                                <span
-                                  className='cx-workspace-status-dot'
-                                  data-status='connected'
-                                  title={t('workspace.picker.status.connected')}
-                                />
-                                {isSelected && <SelectedCheck />}
-                              </span>
-                            </button>
-                          )
-                        })}
+                        <span className='cx-workspace-option-trailing'>
+                          <span className='cx-workspace-status-dot' data-status='disconnected' />
+                          <span className='cx-workspace-status-tag'>{t('workspace.picker.status.disconnected')}</span>
+                        </span>
                       </div>
-                    )
-                    : !showDisconnectedSshRow && (
-                      <p className='cx-workspace-section-empty'>
-                        {filtered.hasQuery ? t('workspace.picker.search.empty') : t('workspace.picker.ssh.empty')}
-                      </p>
                     )}
-                </div>
-              )}
 
-              {showSshSection && showLocalSection && <div className='cx-workspace-divider' role='separator' />}
+                    {filtered.ssh.map(option => {
+                      const idx = indexByActionId.get(option.id) ?? -1
+                      const isSelected = workspace.kind === 'ssh'
+                        && matchedTarget?.model.hostId === option.hostId
+                        && workspace.cwd === option.cwd
+                      const isActive = idx >= 0 && idx === activeIndex
+                      const metaLabel = formatSshOptionMeta(option)
+                      return (
+                        <button
+                          key={option.id}
+                          id={idx >= 0 ? `${listboxId}-opt-${idx}` : undefined}
+                          type='button'
+                          role='option'
+                          aria-selected={isSelected}
+                          className='cx-model-option cx-workspace-option'
+                          data-option-id={option.id}
+                          data-option-index={idx}
+                          data-selected={isSelected ? 'true' : undefined}
+                          data-active={isActive ? 'true' : undefined}
+                          title={`${option.runtimeLabel}${metaLabel ? ` · ${metaLabel}` : ''} — ${option.cwd}`}
+                          onMouseEnter={() => setActiveIndex(idx)}
+                          onClick={() => onSelectPairedSshOption(option)}
+                        >
+                          <span className='cx-workspace-option-leading' aria-hidden='true'>
+                            <SshWorkspaceIcon />
+                          </span>
+                          <span className='cx-workspace-option-text'>
+                            <span className='cx-workspace-option-name'>
+                              {option.name}
+                              {metaLabel && <span className='cx-workspace-option-meta'>· {metaLabel}</span>}
+                            </span>
+                            <span className='cx-workspace-option-sub'>{option.cwd}</span>
+                          </span>
+                          <span className='cx-workspace-option-trailing'>
+                            <span
+                              className='cx-workspace-status-dot'
+                              data-status='connected'
+                              title={t('workspace.picker.status.connected')}
+                            />
+                            {isSelected && <SelectedCheck />}
+                          </span>
+                        </button>
+                      )
+                    })}
 
-              {showLocalSection && (
-                <div className='cx-workspace-section' data-section='local'>
-                  <div className='cx-workspace-section-header'>
-                    <span className='cx-workspace-section-heading'>
-                      <LocalFolderIcon className='cx-workspace-section-icon' />
-                      <span>{t('workspace.picker.local.section')}</span>
-                    </span>
-                    {filtered.local.length > 0 && (
-                      <span className='cx-workspace-section-count'>{filtered.local.length}</span>
-                    )}
-                  </div>
-                  {canUseLocalWorkspace
-                    ? (
-                      <>
-                        {filtered.local.length > 0
-                          ? (
-                            <div className='cx-workspace-section-items'>
-                              {filtered.local.map(item => {
-                                const idx = indexByActionId.get(item.id) ?? -1
-                                const isSelected = !activeCloudOption
-                                  && workspace.kind === 'local'
-                                  && cwd.trim() === item.path
-                                const isActive = idx >= 0 && idx === activeIndex
-                                return (
-                                  <button
-                                    key={item.id}
-                                    id={idx >= 0 ? `${listboxId}-opt-${idx}` : undefined}
-                                    type='button'
-                                    role='option'
-                                    aria-selected={isSelected}
-                                    className='cx-model-option cx-workspace-option'
-                                    data-option-id={item.id}
-                                    data-option-index={idx}
-                                    data-selected={isSelected ? 'true' : undefined}
-                                    data-active={isActive ? 'true' : undefined}
-                                    title={item.path}
-                                    onMouseEnter={() => setActiveIndex(idx)}
-                                    onClick={() => onSelectLocalDirectory(item.path)}
-                                  >
-                                    <span className='cx-workspace-option-body'>
-                                      <LocalFolderIcon />
-                                      <span className='cx-workspace-option-text'>
-                                        <span className='cx-workspace-option-name'>{item.name}</span>
-                                        <span className='cx-workspace-option-path'>{item.path}</span>
-                                      </span>
-                                    </span>
-                                    {isSelected && <SelectedCheck />}
-                                  </button>
-                                )
-                              })}
-                            </div>
-                          )
-                          : (
-                            <p className='cx-workspace-section-empty'>
-                              {filtered.hasQuery
-                                ? t('workspace.picker.search.empty')
-                                : t('workspace.local.empty')}
-                            </p>
-                          )}
+                    {filtered.ssh.length === 0 && !showDisconnectedSshRow && (!filtered.hasQuery
+                      ? <p className='cx-workspace-empty-state' role='status'>{t('workspace.picker.ssh.empty')}</p>
+                      : !filtered.showNone && (
+                        <p className='cx-workspace-empty-state' role='status'>{t('workspace.picker.search.empty')}</p>
+                      ))}
+                  </>
+                )}
 
-                        {(!filtered.hasQuery || activeCategory === 'local') && (
-                          <>
-                            <div className='cx-workspace-custom-row'>
-                              <input
-                                ref={customPathInputRef}
-                                className='cx-inline-text-input cx-workspace-custom-input'
-                                aria-label={t('workspace.custom.input')}
-                                placeholder='/absolute/path'
-                                disabled={busy}
-                                value={customPathDraft}
-                                onChange={e => onCustomPathDraftChange(e.currentTarget.value)}
-                                onKeyDown={e => {
-                                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                                    e.preventDefault()
-                                    if (isAbsoluteCwd(customPathDraft)) onSelectLocalDirectory(customPathDraft)
-                                  }
-                                }}
-                              />
-                              <Button
-                                variant='secondary'
-                                className='cx-workspace-apply-btn'
-                                disabled={busy || !isAbsoluteCwd(customPathDraft)}
-                                onClick={() => onSelectLocalDirectory(customPathDraft)}
-                              >
-                                {t('workspace.apply')}
-                              </Button>
-                            </div>
-                            {customPathDraft.trim() && !isAbsoluteCwd(customPathDraft) && (
-                              <p className='cx-workspace-empty' role='status'>{t('cwd.required')}</p>
-                            )}
-                          </>
-                        )}
-                      </>
-                    )
-                    : <p className='cx-workspace-section-empty' role='status'>{t('workspace.none')}</p>}
-                </div>
-              )}
+                {activeCategory === 'cloud' && (
+                  <>
+                    {filtered.cloud.map(option => {
+                      const idx = indexByActionId.get(option.id) ?? -1
+                      const isSelected = activeCloudOption?.id === option.id
+                      const isActive = idx >= 0 && idx === activeIndex
+                      const subLabel = option.cwd ?? option.environment ?? option.serviceLabels.join(' · ')
+                      return (
+                        <button
+                          key={option.id}
+                          id={idx >= 0 ? `${listboxId}-opt-${idx}` : undefined}
+                          type='button'
+                          role='option'
+                          aria-selected={isSelected}
+                          className='cx-model-option cx-workspace-option'
+                          data-option-id={option.id}
+                          data-option-index={idx}
+                          data-selected={isSelected ? 'true' : undefined}
+                          data-active={isActive ? 'true' : undefined}
+                          title={`${option.name}${subLabel ? ` — ${subLabel}` : ''}`}
+                          onMouseEnter={() => setActiveIndex(idx)}
+                          onClick={() => onSelectCloudOption?.(option)}
+                        >
+                          <span className='cx-workspace-option-leading' aria-hidden='true'>
+                            <CloudWorkspaceIcon />
+                          </span>
+                          <span className='cx-workspace-option-text'>
+                            <span className='cx-workspace-option-name'>
+                              {option.name}
+                              {option.environment && (
+                                <span className='cx-workspace-option-meta'>· {option.environment}</span>
+                              )}
+                            </span>
+                            {subLabel && <span className='cx-workspace-option-sub'>{subLabel}</span>}
+                          </span>
+                          <span className='cx-workspace-option-trailing'>
+                            <span
+                              className='cx-workspace-status-dot'
+                              data-status={option.connected ? 'connected' : 'disconnected'}
+                              title={t(
+                                option.connected
+                                  ? 'workspace.picker.status.connected'
+                                  : 'workspace.picker.status.disconnected',
+                              )}
+                            />
+                            {isSelected && <SelectedCheck />}
+                          </span>
+                        </button>
+                      )
+                    })}
+
+                    {filtered.cloud.length === 0 && (!filtered.hasQuery
+                      ? <p className='cx-workspace-empty-state' role='status'>{t('workspace.picker.cloud.empty')}</p>
+                      : !filtered.showNone && (
+                        <p className='cx-workspace-empty-state' role='status'>{t('workspace.picker.search.empty')}</p>
+                      ))}
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div
+              className='cx-workspace-search'
+              onClick={event => {
+                if (!(event.target as HTMLElement).closest('button,input')) {
+                  searchInputRef.current?.focus()
+                }
+              }}
+            >
+              <SearchGlyph />
+              <input
+                ref={searchInputRef}
+                type='search'
+                autoComplete='off'
+                spellCheck={false}
+                role='combobox'
+                aria-expanded={open}
+                aria-controls={listboxId}
+                aria-activedescendant={activeDescendantId}
+                aria-label={searchPlaceholder}
+                className='cx-workspace-search-input'
+                placeholder={searchPlaceholder}
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.currentTarget.value)}
+              />
+              <button
+                type='button'
+                className='cx-workspace-search-clear'
+                aria-label={t('search.clear')}
+                title={t('search.clear')}
+                disabled={searchQuery.length === 0}
+                onClick={() => {
+                  setSearchQuery('')
+                  searchInputRef.current?.focus()
+                }}
+              >
+                <ClearGlyph />
+              </button>
             </div>
           </div>
         }
