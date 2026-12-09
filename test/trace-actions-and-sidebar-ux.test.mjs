@@ -939,15 +939,18 @@ test('Refinements (#231 & #233): Chrome DevTools Network Waterfall model, top ov
   assert.deepEqual(computeZoomedRulerTicks(brushed, true, 10_000), ['3.0s', '4.0s', '5.0s', '6.0s', '7.0s'])
 
   // UI wiring: Top Overview strip + DevTools table + Split Inspector tabs + Locate in chat
-  const [wfSrc, wfCss] = await Promise.all([
+  const [wfSrc, wfCss, ovSrc, ovCss] = await Promise.all([
     readFile(new URL('../src/trace-waterfall.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/trace-waterfall.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/trace-overview.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/trace-overview.css', import.meta.url), 'utf8'),
   ])
-  assert.match(wfSrc, /data-wf-overview='true'/u)
-  assert.match(wfSrc, /onPointerDown=\{handleOverviewPointerDown\}/u)
-  assert.match(wfSrc, /data-wf-reset-range='true'/u)
+  assert.match(wfSrc, /<TraceOverview\b/u)
+  assert.match(ovSrc, /data-wf-overview='true'/u)
+  assert.match(ovSrc, /onPointerDown=\{handleOverviewPointerDown\}/u)
+  assert.match(ovSrc, /data-wf-reset-range='true'/u)
   assert.match(wfSrc, /data-wf-inspector='true'/u)
   assert.match(wfSrc, /data-wf-locate='true'/u)
-  assert.match(wfCss, /\.cx-wf-overview-strip/u)
+  assert.match(ovCss, /\.cx-wf-overview-strip/u)
   assert.match(wfCss, /\.cx-wf-inspector/u)
 })

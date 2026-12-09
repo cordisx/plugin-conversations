@@ -1,7 +1,9 @@
-import { type DOMAttributes, useEffect, useMemo, useRef, useState } from 'cordisx/react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import type { Copy } from './locales.js'
 import { CloseSmallIcon, CopyIcon } from './message-action-icons.js'
 import { formatCompactNumber, formatDurationMs } from './trace-analytics.js'
+import type { OverviewTurnSummary } from './trace-overview-model.js'
+import { TraceOverview } from './trace-overview.js'
 import {
   computeZoomedRulerTicks,
   filterWaterfallEntries,
@@ -9,7 +11,6 @@ import {
   formatWaterfallSummary,
   FULL_WATERFALL_RANGE,
   isWaterfallRangeBrushed,
-  normalizeWaterfallRange,
   projectBarToRange,
   type TraceWaterfallData,
   type WaterfallEntry,
@@ -19,8 +20,6 @@ import {
   type WaterfallRange,
 } from './trace-waterfall-model.js'
 import './trace-waterfall.css'
-
-type DivPointerEvent = Parameters<NonNullable<DOMAttributes<HTMLDivElement>['onPointerDown']>>[0]
 
 type InspectorTab = 'payload' | 'response' | 'raw'
 
@@ -110,6 +109,7 @@ export function TraceWaterfall({
   const [query, setQuery] = useState('')
   const [range, setRange] = useState<WaterfallRange>(FULL_WATERFALL_RANGE)
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined)
+  const [jumpHighlightId, setJumpHighlightId] = useState<string | undefined>(undefined)
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('payload')
   const [hoverTip, setHoverTip] = useState<
     {
@@ -119,10 +119,11 @@ export function TraceWaterfall({
     } | null
   >(null)
   const rowsRef = useRef<HTMLDivElement>(null)
-  const overviewCanvasRef = useRef<HTMLDivElement>(null)
-  const brushAnchorRef = useRef<{ readonly pointerId: number; readonly anchorPct: number; moved: boolean } | null>(
-    null,
-  )
+  const jumpTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  useEffect(() => () => {
+    if (jumpTimerRef.current !== undefined) clearTimeout(jumpTimerRef.current)
+  }, [])
 
   useEffect(() => {
     setRange(FULL_WATERFALL_RANGE)
@@ -143,8 +144,6 @@ export function TraceWaterfall({
     })
   }, [selectedStepId, waterfall.entries])
 
-  const isBrushed = isWaterfallRangeBrushed(range)
-
   const filteredEntries = useMemo(
     () =>
       filterWaterfallEntries(waterfall.entries, {
@@ -161,48 +160,37 @@ export function TraceWaterfall({
     [range, waterfall.hasRealTiming, waterfall.totalSpanMs],
   )
 
-  const turnMarkers = useMemo(() => {
-    const seen = new Set<number>()
-    const markers: Array<{ readonly turnNumber: number; readonly leftPct: number }> = []
-    for (const entry of waterfall.entries) {
-      if (seen.has(entry.turnNumber)) continue
-      seen.add(entry.turnNumber)
-      markers.push({ turnNumber: entry.turnNumber, leftPct: entry.startPct })
+  const handleJumpToTurn = useCallback((turn: OverviewTurnSummary) => {
+    const outsideRange = isWaterfallRangeBrushed(range)
+      && (turn.endPct < range.startPct || turn.startPct > range.endPct)
+    if (outsideRange) {
+      setRange(FULL_WATERFALL_RANGE)
     }
-    return markers
-  }, [waterfall.entries])
 
-  const pointerToPct = (clientX: number): number => {
-    const rect = overviewCanvasRef.current?.getBoundingClientRect()
-    if (!rect || rect.width <= 0) return 0
-    return Math.min(100, Math.max(0, ((clientX - rect.left) / rect.width) * 100))
-  }
-
-  const handleOverviewPointerDown = (event: DivPointerEvent) => {
-    if (event.button !== 0) return
-    const anchorPct = pointerToPct(event.clientX)
-    brushAnchorRef.current = { pointerId: event.pointerId, anchorPct, moved: false }
-    event.currentTarget.setPointerCapture?.(event.pointerId)
-  }
-
-  const handleOverviewPointerMove = (event: DivPointerEvent) => {
-    const state = brushAnchorRef.current
-    if (!state || state.pointerId !== event.pointerId) return
-    const currentPct = pointerToPct(event.clientX)
-    if (Math.abs(currentPct - state.anchorPct) >= 1.2) {
-      state.moved = true
-      setRange(normalizeWaterfallRange(state.anchorPct, currentPct))
+    const matchInFiltered = !outsideRange
+      ? filteredEntries.find(e => e.turnNumber === turn.turnNumber)
+      : undefined
+    const targetId = matchInFiltered?.id ?? turn.firstEntryId
+    if (!matchInFiltered && !outsideRange) {
+      setTypeFilter('all')
+      setQuery('')
+      if (selectedToolFilter) onToolFilterChange(undefined)
     }
-  }
 
-  const handleOverviewPointerUp = (event: DivPointerEvent) => {
-    const state = brushAnchorRef.current
-    if (!state || state.pointerId !== event.pointerId) return
-    brushAnchorRef.current = null
-    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId)
-    }
-  }
+    setJumpHighlightId(targetId)
+    if (jumpTimerRef.current !== undefined) clearTimeout(jumpTimerRef.current)
+    jumpTimerRef.current = setTimeout(() => setJumpHighlightId(undefined), 1400)
+
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const container = rowsRef.current
+        if (!container) return
+        const el = Array.from(container.querySelectorAll<HTMLElement>('[data-wf-id]'))
+          .find(node => node.dataset.wfId === targetId)
+        el?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+      })
+    })
+  }, [filteredEntries, onToolFilterChange, range, selectedToolFilter])
 
   const errorCount = useMemo(
     () => waterfall.entries.filter(e => e.isError || e.isRetry).length,
@@ -272,19 +260,6 @@ export function TraceWaterfall({
               <span aria-hidden='true'>×</span>
             </button>
           )}
-          {isBrushed && (
-            <button
-              type='button'
-              className='cx-trace-filter-chip cx-wf-reset-range-btn'
-              data-wf-reset-range='true'
-              onClick={() => setRange(FULL_WATERFALL_RANGE)}
-            >
-              <span>
-                {Math.round(range.startPct)}%–{Math.round(range.endPct)}% · {t('trace.waterfall.reset.range')}
-              </span>
-              <span aria-hidden='true'>×</span>
-            </button>
-          )}
         </div>
 
         <div className='cx-wf-filter-right'>
@@ -312,76 +287,15 @@ export function TraceWaterfall({
         </div>
       </div>
 
-      <div
-        className='cx-wf-overview-strip'
-        data-wf-overview='true'
-        data-brushed={isBrushed ? 'true' : undefined}
-        aria-label={t('trace.waterfall.overview.label')}
-      >
-        <div className='cx-wf-overview-ruler' aria-hidden='true'>
-          {waterfall.rulerTicks.map((tick, idx) => (
-            <span key={`ov:${idx}:${tick}`} className='cx-wf-overview-tick'>
-              {tick}
-            </span>
-          ))}
-        </div>
-        <div
-          ref={overviewCanvasRef}
-          className='cx-wf-overview-canvas'
-          title={t('trace.waterfall.overview.label')}
-          onPointerDown={handleOverviewPointerDown}
-          onPointerMove={handleOverviewPointerMove}
-          onPointerUp={handleOverviewPointerUp}
-          onPointerCancel={handleOverviewPointerUp}
-          onDoubleClick={() => setRange(FULL_WATERFALL_RANGE)}
-        >
-          <span className='cx-wf-overview-grid' aria-hidden='true'>
-            <span className='cx-wf-gridline' style={{ left: '25%' }} />
-            <span className='cx-wf-gridline' style={{ left: '50%' }} />
-            <span className='cx-wf-gridline' style={{ left: '75%' }} />
-          </span>
-          {turnMarkers.map(marker => (
-            <span
-              key={`turn-m:${marker.turnNumber}`}
-              className='cx-wf-overview-turn-marker'
-              style={{ left: `${marker.leftPct}%` }}
-            >
-              #{marker.turnNumber}
-            </span>
-          ))}
-          <div className='cx-wf-overview-bars' aria-hidden='true'>
-            {waterfall.entries.map((entry, idx) => {
-              const count = Math.max(1, waterfall.entries.length)
-              const topPct = count === 1 ? 45 : 8 + (idx / (count - 1)) * 78
-              return (
-                <span
-                  key={`ov-bar:${entry.id}`}
-                  className='cx-wf-overview-bar'
-                  data-tone={categoryTone(entry)}
-                  style={{
-                    top: `${topPct.toFixed(1)}%`,
-                    left: `${entry.startPct}%`,
-                    width: `${Math.max(1.2, entry.widthPct)}%`,
-                  }}
-                />
-              )
-            })}
-          </div>
-          {isBrushed && (
-            <>
-              <span className='cx-wf-overview-mask' style={{ left: 0, width: `${range.startPct}%` }} />
-              <span
-                className='cx-wf-overview-mask'
-                style={{ left: `${range.endPct}%`, width: `${Math.max(0, 100 - range.endPct)}%` }}
-              />
-              <span
-                className='cx-wf-overview-selection'
-                style={{ left: `${range.startPct}%`, width: `${Math.max(1, range.endPct - range.startPct)}%` }}
-              />
-            </>
-          )}
-        </div>
-      </div>
+      <TraceOverview
+        t={t}
+        waterfall={waterfall}
+        range={range}
+        errorCount={errorCount}
+        narrow={narrow}
+        onRangeChange={setRange}
+        onJumpToTurn={handleJumpToTurn}
+      />
 
       <div className='cx-wf-split'>
         <div className='cx-wf-table-pane'>
@@ -423,6 +337,7 @@ export function TraceWaterfall({
                     data-wf-step-id={entry.stepId}
                     data-wf-category={entry.category}
                     data-selected={isSelected ? 'true' : undefined}
+                    data-jump-highlight={jumpHighlightId === entry.id ? 'true' : undefined}
                     data-error={entry.isError ? 'true' : undefined}
                     aria-pressed={isSelected}
                     onClick={() => setSelectedId(current => (current === entry.id ? undefined : entry.id))}
