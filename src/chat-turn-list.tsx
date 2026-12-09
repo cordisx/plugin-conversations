@@ -3,7 +3,7 @@ import { type KeyboardEvent as ReactKeyboardEvent, type RefObject, useEffect, us
 import { Button, Icon } from 'cordisx/ui'
 import { type ActivityContextMenuRequest, ActivityRunGroup } from './activity-run-group.js'
 import { buildActivityContextMenuItems, buildMessageContextMenuItems } from './chat-context-menu-builders.js'
-import { parseCodexStructuredUserMessage } from './codex-structured-comments.js'
+import { resolveTurnCodexStructuredItems } from './codex-structured-comments.js'
 import { CodexStructuredCommentBadges } from './codex-structured-comments-ui.js'
 import { foldFinishedTurnSegments } from './turn-process-folding.js'
 import { ContinuationEventCard } from './continuation-event-card.js'
@@ -501,6 +501,7 @@ export function ChatTurnList({
                     : undefined
                   const showFooter = turn.state !== 'completed' || !!retryableText
                   const segments = foldFinishedTurnSegments(turn.items, turn.state, foldingRules, mcpAppItemIds)
+                  const codexUserViews = resolveTurnCodexStructuredItems(turn.items)
                   const lastRunIndex = segments.findLastIndex(segment => segment.kind === 'activity-run')
                   const lastTurnMessageId = resolveLastTurnMessageItemId(turn.items)
                   return (
@@ -594,20 +595,21 @@ export function ChatTurnList({
                             )
                           }
                           const item = segment.item
+                          const codexUserView = item.kind === 'user-message' ? codexUserViews.get(item.id) : undefined
+                          if (codexUserView?.suppressed) return null
                           const isLastTurnMessage = item.id === lastTurnMessageId
                           const p = parseMessage(item.text ?? '')
                           const metadata = p.metadata
                           const shown = metadata ? originFields.filter(f => metadata[f]) : []
                           const { body, literal, originSummary } = extractMessageCopyBody(item.text)
-                          const codexStructured = item.kind === 'user-message' && !literal
-                            ? parseCodexStructuredUserMessage(body)
-                            : undefined
+                          const codexStructured = codexUserView?.parsed
+                          const codexImagePreviews = codexUserView?.imagePreviews ?? []
                           const displayBody = codexStructured ? codexStructured.requestText : p.body
                           const markdownBody = literal ? p.raw : (p.body || body)
                           const hasTextBody = body.trim().length > 0
                           const hasDisplayBody = displayBody.trim().length > 0
                           const attachmentSummary = parseUserAttachmentSummary(item)
-                          const imageCount = attachmentSummary?.images
+                          const imageCount = codexUserView?.imageCount ?? attachmentSummary?.images
                           const imageCountLabel = imageCount !== undefined
                             ? (imageCount === 1
                               ? t('message.images.one')
@@ -740,7 +742,8 @@ export function ChatTurnList({
                                 )
                                 : (
                                   <>
-                                    {imageCountLabel && imageSummaryA11y && codexStructured && (
+                                    {imageCountLabel && imageSummaryA11y && codexStructured
+                                      && codexImagePreviews.length === 0 && (
                                       <div
                                         className='cx-user-attachment-summary'
                                         role='note'
@@ -752,7 +755,13 @@ export function ChatTurnList({
                                         <span>{imageCountLabel}</span>
                                       </div>
                                     )}
-                                    {codexStructured && <CodexStructuredCommentBadges parsed={codexStructured} t={t} />}
+                                    {codexStructured && (
+                                      <CodexStructuredCommentBadges
+                                        parsed={codexStructured}
+                                        imagePreviews={codexImagePreviews}
+                                        t={t}
+                                      />
+                                    )}
                                     {(!codexStructured || hasDisplayBody) && (
                                       <div
                                         className='cx-message-selectable'

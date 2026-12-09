@@ -1,6 +1,11 @@
-import { useRef, useState } from 'cordisx/react'
+import { useEffect, useRef, useState } from 'cordisx/react'
 import { Icon } from 'cordisx/ui'
-import type { CodexStructuredUserMessage } from './codex-structured-comments.js'
+import {
+  type CodexCommentImagePreview,
+  type CodexParsedComment,
+  type CodexStructuredUserMessage,
+  formatCommentPageUrlLabel,
+} from './codex-structured-comments.js'
 import { ComposerPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
 import './codex-structured-comments.css'
@@ -19,15 +24,45 @@ function CommentBubbleIcon() {
   )
 }
 
+function buildCommentMetadataRows(
+  comment: CodexParsedComment,
+  t: Copy,
+): readonly { readonly label: string; readonly value: string; readonly mono?: boolean }[] {
+  const rows: { readonly label: string; readonly value: string; readonly mono?: boolean }[] = []
+  if (comment.targetText) rows.push({ label: t('codex.comments.target'), value: comment.targetText })
+  if (comment.nearbyText) rows.push({ label: t('codex.comments.nearby'), value: comment.nearbyText })
+  if (comment.targetDetail && comment.targetDetail !== comment.targetText) {
+    rows.push({ label: t('codex.comments.selector'), value: comment.targetDetail, mono: true })
+  }
+  if (comment.targetPath && comment.targetPath !== comment.targetDetail) {
+    rows.push({ label: t('codex.comments.path'), value: comment.targetPath, mono: true })
+  }
+  if (comment.pageUrl) rows.push({ label: t('codex.comments.url'), value: comment.pageUrl, mono: true })
+  if (comment.frame) rows.push({ label: t('codex.comments.frame'), value: comment.frame })
+  if (comment.position) rows.push({ label: t('codex.comments.position'), value: comment.position, mono: true })
+  return rows
+}
+
+function buildTargetTooltip(comment: CodexParsedComment): string {
+  const parts = [comment.targetDetail, comment.targetPath, comment.pageUrl].filter(
+    (part): part is string => Boolean(part && part.trim()),
+  )
+  const unique = [...new Set(parts)]
+  return unique.length > 0 ? unique.join('\n') : comment.targetBadge
+}
+
 export function CodexStructuredCommentBadges({
   parsed,
   t,
+  imagePreviews = [],
 }: {
   readonly parsed: CodexStructuredUserMessage
   readonly t: Copy
+  readonly imagePreviews?: readonly CodexCommentImagePreview[]
 }) {
   const [open, setOpen] = useState(false)
   const [pinnedOpen, setPinnedOpen] = useState(false)
+  const [expandedThumbId, setExpandedThumbId] = useState<string | undefined>(undefined)
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   const clearTimer = () => {
@@ -36,6 +71,8 @@ export function CodexStructuredCommentBadges({
       closeTimerRef.current = undefined
     }
   }
+
+  useEffect(() => clearTimer, [])
 
   const handleHoverEnter = () => {
     clearTimer()
@@ -53,13 +90,49 @@ export function CodexStructuredCommentBadges({
 
   const count = parsed.comments.length
   const pillLabel = count === 1 ? t('codex.comments.one') : `${count} ${t('codex.comments.many')}`
+  const expandedThumb = expandedThumbId
+    ? imagePreviews.find(preview => preview.id === expandedThumbId)
+    : undefined
 
   return (
     <div className='cx-codex-structured-wrap'>
+      {imagePreviews.length > 0 && (
+        <div className='cx-codex-thumbs-wrap' aria-label={t('codex.comments.screenshots')}>
+          <div className='cx-codex-thumbs-row'>
+            {imagePreviews.map(preview => {
+              const isExpanded = expandedThumbId === preview.id
+              return (
+                <button
+                  key={preview.id}
+                  type='button'
+                  className='cx-codex-thumb-btn'
+                  data-expanded={isExpanded ? 'true' : undefined}
+                  aria-expanded={isExpanded}
+                  aria-label={preview.alt}
+                  title={preview.alt}
+                  onClick={() => setExpandedThumbId(cur => (cur === preview.id ? undefined : preview.id))}
+                >
+                  <img className='cx-codex-thumb-img' src={preview.dataUrl} alt={preview.alt} />
+                </button>
+              )
+            })}
+          </div>
+          {expandedThumb && (
+            <div className='cx-codex-thumb-preview'>
+              <img
+                className='cx-codex-thumb-preview-img'
+                src={expandedThumb.dataUrl}
+                alt={expandedThumb.alt}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
       {parsed.mentionedFiles.length > 0 && (
         <div className='cx-codex-files-row' aria-label={t('codex.files.mentioned')}>
           {parsed.mentionedFiles.map(filePath => {
-            const label = filePath.split('/').filter(Boolean).at(-1) ?? filePath
+            const label = filePath.split(/[\\/]/u).filter(Boolean).at(-1) ?? filePath
             return (
               <span key={filePath} className='cx-codex-file-pill' title={filePath}>
                 <Icon name='file' className='cx-codex-file-icon' aria-hidden='true' />
@@ -115,17 +188,65 @@ export function CodexStructuredCommentBadges({
                 onMouseLeave={handleHoverLeave}
               >
                 <div className='cx-codex-comment-list'>
-                  {parsed.comments.map(comment => (
-                    <div key={comment.id} className='cx-codex-comment-entry'>
-                      <span
-                        className='cx-codex-comment-target'
-                        title={comment.targetDetail ?? comment.targetBadge}
-                      >
-                        {comment.targetBadge}
-                      </span>
-                      <p className='cx-codex-comment-text'>{comment.text}</p>
-                    </div>
-                  ))}
+                  {parsed.comments.map(comment => {
+                    const urlLabel = formatCommentPageUrlLabel(comment.pageUrl)
+                    const metaRows = buildCommentMetadataRows(comment, t)
+                    const showQuote = Boolean(comment.quotedExcerpt && comment.quotedExcerpt !== comment.text)
+                    return (
+                      <div key={comment.id} className='cx-codex-comment-entry'>
+                        <div className='cx-codex-comment-head'>
+                          <span
+                            className='cx-codex-comment-target'
+                            title={buildTargetTooltip(comment)}
+                          >
+                            {comment.targetBadge}
+                          </span>
+                          {urlLabel && (
+                            <span className='cx-codex-comment-origin' title={comment.pageUrl}>
+                              {urlLabel}
+                            </span>
+                          )}
+                          {comment.hasMarkerScreenshot && (
+                            <span
+                              className='cx-codex-comment-shot-badge'
+                              title={t('codex.comments.screenshot')}
+                            >
+                              {t('codex.comments.screenshot')}
+                            </span>
+                          )}
+                        </div>
+                        {showQuote && (
+                          <blockquote
+                            className='cx-codex-comment-quote'
+                            aria-label={t('codex.comments.quote')}
+                            title={comment.quotedExcerpt}
+                          >
+                            {comment.quotedExcerpt}
+                          </blockquote>
+                        )}
+                        <p className='cx-codex-comment-text'>{comment.text}</p>
+                        {metaRows.length > 0 && (
+                          <details className='cx-codex-meta-disclosure'>
+                            <summary className='cx-codex-meta-summary'>{t('codex.comments.context')}</summary>
+                            <dl className='cx-codex-meta-grid'>
+                              {metaRows.map(row => (
+                                <div key={`${comment.id}-${row.label}`} className='cx-codex-meta-row'>
+                                  <dt className='cx-codex-meta-key'>{row.label}</dt>
+                                  <dd
+                                    className={row.mono
+                                      ? 'cx-codex-meta-val cx-codex-meta-val-mono'
+                                      : 'cx-codex-meta-val'}
+                                  >
+                                    {row.value}
+                                  </dd>
+                                </div>
+                              ))}
+                            </dl>
+                          </details>
+                        )}
+                      </div>
+                    )
+                  })}
                 </div>
                 <details className='cx-codex-raw-disclosure'>
                   <summary className='cx-codex-raw-summary'>{t('codex.comments.raw')}</summary>

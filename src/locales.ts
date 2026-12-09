@@ -1,8 +1,10 @@
+import { codexCommentStrings } from './locales-codex-comments.js'
 import { mcpAppStrings } from './locales-mcp-apps.js'
 import { organizationStrings } from './locales-organization.js'
 import { traceStrings } from './locales-trace.js'
 
 const strings = {
+  ...codexCommentStrings,
   ...mcpAppStrings,
   ...traceStrings,
   'card.remove.group': ['移出当前分组', 'Remove from current group'],
