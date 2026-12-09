@@ -277,6 +277,21 @@ export function WorkspaceMentionOverlay({
   )
 }
 
+function AtMentionGlyph({ className }: { readonly className: string }) {
+  return (
+    <svg className={className} width='16' height='16' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <circle cx='8' cy='8' r='2.35' stroke='currentColor' strokeWidth='1.35' />
+      <path
+        d='M10.35 5.65V8.5C10.35 9.48 11 10.1 11.82 10.1C12.82 10.1 13.5 9.25 13.5 7.9C13.5 4.86 11.04 2.5 8 2.5C4.96 2.5 2.5 4.96 2.5 8C2.5 11.04 4.96 13.5 8 13.5C9.32 13.5 10.48 13.06 11.35 12.32'
+        stroke='currentColor'
+        strokeWidth='1.35'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}
+
 /** Shared `+` menu item (`引用文件 / 文件夹`) with clean no-workspace disabled state. */
 export function WorkspaceMentionMenuItem({
   t,
@@ -302,8 +317,11 @@ export function WorkspaceMentionMenuItem({
         aria-disabled='true'
         title={reason}
       >
-        <span className='cx-menu-item-title'>{t('mentions.menu.action')}</span>
-        <span className='cx-menu-item-note'>{reason}</span>
+        <AtMentionGlyph className='cx-composer-menu-icon' />
+        <span className='cx-composer-menu-text'>
+          <span className='cx-menu-item-title'>{t('mentions.menu.action')}</span>
+          <span className='cx-menu-item-note'>{reason}</span>
+        </span>
       </button>
     )
   }
@@ -311,13 +329,13 @@ export function WorkspaceMentionMenuItem({
     <button
       type='button'
       role='menuitem'
-      className='cx-composer-menu-item cx-composer-menu-item-stacked'
+      className='cx-composer-menu-item'
       disabled={disabled}
       title={t('mentions.menu.note')}
       onClick={onSelect}
     >
-      <span className='cx-menu-item-title'>{t('mentions.menu.action')}</span>
-      <span className='cx-menu-item-note'>{t('mentions.menu.note')}</span>
+      <AtMentionGlyph className='cx-composer-menu-icon' />
+      <span className='cx-composer-menu-label'>{t('mentions.menu.action')}</span>
     </button>
   )
 }

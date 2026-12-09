@@ -1,6 +1,6 @@
 import type { CordisXModelDescriptor, CordisXSessionProjection } from 'cordisx/contracts'
 import { type ReactNode, useEffect, useRef, useState } from 'cordisx/react'
-import { Button } from 'cordisx/ui'
+import { Button, Icon } from 'cordisx/ui'
 import {
   ModelGlyph,
   PlusGlyph,
@@ -23,6 +23,44 @@ import { SearchableMenu, type SearchableMenuItem } from './searchable-menu.js'
 import type { Notebook } from './session.js'
 import type { TargetSelection } from './target-selection.js'
 import { WorkspaceMentionMenuItem } from './workspace-mention-picker.js'
+
+export function ComposerNoteMenuIcon({ className = 'cx-composer-menu-icon' }: { readonly className?: string }) {
+  return (
+    <svg className={className} width='16' height='16' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M3.25 2.75H12.75C13.3 2.75 13.75 3.2 13.75 3.75V9.5L10 13.25H3.25C2.7 13.25 2.25 12.8 2.25 12.25V3.75C2.25 3.2 2.7 2.75 3.25 2.75Z'
+        stroke='currentColor'
+        strokeWidth='1.35'
+        strokeLinejoin='round'
+      />
+      <path
+        d='M10 13.25V10.25C10 9.84 10.34 9.5 10.75 9.5H13.75M5 5.75H11M5 8.5H8.25'
+        stroke='currentColor'
+        strokeWidth='1.35'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}
+
+export function ComposerRecallMenuIcon({ className = 'cx-composer-menu-icon' }: { readonly className?: string }) {
+  return <Icon name='host:reset' className={className} aria-hidden='true' />
+}
+
+export function ComposerAttachMenuIcon({ className = 'cx-composer-menu-icon' }: { readonly className?: string }) {
+  return (
+    <svg className={className} width='16' height='16' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M13.65 7.45L8.15 12.95A3.55 3.55 0 0 1 3.13 7.93L8.63 2.43A2.35 2.35 0 0 1 11.96 5.76L6.46 11.26A1.18 1.18 0 0 1 4.79 9.59L9.84 4.54'
+        stroke='currentColor'
+        strokeWidth='1.35'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}
 
 export function buildChatTargetSelection(input: {
   readonly nextModel: CordisXModelDescriptor
@@ -348,12 +386,14 @@ export function ChatToolbar({
                   role='menuitem'
                   className='cx-composer-menu-item'
                   aria-pressed={showNote}
+                  title={t('add.note')}
                   onClick={() => {
                     setOpenMenu(null)
                     onToggleNote()
                   }}
                 >
-                  <span>{t('add.note')}</span>
+                  <ComposerNoteMenuIcon />
+                  <span className='cx-composer-menu-label'>{t('add.note')}</span>
                 </button>
                 {canRecallPrevious && onRecallPrevious && (
                   <button
@@ -361,12 +401,14 @@ export function ChatToolbar({
                     role='menuitem'
                     className='cx-composer-menu-item'
                     disabled={busy}
+                    title={t('composer.recall.previous')}
                     onClick={() => {
                       setOpenMenu(null)
                       onRecallPrevious()
                     }}
                   >
-                    <span>{t('composer.recall.previous')}</span>
+                    <ComposerRecallMenuIcon />
+                    <span className='cx-composer-menu-label'>{t('composer.recall.previous')}</span>
                   </button>
                 )}
                 {onOpenWorkspaceMentions && (
@@ -386,9 +428,7 @@ export function ChatToolbar({
                     <button
                       type='button'
                       role='menuitem'
-                      className={attachHint
-                        ? 'cx-composer-menu-item cx-composer-menu-item-stacked'
-                        : 'cx-composer-menu-item'}
+                      className='cx-composer-menu-item'
                       disabled={busy}
                       title={attachHint ?? t('attach.file')}
                       onClick={() => {
@@ -396,8 +436,8 @@ export function ChatToolbar({
                         onAttachFiles()
                       }}
                     >
-                      <span className='cx-menu-item-title'>{t('attach.file')}</span>
-                      {attachHint && <span className='cx-menu-item-note'>{attachHint}</span>}
+                      <ComposerAttachMenuIcon />
+                      <span className='cx-composer-menu-label'>{t('attach.file')}</span>
                     </button>
                   )
                   : (
@@ -409,8 +449,11 @@ export function ChatToolbar({
                       aria-disabled='true'
                       title={attachDisabledReason ?? t('attach.unavailable')}
                     >
-                      <span className='cx-menu-item-title'>{t('attach.file')}</span>
-                      <span className='cx-menu-item-note'>{attachDisabledReason ?? t('attach.unavailable')}</span>
+                      <ComposerAttachMenuIcon />
+                      <span className='cx-composer-menu-text'>
+                        <span className='cx-menu-item-title'>{t('attach.file')}</span>
+                        <span className='cx-menu-item-note'>{attachDisabledReason ?? t('attach.unavailable')}</span>
+                      </span>
                     </button>
                   )}
               </>
