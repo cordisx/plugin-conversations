@@ -49,6 +49,14 @@ type Params = {
   readonly setError: Dispatch<SetStateAction<string>>
 }
 
+export type RefreshCatalogOptions = {
+  readonly forceRuntimeCatalog?: boolean
+}
+
+export type RefreshRuntimeCatalogOptions = {
+  readonly force?: boolean
+}
+
 export function useOverviewCatalog({
   t,
   platform,
@@ -99,7 +107,29 @@ export function useOverviewCatalog({
   const failedMoreCursorRef = useRef<string | undefined>(undefined)
   const sectionCursorsRef = useRef<Map<string, { cursor?: string; exhausted: boolean }>>(new Map())
   const sectionInFlightRef = useRef<Set<string>>(new Set())
+  const hostIdRef = useRef(hostId)
   const refreshSeq = useRef(0)
+  const runtimeCatalogSeqRef = useRef(0)
+  const runtimeCatalogInFlightRef = useRef<
+    { readonly hostId: string; readonly seq: number; readonly promise: Promise<void> } | undefined
+  >(undefined)
+  const modelsListSeqRef = useRef(0)
+
+  useEffect(() => {
+    if (hostIdRef.current === hostId) return
+    hostIdRef.current = hostId
+    runtimeCatalogSeqRef.current += 1
+    runtimeCatalogInFlightRef.current = undefined
+    modelsListSeqRef.current += 1
+    const nextCache = readCachedCatalogSnapshot(hostId)
+    const nextTargets = nextCache?.runtimeTargets ?? []
+    const nextModels = nextCache?.models ?? []
+    legacyModelsRef.current = nextModels
+    runtimeTargetsRef.current = nextTargets
+    setRuntimeTargets(nextTargets)
+    setRuntimeDefaultPolicies({})
+    setModels(nextModels)
+  }, [hostId])
 
   useLiveSidebarStatusStream({
     platform,
@@ -199,19 +229,34 @@ export function useOverviewCatalog({
     }
   }
 
-  const refresh = async (append = false) => {
-    const seq = ++refreshSeq.current
-    if (!append && caps.includes('models.read')) {
-      void fetchRuntimeCatalog(platform).then(catalogResult => {
-        if (!liveRef.current || seq !== refreshSeq.current || catalogResult === undefined) return
+  const refreshRuntimeCatalog = (options?: RefreshRuntimeCatalogOptions): Promise<void> => {
+    if (!caps.includes('models.read')) return Promise.resolve()
+    const force = options?.force === true
+    const requestHostId = hostId
+    const inFlight = runtimeCatalogInFlightRef.current
+    if (!force && inFlight && inFlight.hostId === requestHostId) {
+      return inFlight.promise
+    }
+    const catalogSeq = ++runtimeCatalogSeqRef.current
+    const promise = fetchRuntimeCatalog(platform)
+      .then(catalogResult => {
+        if (
+          !liveRef.current
+          || catalogSeq !== runtimeCatalogSeqRef.current
+          || hostIdRef.current !== requestHostId
+          || catalogResult === undefined
+        ) {
+          return
+        }
         const { targets, rawCatalog } = catalogResult
+        if (targets.length === 0 && runtimeTargetsRef.current.length > 0) return
         runtimeTargetsRef.current = targets
         setRuntimeTargets(old => (areJsonValuesEqual(old, targets) ? old : targets))
         const nextPolicies = readCatalogRuntimeDefaultPolicies(rawCatalog)
         setRuntimeDefaultPolicies(old => (areJsonValuesEqual(old, nextPolicies) ? old : nextPolicies))
         const merged = mergeRuntimeTargetModels(legacyModelsRef.current, targets)
         setModels(old => (areJsonValuesEqual(old, merged) ? old : merged))
-        writeCachedCatalogSnapshot(hostId, { runtimeTargets: targets, models: merged })
+        writeCachedCatalogSnapshot(requestHostId, { runtimeTargets: targets, models: merged })
         const currentChosen = getChosenModel()
         const matchesRuntimeTarget = Boolean(
           currentChosen && targets.some(item => modelSelectionKey(item.model) === currentChosen),
@@ -224,8 +269,23 @@ export function useOverviewCatalog({
           }
         }
       })
+      .finally(() => {
+        if (runtimeCatalogInFlightRef.current?.seq === catalogSeq) {
+          runtimeCatalogInFlightRef.current = undefined
+        }
+      })
+    runtimeCatalogInFlightRef.current = { hostId: requestHostId, seq: catalogSeq, promise }
+    return promise
+  }
+
+  const refresh = async (append = false, options?: RefreshCatalogOptions) => {
+    const seq = ++refreshSeq.current
+    if (!append && caps.includes('models.read')) {
+      void refreshRuntimeCatalog({ force: options?.forceRuntimeCatalog === true })
+      const modelsSeq = ++modelsListSeqRef.current
+      const modelsHostId = hostId
       void platform.models.list().then(result => {
-        if (!liveRef.current || seq !== refreshSeq.current) return
+        if (!liveRef.current || modelsSeq !== modelsListSeqRef.current || hostIdRef.current !== modelsHostId) return
         if (!result.ok) {
           setError(diagnostic(Error(result.error.code), t))
           return
@@ -233,7 +293,7 @@ export function useOverviewCatalog({
         legacyModelsRef.current = result.value.models
         const merged = mergeRuntimeTargetModels(result.value.models, runtimeTargetsRef.current)
         setModels(old => (areJsonValuesEqual(old, merged) ? old : merged))
-        writeCachedCatalogSnapshot(hostId, { models: merged })
+        writeCachedCatalogSnapshot(modelsHostId, { models: merged })
         if (!getChosenModel() && runtimeTargetsRef.current.length === 0) {
           const advertisedDefault = result.value.models.find(item => item.isDefault) ?? result.value.models[0]
           if (advertisedDefault) {
@@ -242,7 +302,9 @@ export function useOverviewCatalog({
           }
         }
       }).catch(e => {
-        if (liveRef.current && seq === refreshSeq.current) setError(diagnostic(e, t))
+        if (liveRef.current && modelsSeq === modelsListSeqRef.current && hostIdRef.current === modelsHostId) {
+          setError(diagnostic(e, t))
+        }
       })
     }
 
@@ -415,6 +477,7 @@ export function useOverviewCatalog({
     loadingSections,
     exhaustedSections,
     refresh,
+    refreshRuntimeCatalog,
     loadMorePage,
     loadSectionSessions,
     clearFailedMoreCursor: () => {

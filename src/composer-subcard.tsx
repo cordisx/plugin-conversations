@@ -27,7 +27,13 @@ import {
 } from './host-execution-policy.js'
 import { ComposerPopover, hasHostPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
-import { findTargetForModel, pickDefaultTarget, resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
+import {
+  defaultRuntimeLabel,
+  findTargetForModel,
+  pickDefaultTarget,
+  resolveSessionRuntime,
+  type RuntimeTarget,
+} from './runtime-targets.js'
 import { key, type Ref } from './session.js'
 import type { TargetSelection } from './target-selection.js'
 import { handleListboxKeyDown } from './workspace-picker.js'
@@ -109,8 +115,9 @@ export function RuntimeIconSwitcher({
     })
   }, [open])
 
+  const resolvedActiveRuntimeLabel = defaultRuntimeLabel(activeRuntimeId, activeRuntimeLabel) ?? activeRuntimeLabel
   const accessibleLabel = hasRuntimeCatalog
-    ? `${t('runtime.short')}: ${activeRuntimeLabel ?? t('runtime.short')}`
+    ? `${t('runtime.short')}: ${resolvedActiveRuntimeLabel ?? t('runtime.short')}`
     : t('runtime.unavailable')
 
   const handlePointerDown: NonNullable<ComponentProps<'button'>['onPointerDown']> = event => {
@@ -218,6 +225,7 @@ export function RuntimeIconSwitcher({
           <div ref={listboxRef} onKeyDown={handleListboxKeyDown}>
             {runtimes.map(rt => {
               const isSelected = rt.id === activeRuntimeId
+              const optionLabel = defaultRuntimeLabel(rt.id, rt.label) ?? rt.label
               return (
                 <button
                   key={rt.id}
@@ -230,7 +238,7 @@ export function RuntimeIconSwitcher({
                 >
                   <span className='cx-option-identity'>
                     <RuntimeGlyph runtimeId={rt.id} size={16} />
-                    <span className='cx-model-option-name'>{rt.label}</span>
+                    <span className='cx-model-option-name'>{optionLabel}</span>
                   </span>
                   {isSelected && <SelectedCheck />}
                 </button>
@@ -421,13 +429,17 @@ export function ChatComposerSubcard({
     : undefined
   const fallbackSessionRuntime = !matchedTarget && chat ? resolveSessionRuntime(runtimeTargets, chat) : undefined
   const runtimes = hasRuntimeCatalog
-    ? [...new Map(runtimeTargets.map(rt => [rt.runtimeId, rt.runtimeLabel])).entries()].map(([id, label]) => ({
+    ? [...new Map(
+      runtimeTargets.map(rt => [rt.runtimeId, defaultRuntimeLabel(rt.runtimeId, rt.runtimeLabel) ?? rt.runtimeLabel]),
+    ).entries()].map(([id, label]) => ({
       id,
       label,
     }))
     : []
   const activeRuntimeId = matchedTarget?.runtimeId ?? fallbackSessionRuntime?.runtimeId
-  const activeRuntimeLabel = matchedTarget?.runtimeLabel ?? fallbackSessionRuntime?.runtimeLabel
+  const activeRuntimeLabel = matchedTarget
+    ? (defaultRuntimeLabel(matchedTarget.runtimeId, matchedTarget.runtimeLabel) ?? matchedTarget.runtimeLabel)
+    : fallbackSessionRuntime?.runtimeLabel
   const fallbackSummary = target && catalogSessions
     ? catalogSessions.find(item => key(item.ref) === key(target))
     : undefined

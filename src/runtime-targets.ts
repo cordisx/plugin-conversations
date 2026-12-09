@@ -27,8 +27,15 @@ export function defaultRuntimeLabel(runtimeId?: string, explicitLabel?: string):
   const cleanExplicit = typeof explicitLabel === 'string' && explicitLabel.trim().length > 0
     ? explicitLabel.trim().slice(0, 128)
     : undefined
-  if (cleanExplicit && cleanExplicit.toLowerCase() !== runtimeId?.toLowerCase()) return cleanExplicit
   const canonical = canonicalRuntimeId(runtimeId)
+  const lowerExplicit = cleanExplicit?.toLowerCase()
+  if (
+    cleanExplicit
+    && lowerExplicit !== runtimeId?.trim().toLowerCase()
+    && lowerExplicit !== canonical
+  ) {
+    return cleanExplicit
+  }
   if (canonical && RUNTIME_DISPLAY_LABELS[canonical]) return RUNTIME_DISPLAY_LABELS[canonical]
   return cleanExplicit ?? canonical
 }
