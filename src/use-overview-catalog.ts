@@ -18,7 +18,13 @@ import {
   pickDefaultTarget,
   type RuntimeTarget,
 } from './runtime-targets.js'
-import { CATALOG_PAGE_LIMIT, readCachedCatalogSnapshot, writeCachedCatalogSnapshot } from './session-cache.js'
+import {
+  areJsonValuesEqual,
+  areSessionListsEquivalent,
+  CATALOG_PAGE_LIMIT,
+  readCachedCatalogSnapshot,
+  writeCachedCatalogSnapshot,
+} from './session-cache.js'
 import { key } from './session.js'
 
 type Params = {
@@ -75,6 +81,8 @@ export function useOverviewCatalog({
   const legacyModelsRef = useRef<readonly CordisXModelDescriptor[]>(initialCache?.models ?? [])
   const runtimeTargetsRef = useRef<readonly RuntimeTarget[]>(initialCache?.runtimeTargets ?? [])
   runtimeTargetsRef.current = runtimeTargets
+  const sessionsRef = useRef<readonly CordisXSessionSummary[]>(sessions)
+  sessionsRef.current = sessions
   const cursorRef = useRef<string | undefined>(cursor)
   cursorRef.current = cursor
   const loadingMoreRef = useRef(false)
@@ -117,8 +125,7 @@ export function useOverviewCatalog({
       )
       : activeCatalog
 
-    let nextMergedSessions: readonly CordisXSessionSummary[] = freshCatalog
-    setSessions(old => {
+    const computeMergedSessions = (old: readonly CordisXSessionSummary[]): readonly CordisXSessionSummary[] => {
       const preservedRestored = old.filter(row =>
         !(archivedNow && Object.hasOwn(archivedNow, key(row.ref)))
         && archiveGuardRef.current.isStaleForSession(row.ref, catalogToken)
@@ -126,28 +133,30 @@ export function useOverviewCatalog({
       const base = append
         ? [...new Map([...old, ...freshCatalog].map(s => [key(s.ref), s])).values()]
         : freshCatalog
-      nextMergedSessions = mergeSessionLists(preservedRestored, base)
-      return nextMergedSessions
+      return mergeSessionLists(preservedRestored, base)
+    }
+
+    const nextMergedSessions = computeMergedSessions(sessionsRef.current)
+    sessionsRef.current = nextMergedSessions
+    setSessions(old => {
+      const next = computeMergedSessions(old)
+      return areSessionListsEquivalent(old, next) ? old : next
     })
     setCursor(nextCursor)
     cursorRef.current = nextCursor
     failedMoreCursorRef.current = undefined
     if (!append) {
-      setNativeGroups(pageMeta.nativeGroups)
-      setNativeProjects(pageMeta.nativeProjects)
+      setNativeGroups(old => (areJsonValuesEqual(old, pageMeta.nativeGroups) ? old : pageMeta.nativeGroups))
+      setNativeProjects(old => (areJsonValuesEqual(old, pageMeta.nativeProjects) ? old : pageMeta.nativeProjects))
+      writeCachedCatalogSnapshot(hostId, {
+        sessions: nextMergedSessions,
+        nextCursor,
+        nativeGroups: pageMeta.nativeGroups,
+        nativeProjects: pageMeta.nativeProjects,
+        catalogLoaded: true,
+      })
     }
     setCatalogLoaded(true)
-    writeCachedCatalogSnapshot(hostId, {
-      sessions: nextMergedSessions,
-      nextCursor,
-      ...(!append
-        ? {
-          nativeGroups: pageMeta.nativeGroups,
-          nativeProjects: pageMeta.nativeProjects,
-        }
-        : {}),
-      catalogLoaded: true,
-    })
 
     if (store && Object.keys(store.state.archivedSessions).length > 0) {
       const guardOpts = { guard: archiveGuardRef.current, token: catalogToken }
@@ -168,10 +177,11 @@ export function useOverviewCatalog({
         if (!liveRef.current || seq !== refreshSeq.current || catalogResult === undefined) return
         const { targets, rawCatalog } = catalogResult
         runtimeTargetsRef.current = targets
-        setRuntimeTargets(targets)
-        setRuntimeDefaultPolicies(readCatalogRuntimeDefaultPolicies(rawCatalog))
+        setRuntimeTargets(old => (areJsonValuesEqual(old, targets) ? old : targets))
+        const nextPolicies = readCatalogRuntimeDefaultPolicies(rawCatalog)
+        setRuntimeDefaultPolicies(old => (areJsonValuesEqual(old, nextPolicies) ? old : nextPolicies))
         const merged = mergeRuntimeTargetModels(legacyModelsRef.current, targets)
-        setModels(merged)
+        setModels(old => (areJsonValuesEqual(old, merged) ? old : merged))
         writeCachedCatalogSnapshot(hostId, { runtimeTargets: targets, models: merged })
         const currentChosen = getChosenModel()
         const matchesRuntimeTarget = Boolean(
@@ -193,7 +203,7 @@ export function useOverviewCatalog({
         }
         legacyModelsRef.current = result.value.models
         const merged = mergeRuntimeTargetModels(result.value.models, runtimeTargetsRef.current)
-        setModels(merged)
+        setModels(old => (areJsonValuesEqual(old, merged) ? old : merged))
         writeCachedCatalogSnapshot(hostId, { models: merged })
         if (!getChosenModel() && runtimeTargetsRef.current.length === 0) {
           const advertisedDefault = result.value.models.find(item => item.isDefault) ?? result.value.models[0]
@@ -215,7 +225,7 @@ export function useOverviewCatalog({
     const catalogToken = archiveGuardRef.current.captureSnapshot()
     const list = await listTasksPaginated(platform, {
       limit: CATALOG_PAGE_LIMIT,
-      ...(append && cursorRef.current ? { cursor: cursorRef.current } : {}),
+      ...(append && cursorRef.current ? { cursor: cursorRef.current } : { includePinned: true }),
     })
     if (!liveRef.current || seq !== refreshSeq.current) return
     if (list.ok) {

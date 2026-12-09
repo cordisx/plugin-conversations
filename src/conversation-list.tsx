@@ -2,8 +2,6 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'co
 import type { CordisXModelDescriptor, CordisXSessionSummary } from 'cordisx/contracts'
 import { Button, Icon } from 'cordisx/ui'
 import { ModelGlyph, RuntimeGlyph, SectionChevron } from './brand-icons.js'
-import { computeDropTarget, type DropCardMetric, type DropSectionMetric, type DropTarget } from './card-gestures.js'
-import { attachListDragController } from './card-gesture-controller.js'
 import { ArchivedList } from './archived-list.js'
 import { ConversationCard } from './conversation-card.js'
 import { type CardMenuAnchor, ConversationCardMenu } from './conversation-card-menu.js'
@@ -13,6 +11,13 @@ import { ComposerPopover } from './host-popover.js'
 import { ListToolbar } from './list-toolbar.js'
 import type { Copy } from './locales.js'
 import { SidebarContextMenu, type SidebarContextMenuState } from './sidebar-context-menu.js'
+import { SidebarExpandMoreRow } from './sidebar-expand-more-row.js'
+import {
+  computeExpandGroupAction,
+  type GroupVisibleLimits,
+  resolveVisibleSlice,
+  shouldShowListLoadMoreFooter,
+} from './sidebar-group-pagination.js'
 import {
   applyDisplayRulesToSections,
   isGroupInWhitelist,
@@ -39,14 +44,7 @@ import { displayTitle } from './prefix.js'
 import { resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
 import { resolveSessionControlCapabilities } from './session-menu-actions.js'
 import { key, type Ref } from './session.js'
-
-type ActiveDrag = {
-  readonly session: CordisXSessionSummary
-  readonly sessionKey: string
-  readonly sourceSectionId: string
-  readonly pointerId: number
-  readonly dropTarget: DropTarget | null
-}
+import { useConversationListDrag } from './use-conversation-list-drag.js'
 
 type OpenCardMenu = {
   readonly session: CordisXSessionSummary
@@ -198,18 +196,13 @@ export function ConversationList({
   const [rulesBypass, setRulesBypass] = useState(false)
   const [rulesDialogOpen, setRulesDialogOpen] = useState(false)
   const [pendingDeleteSession, setPendingDeleteSession] = useState<CordisXSessionSummary | null>(null)
-  const [activeDrag, setActiveDrag] = useState<ActiveDrag | null>(null)
+  const [expandedLimits, setExpandedLimits] = useState<GroupVisibleLimits>({})
+  const [loadingExpandTarget, setLoadingExpandTarget] = useState<string | null>(null)
 
   const sidebarRef = useRef<HTMLElement>(null)
   const renameInputRef = useRef<HTMLInputElement>(null)
   const listScrollRef = useRef<HTMLDivElement>(null)
-  const loadMoreSentinelRef = useRef<HTMLDivElement>(null)
   const savedScrollTopRef = useRef(0)
-  const activeDragRef = useRef<ActiveDrag | null>(null)
-  const dragCleanupRef = useRef<(() => void) | null>(null)
-  const onLoadMoreRef = useRef(onLoadMore)
-  onLoadMoreRef.current = onLoadMore
-  activeDragRef.current = activeDrag
 
   const rawSections = buildConversationSections({
     sessions,
@@ -269,125 +262,25 @@ export function ConversationList({
     })
   }, [renamingGroupId])
 
-  // Infinite scroll cursor pagination via IntersectionObserver.
   useEffect(() => {
-    if (archivedOpen || !hasMore || loadingMore) return
-    const sentinel = loadMoreSentinelRef.current
-    const root = listScrollRef.current
-    const Observer = sentinel?.ownerDocument.defaultView?.IntersectionObserver
-    if (!sentinel || !Observer) return
-    const observer = new Observer(
-      entries => {
-        if (entries.some(entry => entry.isIntersecting)) {
-          onLoadMoreRef.current()
-        }
-      },
-      { root, rootMargin: '180px 0px' },
-    )
-    observer.observe(sentinel)
-    return () => observer.disconnect()
-  }, [archivedOpen, hasMore, loadingMore, sessions.length, sections.length])
-
-  const measureDropTarget = (clientY: number): DropTarget | null => {
-    const container = listScrollRef.current
-    if (!container) return null
-    const sectionMetrics: DropSectionMetric[] = []
-    for (const el of Array.from(container.querySelectorAll<HTMLElement>('[data-drop-section]'))) {
-      const sectionId = el.dataset.dropSection
-      if (!sectionId) continue
-      const rect = el.getBoundingClientRect()
-      const itemCount = Number(el.dataset.sectionCount ?? '0')
-      sectionMetrics.push({ sectionId, top: rect.top, bottom: rect.bottom, itemCount })
-    }
-    const cardMetrics: DropCardMetric[] = []
-    for (const el of Array.from(container.querySelectorAll<HTMLElement>('[data-drop-card="true"]'))) {
-      const sectionId = el.dataset.sectionId
-      const cardIndex = Number(el.dataset.cardIndex ?? '-1')
-      if (!sectionId || !Number.isFinite(cardIndex) || cardIndex < 0) continue
-      const rect = el.getBoundingClientRect()
-      cardMetrics.push({ sectionId, cardIndex, top: rect.top, bottom: rect.bottom })
-    }
-    return computeDropTarget(clientY, sectionMetrics, cardMetrics)
-  }
+    if (!loadingMore) setLoadingExpandTarget(null)
+  }, [loadingMore])
 
   useEffect(() => {
-    const container = listScrollRef.current
-    if (!container) return
-    const onScrollTouchMove = (event: TouchEvent) => {
-      if (activeDragRef.current && event.cancelable) event.preventDefault()
-    }
-    container.addEventListener('touchmove', onScrollTouchMove, { passive: false })
-    return () => {
-      container.removeEventListener('touchmove', onScrollTouchMove)
-      dragCleanupRef.current?.()
-      dragCleanupRef.current = null
-      activeDragRef.current = null
-    }
-  }, [archivedOpen])
+    setExpandedLimits({})
+    setLoadingExpandTarget(null)
+  }, [org.groupMode])
 
-  const finishDrag = (commit: boolean) => {
-    dragCleanupRef.current?.()
-    dragCleanupRef.current = null
-    const current = activeDragRef.current
-    if (!current) return
-    activeDragRef.current = null
-    setActiveDrag(null)
-    if (!commit || !current.dropTarget) return
-    const targetSection = sectionsRef.current.find(s => s.id === current.dropTarget!.sectionId)
-      ?? sectionsRef.current.flatMap(s => s.children ?? []).find(s => s.id === current.dropTarget!.sectionId)
-    if (!targetSection) return
-    onMoveSession({
-      ref: current.session.ref,
-      sourceSectionId: current.sourceSectionId,
-      targetSectionId: current.dropTarget.sectionId,
-      targetIndex: current.dropTarget.index,
-      visibleKeysInTarget: targetSection.items.map(item => key(item.ref)),
-      nativePinned: readNativeSessionMetadata(current.session).pinned,
-      hasNativeBucket: hasNativeBucketMetadata(current.session),
-    })
-  }
-
-  const startCardDrag = (
-    session: CordisXSessionSummary,
-    canonical: string,
-    sourceSectionId: string,
-    pointerId: number,
-    y: number,
-  ) => {
-    dragCleanupRef.current?.()
-    setSwipedCardId(null)
-    setOpenCardMenu(null)
-    const nextDrag: ActiveDrag = {
-      session,
-      sessionKey: canonical,
-      sourceSectionId,
-      pointerId,
-      dropTarget: measureDropTarget(y),
-    }
-    activeDragRef.current = nextDrag
-    setActiveDrag(nextDrag)
-    dragCleanupRef.current = attachListDragController({
-      win: window,
-      scrollContainer: listScrollRef.current,
-      pointerId,
-      onMove: clientY => {
-        const container = listScrollRef.current
-        if (container) {
-          const rect = container.getBoundingClientRect()
-          if (clientY < rect.top + 36) container.scrollTop -= 12
-          else if (clientY > rect.bottom - 36) container.scrollTop += 12
-        }
-        const nextTarget = measureDropTarget(clientY)
-        const current = activeDragRef.current
-        if (!current) return
-        const updated = { ...current, dropTarget: nextTarget }
-        activeDragRef.current = updated
-        setActiveDrag(updated)
-      },
-      onCommit: () => finishDrag(true),
-      onCancel: () => finishDrag(false),
-    })
-  }
+  const { activeDrag, startCardDrag } = useConversationListDrag({
+    listScrollRef,
+    sectionsRef,
+    archivedOpen,
+    onBeforeStartDrag: () => {
+      setSwipedCardId(null)
+      setOpenCardMenu(null)
+    },
+    onMoveSession,
+  })
 
   const submitRename = (groupId: string) => {
     const clean = renameDraft.trim()
@@ -428,16 +321,54 @@ export function ConversationList({
   )
   const sectionIds = sections.flatMap(s => [s.id, ...(s.children?.map(c => c.id) ?? [])])
   const showInitialLoading = !unavailable && !catalogLoaded && sessions.length === 0
+  const searchActive = filter.trim().length > 0
+  const showListLoadMoreFooter = shouldShowListLoadMoreFooter({
+    sections,
+    expandedLimits,
+    hasMore,
+    searchActive,
+  })
 
-  const renderSectionItems = (section: ConversationSection, orderedKeys: readonly string[]) => (
+  const handleExpandGroup = (sectionId: string, totalLoaded: number) => {
+    const outcome = computeExpandGroupAction({
+      sectionId,
+      totalLoaded,
+      expandedLimits,
+      hasMore,
+      loadingMore,
+    })
+    setExpandedLimits(outcome.nextLimits)
+    if (outcome.shouldLoadMore) {
+      setLoadingExpandTarget(sectionId)
+      onClearLoadMoreFailure?.()
+      onLoadMore()
+    }
+  }
+
+  const handleExpandListFooter = () => {
+    if (!hasMore || loadingMore) return
+    setLoadingExpandTarget('__list_footer__')
+    onClearLoadMoreFailure?.()
+    onLoadMore()
+  }
+
+  const isTargetLoading = (targetId: string) =>
+    loadingMore && (loadingExpandTarget === targetId || loadingExpandTarget === null)
+
+  const renderSectionItems = (
+    section: ConversationSection,
+    visibleItems: readonly CordisXSessionSummary[],
+    orderedKeys: readonly string[],
+    showExpandMore: boolean,
+  ) => (
     <div className='cx-group-items'>
-      {section.items.length === 0
+      {visibleItems.length === 0
         ? (
           <p className='cx-group-empty-drop'>
             {t('group.empty')}
           </p>
         )
-        : section.items.map((session, index) => {
+        : visibleItems.map((session, index) => {
           const canonical = key(session.ref)
           const cardInstanceId = `${section.id}::${canonical}`
           const meta = org.sessions[canonical]
@@ -452,8 +383,8 @@ export function ConversationList({
           const dropIndicator = activeDrag?.dropTarget?.sectionId === section.id
             ? (activeDrag.dropTarget.index === index
               ? 'before'
-              : index === section.items.length - 1
-                  && activeDrag.dropTarget.index >= section.items.length
+              : index === visibleItems.length - 1
+                  && activeDrag.dropTarget.index >= visibleItems.length
               ? 'after'
               : null)
             : null
@@ -478,7 +409,7 @@ export function ConversationList({
               canTaskControl={canArchiveOrRestoreCard}
               canDrag={true}
               canMoveUp={index > 0}
-              canMoveDown={index < section.items.length - 1}
+              canMoveDown={index < visibleItems.length - 1}
               busy={busy}
               onSelect={() => {
                 setSwipedCardId(null)
@@ -505,6 +436,15 @@ export function ConversationList({
             />
           )
         })}
+      {showExpandMore && (
+        <SidebarExpandMoreRow
+          t={t}
+          kind='group'
+          sectionId={section.id}
+          loading={isTargetLoading(section.id)}
+          onClick={() => handleExpandGroup(section.id, section.items.length)}
+        />
+      )}
     </div>
   )
 
@@ -594,14 +534,6 @@ export function ConversationList({
             data-dragging={activeDrag ? 'true' : undefined}
             onScroll={event => {
               savedScrollTopRef.current = event.currentTarget.scrollTop
-              const el = event.currentTarget
-              const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-              if (distanceFromBottom > 240) {
-                onClearLoadMoreFailure?.()
-              }
-              if (hasMore && !loadingMore && distanceFromBottom <= 180) {
-                onLoadMoreRef.current()
-              }
             }}
             onClick={() => {
               if (swipedCardId) setSwipedCardId(null)
@@ -609,7 +541,9 @@ export function ConversationList({
             onContextMenu={event => {
               if (event.shiftKey) return
               const target = event.target instanceof Element ? event.target : null
-              if (target?.closest('.cx-conversation-item, .cx-group-header, input, textarea')) return
+              if (target?.closest('.cx-conversation-item, .cx-group-header, .cx-group-expand-more, input, textarea')) {
+                return
+              }
               event.preventDefault()
               setOpenCardMenu(null)
               setSidebarContextMenu({ kind: 'blank', x: event.clientX, y: event.clientY })
@@ -637,9 +571,29 @@ export function ConversationList({
               : sections.map(section => {
                 const orderedKeys = section.items.map(item => key(item.ref))
                 const isProjectRoot = section.kind === 'project-root' && Boolean(section.children?.length)
-                const projectChildCount = section.children?.length ?? 0
-                const projectSessionCount = section.children?.reduce((sum, child) => sum + child.items.length, 0) ?? 0
-                const badgeCount = isProjectRoot ? projectChildCount : section.items.length
+                const projectRootSlice = isProjectRoot && section.children
+                  ? resolveVisibleSlice({
+                    sectionId: section.id,
+                    sectionKind: section.kind,
+                    items: section.children,
+                    expandedLimits,
+                    hasMore,
+                    searchActive,
+                  })
+                  : undefined
+                const itemSlice = isProjectRoot
+                  ? undefined
+                  : resolveVisibleSlice({
+                    sectionId: section.id,
+                    sectionKind: section.kind,
+                    items: section.items,
+                    expandedLimits,
+                    hasMore,
+                    searchActive,
+                  })
+                const dropSectionCount = isProjectRoot
+                  ? (projectRootSlice?.visible.length ?? 0)
+                  : (itemSlice?.visible.length ?? 0)
                 const isDropSectionTarget = activeDrag?.dropTarget?.sectionId === section.id
                 const isRenaming = section.groupId !== undefined && renamingGroupId === section.groupId
                 return (
@@ -649,7 +603,7 @@ export function ConversationList({
                     data-depth='1'
                     data-drop-section={isProjectRoot ? undefined : section.id}
                     data-section-kind={section.kind}
-                    data-section-count={badgeCount}
+                    data-section-count={dropSectionCount}
                     data-drop-over={isDropSectionTarget && section.items.length === 0 ? 'true' : undefined}
                   >
                     <div
@@ -698,18 +652,8 @@ export function ConversationList({
                               type='button'
                               className='cx-group-toggle'
                               aria-expanded={!section.collapsed}
-                              aria-label={isProjectRoot
-                                ? `${section.label} (${projectChildCount} ${
-                                  t('rules.projects.count')
-                                } · ${projectSessionCount})`
-                                : `${section.label} (${section.items.length})`}
-                              title={isProjectRoot
-                                ? `${section.label} · ${projectChildCount} ${
-                                  t('rules.projects.count')
-                                } (${projectSessionCount})`
-                                : section.projectPath
-                                ? `${section.label} · ${section.projectPath}`
-                                : section.label}
+                              aria-label={section.label}
+                              title={section.projectPath ? `${section.label} · ${section.projectPath}` : section.label}
                               onClick={() => onToggleSectionCollapsed(section.id)}
                             >
                               <span className='cx-group-icon-slot' aria-hidden='true'>
@@ -717,7 +661,6 @@ export function ConversationList({
                               </span>
                               <span className='cx-group-heading'>
                                 <span className='cx-group-title'>{section.label}</span>
-                                <span className='cx-group-count'>{badgeCount}</span>
                                 <SectionChevron collapsed={section.collapsed} />
                               </span>
                             </button>
@@ -785,10 +728,18 @@ export function ConversationList({
                         )}
                     </div>
 
-                    {!section.collapsed && isProjectRoot && section.children && (
+                    {!section.collapsed && isProjectRoot && section.children && projectRootSlice && (
                       <div className='cx-project-tree-children'>
-                        {section.children.map(child => {
+                        {projectRootSlice.visible.map(child => {
                           const childOrderedKeys = child.items.map(item => key(item.ref))
+                          const childSlice = resolveVisibleSlice({
+                            sectionId: child.id,
+                            sectionKind: child.kind,
+                            items: child.items,
+                            expandedLimits,
+                            hasMore,
+                            searchActive,
+                          })
                           const childDropTarget = activeDrag?.dropTarget?.sectionId === child.id
                           return (
                             <section
@@ -797,7 +748,7 @@ export function ConversationList({
                               data-depth='2'
                               data-drop-section={child.id}
                               data-section-kind={child.kind}
-                              data-section-count={child.items.length}
+                              data-section-count={childSlice.visible.length}
                               data-drop-over={childDropTarget && child.items.length === 0 ? 'true' : undefined}
                             >
                               <div
@@ -819,7 +770,7 @@ export function ConversationList({
                                   type='button'
                                   className='cx-group-toggle'
                                   aria-expanded={!child.collapsed}
-                                  aria-label={`${child.label} (${child.items.length})`}
+                                  aria-label={child.label}
                                   title={child.projectPath ? `${child.label} · ${child.projectPath}` : child.label}
                                   onClick={() =>
                                     onToggleSectionCollapsed(child.id)}
@@ -829,34 +780,46 @@ export function ConversationList({
                                   </span>
                                   <span className='cx-group-heading'>
                                     <span className='cx-group-title'>{child.label}</span>
-                                    <span className='cx-group-count'>{child.items.length}</span>
                                     <SectionChevron collapsed={child.collapsed} />
                                   </span>
                                 </button>
                               </div>
-                              {!child.collapsed && renderSectionItems(child, childOrderedKeys)}
+                              {!child.collapsed
+                                && renderSectionItems(
+                                  child,
+                                  childSlice.visible,
+                                  childOrderedKeys,
+                                  childSlice.showExpandMore,
+                                )}
                             </section>
                           )
                         })}
+                        {projectRootSlice.showExpandMore && (
+                          <SidebarExpandMoreRow
+                            t={t}
+                            kind='project-root'
+                            sectionId={section.id}
+                            loading={isTargetLoading(section.id)}
+                            onClick={() => handleExpandGroup(section.id, section.children!.length)}
+                          />
+                        )}
                       </div>
                     )}
 
-                    {!section.collapsed && !isProjectRoot && renderSectionItems(section, orderedKeys)}
+                    {!section.collapsed && !isProjectRoot && itemSlice
+                      && renderSectionItems(section, itemSlice.visible, orderedKeys, itemSlice.showExpandMore)}
                   </section>
                 )
               })}
 
-            {hasMore && (
-              <div
-                ref={loadMoreSentinelRef}
-                className='cx-list-scroll-sentinel'
-                data-loading={loadingMore ? 'true' : undefined}
-                role={loadingMore ? 'status' : undefined}
-                aria-label={loadingMore ? t('list.loading.more') : undefined}
-                aria-hidden={!loadingMore || undefined}
-              >
-                {loadingMore && <span className='cx-list-loading-bar' />}
-              </div>
+            {showListLoadMoreFooter && (
+              <SidebarExpandMoreRow
+                t={t}
+                kind='list'
+                sectionId='__list_footer__'
+                loading={isTargetLoading('__list_footer__')}
+                onClick={handleExpandListFooter}
+              />
             )}
           </div>
         )}

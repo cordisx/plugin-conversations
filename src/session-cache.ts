@@ -273,6 +273,58 @@ export function mergePaginatedTurns(
   return reconcileHostTurns(combined, pendingQuestions)
 }
 
+export function areJsonValuesEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  try {
+    return JSON.stringify(a) === JSON.stringify(b)
+  } catch {
+    return false
+  }
+}
+
+function sessionFingerprint(session: CordisXSessionSummary): string {
+  const native = readNativeSessionMetadata(session)
+  const rec = session as unknown as Record<string, unknown>
+  return JSON.stringify([
+    key(session.ref),
+    session.hostId,
+    session.title ?? '',
+    session.state,
+    session.cwd ?? '',
+    session.updatedAt ?? '',
+    session.createdAt ?? '',
+    session.model.providerId,
+    session.model.modelId,
+    rec.activeTurn === true,
+    rec.pendingApproval === true,
+    rec.lastTurnState ?? '',
+    rec.connectionState ?? '',
+    native.runtimeId ?? '',
+    native.runtimeLabel ?? '',
+    native.pinned,
+    native.pinnedOrder ?? null,
+    native.archived,
+    native.projectId ?? '',
+    native.projectName ?? '',
+    native.groupId ?? '',
+    native.groupName ?? '',
+    native.groupOrder ?? null,
+    native.preview ?? '',
+  ])
+}
+
+export function areSessionListsEquivalent(
+  a: readonly CordisXSessionSummary[],
+  b: readonly CordisXSessionSummary[],
+): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    if (sessionFingerprint(a[i]!) !== sessionFingerprint(b[i]!)) return false
+  }
+  return true
+}
+
 export function resetConversationSwrCacheForTests(): void {
   memoryCatalogByHost.clear()
   memoryChatsByHost.clear()

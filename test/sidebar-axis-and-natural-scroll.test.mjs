@@ -23,15 +23,17 @@ test('natural scroll pagination removes manual load buttons and counters while p
   assert.match(chatHistorySrc, /const delta = el\.scrollHeight - restore\.prevHeight/u)
   assert.match(chatHistorySrc, /failedBeforeCursorRef/u)
 
-  // No manual "更多会话" button in sidebar session list; natural bottom sentinel + scroll threshold.
-  assert.doesNotMatch(listSrc, /t\('more'\)|cx-list-more/u)
-  assert.match(listSrc, /cx-list-scroll-sentinel/u)
-  assert.match(listSrc, /IntersectionObserver/u)
-  assert.match(listSrc, /distanceFromBottom <= 180/u)
+  // Sidebar session list avoids runaway auto-pagination on open and uses explicit on-demand Expand More rows.
+  assert.doesNotMatch(
+    listSrc,
+    /t\('more'\)|cx-list-more|cx-list-scroll-sentinel|IntersectionObserver|distanceFromBottom <= 180/u,
+  )
+  assert.match(listSrc, /SidebarExpandMoreRow/u)
+  assert.match(listSrc, /resolveVisibleSlice/u)
   assert.match(catalogSrc, /failedMoreCursorRef/u)
 })
 
-test('sidebar group headers render 16px leading icons for all section kinds, crisp 1.5px stroke trailing chevrons, and indented child rows', async () => {
+test('sidebar group headers render 16px leading icons for all section kinds, crisp 1.5px stroke trailing chevrons without counts, and indented child rows', async () => {
   const brandIconsSrc = await readFile(new URL('../src/brand-icons.tsx', import.meta.url), 'utf8')
   const listSrc = await readFile(new URL('../src/conversation-list.tsx', import.meta.url), 'utf8')
   const toolbarSrc = await readFile(new URL('../src/list-toolbar.tsx', import.meta.url), 'utf8')
@@ -39,8 +41,9 @@ test('sidebar group headers render 16px leading icons for all section kinds, cri
   const toolbarCss = await readFile(new URL('../src/list-toolbar.css', import.meta.url), 'utf8')
   const listCss = await readFile(new URL('../src/conversation-list.css', import.meta.url), 'utf8')
 
-  // Ugly solid triangle character is gone; replaced by 1.5px rounded-stroke SectionChevron placed after title + count.
-  assert.doesNotMatch(listSrc, /▾|▸/u)
+  // Solid triangle character and numeric group counts are gone; 1.5px rounded-stroke SectionChevron sits directly after title.
+  assert.doesNotMatch(listSrc, /▾|▸|cx-group-count/u)
+  assert.doesNotMatch(listCss, /\.cx-group-count\b/u)
   assert.match(brandIconsSrc, /export function SectionChevron/u)
   assert.match(
     brandIconsSrc,
@@ -48,7 +51,7 @@ test('sidebar group headers render 16px leading icons for all section kinds, cri
   )
   assert.match(
     listSrc,
-    /cx-group-icon-slot[\s\S]*?cx-group-heading[\s\S]*?cx-group-title[\s\S]*?cx-group-count[\s\S]*?<SectionChevron/u,
+    /cx-group-icon-slot[\s\S]*?cx-group-heading[\s\S]*?cx-group-title[\s\S]*?<SectionChevron/u,
   )
 
   // Recent / ungrouped section renders crisp 16px clock icon; every section kind renders a 16px leading icon.

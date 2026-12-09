@@ -33,6 +33,7 @@ export const organizationStrings = {
   'groups.collapse.all': ['全部折叠', 'Collapse all'],
   'group.expand.one': ['展开此分组', 'Expand this group'],
   'group.collapse.one': ['折叠此分组', 'Collapse this group'],
+  'group.expand.more': ['展开更多', 'Show more'],
   'group.hide.one': ['隐藏此分组', 'Hide this group'],
   'refresh.list': ['刷新会话列表', 'Refresh chat list'],
   'card.pin': ['置顶', 'Pin'],
