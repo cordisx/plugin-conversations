@@ -662,8 +662,6 @@ export function ChatPane(
                 chat={displayedChat}
                 error={error}
                 logRef={logRef}
-                retryDisabled={busy || !!draft.text || !!draft.note || composerQuotes.quotes.length > 0
-                  || !!book?.data.receipt || !!continuation}
                 busy={busy}
                 hasOlderTurns={history.hasOlderTurns}
                 loadingOlder={history.loadingOlder}
@@ -679,7 +677,6 @@ export function ChatPane(
                   stickBottom.current = stick
                 }}
                 onActiveEntryChange={timelineNav.setActiveEntryId}
-                onRetryDraft={edit}
                 onCopyMessage={handleCopyMessage}
                 onQuoteMessage={composerQuotes.handleQuoteMessage}
                 onCommentMessage={handleCommentMessage}

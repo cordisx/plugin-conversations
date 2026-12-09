@@ -1,6 +1,6 @@
 import type { CordisXPlatform, CordisXSessionProjection } from 'cordisx/contracts'
 import { type KeyboardEvent as ReactKeyboardEvent, type RefObject, useEffect, useRef, useState } from 'cordisx/react'
-import { Button, Icon } from 'cordisx/ui'
+import { Icon } from 'cordisx/ui'
 import { type ActivityContextMenuRequest, ActivityRunGroup } from './activity-run-group.js'
 import { buildActivityContextMenuItems, buildMessageContextMenuItems } from './chat-context-menu-builders.js'
 import { resolveTurnCodexStructuredItems } from './codex-structured-comments.js'
@@ -42,7 +42,7 @@ import {
   resolveTimestampLocale,
 } from './message-timestamp.js'
 import { caption, type Field, parseMessage } from './prefix.js'
-import type { Draft, Ref } from './session.js'
+import type { Ref } from './session.js'
 import { resolveLastTurnMessageItemId } from './trace-analytics.js'
 import { type MessageMultiSelectController, shouldShowInlineMessageActionBar } from './use-message-multiselect.js'
 import {
@@ -70,7 +70,6 @@ type Props = {
   readonly chat?: CordisXSessionProjection
   readonly error: string
   readonly logRef: RefObject<HTMLDivElement | null>
-  readonly retryDisabled: boolean
   readonly busy: boolean
   readonly hasOlderTurns?: boolean
   readonly loadingOlder?: boolean
@@ -81,7 +80,6 @@ type Props = {
   readonly onClearOlderLoadFailure?: () => void
   readonly onScrollStickChange: (stickBottom: boolean) => void
   readonly onActiveEntryChange?: (entryId: string | undefined) => void
-  readonly onRetryDraft: (draft: Draft) => void
   readonly onCopyMessage: (text: string) => void
   readonly onQuoteMessage: (input: {
     readonly excerpt: string
@@ -108,7 +106,6 @@ export function ChatTurnList({
   chat,
   error,
   logRef,
-  retryDisabled,
   busy,
   hasOlderTurns = false,
   loadingOlder = false,
@@ -119,7 +116,6 @@ export function ChatTurnList({
   onClearOlderLoadFailure,
   onScrollStickChange,
   onActiveEntryChange,
-  onRetryDraft,
   onCopyMessage,
   onQuoteMessage,
   onCommentMessage,
@@ -499,10 +495,7 @@ export function ChatTurnList({
                 ))}
                 {chat.turns.length === 0 && <p className='cx-log-empty'>{t('no.messages')}</p>}
                 {chat.turns.map(turn => {
-                  const retryableText = (turn.state === 'failed' || turn.state === 'interrupted')
-                    ? turn.items.findLast(i => i.kind === 'user-message' && Boolean(i.text?.trim()))?.text
-                    : undefined
-                  const showFooter = turn.state !== 'completed' || !!retryableText
+                  const showFooter = turn.state !== 'completed'
                   const segments = foldFinishedTurnSegments(turn.items, turn.state, foldingRules, mcpAppItemIds)
                   const codexUserViews = resolveTurnCodexStructuredItems(turn.items)
                   const lastRunIndex = segments.findLastIndex(segment => segment.kind === 'activity-run')
@@ -927,16 +920,6 @@ export function ChatTurnList({
                       {showFooter && (
                         <div className='cx-turn-footer'>
                           <span className='cx-turn-state' data-state={turn.state}>{stateLabel(turn.state, t)}</span>
-                          {retryableText && (
-                            <Button
-                              variant='secondary'
-                              disabled={retryDisabled}
-                              onClick={() =>
-                                onRetryDraft({ text: extractMessageCopyBody(retryableText).body, note: '' })}
-                            >
-                              {t('retry.draft')}
-                            </Button>
-                          )}
                         </div>
                       )}
                     </section>
