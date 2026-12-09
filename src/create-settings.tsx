@@ -63,9 +63,7 @@ export function CreateSettings({ t, model, choices, setChoices }: {
   setChoices: (c: Choices) => void
 }) {
   const features = model.features ?? []
-  if (!features.includes('creation-settings/v1')) {
-    return <p className='cx-notice cx-notice-subtle'>{t(model.hostId === 'agy-local' ? 'agy.tools' : 'defaults')}</p>
-  }
+  if (!features.includes('creation-settings/v1')) return null
   const efforts = features.filter(f => f.startsWith('reasoning-effort/')).map(f => f.slice('reasoning-effort/'.length))
   const hasMcp = features.includes('restrict-configured-mcp/v1')
   return (
@@ -115,7 +113,6 @@ export function CreateSettings({ t, model, choices, setChoices }: {
           />
         </label>
       )}
-      <small className='cx-chat-caption'>{t(model.hostId === 'agy-local' ? 'agy.tools' : 'builtins.host')}</small>
     </div>
   )
 }

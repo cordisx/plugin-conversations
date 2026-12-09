@@ -849,9 +849,6 @@ export function ChatTurnList({
                       {showFooter && (
                         <div className='cx-turn-footer'>
                           <span className='cx-turn-state' data-state={turn.state}>{stateLabel(turn.state, t)}</span>
-                          {turn.state === 'in-progress' && (
-                            <span className='cx-chat-caption'>{t('native.approvals')}</span>
-                          )}
                           {retryableText && (
                             <Button
                               variant='secondary'

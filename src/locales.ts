@@ -270,7 +270,6 @@ const strings = {
     'I checked the history. Unlock sending',
   ],
   'action.pending': ['正在处理操作，请稍候。', 'Processing your action. Please wait.'],
-  'draft.restored': ['已恢复草稿，可核对后发送或排队。', 'Draft restored. Review it before sending or queuing.'],
   'queue.paused': ['已暂停，核对后手动发送 ·', 'Paused. Review before sending manually ·'],
   'queued': [
     '待发送 ·',

@@ -240,9 +240,6 @@ export function CreateTargetMenus({
                   onChange: onSelectFastMode,
                 }
                 : undefined}
-              note={efforts.length === 0
-                ? t(selectedModel.hostId === 'agy-local' ? 'agy.tools' : 'defaults')
-                : undefined}
               onChange={onSelectEffort}
             />
           )

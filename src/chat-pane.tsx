@@ -93,8 +93,7 @@ export function ChatPane(
   }: ChatPaneProps,
 ) {
   const [book, setBook] = useState<Notebook>()
-  const [restoredDraft, showRestoredDraft] = useState(false),
-    [noteOpen, setNoteOpen] = useState(false),
+  const [noteOpen, setNoteOpen] = useState(false),
     [reselectNotice, setReselectNotice] = useState(false)
   const [draft, setDraft] = useState<Draft>({ text: '', note: '' }),
     [error, showError] = useState(initialNotice ?? ''),
@@ -148,7 +147,6 @@ export function ChatPane(
     disabled: busy,
     live: () => alive.current,
     onError: showError,
-    onClearRestoredDraft: () => showRestoredDraft(false),
     onFocusComposer: focusComposer,
   })
   const sync = () => {
@@ -171,9 +169,6 @@ export function ChatPane(
       messageAnnotations.loadFromBook(b)
       composerQuotes.loadFromBook(b)
       targetState.loadFromBook(b)
-      showRestoredDraft(
-        !!(b.data.draft.text || b.data.draft.note || b.data.annotations?.length || b.data.quotes?.length),
-      )
       const c = await read()
       if (current) {
         liveTurn.markInitialReadOk()
@@ -226,7 +221,6 @@ export function ChatPane(
   }
   const saveDraftState = (d: Draft) => {
     setDraft(d)
-    showRestoredDraft(false)
     if (book) {
       void book.saveDraft(d).catch(e => {
         if (alive.current) showError(diagnostic(e, t))
@@ -352,7 +346,6 @@ export function ChatPane(
     live: () => alive.current,
     onApplyDraft: nextDraft => {
       setDraft(nextDraft)
-      showRestoredDraft(false)
     },
     onRestoreCommentTarget: nextTarget => {
       if (nextTarget) messageAnnotations.openForTarget(nextTarget)
@@ -396,7 +389,6 @@ export function ChatPane(
       if (book.data.creationUnverified) throw Error('unverified.session')
       if (book.data.receipt) throw Error('outstanding')
       if (overrideText === undefined && (composerFiles.reading || composerFiles.pasteRejectionBlocked)) return
-      showRestoredDraft(false)
       setReselectNotice(false)
       recall.resetRecall()
       editAsDraft.clearAll()
@@ -752,7 +744,6 @@ export function ChatPane(
                     pendingTargetInfo={pendingTargetInfo}
                     running={!!run}
                     busy={busy}
-                    restoredDraft={restoredDraft}
                     canRestoreStashedDraft={recall.canRestoreStashedDraft}
                     editDraftConflict={editAsDraft.pendingConflict}
                     canUndoEditDraft={editAsDraft.canUndo}

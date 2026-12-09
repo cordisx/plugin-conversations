@@ -214,9 +214,7 @@ export function ChatHeader({
     if (live()) onDeletedSession?.(chat.ref)
   }
 
-  const hasNotices = !!(
-    error || creationUnverified || chat?.hostId === 'agy-local' || unsupportedQuestion
-  )
+  const hasNotices = !!(error || creationUnverified || unsupportedQuestion)
 
   return (
     <div className='cx-chat-top'>
@@ -404,7 +402,6 @@ export function ChatHeader({
         <div className='cx-chat-notices'>
           {error && <p className='cx-notice cx-notice-danger' role='alert'>{error}</p>}
           {creationUnverified && <p className='cx-notice cx-notice-warn' role='status'>{t('unverified.session')}</p>}
-          {chat?.hostId === 'agy-local' && <p className='cx-notice cx-notice-subtle'>{t('agy.tools')}</p>}
           {unsupportedQuestion && <p className='cx-notice cx-notice-warn' role='status'>{t('question.native')}</p>}
         </div>
       )}
