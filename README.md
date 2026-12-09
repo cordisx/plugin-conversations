@@ -52,6 +52,6 @@ The first-line format and portable producer/reader are specified in [Message ori
 
 ## Development and compatibility
 
-Conversations `1.0.0` targets CordisX Host `^1.0.0` and `@cordisx/protocol` `^1.0.0`. Run `npm ci --include=dev`, `npm run check`, `npm run lint:css` and `npm run dev:dry-run`. The source entry is `src/plugin-conversations.tsx`. Use an isolated development Host for live verification. The plugin requires a connected provider and its actual permissions. On Hosts without a usable exact-generation binding, a visible model may still be unavailable for creation or sending. A read-only Host may expose only the catalog or history.
+Conversations `1.0.1` targets CordisX Host `^1.0.0` and `@cordisx/protocol` `^1.0.0`. Run `npm ci --include=dev`, `npm run check`, `npm run lint:css` and `npm run dev:dry-run`. The source entry is `src/plugin-conversations.tsx`. Use an isolated development Host for live verification. The plugin requires a connected provider and its actual permissions. On Hosts without a usable exact-generation binding, a visible model may still be unavailable for creation or sending. A read-only Host may expose only the catalog or history.
 
 See the [Chinese guide](README.zh-Hans.md).
