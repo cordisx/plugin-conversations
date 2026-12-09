@@ -3,15 +3,17 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 
 test('composers embed MarkdownEditor and suppress inner focus outlines while preserving shell and control focus', async () => {
-  const [chatPane, createComposer, composerCss, conversationCss] = await Promise.all([
+  const [chatPane, createComposer, markdownEditor, composerCss, conversationCss] = await Promise.all([
     readFile(new URL('../src/chat-pane.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/create-composer.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/composer-markdown-editor.ts', import.meta.url), 'utf8'),
     readFile(new URL('../src/composer.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/conversation.css', import.meta.url), 'utf8'),
   ])
 
+  assert.match(markdownEditor, /readonly embedded\?: boolean/)
   for (const source of [chatPane, createComposer]) {
-    assert.match(source, /readonly embedded\?: boolean/)
+    assert.match(source, /import \{ ComposerMarkdownEditor \} from '\.\/composer-markdown-editor\.js'/)
     assert.match(source, /<ComposerMarkdownEditor\b[\s\S]*?\bembedded\b[\s\S]*?\/>/)
   }
 

@@ -1,10 +1,21 @@
-import { useEffect, useRef, useState } from 'cordisx/react'
+import { type CSSProperties, type RefObject, useEffect, useMemo, useRef, useState } from 'cordisx/react'
+import {
+  buildQuoteInlineReplacements,
+  type MarkdownEditorInlineReplacement,
+  type MarkdownEditorInlineReplacementRect,
+  rememberQuoteInUndoCache,
+  removeInlineQuoteToken,
+  syncQuotesWithDraftText,
+} from './inline-quote-tokens.js'
 import type { Copy } from './locales.js'
 import { CloseSmallIcon } from './message-action-icons.js'
-import type { ParsedSentQuote, QuoteChip } from './quote-attachment.js'
+import { MAX_QUOTE_CHIPS, type ParsedSentQuote, type QuoteChip, removeQuoteChip } from './quote-attachment.js'
 import './composer-quote-chips.css'
 
 const HOVER_CLOSE_DELAY_MS = 180
+const MAX_POPOVER_WIDTH_PX = 416
+const MIN_POPOVER_WIDTH_PX = 240
+const INLINE_POPOVER_GAP_PX = 8
 
 type QuoteUiCopy = {
   readonly listLabel: string
@@ -42,11 +53,308 @@ function OpeningQuoteGlyph({ className = 'cx-quote-chip-glyph' }: { readonly cla
   )
 }
 
+type InlinePreviewEntry = {
+  readonly id: string
+  readonly rect?: MarkdownEditorInlineReplacementRect
+}
+
+export interface InlineQuotePreviewController {
+  readonly activeChip: QuoteChip | undefined
+  readonly activeRect: MarkdownEditorInlineReplacementRect | undefined
+  readonly isPinned: boolean
+  readonly popoverRef: RefObject<HTMLDivElement | null>
+  readonly onInlineReplacementHover: (
+    id: string | undefined,
+    rect?: MarkdownEditorInlineReplacementRect,
+  ) => void
+  readonly onInlineReplacementClick: (
+    id: string,
+    rect?: MarkdownEditorInlineReplacementRect,
+  ) => void
+  readonly keepOpen: () => void
+  readonly scheduleClose: () => void
+  readonly close: () => void
+}
+
 /**
- * Antigravity-style immutable collapsed quote tags rendered inside the top of the composer box.
- * Each chip is strictly non-editable (`contentEditable={false}`), displays a crisp `❝` glyph +
- * single-line truncated snippet, supports read-only hover/click full-text preview, and can be
- * removed cleanly via `×` (or Backspace at offset 0 on an empty composer input).
+ * Shared hover/click preview controller for Shikitor inline quote pills.
+ * Never steals editor focus or shifts composer layout.
+ */
+export function useInlineQuotePreview(input: {
+  readonly quotes: readonly QuoteChip[]
+}): InlineQuotePreviewController {
+  const { quotes } = input
+  const [hovered, setHovered] = useState<InlinePreviewEntry | undefined>(undefined)
+  const [pinned, setPinned] = useState<InlinePreviewEntry | undefined>(undefined)
+  const popoverRef = useRef<HTMLDivElement>(null)
+  const hoverCloseTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  const clearHoverCloseTimer = () => {
+    if (hoverCloseTimerRef.current !== undefined) {
+      clearTimeout(hoverCloseTimerRef.current)
+      hoverCloseTimerRef.current = undefined
+    }
+  }
+
+  useEffect(() => () => clearHoverCloseTimer(), [])
+
+  useEffect(() => {
+    if (pinned && !quotes.some(item => item.id === pinned.id)) setPinned(undefined)
+    if (hovered && !quotes.some(item => item.id === hovered.id)) setHovered(undefined)
+  }, [quotes, pinned, hovered])
+
+  useEffect(() => {
+    if (!pinned) return
+    const onPointerDown = (event: MouseEvent) => {
+      if (popoverRef.current && !popoverRef.current.contains(event.target as Node | null)) {
+        setPinned(undefined)
+        setHovered(undefined)
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setPinned(undefined)
+        setHovered(undefined)
+      }
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [pinned])
+
+  const scheduleClose = () => {
+    clearHoverCloseTimer()
+    hoverCloseTimerRef.current = setTimeout(() => {
+      hoverCloseTimerRef.current = undefined
+      setHovered(undefined)
+    }, HOVER_CLOSE_DELAY_MS)
+  }
+
+  const onInlineReplacementHover = (
+    id: string | undefined,
+    rect?: MarkdownEditorInlineReplacementRect,
+  ) => {
+    if (!id) {
+      scheduleClose()
+      return
+    }
+    clearHoverCloseTimer()
+    setHovered({ id, ...(rect ? { rect } : {}) })
+  }
+
+  const onInlineReplacementClick = (
+    id: string,
+    rect?: MarkdownEditorInlineReplacementRect,
+  ) => {
+    clearHoverCloseTimer()
+    setPinned(current => (current?.id === id ? undefined : { id, ...(rect ? { rect } : {}) }))
+  }
+
+  const keepOpen = () => {
+    clearHoverCloseTimer()
+  }
+
+  const close = () => {
+    clearHoverCloseTimer()
+    setPinned(undefined)
+    setHovered(undefined)
+  }
+
+  const activeEntry = pinned ?? hovered
+  const activeChip = activeEntry ? quotes.find(item => item.id === activeEntry.id) : undefined
+  const activeRect = activeEntry?.rect
+  const isPinned = Boolean(pinned && activeChip && pinned.id === activeChip.id)
+
+  return {
+    activeChip,
+    activeRect,
+    isPinned,
+    popoverRef,
+    onInlineReplacementHover,
+    onInlineReplacementClick,
+    keepOpen,
+    scheduleClose,
+    close,
+  }
+}
+
+function resolveInlinePopoverAnchorStyle(
+  anchorRect: MarkdownEditorInlineReplacementRect | undefined,
+  anchorContainer: HTMLElement | null,
+): CSSProperties | undefined {
+  if (!anchorRect || !anchorContainer) return undefined
+  const boxRect = anchorContainer.getBoundingClientRect()
+  if (boxRect.width <= 0 || boxRect.height <= 0) return undefined
+  const estimatedWidth = Math.min(MAX_POPOVER_WIDTH_PX, Math.max(MIN_POPOVER_WIDTH_PX, boxRect.width))
+  const maxLeft = Math.max(0, boxRect.width - estimatedWidth)
+  const rawLeft = anchorRect.left - boxRect.left
+  const clampedLeft = Math.max(0, Math.min(rawLeft, maxLeft))
+  const bottomOffset = Math.max(0, boxRect.bottom - anchorRect.top) + INLINE_POPOVER_GAP_PX
+  return {
+    left: `${Math.round(clampedLeft)}px`,
+    bottom: `${Math.round(bottomOffset)}px`,
+  }
+}
+
+/**
+ * Read-only quote preview popover anchored neatly above a hovered/clicked Shikitor inline quote pill
+ * (or the composer box) without stealing editor focus or causing any layout shift.
+ */
+export function InlineQuotePreviewPopover({
+  t,
+  preview,
+  anchorContainerRef,
+}: {
+  readonly t: Copy
+  readonly preview: InlineQuotePreviewController
+  readonly anchorContainerRef?: RefObject<HTMLDivElement | null>
+}) {
+  const { activeChip, activeRect, isPinned, popoverRef, keepOpen, scheduleClose, close } = preview
+  if (!activeChip) return null
+
+  const copy = resolveQuoteUiCopy(t)
+  const sourceMeta = activeChip.originSummary
+    ? `${activeChip.roleLabel} · ${activeChip.originSummary}`
+    : activeChip.roleLabel
+  const anchorStyle = resolveInlinePopoverAnchorStyle(activeRect, anchorContainerRef?.current ?? null)
+
+  return (
+    <div
+      ref={popoverRef}
+      className='cx-quote-preview-popover'
+      data-inline-anchor={anchorStyle ? 'true' : undefined}
+      style={anchorStyle}
+      role='dialog'
+      aria-label={copy.previewLabel(activeChip.roleLabel)}
+      contentEditable={false}
+      suppressContentEditableWarning
+      onMouseEnter={keepOpen}
+      onMouseLeave={scheduleClose}
+    >
+      <div className='cx-quote-preview-header'>
+        <span className='cx-quote-preview-source-wrap'>
+          <OpeningQuoteGlyph className='cx-quote-preview-glyph' />
+          <span className='cx-quote-preview-source'>{sourceMeta}</span>
+        </span>
+        <span className='cx-quote-preview-actions'>
+          <span className='cx-quote-preview-readonly'>{copy.readonlyTag}</span>
+          {isPinned && (
+            <button
+              type='button'
+              className='cx-quote-preview-close'
+              aria-label={copy.closePreviewLabel}
+              title={copy.closePreviewLabel}
+              onMouseDown={event => event.preventDefault()}
+              onClick={close}
+            >
+              <CloseSmallIcon className='cx-quote-chip-remove-icon' />
+            </button>
+          )}
+        </span>
+      </div>
+      <div className='cx-quote-preview-body' contentEditable={false} suppressContentEditableWarning>
+        {activeChip.fullText}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Shared inline quote controller for `CreateComposer` (New Chat / Fork carrying quotes):
+ * computes Shikitor `inlineReplacements`, syncs atomic deletion & `Cmd+Z` Undo via an in-memory
+ * undo cache, and exposes hover/click preview + remove handlers.
+ */
+export function useCreateInlineQuotes(input: {
+  readonly draftText: string
+  readonly quotes: readonly QuoteChip[]
+  readonly onReplaceDraftText: (nextText: string, nextCaret?: number) => void
+  readonly onQuotesChange?: (next: readonly QuoteChip[]) => void
+  readonly onRemoveQuote?: (id: string) => void
+  readonly onFocusComposer?: () => void
+}) {
+  const { draftText, quotes, onReplaceDraftText, onQuotesChange, onRemoveQuote, onFocusComposer } = input
+  const undoCacheRef = useRef(new Map<string, QuoteChip>())
+
+  for (const chip of quotes) {
+    rememberQuoteInUndoCache(undoCacheRef.current, chip)
+  }
+
+  const inlineReplacements: readonly MarkdownEditorInlineReplacement[] = useMemo(
+    () => buildQuoteInlineReplacements(draftText, quotes),
+    [draftText, quotes],
+  )
+  const preview = useInlineQuotePreview({ quotes })
+
+  const syncWithDraftText = (nextText: string) => {
+    const synced = syncQuotesWithDraftText(nextText, quotes, undoCacheRef.current, MAX_QUOTE_CHIPS)
+    if (!synced.changed) return
+    if (onQuotesChange) {
+      onQuotesChange(synced.quotes)
+      return
+    }
+    if (onRemoveQuote) {
+      const nextIds = new Set(synced.quotes.map(item => item.id))
+      for (const chip of quotes) {
+        if (!nextIds.has(chip.id)) onRemoveQuote(chip.id)
+      }
+    }
+  }
+
+  const handleRemoveInlineQuote = (id: string) => {
+    const existing = quotes.find(item => item.id === id)
+    if (existing) rememberQuoteInUndoCache(undoCacheRef.current, existing)
+    if (preview.activeChip?.id === id) preview.close()
+    const stripped = removeInlineQuoteToken(draftText, id)
+    if (stripped.removed) onReplaceDraftText(stripped.text, stripped.caret)
+    if (onQuotesChange) onQuotesChange(removeQuoteChip(quotes, id))
+    else onRemoveQuote?.(id)
+    onFocusComposer?.()
+  }
+
+  return {
+    inlineReplacements,
+    preview,
+    syncWithDraftText,
+    handleRemoveInlineQuote,
+  }
+}
+
+/**
+ * Combined composer quote overlay for `ChatPane`:
+ * renders ONLY non-inline MCP App `ui/update-model-context` context chips (never user/message
+ * quotes!) plus the read-only hover/click preview popover for Shikitor inline quote pills.
+ */
+export function ChatComposerQuoteSurface({
+  t,
+  appContextChips,
+  preview,
+  anchorContainerRef,
+  disabled = false,
+  onRemove,
+}: {
+  readonly t: Copy
+  readonly appContextChips: readonly QuoteChip[]
+  readonly preview: InlineQuotePreviewController
+  readonly anchorContainerRef?: RefObject<HTMLDivElement | null>
+  readonly disabled?: boolean
+  readonly onRemove: (id: string) => void
+}) {
+  return (
+    <>
+      {appContextChips.length > 0 && (
+        <ComposerQuoteChips t={t} quotes={appContextChips} disabled={disabled} onRemove={onRemove} />
+      )}
+      <InlineQuotePreviewPopover t={t} preview={preview} anchorContainerRef={anchorContainerRef} />
+    </>
+  )
+}
+
+/**
+ * Immutable context chip strip used exclusively for non-inline SEP-1865 MCP App
+ * `ui/update-model-context` chips (user/message quotes live inline inside Shikitor `MarkdownEditor`).
  */
 export function ComposerQuoteChips({
   t,

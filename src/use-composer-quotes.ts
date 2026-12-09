@@ -1,6 +1,21 @@
-import { type KeyboardEvent, useRef, useState } from 'cordisx/react'
+import { type KeyboardEvent, type RefObject, useMemo, useRef, useState } from 'cordisx/react'
+import type { MarkdownEditorHandle } from 'cordisx/ui'
+import { hasHostPopover } from './host-popover.js'
+import {
+  buildQuoteInlineReplacements,
+  extractInlineQuoteTokenIds,
+  formatInlineQuoteToken,
+  hydrateInlineQuoteTokens,
+  insertInlineQuoteTokens,
+  isMcpAppContextChip,
+  type MarkdownEditorInlineReplacement,
+  rememberQuoteInUndoCache,
+  removeInlineQuoteToken,
+  syncQuotesWithDraftText,
+} from './inline-quote-tokens.js'
 import { type Copy, diagnostic } from './locales.js'
 import { type AnnotationNoteLabels, composeOutgoingDraftWithAnnotations } from './message-annotations.js'
+import { buildBatchQuoteDrafts, type SelectableChatMessage } from './message-batch-export.js'
 import {
   addQuoteChip,
   composeOutgoingDraftWithQuotes,
@@ -138,6 +153,7 @@ export type ComposerQuoteInput = {
   readonly roleLabel?: string
   readonly originSummary?: string
   readonly turnId?: string
+  readonly messageId?: string
 }
 
 function isZhCopy(t: Copy): boolean {
@@ -145,9 +161,13 @@ function isZhCopy(t: Copy): boolean {
 }
 
 /**
- * Session-scoped immutable quote chip controller:
- * stores structured QuoteChips alongside the session Notebook without splicing raw `>` lines
- * into the editable composer draft text.
+ * Session-scoped inline atomic quote controller:
+ * - Stores structured `QuoteChip` metadata alongside the session Notebook.
+ * - Inserts compact `[[quote:<id>]]` tokens directly into `draft.text` at the current editor caret
+ *   so Shikitor `MarkdownEditor` renders them as true inline atomic pills (`interaction: 'atomic'`).
+ * - Automatically prunes deleted quotes on Backspace/Delete/Cut while retaining an in-memory undo
+ *   cache so `Cmd+Z` Undo restores both the token and its quote pill cleanly.
+ * - Keeps SEP-1865 MCP App `ui/update-model-context` context chips isolated from inline user quotes.
  */
 export function useComposerQuotes(input: {
   readonly t: Copy
@@ -156,12 +176,31 @@ export function useComposerQuotes(input: {
   readonly disabled: boolean
   readonly live: () => boolean
   readonly onError: (message: string) => void
+  readonly onEditDraftText?: (nextText: string, nextCaret?: number) => void
+  readonly readSelection?: SelectionReader
+  readonly editorRef?: RefObject<MarkdownEditorHandle | null>
+  readonly textareaRef?: RefObject<HTMLTextAreaElement | null>
   readonly onFocusComposer?: () => void
 }) {
-  const { t, book, draftText, disabled, live, onError, onFocusComposer } = input
+  const {
+    t,
+    book,
+    draftText,
+    disabled,
+    live,
+    onError,
+    onEditDraftText,
+    readSelection,
+    editorRef,
+    textareaRef,
+    onFocusComposer,
+  } = input
   const [quotes, setQuotes] = useState<readonly QuoteChip[]>([])
   const quotesRef = useRef<readonly QuoteChip[]>([])
   quotesRef.current = quotes
+  const draftTextRef = useRef(draftText)
+  draftTextRef.current = draftText
+  const undoCacheRef = useRef(new Map<string, QuoteChip>())
 
   const persist = (next: readonly QuoteChip[], targetBook = book, userEdit = true) => {
     quotesRef.current = next
@@ -176,10 +215,56 @@ export function useComposerQuotes(input: {
     })
   }
 
-  const loadFromBook = (opened: Notebook) => {
+  const readCurrentSelection = () => {
+    if (readSelection) return readSelection()
+    if (hasHostPopover() && editorRef?.current) return editorRef.current.getSelection()
+    const el = textareaRef?.current
+    if (el) {
+      return {
+        start: el.selectionStart ?? draftTextRef.current.length,
+        end: el.selectionEnd ?? draftTextRef.current.length,
+      }
+    }
+    const len = draftTextRef.current.length
+    return { start: len, end: len }
+  }
+
+  const applyDraftEditWithCaret = (nextText: string, nextCaret?: number) => {
+    draftTextRef.current = nextText
+    onEditDraftText?.(nextText, nextCaret)
+    if (nextCaret !== undefined && (editorRef || textareaRef)) {
+      requestAnimationFrame(() => {
+        if (hasHostPopover()) {
+          editorRef?.current?.focus()
+          editorRef?.current?.setSelection(nextCaret, nextCaret)
+        } else if (textareaRef?.current) {
+          textareaRef.current.focus()
+          textareaRef.current.setSelectionRange(nextCaret, nextCaret)
+        }
+      })
+    }
+  }
+
+  const loadFromBook = (opened: Notebook): { readonly hydratedDraftText?: string } => {
     const loaded = opened.data.quotes ? [...opened.data.quotes] : []
+    undoCacheRef.current.clear()
+    for (const chip of loaded) rememberQuoteInUndoCache(undoCacheRef.current, chip)
     quotesRef.current = loaded
     setQuotes(loaded)
+    const hydrated = hydrateInlineQuoteTokens(opened.data.draft.text, loaded)
+    draftTextRef.current = hydrated.text
+    if (hydrated.hydrated) {
+      void opened.saveDraft({ ...opened.data.draft, text: hydrated.text }, 'system').catch(() => {})
+      return { hydratedDraftText: hydrated.text }
+    }
+    return {}
+  }
+
+  const insertTokensIntoDraft = (ids: readonly string[]) => {
+    if (ids.length === 0) return
+    const sel = readCurrentSelection()
+    const inserted = insertInlineQuoteTokens(draftTextRef.current, sel, ids)
+    applyDraftEditWithCaret(inserted.text, inserted.caret)
   }
 
   const addQuote = (quoteInput: ComposerQuoteInput): boolean => {
@@ -194,6 +279,7 @@ export function useComposerQuotes(input: {
       roleLabel,
       ...(quoteInput.originSummary ? { originSummary: quoteInput.originSummary } : {}),
       ...(quoteInput.turnId ? { turnId: quoteInput.turnId } : {}),
+      ...(quoteInput.messageId ? { messageId: quoteInput.messageId } : {}),
     })
     if (!result.ok) {
       if (result.reason === 'limit-count' && live()) {
@@ -205,7 +291,14 @@ export function useComposerQuotes(input: {
       }
       return false
     }
+    rememberQuoteInUndoCache(undoCacheRef.current, result.chip)
     if (!result.deduplicated) persist(result.quotes)
+    if (!isMcpAppContextChip(result.chip)) {
+      const token = formatInlineQuoteToken(result.chip.id)
+      if (!draftTextRef.current.includes(token)) {
+        insertTokensIntoDraft([result.chip.id])
+      }
+    }
     return true
   }
 
@@ -213,6 +306,8 @@ export function useComposerQuotes(input: {
     quoteInputs: readonly ComposerQuoteInput[],
   ): { readonly added: number; readonly capped: boolean } => {
     let nextQuotes = quotesRef.current
+    const idsToInsert: string[] = []
+    const existingIds = new Set(extractInlineQuoteTokenIds(draftTextRef.current))
     let added = 0
     let capped = false
     for (const quoteInput of quoteInputs) {
@@ -227,6 +322,7 @@ export function useComposerQuotes(input: {
         roleLabel,
         ...(quoteInput.originSummary ? { originSummary: quoteInput.originSummary } : {}),
         ...(quoteInput.turnId ? { turnId: quoteInput.turnId } : {}),
+        ...(quoteInput.messageId ? { messageId: quoteInput.messageId } : {}),
       })
       if (!result.ok) {
         if (result.reason === 'limit-count') {
@@ -235,28 +331,49 @@ export function useComposerQuotes(input: {
         }
         continue
       }
+      rememberQuoteInUndoCache(undoCacheRef.current, result.chip)
       if (!result.deduplicated) {
         nextQuotes = result.quotes
         added += 1
       }
+      if (!isMcpAppContextChip(result.chip) && !existingIds.has(result.chip.id)) {
+        existingIds.add(result.chip.id)
+        idsToInsert.push(result.chip.id)
+      }
     }
     if (nextQuotes !== quotesRef.current) persist(nextQuotes)
+    if (idsToInsert.length > 0) insertTokensIntoDraft(idsToInsert)
     return { added, capped }
   }
 
+  const syncWithDraftText = (nextText: string) => {
+    draftTextRef.current = nextText
+    const synced = syncQuotesWithDraftText(nextText, quotesRef.current, undoCacheRef.current, MAX_QUOTE_CHIPS)
+    if (synced.changed) persist(synced.quotes)
+  }
+
   const removeQuote = (id: string) => {
+    const existing = quotesRef.current.find(item => item.id === id)
+    if (existing) rememberQuoteInUndoCache(undoCacheRef.current, existing)
     const next = removeQuoteChip(quotesRef.current, id)
     if (next.length !== quotesRef.current.length) persist(next)
+    const stripped = removeInlineQuoteToken(draftTextRef.current, id)
+    if (stripped.removed) {
+      applyDraftEditWithCaret(stripped.text, stripped.caret)
+    }
   }
 
   const removeLastQuote = (): boolean => {
-    if (quotesRef.current.length === 0) return false
-    persist(removeLastQuoteChip(quotesRef.current))
+    const appChips = quotesRef.current.filter(isMcpAppContextChip)
+    if (appChips.length === 0) return false
+    const lastAppChip = appChips[appChips.length - 1]!
+    removeQuote(lastAppChip.id)
     return true
   }
 
   const clearSentQuotes = (sentSnapshot: readonly QuoteChip[]) => {
     if (sentSnapshot.length === 0) return
+    for (const sent of sentSnapshot) undoCacheRef.current.delete(sent.id)
     const remaining = quotesRef.current.filter(
       item => !sentSnapshot.some(sent => sameQuoteChip(item, sent)),
     )
@@ -265,10 +382,11 @@ export function useComposerQuotes(input: {
 
   const handleBackspaceKeyDown = (
     event: KeyboardEvent<HTMLTextAreaElement>,
-    readSelection?: SelectionReader,
+    readSel?: SelectionReader,
   ): boolean => {
-    if (disabled || quotesRef.current.length === 0) return false
-    const sel = readSelection ? readSelection() : {
+    const appChips = quotesRef.current.filter(isMcpAppContextChip)
+    if (disabled || appChips.length === 0) return false
+    const sel = readSel ? readSel() : {
       start: event.currentTarget.selectionStart ?? 0,
       end: event.currentTarget.selectionEnd ?? 0,
     }
@@ -277,7 +395,7 @@ export function useComposerQuotes(input: {
       draftText,
       selectionStart: sel.start,
       selectionEnd: sel.end,
-      quoteCount: quotesRef.current.length,
+      quoteCount: appChips.length,
       altKey: event.altKey,
       ctrlKey: event.ctrlKey,
       metaKey: event.metaKey,
@@ -299,7 +417,7 @@ export function useComposerQuotes(input: {
     onFocusComposer?.()
   }
 
-  const replaceAppContextChip = (input: {
+  const replaceAppContextChip = (args: {
     readonly originSummary: string
     readonly roleLabel: string
     readonly excerpt?: string
@@ -307,12 +425,12 @@ export function useComposerQuotes(input: {
   }): { readonly ok: boolean; readonly cleared?: boolean } => {
     const result = replaceQuoteChipByOrigin(
       quotesRef.current,
-      input.originSummary,
-      input.excerpt
+      args.originSummary,
+      args.excerpt
         ? {
-          excerpt: input.excerpt,
-          roleLabel: input.roleLabel,
-          ...(input.turnId ? { turnId: input.turnId } : {}),
+          excerpt: args.excerpt,
+          roleLabel: args.roleLabel,
+          ...(args.turnId ? { turnId: args.turnId } : {}),
         }
         : undefined,
     )
@@ -334,11 +452,40 @@ export function useComposerQuotes(input: {
     return { ok: true, cleared: false }
   }
 
+  const inlineReplacements: readonly MarkdownEditorInlineReplacement[] = useMemo(
+    () => buildQuoteInlineReplacements(draftText, quotes),
+    [draftText, quotes],
+  )
+  const appContextChips: readonly QuoteChip[] = useMemo(
+    () => quotes.filter(isMcpAppContextChip),
+    [quotes],
+  )
+
+  const quoteSelectedMessages = (picked: readonly SelectableChatMessage[]): 'added' | 'capped' | 'none' => {
+    const drafts = buildBatchQuoteDrafts(picked)
+    if (drafts.length === 0) return 'none'
+    const result = addQuotes(
+      drafts.map(item => ({
+        excerpt: item.text,
+        role: item.role === 'user' ? 'user-message' : 'assistant-message',
+        turnId: item.turnId,
+        messageId: item.messageId,
+      })),
+    )
+    onFocusComposer?.()
+    if (result.capped) return 'capped'
+    return result.added > 0 ? 'added' : 'none'
+  }
+
   return {
     quotes,
+    appContextChips,
+    inlineReplacements,
     loadFromBook,
     addQuote,
     addQuotes,
+    quoteSelectedMessages,
+    syncWithDraftText,
     removeQuote,
     removeLastQuote,
     clearSentQuotes,
@@ -348,3 +495,28 @@ export function useComposerQuotes(input: {
     handleBackspaceKeyDown,
   }
 }
+
+/** Build deduplicated QuoteChips from multi-selected messages for "New chat with quotes". */
+export function buildNewChatQuotesFromSelected(
+  picked: readonly SelectableChatMessage[],
+  originSummary: string,
+  t: Copy,
+): readonly QuoteChip[] {
+  const drafts = buildBatchQuoteDrafts(picked)
+  if (drafts.length === 0) return []
+  let chips: readonly QuoteChip[] = []
+  for (const item of drafts) {
+    const res = addQuoteChip(chips, {
+      excerpt: item.text,
+      roleLabel: item.role === 'user' ? t('user') : t('assistant'),
+      turnId: item.turnId,
+      messageId: item.messageId,
+      originSummary,
+    })
+    if (!res.ok) break
+    if (!res.deduplicated) chips = res.quotes
+  }
+  return chips
+}
+
+export { hydrateInlineQuoteTokens, type QuoteChip, removeLastQuoteChip }

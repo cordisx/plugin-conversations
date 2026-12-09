@@ -315,9 +315,10 @@ test('Requirement 3: composer hides during multi-select, bottom batch bar expose
   assert.match(barSrc, /data-multiselect-action='quote-followup'/u)
   assert.match(barSrc, /data-multiselect-action='new-chat'/u)
 
-  // New Chat pre-seeded with quote chips
+  // New Chat pre-seeded with inline atomic quote pills inside MarkdownEditor
   assert.match(overviewSrc, /onStartNewChatWithQuotes=\{startNewChatWithQuotes\}/u)
-  assert.match(createComposerSrc, /<ComposerQuoteChips\b/u)
+  assert.match(createComposerSrc, /inlineReplacements=\{createInlineQuotes\.inlineReplacements\}/u)
+  assert.doesNotMatch(createComposerSrc, /<ComposerQuoteChips\b/u)
 
   // CSS governance: zero !important, :focus-visible, prefers-reduced-motion, <= 550 lines
   assert.doesNotMatch(barCss, /!important/u)

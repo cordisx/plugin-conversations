@@ -44,8 +44,7 @@ import {
   selectSessionPendingFiles,
 } from './file-handoff-store.js'
 import { findTargetForModel, pickInitialLocalCwd, resolveCreateWorkspace } from './runtime-targets.js'
-import { type QuoteChip, removeQuoteChip } from './quote-attachment.js'
-import { composeCreateDraft } from './use-composer-quotes.js'
+import { composeCreateDraft, hydrateInlineQuoteTokens, type QuoteChip } from './use-composer-quotes.js'
 import type { WorkspaceFileReference } from './workspace-mentions.js'
 import { ArchivedMutationTracker, mergeSessionLists, projectionToSummary } from './archived-sessions.js'
 import type { ModelProvidersFacade } from './brand-icons.js'
@@ -659,6 +658,7 @@ export function OverviewPage({
 
   const startNewChatWithQuotes = (quotes: readonly QuoteChip[]) => {
     setCreateQuotes(quotes)
+    setCreateDraft(cur => ({ ...cur, text: hydrateInlineQuoteTokens(cur.text, quotes).text }))
     openCreate()
   }
 
@@ -875,7 +875,7 @@ export function OverviewPage({
             draft={createDraft}
             onDraftChange={editCreateDraft}
             quotes={createQuotes}
-            onRemoveQuote={id => setCreateQuotes(current => removeQuoteChip(current, id))}
+            onQuotesChange={setCreateQuotes}
             fileReferences={createFileRefs}
             onFileReferencesChange={setCreateFileRefs}
             filesController={createFiles}
