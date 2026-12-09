@@ -684,7 +684,7 @@ export function OverviewPage({
     toggleArchived: () => handleArchivedOpenChange(!archivedOpen),
     expandAllGroups: () => mutateOrg(state => setAllSectionsCollapsed(state, currentSectionIds(), false)),
     collapseAllGroups: () => mutateOrg(state => setAllSectionsCollapsed(state, currentSectionIds(), true)),
-    refreshList: () => void work(() => catalog.refresh(false)),
+    refreshList: () => void work(() => catalog.refresh(false, { forceRuntimeCatalog: true })),
   })
 
   const notices = (
@@ -753,7 +753,7 @@ export function OverviewPage({
       onLoadMore={() => void catalog.loadMorePage()}
       onLoadSection={(sectionId, sectionFilter) => void catalog.loadSectionSessions(sectionId, sectionFilter)}
       onClearLoadMoreFailure={catalog.clearFailedMoreCursor}
-      onRefreshList={() => void work(() => catalog.refresh(false))}
+      onRefreshList={() => void work(() => catalog.refresh(false, { forceRuntimeCatalog: true }))}
       onOpenCreate={openCreate}
       onSelectSession={ref => activateSession(ref)}
       resolveSessionLink={effectiveResolveSessionLink}
