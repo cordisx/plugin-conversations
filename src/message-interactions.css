@@ -38,6 +38,11 @@ svg.cx-msg-icon {
   justify-content: flex-end;
 }
 
+.cx-chat-message[data-role="user-message"] > .cx-message-selectable {
+  align-self: flex-end;
+  max-width: 100%;
+}
+
 .cx-msg-icon-btn {
   display: inline-flex;
   align-items: center;

@@ -470,8 +470,8 @@ test('Source wiring contract: turn-end actions, context menus, promoted header s
     readFile(new URL('../src/trace-analytics-panel.tsx', import.meta.url), 'utf8'),
   ])
 
-  // Deliverable 1 & 2
-  assert.match(turnListSrc, /isLastTurnMessage && \(\s*<MessageActionBar/u)
+  // Deliverable 1 & 2 (updated: every user message + last turn assistant message renders inline action bar)
+  assert.match(turnListSrc, /showInlineBar && \(\s*<MessageActionBar/u)
   assert.match(turnListSrc, /data-turn-last-message=/u)
   assert.match(turnListSrc, /openActivityContextMenu/u)
   assert.match(activitySrc, /onContextMenu=\{event => openStepMenu/u)

@@ -12,7 +12,7 @@ export type FloatingSelectionLayout = {
   readonly side: 'top' | 'bottom'
 }
 
-export type MessageActionKind = 'copy' | 'quote' | 'comment' | 'copy-code' | 'edit-draft'
+export type MessageActionKind = 'copy' | 'quote' | 'comment' | 'copy-code' | 'edit-draft' | 'multi-select'
 
 /**
  * Partition message actions into at most 3 primary hover icons and overflow menu items
@@ -21,13 +21,15 @@ export type MessageActionKind = 'copy' | 'quote' | 'comment' | 'copy-code' | 'ed
 export function partitionMessageActions(input: {
   readonly hasCodeBlocks: boolean
   readonly canEditAsDraft: boolean
+  readonly canMultiSelect?: boolean
 }): {
   readonly primary: readonly ('copy' | 'quote' | 'comment')[]
-  readonly overflow: readonly ('copy-code' | 'edit-draft')[]
+  readonly overflow: readonly ('copy-code' | 'edit-draft' | 'multi-select')[]
 } {
-  const overflow: ('copy-code' | 'edit-draft')[] = []
+  const overflow: ('copy-code' | 'edit-draft' | 'multi-select')[] = []
   if (input.hasCodeBlocks) overflow.push('copy-code')
   if (input.canEditAsDraft) overflow.push('edit-draft')
+  if (input.canMultiSelect) overflow.push('multi-select')
   return {
     primary: ['copy', 'quote', 'comment'],
     overflow,

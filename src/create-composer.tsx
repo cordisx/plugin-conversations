@@ -3,7 +3,9 @@ import { type ComponentProps, type ComponentType, useEffect, useRef, useState } 
 import { Button, MarkdownEditor } from 'cordisx/ui'
 import { PlusGlyph, type ProviderIconMap, SendArrow } from './brand-icons.js'
 import { attachUnavailableNoteKey, ComposerFileTray } from './composer-file-tray.js'
+import { ComposerQuoteChips } from './composer-quote-chips.js'
 import { ComposerSubcard, RuntimeIconSwitcher } from './composer-subcard.js'
+import type { QuoteChip } from './quote-attachment.js'
 import type { ComposerFilesController } from './use-composer-files.js'
 import { type Choices, defaults } from './create-settings.js'
 import { type CreateOpenMenu, CreateTargetMenus } from './create-target-menus.js'
@@ -68,6 +70,8 @@ type Props = {
   setCwd: (cwd: string) => void
   draft: Draft
   onDraftChange: (draft: Draft) => void
+  quotes?: readonly QuoteChip[]
+  onRemoveQuote?: (id: string) => void
   filesController: ComposerFilesController
   busy: boolean
   pending: boolean
@@ -93,6 +97,8 @@ export function CreateComposer({
   setCwd,
   draft,
   onDraftChange,
+  quotes = [],
+  onRemoveQuote,
   filesController,
   busy,
   pending,
@@ -325,7 +331,7 @@ export function CreateComposer({
   const filesBlocked = filesController.reading
     || filesController.pasteRejectionBlocked
     || (hasFiles && !filesController.sendEvaluation.allowed)
-  const hasOutgoingContent = Boolean(draft.text.trim() || hasFiles)
+  const hasOutgoingContent = Boolean(draft.text.trim() || quotes.length > 0 || hasFiles)
   const sendDisabled = busy || pending || !canCreateAndSend || !selectedModel || !runtimeMatched || !cwdValid
     || !hasOutgoingContent || filesBlocked
   const attachHint = filesController.capability.canSelectImages
@@ -349,6 +355,14 @@ export function CreateComposer({
         />
         <div className='cx-composer-stack'>
           <div className='cx-composer-box' onPaste={filesController.handlePaste}>
+            {quotes.length > 0 && onRemoveQuote && (
+              <ComposerQuoteChips
+                t={t}
+                quotes={quotes}
+                disabled={busy}
+                onRemove={onRemoveQuote}
+              />
+            )}
             <input
               ref={filesController.inputRef}
               type='file'

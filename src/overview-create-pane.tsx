@@ -5,11 +5,42 @@ import { CreateComposer } from './create-composer.js'
 import type { Choices } from './create-settings.js'
 import type { RuntimeDefaultPolicyMap } from './execution-policy-preference.js'
 import type { Copy } from './locales.js'
-import type { RuntimeTarget } from './runtime-targets.js'
-import type { Draft } from './session.js'
+import type { QuoteChip } from './quote-attachment.js'
+import { pickDefaultTarget, pickInitialLocalCwd, type RuntimeTarget } from './runtime-targets.js'
+import type { Draft, Ref } from './session.js'
 import type { ComposerFilesController } from './use-composer-files.js'
+import { modelSelectionKey } from './create-composer.js'
 
 const { Button, Icon } = cordisxUi
+
+/** Resolve default local cwd & model selection when entering New Chat creation mode. */
+export function resolveCreateHydrationDefaults(input: {
+  readonly cwd: string
+  readonly chosen: string
+  readonly sessions: readonly CordisXSessionSummary[]
+  readonly selected?: Ref
+  readonly models: readonly CordisXModelDescriptor[]
+  readonly runtimeTargets: readonly RuntimeTarget[]
+}): { readonly cwd?: string; readonly providerId?: string; readonly chosen?: string } {
+  const nextCwd = !input.cwd.trim()
+    ? pickInitialLocalCwd(input.sessions, input.selected, input.runtimeTargets)
+    : undefined
+  const matchesTarget = input.runtimeTargets.length === 0
+    || input.runtimeTargets.some(rt => modelSelectionKey(rt.model) === input.chosen)
+  if (!input.chosen || !matchesTarget) {
+    const advertisedDefault = pickDefaultTarget(input.runtimeTargets)?.model
+      ?? input.models.find(m => m.isDefault)
+      ?? input.models[0]
+    if (advertisedDefault) {
+      return {
+        ...(nextCwd ? { cwd: nextCwd } : {}),
+        providerId: advertisedDefault.ref.providerId,
+        chosen: modelSelectionKey(advertisedDefault),
+      }
+    }
+  }
+  return nextCwd ? { cwd: nextCwd } : {}
+}
 
 type Props = {
   readonly t: Copy
@@ -30,6 +61,8 @@ type Props = {
   readonly setCwd: (next: string) => void
   readonly draft: Draft
   readonly onDraftChange: (next: Draft) => void
+  readonly quotes?: readonly QuoteChip[]
+  readonly onRemoveQuote?: (id: string) => void
   readonly filesController: ComposerFilesController
   readonly busy: boolean
   readonly pending: boolean
@@ -59,6 +92,8 @@ export function OverviewCreatePane({
   setCwd,
   draft,
   onDraftChange,
+  quotes,
+  onRemoveQuote,
   filesController,
   busy,
   pending,
@@ -129,6 +164,8 @@ export function OverviewCreatePane({
         setCwd={setCwd}
         draft={draft}
         onDraftChange={onDraftChange}
+        quotes={quotes}
+        onRemoveQuote={onRemoveQuote}
         filesController={filesController}
         busy={busy}
         pending={pending}

@@ -11,6 +11,7 @@ import {
   DeleteTrashIcon,
   EditDraftIcon,
   MoreDotsIcon,
+  MultiSelectIcon,
   QuoteIcon,
 } from './message-action-icons.js'
 import { sliceWellFormedUtf16 } from './message-annotations.js'
@@ -30,6 +31,7 @@ type Props = {
   readonly onQuote: (excerpt: string) => void
   readonly onComment: (excerpt: string) => void
   readonly onEditAsDraft?: () => void
+  readonly onEnterMultiSelect?: () => void
 }
 
 export function MessageActionBar({
@@ -42,6 +44,7 @@ export function MessageActionBar({
   onQuote,
   onComment,
   onEditAsDraft,
+  onEnterMultiSelect,
 }: Props) {
   const [moreOpen, setMoreOpen] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -67,7 +70,9 @@ export function MessageActionBar({
   const { overflow } = partitionMessageActions({
     hasCodeBlocks: codeBlocks.length > 0,
     canEditAsDraft: onEditAsDraft !== undefined,
+    canMultiSelect: onEnterMultiSelect !== undefined,
   })
+  const hasMoreMenuItems = codeBlocks.length > 0 || onEnterMultiSelect !== undefined || overflow.length > 0
 
   const closeMore = (restoreFocus: boolean) => {
     setMoreOpen(false)
@@ -135,7 +140,19 @@ export function MessageActionBar({
         >
           <CommentIcon />
         </button>
-        {overflow.length > 0 && (
+        {onEditAsDraft && (
+          <button
+            type='button'
+            className='cx-msg-icon-btn'
+            disabled={disabled}
+            aria-label={`${t('message.edit.draft')} (${roleLabel})`}
+            title={t('message.edit.draft')}
+            onClick={onEditAsDraft}
+          >
+            <EditDraftIcon />
+          </button>
+        )}
+        {hasMoreMenuItems && (
           <ComposerPopover
             open={moreOpen}
             onOpenChange={setMoreOpen}
@@ -160,6 +177,23 @@ export function MessageActionBar({
             }
             content={
               <div className='cx-msg-more-list' onKeyDown={handleMoreKeyDown}>
+                {onEnterMultiSelect && (
+                  <button
+                    type='button'
+                    role='menuitem'
+                    className='cx-context-menu-item'
+                    data-menu-action='multi-select'
+                    onClick={() => {
+                      closeMore(false)
+                      onEnterMultiSelect()
+                    }}
+                  >
+                    <span className='cx-context-menu-icon' aria-hidden='true'>
+                      <MultiSelectIcon />
+                    </span>
+                    <span className='cx-context-menu-label'>{t('multiselect.enter')}</span>
+                  </button>
+                )}
                 {codeBlocks.length > 0 && (
                   <button
                     type='button'
@@ -174,23 +208,6 @@ export function MessageActionBar({
                       <CodeIcon />
                     </span>
                     <span className='cx-context-menu-label'>{t('message.copy.code')}</span>
-                  </button>
-                )}
-                {onEditAsDraft && (
-                  <button
-                    type='button'
-                    role='menuitem'
-                    className='cx-context-menu-item'
-                    disabled={disabled}
-                    onClick={() => {
-                      closeMore(false)
-                      onEditAsDraft()
-                    }}
-                  >
-                    <span className='cx-context-menu-icon' aria-hidden='true'>
-                      <EditDraftIcon />
-                    </span>
-                    <span className='cx-context-menu-label'>{t('message.edit.draft')}</span>
                   </button>
                 )}
               </div>

@@ -10,7 +10,7 @@ import { ContinuationEventCard } from './continuation-event-card.js'
 import type { ResolvedContinuationView } from './continuation-history.js'
 import { DisplayRulesDialog } from './display-rules-dialog.js'
 import { extractHistoricalDraftCandidate, type HistoricalDraftCandidate } from './edit-as-draft.js'
-import { type CapturedMessageSelection, FloatingSelectionBar, type SelectionRect } from './floating-selection-bar.js'
+import { type CapturedMessageSelection, FloatingSelectionBar } from './floating-selection-bar.js'
 import { parseUserAttachmentSummary } from './history-activity.js'
 import { type Copy, stateLabel } from './locales.js'
 import { McpAppCard } from './mcp-app-card.js'
@@ -20,6 +20,7 @@ import {
   useMcpAppTurnResolver,
 } from './mcp-app-composer.js'
 import { MessageActionBar } from './message-action-bar.js'
+import { CheckGlyphIcon } from './message-action-icons.js'
 import { buildWholeMessageAnnotationTarget } from './message-annotations.js'
 import { type ContextMenuAction, MessageContextMenu } from './message-context-menu.js'
 import { MessageContent, ProjectedActivity } from './message-content.js'
@@ -28,11 +29,16 @@ import {
   type MessageCommentTarget,
   type ResolvedSelectionAnchor,
   resolveSelectionAnchor,
-  type SelectionRangeContext,
 } from './message-interactions.js'
+import {
+  extractSelectionRangeContext,
+  measureSelectionRange,
+  useMessageLongPress,
+} from './message-selection-helpers.js'
 import { caption, type Field, parseMessage } from './prefix.js'
 import type { Draft, Ref } from './session.js'
 import { resolveLastTurnMessageItemId } from './trace-analytics.js'
+import { type MessageMultiSelectController, shouldShowInlineMessageActionBar } from './use-message-multiselect.js'
 import {
   isExactToolKeptUnfolded,
   readTurnFoldingRules,
@@ -49,52 +55,6 @@ type OpenContextMenuState = {
   readonly label: string
   readonly items: readonly ContextMenuAction[]
   readonly returnFocusEl: HTMLElement | null
-}
-
-function measureSelectionRange(sel: Selection): SelectionRect | undefined {
-  if (sel.rangeCount === 0) return undefined
-  const range = sel.getRangeAt(0)
-  const rects = Array.from(range.getClientRects()).filter(r => r.width > 0 || r.height > 0)
-  if (rects.length > 0) {
-    let top = rects[0]!.top
-    let bottom = rects[0]!.bottom
-    let left = rects[0]!.left
-    let right = rects[0]!.right
-    for (const r of rects) {
-      if (r.top < top) top = r.top
-      if (r.bottom > bottom) bottom = r.bottom
-      if (r.left < left) left = r.left
-      if (r.right > right) right = r.right
-    }
-    return { top, bottom, left, right }
-  }
-  const rect = range.getBoundingClientRect()
-  if (rect.width === 0 && rect.height === 0) return undefined
-  return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right }
-}
-
-function extractSelectionRangeContext(sel: Selection, container: HTMLElement): SelectionRangeContext | undefined {
-  if (sel.rangeCount === 0) return undefined
-  try {
-    const range = sel.getRangeAt(0)
-    const raw = sel.toString().replace(/\r\n/gu, '\n')
-    const leadWsLen = raw.length - raw.trimStart().length
-    const trailWsLen = raw.length - raw.trimEnd().length
-    const doc = container.ownerDocument
-    const beforeRange = doc.createRange()
-    beforeRange.selectNodeContents(container)
-    beforeRange.setEnd(range.startContainer, range.startOffset)
-    const afterRange = doc.createRange()
-    afterRange.selectNodeContents(container)
-    afterRange.setStart(range.endContainer, range.endOffset)
-    return {
-      beforeText: beforeRange.toString().replace(/\r\n/gu, '\n') + raw.slice(0, leadWsLen),
-      afterText: (trailWsLen > 0 ? raw.slice(raw.length - trailWsLen) : '')
-        + afterRange.toString().replace(/\r\n/gu, '\n'),
-    }
-  } catch {
-    return undefined
-  }
 }
 
 type Props = {
@@ -131,6 +91,8 @@ type Props = {
     req: McpAppUiMessageRequest,
   ) => Promise<{ readonly isError?: boolean; readonly _meta?: Readonly<Record<string, unknown>> } | void> | void
   readonly onMcpAppModelContext?: (req: McpAppModelContextUpdateRequest) => Promise<void> | void
+  readonly multiSelect?: MessageMultiSelectController
+  readonly orderedSelectableIds?: readonly string[]
 }
 
 export function ChatTurnList({
@@ -161,12 +123,23 @@ export function ChatTurnList({
   onLocateStepInTrace,
   onMcpAppMessage,
   onMcpAppModelContext,
+  multiSelect,
+  orderedSelectableIds,
 }: Props) {
   const [selection, setSelection] = useState<CapturedMessageSelection | undefined>(undefined)
   const [contextMenu, setContextMenu] = useState<OpenContextMenuState | undefined>(undefined)
   const [foldingRules, setFoldingRules] = useState<readonly TurnFoldingRule[]>(() => readTurnFoldingRules())
   const [foldingDialogOpen, setFoldingDialogOpen] = useState(false)
   const scrollFrameRef = useRef<number | undefined>(undefined)
+  const multiSelectActive = multiSelect?.active === true
+  const longPress = useMessageLongPress({
+    enabled: multiSelect !== undefined && !multiSelectActive,
+    onLongPress: itemId => {
+      setSelection(undefined)
+      setContextMenu(undefined)
+      multiSelect?.enter(itemId)
+    },
+  })
   const { mcpApps, resolvedItems: resolvedMcpApps, resolvedItemIds: mcpAppItemIds } = useMcpAppTurnResolver(
     platform,
     chat?.turns,
@@ -193,6 +166,12 @@ export function ChatTurnList({
     setSelection(undefined)
     setContextMenu(undefined)
   }, [chat?.ref.providerId, chat?.ref.remoteSessionId])
+
+  useEffect(() => {
+    if (!multiSelectActive) return
+    setSelection(undefined)
+    setContextMenu(undefined)
+  }, [multiSelectActive])
 
   useEffect(() => () => {
     if (scrollFrameRef.current !== undefined) cancelAnimationFrame(scrollFrameRef.current)
@@ -395,6 +374,13 @@ export function ChatTurnList({
       onComment: onCommentMessage,
       onClearSelection: () => setSelection(undefined),
       onEditAsDraft,
+      onEnterMultiSelect: multiSelect
+        ? targetItemId => {
+          setSelection(undefined)
+          setContextMenu(undefined)
+          multiSelect.enter(targetItemId)
+        }
+        : undefined,
       onInspectTurnInTrace,
     })
 
@@ -439,8 +425,10 @@ export function ChatTurnList({
       <div
         ref={logRef}
         className='cx-chat-log'
+        data-multiselect-active={multiSelectActive ? 'true' : undefined}
         aria-label={t('history')}
         onScroll={e => {
+          longPress.cancel()
           const el = e.currentTarget
           onScrollStickChange(el.scrollHeight - el.scrollTop - el.clientHeight < 96)
           if (el.scrollTop > 180) {
@@ -670,41 +658,16 @@ export function ChatTurnList({
                             })
                           }
 
-                          return (
-                            <article
-                              className='cx-chat-message'
-                              key={item.id}
-                              data-role={item.kind}
-                              data-item-id={item.id}
-                              data-turn-last-message={isLastTurnMessage ? 'true' : undefined}
-                              aria-label={articleLabel}
-                              onKeyDown={handleArticleKeyDown}
-                              onContextMenu={event => {
-                                if (!hasTextBody || event.shiftKey) return
-                                if (
-                                  event.target instanceof Element
-                                  && event.target.closest('input, textarea, [contenteditable="true"]')
-                                ) {
-                                  return
-                                }
-                                event.preventDefault()
-                                openMessageContextMenu({
-                                  anchor: { x: event.clientX, y: event.clientY },
-                                  turnId: turn.id,
-                                  itemId: item.id,
-                                  role: messageRole,
-                                  roleLabel,
-                                  body,
-                                  markdownBody,
-                                  originSummary,
-                                  draftCandidate,
-                                  articleEl: event.currentTarget,
-                                  returnFocusEl: document.activeElement instanceof HTMLElement
-                                    ? document.activeElement
-                                    : null,
-                                })
-                              }}
-                            >
+                          const isSelected = multiSelect?.selectedIds.has(item.id) ?? false
+                          const canMultiSelectItem = multiSelectActive && hasTextBody
+                          const showInlineBar = shouldShowInlineMessageActionBar({
+                            role: messageRole,
+                            isLastTurnMessage,
+                            multiSelectActive,
+                          })
+
+                          const messageInnerNodes = (
+                            <>
                               {metadata && shown.length > 0 && (
                                 <div className='cx-message-meta'>
                                   <div className='cx-chat-source' title={t('message.origin.provenance.only')}>
@@ -765,7 +728,8 @@ export function ChatTurnList({
                                     {(!codexStructured || hasDisplayBody) && (
                                       <div
                                         className='cx-message-selectable'
-                                        onMouseUp={e =>
+                                        onMouseUp={e => {
+                                          if (multiSelectActive) return
                                           captureBubbleSelection({
                                             turnId: turn.id,
                                             itemId: item.id,
@@ -773,8 +737,10 @@ export function ChatTurnList({
                                             body,
                                             originSummary,
                                             container: e.currentTarget,
-                                          })}
-                                        onKeyUp={e =>
+                                          })
+                                        }}
+                                        onKeyUp={e => {
+                                          if (multiSelectActive) return
                                           captureBubbleSelection({
                                             turnId: turn.id,
                                             itemId: item.id,
@@ -782,8 +748,10 @@ export function ChatTurnList({
                                             body,
                                             originSummary,
                                             container: e.currentTarget,
-                                          })}
-                                        onTouchEnd={e =>
+                                          })
+                                        }}
+                                        onTouchEnd={e => {
+                                          if (multiSelectActive) return
                                           captureBubbleSelection({
                                             turnId: turn.id,
                                             itemId: item.id,
@@ -791,7 +759,8 @@ export function ChatTurnList({
                                             body,
                                             originSummary,
                                             container: e.currentTarget,
-                                          })}
+                                          })
+                                        }}
                                       >
                                         <MessageContent
                                           text={displayBody}
@@ -815,7 +784,7 @@ export function ChatTurnList({
                                     )}
                                   </>
                                 )}
-                              {isLastTurnMessage && (
+                              {showInlineBar && (
                                 <MessageActionBar
                                   t={t}
                                   body={body}
@@ -843,6 +812,7 @@ export function ChatTurnList({
                                   onEditAsDraft={draftCandidate && onEditAsDraft
                                     ? () => onEditAsDraft(draftCandidate)
                                     : undefined}
+                                  onEnterMultiSelect={multiSelect ? () => multiSelect.enter(item.id) : undefined}
                                 />
                               )}
                               {p.metadata && (
@@ -851,6 +821,85 @@ export function ChatTurnList({
                                   <pre className='cx-chat-original cx-original-box'>{p.raw}</pre>
                                 </details>
                               )}
+                            </>
+                          )
+
+                          return (
+                            <article
+                              className='cx-chat-message'
+                              key={item.id}
+                              data-role={item.kind}
+                              data-item-id={item.id}
+                              data-turn-last-message={isLastTurnMessage ? 'true' : undefined}
+                              data-multiselect={canMultiSelectItem ? 'true' : undefined}
+                              data-selected={canMultiSelectItem && isSelected ? 'true' : undefined}
+                              aria-label={articleLabel}
+                              aria-selected={canMultiSelectItem ? isSelected : undefined}
+                              onPointerDown={event => {
+                                if (hasTextBody && !multiSelectActive) longPress.onPointerDown(item.id, event)
+                              }}
+                              onPointerMove={longPress.onPointerMove}
+                              onPointerUp={longPress.onPointerEnd}
+                              onPointerCancel={longPress.onPointerEnd}
+                              onClick={event => {
+                                if (!canMultiSelectItem || !multiSelect) return
+                                if (longPress.consumeSuppressedClick(item.id)) {
+                                  event.preventDefault()
+                                  event.stopPropagation()
+                                  return
+                                }
+                                event.preventDefault()
+                                multiSelect.toggle(item.id, event.shiftKey, orderedSelectableIds)
+                              }}
+                              onKeyDown={handleArticleKeyDown}
+                              onContextMenu={event => {
+                                if (multiSelectActive || !hasTextBody || event.shiftKey) return
+                                if (
+                                  event.target instanceof Element
+                                  && event.target.closest('input, textarea, [contenteditable="true"]')
+                                ) {
+                                  return
+                                }
+                                event.preventDefault()
+                                openMessageContextMenu({
+                                  anchor: { x: event.clientX, y: event.clientY },
+                                  turnId: turn.id,
+                                  itemId: item.id,
+                                  role: messageRole,
+                                  roleLabel,
+                                  body,
+                                  markdownBody,
+                                  originSummary,
+                                  draftCandidate,
+                                  articleEl: event.currentTarget,
+                                  returnFocusEl: document.activeElement instanceof HTMLElement
+                                    ? document.activeElement
+                                    : null,
+                                })
+                              }}
+                            >
+                              {canMultiSelectItem
+                                ? (
+                                  <div className='cx-msg-select-shell' data-role={item.kind}>
+                                    <button
+                                      type='button'
+                                      role='checkbox'
+                                      className='cx-msg-select-check'
+                                      aria-checked={isSelected}
+                                      aria-label={isSelected
+                                        ? t('multiselect.checkbox.unselect')
+                                        : t('multiselect.checkbox.select')}
+                                      onClick={event => {
+                                        event.stopPropagation()
+                                        multiSelect?.toggle(item.id, event.shiftKey, orderedSelectableIds)
+                                      }}
+                                    >
+                                      <CheckGlyphIcon />
+                                    </button>
+                                    <div className='cx-msg-select-content'>{messageInnerNodes}</div>
+                                  </div>
+                                )
+                                : messageInnerNodes}
                             </article>
                           )
                         })}
@@ -887,21 +936,23 @@ export function ChatTurnList({
             )}
         </div>
       </div>
-      <FloatingSelectionBar
-        t={t}
-        selection={selection}
-        disabled={busy}
-        containerRef={logRef}
-        barRef={selectionBarRef}
-        onCopy={onCopyMessage}
-        onQuote={onQuoteMessage}
-        onAddAnnotation={(target, comment) => {
-          if (onAddAnnotation) return onAddAnnotation(target, comment)
-          onCommentMessage(target)
-          return undefined
-        }}
-        onDismiss={() => setSelection(undefined)}
-      />
+      {!multiSelectActive && (
+        <FloatingSelectionBar
+          t={t}
+          selection={selection}
+          disabled={busy}
+          containerRef={logRef}
+          barRef={selectionBarRef}
+          onCopy={onCopyMessage}
+          onQuote={onQuoteMessage}
+          onAddAnnotation={(target, comment) => {
+            if (onAddAnnotation) return onAddAnnotation(target, comment)
+            onCommentMessage(target)
+            return undefined
+          }}
+          onDismiss={() => setSelection(undefined)}
+        />
+      )}
       <MessageContextMenu
         open={contextMenu !== undefined}
         anchor={contextMenu?.anchor}
