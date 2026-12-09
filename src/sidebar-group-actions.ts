@@ -211,7 +211,7 @@ export async function maybePinSessionNatively(
   session: CordisXSessionSummary,
 ): Promise<void> {
   if (!supportedCapabilities.includes('tasks.control')) return
-  const actions = (session as SessionWithOptionalRuntime).supportedControlActions
+  const actions: readonly string[] | undefined = (session as SessionWithOptionalRuntime).supportedControlActions
   if (!Array.isArray(actions) || !actions.includes('pin')) return
   const control = platform.tasks.control as unknown as (
     input: { readonly action: 'pin'; readonly session: CordisXSessionSummary['ref'] },

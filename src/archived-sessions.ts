@@ -25,7 +25,6 @@ export type ArchivedSessionRecord = {
 export type SessionWithOptionalRuntime = CordisXSessionSummary & {
   readonly runtimeId?: string
   readonly runtimeLabel?: string
-  readonly supportedControlActions?: readonly string[]
 }
 
 const DEFINITE_NO_EFFECT_CODES = new Set([
@@ -82,7 +81,9 @@ export function archivedRecordFromSummary(
     ...(session.title ? { title: session.title } : {}),
     ...(session.runtimeId ? { runtimeId: session.runtimeId } : {}),
     ...(session.runtimeLabel ? { runtimeLabel: session.runtimeLabel } : {}),
-    ...(supportedControlActions !== undefined ? { supportedControlActions } : {}),
+    ...(supportedControlActions !== undefined
+      ? { supportedControlActions: supportedControlActions as CordisXSessionSummary['supportedControlActions'] }
+      : {}),
     archivedAt,
     status,
     ...(localOnly ? { localOnly: true as const } : {}),
@@ -98,7 +99,9 @@ export function summaryFromArchivedRecord(record: ArchivedSessionRecord): Sessio
     hostId: record.hostId,
     ...(record.runtimeId ? { runtimeId: record.runtimeId } : {}),
     ...(record.runtimeLabel ? { runtimeLabel: record.runtimeLabel } : {}),
-    ...(supportedControlActions !== undefined ? { supportedControlActions } : {}),
+    ...(supportedControlActions !== undefined
+      ? { supportedControlActions: supportedControlActions as CordisXSessionSummary['supportedControlActions'] }
+      : {}),
     model: {
       providerId: record.model.providerId,
       modelId: record.model.modelId,
@@ -493,7 +496,9 @@ export function projectionToSummary(
     hostId: chat.hostId,
     ...(chat.runtimeId ? { runtimeId: chat.runtimeId } : {}),
     ...(chat.runtimeLabel ? { runtimeLabel: chat.runtimeLabel } : {}),
-    ...(supportedControlActions !== undefined ? { supportedControlActions } : {}),
+    ...(supportedControlActions !== undefined
+      ? { supportedControlActions: supportedControlActions as CordisXSessionSummary['supportedControlActions'] }
+      : {}),
     ...(chat.accountId ? { accountId: chat.accountId } : {}),
     model: chat.model,
     cwd: chat.cwd,
