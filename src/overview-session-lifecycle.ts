@@ -17,10 +17,9 @@ import {
   projectionToSummary,
   reconcileArchivedInBackground,
   type ReconcileSnapshotToken,
-  runTwoPhaseArchiveOrRestore,
   shouldAcceptObservedSession,
 } from './archived-sessions.js'
-import { runLocalArchiveOrRestore, shouldUseNativeArchiveOrRestore } from './local-archive.js'
+import { executeArchiveOrRestoreWithFallback } from './local-archive.js'
 import type { ConversationView } from './conversation-route.js'
 import type { Copy } from './locales.js'
 import { type OrganizationState, setSessionCustomTitle } from './organization.js'
@@ -109,40 +108,18 @@ export function useOverviewSessionLifecycle({
       isLocalArchivedRecord(existingRecord) || session.state === 'archived' ? 'restore' : 'archive'
     )
     const canTaskControl = caps.includes('tasks.control')
-    const useNative = shouldUseNativeArchiveOrRestore({
+    const outcome = await executeArchiveOrRestoreWithFallback({
+      platform,
       canTaskControl,
       session,
       action: resolvedAction,
       existingRecord,
+      currentArchived,
+      persistArchived,
+      guard: archiveGuardRef.current,
     })
-    const outcome = useNative
-      ? await runTwoPhaseArchiveOrRestore({
-        platform,
-        canTaskControl,
-        session,
-        action: resolvedAction,
-        currentArchived,
-        persistArchived,
-        guard: archiveGuardRef.current,
-      })
-      : (resolvedAction === 'archive' || isLocalArchivedRecord(existingRecord))
-      ? await runLocalArchiveOrRestore({
-        session,
-        action: resolvedAction,
-        currentArchived,
-        persistArchived,
-        guard: archiveGuardRef.current,
-      })
-      : await runTwoPhaseArchiveOrRestore({
-        platform,
-        canTaskControl,
-        session,
-        action: resolvedAction,
-        currentArchived,
-        persistArchived,
-        guard: archiveGuardRef.current,
-      })
     if (!liveRef.current) return outcome
+    if (outcome.persisted) setError('')
     const updated = outcome.session
     if (outcome.action === 'archive') {
       setSessions(old => old.filter(row => !same(row.ref, updated.ref)))

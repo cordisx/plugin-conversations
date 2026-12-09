@@ -297,9 +297,10 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
 
       if (event.kind === 'snapshot') {
         if (!event.chat || !same(target, event.chat.ref)) return
+        const sanitized = (applyStreamEventToProjection(chatRef.current, event) ?? event.chat) as T
         const nextOverlay: StreamOverlayState<T> = {
           baseChat: chatRef.current,
-          projection: event.chat as T,
+          projection: sanitized,
         }
         overlayRef.current = nextOverlay
         setOverlay(nextOverlay)
@@ -310,7 +311,7 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
             await acceptAndObserveProjection({
               platform,
               book: bookRef.current,
-              projected: event.chat,
+              projected: sanitized,
               ticket,
               actionsRef,
               aliveRef,

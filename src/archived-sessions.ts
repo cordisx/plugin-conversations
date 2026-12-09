@@ -36,6 +36,10 @@ const DEFINITE_NO_EFFECT_CODES = new Set([
   'invalid-model',
   'adapter-read-only',
   'adapter-unavailable',
+  'unsupported',
+  'not-supported',
+  'unsupported-action',
+  'method-not-found',
 ])
 
 export function effectiveArchivedStatus(record: ArchivedSessionRecord): ArchivedRecordStatus {
