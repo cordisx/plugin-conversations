@@ -26,6 +26,7 @@ export type CachedCatalogSnapshot = {
   readonly sessions: readonly CordisXSessionSummary[]
   readonly archivedCatalogSessions: readonly CordisXSessionSummary[]
   readonly nextCursor?: string
+  readonly ungroupedCount?: number
   readonly nativeGroups: readonly NativeGroupDescriptor[]
   readonly nativeProjects: readonly NativeProjectDescriptor[]
   readonly models: readonly CordisXModelDescriptor[]
@@ -91,6 +92,10 @@ export function readCachedCatalogSnapshot(hostId?: string): CachedCatalogSnapsho
       sessions: parsed.sessions,
       archivedCatalogSessions: Array.isArray(parsed.archivedCatalogSessions) ? parsed.archivedCatalogSessions : [],
       ...(typeof parsed.nextCursor === 'string' && parsed.nextCursor ? { nextCursor: parsed.nextCursor } : {}),
+      ...(typeof parsed.ungroupedCount === 'number' && Number.isFinite(parsed.ungroupedCount)
+          && parsed.ungroupedCount >= 0
+        ? { ungroupedCount: Math.floor(parsed.ungroupedCount) }
+        : {}),
       nativeGroups: Array.isArray(parsed.nativeGroups) ? parsed.nativeGroups : [],
       nativeProjects: Array.isArray(parsed.nativeProjects) ? parsed.nativeProjects : [],
       models: Array.isArray(parsed.models) ? parsed.models : [],
@@ -125,12 +130,15 @@ export function writeCachedCatalogSnapshot(
   const rawSessions = patch.sessions ?? current.sessions
   const hasNextCursorKey = Object.hasOwn(patch, 'nextCursor')
   const nextCursor = hasNextCursorKey ? patch.nextCursor : current.nextCursor
+  const hasUngroupedKey = Object.hasOwn(patch, 'ungroupedCount')
+  const ungroupedCount = hasUngroupedKey ? patch.ungroupedCount : current.ungroupedCount
   const next: CachedCatalogSnapshot = {
     sessions: boundCachedSessions(rawSessions, nextOrg),
     archivedCatalogSessions: (patch.archivedCatalogSessions ?? current.archivedCatalogSessions).slice(0, 60),
     ...(nextCursor ? { nextCursor } : {}),
-    nativeGroups: (patch.nativeGroups ?? current.nativeGroups).slice(0, 64),
-    nativeProjects: (patch.nativeProjects ?? current.nativeProjects).slice(0, 64),
+    ...(ungroupedCount !== undefined ? { ungroupedCount } : {}),
+    nativeGroups: (patch.nativeGroups ?? current.nativeGroups).slice(0, 256),
+    nativeProjects: (patch.nativeProjects ?? current.nativeProjects).slice(0, 256),
     models: (patch.models ?? current.models).slice(0, 120),
     runtimeTargets: (patch.runtimeTargets ?? current.runtimeTargets).slice(0, 60),
     ...(nextOrg ? { org: nextOrg } : {}),

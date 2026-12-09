@@ -6,10 +6,11 @@ import {
   type NativeProjectDescriptor,
   readNativeSessionMetadata,
 } from './native-session-metadata.js'
-import { extractSessionIdFromSearchUri } from './overview-search.js'
-import { displayTitle } from './prefix.js'
+import { isPinnedSectionLabel, matchesSessionSearch, sortByManualOrder } from './organization-helpers.js'
 import { resolveSessionRuntime, type RuntimeTarget, workspaceDisplayName } from './runtime-targets.js'
 import { key, normalizeSessionRef, type PersistedSessionRef, type Ref } from './session.js'
+
+export { matchesSessionSearch }
 
 export const ORGANIZATION_DOC_ID = 'conversations-org-v1'
 export const PINNED_SECTION_ID = '__pinned__'
@@ -55,6 +56,11 @@ export type OrganizationState = {
   readonly collapsedSections: Readonly<Record<string, boolean>>
 }
 
+export type NativeSectionFilter =
+  | { readonly kind: 'native-group'; readonly groupName: string }
+  | { readonly kind: 'project'; readonly projectName: string; readonly excludeNativeGroups?: boolean }
+  | { readonly kind: 'ungrouped' }
+
 export type ConversationSection = {
   readonly id: string
   readonly kind:
@@ -78,6 +84,8 @@ export type ConversationSection = {
   readonly items: readonly CordisXSessionSummary[]
   readonly children?: readonly ConversationSection[]
   readonly emptyDroppable: boolean
+  readonly expectedCount?: number
+  readonly nativeFilter?: NativeSectionFilter
 }
 
 export function emptyOrganizationState(): OrganizationState {
@@ -537,74 +545,6 @@ export function collectAllTags(state: OrganizationState): readonly string[] {
   return [...seen.values()].sort((a, b) => a.localeCompare(b))
 }
 
-function sortByManualOrder(
-  items: readonly CordisXSessionSummary[],
-  manualOrder: readonly string[] | undefined,
-  fallbackOrder?: (item: CordisXSessionSummary) => number | undefined,
-): readonly CordisXSessionSummary[] {
-  if (items.length <= 1) return items
-  const rank = manualOrder?.length ? new Map(manualOrder.map((k, index) => [k, index])) : undefined
-  if (!rank && !fallbackOrder) return items
-  return [...items].sort((a, b) => {
-    const rankA = rank?.get(key(a.ref))
-    const rankB = rank?.get(key(b.ref))
-    if (rankA !== undefined && rankB !== undefined) return rankA - rankB
-    if (rankA !== undefined) return -1
-    if (rankB !== undefined) return 1
-    if (fallbackOrder) {
-      const orderA = fallbackOrder(a)
-      const orderB = fallbackOrder(b)
-      if (orderA !== undefined && orderB !== undefined && orderA !== orderB) return orderA - orderB
-      if (orderA !== undefined && orderB === undefined) return -1
-      if (orderA === undefined && orderB !== undefined) return 1
-    }
-    return 0
-  })
-}
-
-function isPinnedSectionLabel(name: string): boolean {
-  const lower = name.trim().toLocaleLowerCase()
-  return lower === 'pinned' || lower === '置顶' || lower === 'starred'
-}
-
-export function matchesSessionSearch(
-  session: CordisXSessionSummary,
-  query: string,
-  state: OrganizationState,
-  runtimeTargets: readonly RuntimeTarget[],
-): boolean {
-  const trimmed = query.trim()
-  if (!trimmed) return true
-  const needle = trimmed.toLocaleLowerCase()
-  const extractedId = extractSessionIdFromSearchUri(trimmed)?.toLocaleLowerCase()
-  const sessionIdLower = session.ref.remoteSessionId.toLocaleLowerCase()
-  if (extractedId && sessionIdLower.includes(extractedId)) return true
-  if (sessionIdLower.includes(needle)) return true
-
-  const canonical = key(session.ref)
-  const meta = state.sessions[canonical]
-  const native = readNativeSessionMetadata(session)
-  const title = displayTitle(session.title, session.ref.remoteSessionId).toLocaleLowerCase()
-  if (title.includes(needle)) return true
-  if (meta?.customTitle?.toLocaleLowerCase().includes(needle)) return true
-  if (native.preview?.toLocaleLowerCase().includes(needle)) return true
-  if (native.projectName?.toLocaleLowerCase().includes(needle)) return true
-  if (native.groupName?.toLocaleLowerCase().includes(needle)) return true
-  if (session.cwd?.toLocaleLowerCase().includes(needle)) return true
-  if (session.model.modelId.toLocaleLowerCase().includes(needle)) return true
-  if (session.model.providerId.toLocaleLowerCase().includes(needle)) return true
-  if (session.ref.providerId.toLocaleLowerCase().includes(needle)) return true
-  const runtime = resolveSessionRuntime(runtimeTargets, session)
-  if (runtime?.runtimeLabel.toLocaleLowerCase().includes(needle)) return true
-  if (runtime?.runtimeId.toLocaleLowerCase().includes(needle)) return true
-  if (meta?.tags?.some(tag => tag.toLocaleLowerCase().includes(needle))) return true
-  if (meta?.groupId) {
-    const group = state.groups.find(g => g.id === meta.groupId)
-    if (group?.name.toLocaleLowerCase().includes(needle)) return true
-  }
-  return false
-}
-
 export function buildConversationSections(input: {
   readonly sessions: readonly CordisXSessionSummary[]
   readonly org: OrganizationState
@@ -612,6 +552,7 @@ export function buildConversationSections(input: {
   readonly runtimeTargets: readonly RuntimeTarget[]
   readonly nativeGroups?: readonly NativeGroupDescriptor[]
   readonly nativeProjects?: readonly NativeProjectDescriptor[]
+  readonly ungroupedCount?: number
   readonly t: Copy
   readonly searchTerm?: string
 }): readonly ConversationSection[] {
@@ -622,6 +563,7 @@ export function buildConversationSections(input: {
     runtimeTargets,
     nativeGroups = [],
     nativeProjects = [],
+    ungroupedCount,
     t,
     searchTerm = '',
   } = input
@@ -662,7 +604,7 @@ export function buildConversationSections(input: {
 
     const nativeGroupBuckets = new Map<
       string,
-      { key: string; label: string; position?: number; items: CordisXSessionSummary[] }
+      { key: string; label: string; position?: number; expectedCount?: number; items: CordisXSessionSummary[] }
     >()
     for (const descriptor of nativeGroups) {
       if (isPinnedSectionLabel(descriptor.name)) continue
@@ -672,13 +614,21 @@ export function buildConversationSections(input: {
         key: lower,
         label: descriptor.name,
         ...(descriptor.position !== undefined ? { position: descriptor.position } : {}),
+        ...(descriptor.sessionCount !== undefined ? { expectedCount: descriptor.sessionCount } : {}),
         items: [],
       })
     }
 
     const nativeProjectBuckets = new Map<
       string,
-      { key: string; label: string; rootPath?: string; position?: number; items: CordisXSessionSummary[] }
+      {
+        key: string
+        label: string
+        rootPath?: string
+        position?: number
+        expectedCount?: number
+        items: CordisXSessionSummary[]
+      }
     >()
     for (const descriptor of nativeProjects) {
       const lower = descriptor.name.toLocaleLowerCase()
@@ -690,6 +640,7 @@ export function buildConversationSections(input: {
         label: descriptor.name,
         ...(descriptor.rootPath ? { rootPath: descriptor.rootPath } : {}),
         ...(descriptor.position !== undefined ? { position: descriptor.position } : {}),
+        ...(descriptor.sessionCount !== undefined ? { expectedCount: descriptor.sessionCount } : {}),
         items: [],
       })
     }
@@ -775,7 +726,7 @@ export function buildConversationSections(input: {
     }
 
     const orderedNativeGroups = [...nativeGroupBuckets.values()]
-      .filter(bucket => bucket.items.length > 0)
+      .filter(bucket => bucket.items.length > 0 || (!trimmedSearch && (bucket.expectedCount ?? 0) > 0))
       .sort((a, b) => {
         if (a.position !== undefined && b.position !== undefined && a.position !== b.position) {
           return a.position - b.position
@@ -796,11 +747,13 @@ export function buildConversationSections(input: {
           item => readNativeSessionMetadata(item).groupOrder,
         ),
         emptyDroppable: false,
+        ...(!trimmedSearch && bucket.expectedCount !== undefined ? { expectedCount: bucket.expectedCount } : {}),
+        nativeFilter: { kind: 'native-group', groupName: bucket.label },
       })
     }
 
     const orderedNativeProjects = [...nativeProjectBuckets.values()]
-      .filter(bucket => bucket.items.length > 0)
+      .filter(bucket => bucket.items.length > 0 || (!trimmedSearch && (bucket.expectedCount ?? 0) > 0))
       .sort((a, b) => {
         if (a.position !== undefined && b.position !== undefined && a.position !== b.position) {
           return a.position - b.position
@@ -811,7 +764,7 @@ export function buildConversationSections(input: {
     const hasPriorSections = org.groups.length > 0
       || orderedNativeGroups.length > 0
       || orderedNativeProjects.length > 0
-    if (ungrouped.length > 0 || (hasPriorSections && !trimmedSearch)) {
+    if (ungrouped.length > 0 || (!trimmedSearch && (ungroupedCount ?? 0) > 0) || (hasPriorSections && !trimmedSearch)) {
       sections.push({
         id: CUSTOM_UNGROUPED_SECTION_ID,
         kind: 'ungrouped',
@@ -819,6 +772,8 @@ export function buildConversationSections(input: {
         collapsed: isSectionCollapsed(org, CUSTOM_UNGROUPED_SECTION_ID),
         items: sortByManualOrder(ungrouped, org.order[CUSTOM_UNGROUPED_SECTION_ID]),
         emptyDroppable: true,
+        ...(!trimmedSearch && ungroupedCount !== undefined ? { expectedCount: ungroupedCount } : {}),
+        nativeFilter: { kind: 'ungrouped' },
       })
     }
 
@@ -833,6 +788,8 @@ export function buildConversationSections(input: {
           collapsed: isSectionCollapsed(org, sectionId),
           items: sortByManualOrder(bucket.items, org.order[sectionId]),
           emptyDroppable: false,
+          ...(!trimmedSearch && bucket.expectedCount !== undefined ? { expectedCount: bucket.expectedCount } : {}),
+          nativeFilter: { kind: 'project', projectName: bucket.label, excludeNativeGroups: true },
         }
       })
       sections.push({
@@ -851,8 +808,25 @@ export function buildConversationSections(input: {
   if (org.groupMode === 'project') {
     const buckets = new Map<
       string,
-      { id: string; label: string; rootPath?: string; items: CordisXSessionSummary[] }
+      { id: string; label: string; rootPath?: string; expectedCount?: number; items: CordisXSessionSummary[] }
     >()
+    if (!trimmedSearch) {
+      for (const descriptor of nativeProjects) {
+        const expected = descriptor.totalSessionCount ?? descriptor.sessionCount
+        if ((expected ?? 0) <= 0) continue
+        const lower = descriptor.name.toLocaleLowerCase()
+        const id = projectSectionId(lower)
+        if (!buckets.has(id)) {
+          buckets.set(id, {
+            id,
+            label: descriptor.name,
+            ...(descriptor.rootPath ? { rootPath: descriptor.rootPath } : {}),
+            ...(expected !== undefined ? { expectedCount: expected } : {}),
+            items: [],
+          })
+        }
+      }
+    }
     for (const session of regularItems) {
       const native = readNativeSessionMetadata(session)
       const label = native.projectName || workspaceDisplayName(session.cwd) || t('group.unknown.project')
@@ -881,6 +855,10 @@ export function buildConversationSections(input: {
         collapsed: isSectionCollapsed(org, id),
         items: sortByManualOrder(bucket.items, org.order[id]),
         emptyDroppable: false,
+        ...(!trimmedSearch && bucket.expectedCount !== undefined ? { expectedCount: bucket.expectedCount } : {}),
+        ...(id !== PROJECT_UNASSIGNED_SECTION_ID
+          ? { nativeFilter: { kind: 'project', projectName: bucket.label } }
+          : {}),
       })
     }
     return sections

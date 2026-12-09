@@ -222,8 +222,7 @@
   transition: background-color 140ms ease-out, color 140ms ease-out;
 }
 
-.cx-project-tree-children > .cx-group-expand-more,
-.cx-list-scroll > .cx-group-expand-more {
+.cx-project-tree-children > .cx-group-expand-more {
   padding: 0
     calc(var(--cx-sidebar-axis-start, 20px) - var(--cx-sidebar-row-inset, 8px));
 }

@@ -2,7 +2,7 @@ import type { Copy } from './locales.js'
 
 type Props = {
   readonly t: Copy
-  readonly kind: 'group' | 'project-root' | 'list'
+  readonly kind: 'group' | 'project-root'
   readonly sectionId: string
   readonly loading: boolean
   readonly onClick: () => void

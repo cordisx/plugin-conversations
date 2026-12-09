@@ -12,12 +12,7 @@ import { ListToolbar } from './list-toolbar.js'
 import type { Copy } from './locales.js'
 import { SidebarContextMenu, type SidebarContextMenuState } from './sidebar-context-menu.js'
 import { SidebarExpandMoreRow } from './sidebar-expand-more-row.js'
-import {
-  computeExpandGroupAction,
-  type GroupVisibleLimits,
-  resolveVisibleSlice,
-  shouldShowListLoadMoreFooter,
-} from './sidebar-group-pagination.js'
+import { computeExpandGroupAction, type GroupVisibleLimits, resolveVisibleSlice } from './sidebar-group-pagination.js'
 import {
   applyDisplayRulesToSections,
   isGroupInWhitelist,
@@ -38,6 +33,7 @@ import {
   type GroupMode,
   hasNativeBucketMetadata,
   isSessionPinned,
+  type NativeSectionFilter,
   type OrganizationState,
 } from './organization.js'
 import { displayTitle } from './prefix.js'
@@ -61,6 +57,7 @@ type Props = {
   readonly archivedCatalogSessions?: readonly CordisXSessionSummary[]
   readonly nativeGroups?: readonly NativeGroupDescriptor[]
   readonly nativeProjects?: readonly NativeProjectDescriptor[]
+  readonly ungroupedCount?: number
   readonly models: readonly CordisXModelDescriptor[]
   readonly runtimeTargets: readonly RuntimeTarget[]
   readonly org: OrganizationState
@@ -70,6 +67,8 @@ type Props = {
   readonly busy: boolean
   readonly catalogLoaded?: boolean
   readonly loadingMore?: boolean
+  readonly loadingSections?: ReadonlySet<string>
+  readonly exhaustedSections?: ReadonlySet<string>
   readonly unavailable: boolean
   readonly hasMore: boolean
   readonly canCreate: boolean
@@ -85,6 +84,7 @@ type Props = {
   readonly onFilterChange: (next: string) => void
   readonly onSearchSubmit: () => void
   readonly onLoadMore: () => void
+  readonly onLoadSection?: (sectionId: string, filter: NativeSectionFilter) => void
   readonly onClearLoadMoreFailure?: () => void
   readonly onRefreshList?: () => void
   readonly onOpenCreate: () => void
@@ -130,6 +130,7 @@ export function ConversationList({
   archivedCatalogSessions = [],
   nativeGroups = [],
   nativeProjects = [],
+  ungroupedCount,
   models,
   runtimeTargets,
   org,
@@ -139,6 +140,8 @@ export function ConversationList({
   busy,
   catalogLoaded = true,
   loadingMore = false,
+  loadingSections,
+  exhaustedSections,
   unavailable,
   hasMore,
   canCreate,
@@ -154,6 +157,7 @@ export function ConversationList({
   onFilterChange,
   onSearchSubmit,
   onLoadMore,
+  onLoadSection,
   onClearLoadMoreFailure,
   onRefreshList,
   onOpenCreate,
@@ -211,6 +215,7 @@ export function ConversationList({
     runtimeTargets,
     nativeGroups,
     nativeProjects,
+    ungroupedCount,
     t,
     searchTerm: filter,
   })
@@ -319,134 +324,158 @@ export function ConversationList({
     (sum, s) => sum + s.items.length + (s.children?.reduce((childSum, c) => childSum + c.items.length, 0) ?? 0),
     0,
   )
+  const hasMetadataBackedSections = sections.some(
+    s => (s.expectedCount ?? 0) > 0 || Boolean(s.children?.some(c => (c.expectedCount ?? 0) > 0)),
+  )
+  const hasCompleteProjectMeta = nativeProjects.some(
+    p => p.sessionCount !== undefined || p.totalSessionCount !== undefined,
+  )
   const sectionIds = sections.flatMap(s => [s.id, ...(s.children?.map(c => c.id) ?? [])])
   const showInitialLoading = !unavailable && !catalogLoaded && sessions.length === 0
   const searchActive = filter.trim().length > 0
-  const showListLoadMoreFooter = shouldShowListLoadMoreFooter({
-    sections,
-    expandedLimits,
-    hasMore,
-    searchActive,
-  })
 
-  const handleExpandGroup = (sectionId: string, totalLoaded: number) => {
-    const outcome = computeExpandGroupAction({
-      sectionId,
-      totalLoaded,
-      expandedLimits,
-      hasMore,
-      loadingMore,
-    })
-    setExpandedLimits(outcome.nextLimits)
-    if (outcome.shouldLoadMore) {
-      setLoadingExpandTarget(sectionId)
-      onClearLoadMoreFailure?.()
-      onLoadMore()
+  const isTargetLoading = (targetId: string) =>
+    Boolean(loadingSections?.has(targetId))
+    || (loadingMore && (loadingExpandTarget === targetId || loadingExpandTarget === null))
+
+  const handleToggleSection = (section: ConversationSection) => {
+    onToggleSectionCollapsed(section.id)
+    if (
+      section.collapsed
+      && !searchActive
+      && section.items.length === 0
+      && (section.expectedCount ?? 0) > 0
+      && section.nativeFilter
+      && onLoadSection
+      && !exhaustedSections?.has(section.id)
+      && !loadingSections?.has(section.id)
+    ) {
+      onLoadSection(section.id, section.nativeFilter)
     }
   }
 
-  const handleExpandListFooter = () => {
-    if (!hasMore || loadingMore) return
-    setLoadingExpandTarget('__list_footer__')
-    onClearLoadMoreFailure?.()
-    onLoadMore()
+  const handleExpandGroup = (section: ConversationSection, totalLoaded: number) => {
+    const dedicated = Boolean(section.nativeFilter && onLoadSection)
+    const outcome = computeExpandGroupAction({
+      sectionId: section.id,
+      sectionKind: section.kind,
+      totalLoaded,
+      expandedLimits,
+      hasMore,
+      loadingMore: isTargetLoading(section.id),
+      expectedTotal: section.expectedCount,
+      serverExhausted: exhaustedSections?.has(section.id),
+      hasDedicatedLoader: dedicated,
+      completeMetadata: section.kind === 'project-root' && hasCompleteProjectMeta,
+    })
+    setExpandedLimits(outcome.nextLimits)
+    if (outcome.shouldLoadMore) {
+      if (section.nativeFilter && onLoadSection) {
+        onLoadSection(section.id, section.nativeFilter)
+      } else {
+        setLoadingExpandTarget(section.id)
+        onClearLoadMoreFailure?.()
+        onLoadMore()
+      }
+    }
   }
-
-  const isTargetLoading = (targetId: string) =>
-    loadingMore && (loadingExpandTarget === targetId || loadingExpandTarget === null)
 
   const renderSectionItems = (
     section: ConversationSection,
     visibleItems: readonly CordisXSessionSummary[],
     orderedKeys: readonly string[],
     showExpandMore: boolean,
-  ) => (
-    <div className='cx-group-items'>
-      {visibleItems.length === 0
-        ? (
-          <p className='cx-group-empty-drop'>
-            {t('group.empty')}
-          </p>
-        )
-        : visibleItems.map((session, index) => {
-          const canonical = key(session.ref)
-          const cardInstanceId = `${section.id}::${canonical}`
-          const meta = org.sessions[canonical]
-          const nativePinned = readNativeSessionMetadata(session).pinned
-          const pinned = isSessionPinned(org, session)
-          const runtime = resolveSessionRuntime(runtimeTargets, session)
-          const cardControlCaps = resolveSessionControlCapabilities({
-            supportedCapabilities: canTaskControl ? ['tasks.control'] : [],
-            session,
-          })
-          const canArchiveOrRestoreCard = cardControlCaps.canArchive || cardControlCaps.canRestore
-          const dropIndicator = activeDrag?.dropTarget?.sectionId === section.id
-            ? (activeDrag.dropTarget.index === index
-              ? 'before'
-              : index === visibleItems.length - 1
-                  && activeDrag.dropTarget.index >= visibleItems.length
-              ? 'after'
-              : null)
-            : null
-          return (
-            <ConversationCard
-              key={cardInstanceId}
-              t={t}
-              session={session}
-              customTitle={meta?.customTitle}
-              sectionId={section.id}
-              cardIndex={index}
-              runtime={runtime}
-              isSelected={selectedKey === canonical}
-              isPinned={pinned}
-              tags={meta?.tags ?? []}
-              isSwipedOpen={swipedCardId === cardInstanceId}
-              isMenuOpen={openCardMenu !== null && key(openCardMenu.session.ref) === canonical
-                && openCardMenu.sectionId === section.id}
-              isDraggingSource={activeDrag?.sessionKey === canonical
-                && activeDrag.sourceSectionId === section.id}
-              dropIndicator={dropIndicator}
-              canTaskControl={canArchiveOrRestoreCard}
-              canDrag={true}
-              canMoveUp={index > 0}
-              canMoveDown={index < visibleItems.length - 1}
-              busy={busy}
-              onSelect={() => {
-                setSwipedCardId(null)
-                onSelectSession(session.ref)
-              }}
-              onTogglePin={() => onTogglePin(session.ref, nativePinned)}
-              onArchiveOrRestore={() => onArchiveOrRestore(session)}
-              onSwipeOpenChange={open => setSwipedCardId(open ? cardInstanceId : null)}
-              onOpenMenu={anchor =>
-                setOpenCardMenu({
-                  session,
-                  sectionId: section.id,
-                  orderedSectionKeys: orderedKeys,
-                  anchor,
-                })}
-              onStartDrag={({ pointerId, y }) => startCardDrag(session, canonical, section.id, pointerId, y)}
-              onMoveDelta={delta =>
-                onMoveSessionByDelta({
-                  ref: session.ref,
-                  sectionId: section.id,
-                  orderedSectionKeys: orderedKeys,
-                  delta,
-                })}
-            />
+  ) => {
+    const loadingThisSection = isTargetLoading(section.id)
+    const showEmptyHint = visibleItems.length === 0 && !showExpandMore && !loadingThisSection
+    return (
+      <div className='cx-group-items'>
+        {showEmptyHint
+          ? (
+            <p className='cx-group-empty-drop'>
+              {t('group.empty')}
+            </p>
           )
-        })}
-      {showExpandMore && (
-        <SidebarExpandMoreRow
-          t={t}
-          kind='group'
-          sectionId={section.id}
-          loading={isTargetLoading(section.id)}
-          onClick={() => handleExpandGroup(section.id, section.items.length)}
-        />
-      )}
-    </div>
-  )
+          : visibleItems.map((session, index) => {
+            const canonical = key(session.ref)
+            const cardInstanceId = `${section.id}::${canonical}`
+            const meta = org.sessions[canonical]
+            const nativePinned = readNativeSessionMetadata(session).pinned
+            const pinned = isSessionPinned(org, session)
+            const runtime = resolveSessionRuntime(runtimeTargets, session)
+            const cardControlCaps = resolveSessionControlCapabilities({
+              supportedCapabilities: canTaskControl ? ['tasks.control'] : [],
+              session,
+            })
+            const canArchiveOrRestoreCard = cardControlCaps.canArchive || cardControlCaps.canRestore
+            const dropIndicator = activeDrag?.dropTarget?.sectionId === section.id
+              ? (activeDrag.dropTarget.index === index
+                ? 'before'
+                : index === visibleItems.length - 1
+                    && activeDrag.dropTarget.index >= visibleItems.length
+                ? 'after'
+                : null)
+              : null
+            return (
+              <ConversationCard
+                key={cardInstanceId}
+                t={t}
+                session={session}
+                customTitle={meta?.customTitle}
+                sectionId={section.id}
+                cardIndex={index}
+                runtime={runtime}
+                isSelected={selectedKey === canonical}
+                isPinned={pinned}
+                tags={meta?.tags ?? []}
+                isSwipedOpen={swipedCardId === cardInstanceId}
+                isMenuOpen={openCardMenu !== null && key(openCardMenu.session.ref) === canonical
+                  && openCardMenu.sectionId === section.id}
+                isDraggingSource={activeDrag?.sessionKey === canonical
+                  && activeDrag.sourceSectionId === section.id}
+                dropIndicator={dropIndicator}
+                canTaskControl={canArchiveOrRestoreCard}
+                canDrag={true}
+                canMoveUp={index > 0}
+                canMoveDown={index < visibleItems.length - 1}
+                busy={busy}
+                onSelect={() => {
+                  setSwipedCardId(null)
+                  onSelectSession(session.ref)
+                }}
+                onTogglePin={() => onTogglePin(session.ref, nativePinned)}
+                onArchiveOrRestore={() => onArchiveOrRestore(session)}
+                onSwipeOpenChange={open => setSwipedCardId(open ? cardInstanceId : null)}
+                onOpenMenu={anchor =>
+                  setOpenCardMenu({
+                    session,
+                    sectionId: section.id,
+                    orderedSectionKeys: orderedKeys,
+                    anchor,
+                  })}
+                onStartDrag={({ pointerId, y }) => startCardDrag(session, canonical, section.id, pointerId, y)}
+                onMoveDelta={delta =>
+                  onMoveSessionByDelta({
+                    ref: session.ref,
+                    sectionId: section.id,
+                    orderedSectionKeys: orderedKeys,
+                    delta,
+                  })}
+              />
+            )
+          })}
+        {(showExpandMore || loadingThisSection) && (
+          <SidebarExpandMoreRow
+            t={t}
+            kind='group'
+            sectionId={section.id}
+            loading={loadingThisSection}
+            onClick={() => handleExpandGroup(section, section.items.length)}
+          />
+        )}
+      </div>
+    )
+  }
 
   return (
     <aside ref={sidebarRef} className='cx-chat-list' aria-label={t('sessions')}>
@@ -558,7 +587,8 @@ export function ConversationList({
                   <span className='cx-list-skeleton-row' />
                 </div>
               )
-              : sections.length === 0 || (totalVisibleSessions === 0 && org.groups.length === 0)
+              : sections.length === 0
+                  || (totalVisibleSessions === 0 && org.groups.length === 0 && !hasMetadataBackedSections)
               ? (
                 <p className='cx-list-empty'>
                   {unavailable
@@ -579,6 +609,7 @@ export function ConversationList({
                     expandedLimits,
                     hasMore,
                     searchActive,
+                    completeMetadata: hasCompleteProjectMeta,
                   })
                   : undefined
                 const itemSlice = isProjectRoot
@@ -590,6 +621,8 @@ export function ConversationList({
                     expandedLimits,
                     hasMore,
                     searchActive,
+                    expectedTotal: section.expectedCount,
+                    serverExhausted: exhaustedSections?.has(section.id),
                   })
                 const dropSectionCount = isProjectRoot
                   ? (projectRootSlice?.visible.length ?? 0)
@@ -654,7 +687,7 @@ export function ConversationList({
                               aria-expanded={!section.collapsed}
                               aria-label={section.label}
                               title={section.projectPath ? `${section.label} · ${section.projectPath}` : section.label}
-                              onClick={() => onToggleSectionCollapsed(section.id)}
+                              onClick={() => handleToggleSection(section)}
                             >
                               <span className='cx-group-icon-slot' aria-hidden='true'>
                                 {renderSectionIcon(section)}
@@ -739,6 +772,8 @@ export function ConversationList({
                             expandedLimits,
                             hasMore,
                             searchActive,
+                            expectedTotal: child.expectedCount,
+                            serverExhausted: exhaustedSections?.has(child.id),
                           })
                           const childDropTarget = activeDrag?.dropTarget?.sectionId === child.id
                           return (
@@ -773,7 +808,7 @@ export function ConversationList({
                                   aria-label={child.label}
                                   title={child.projectPath ? `${child.label} · ${child.projectPath}` : child.label}
                                   onClick={() =>
-                                    onToggleSectionCollapsed(child.id)}
+                                    handleToggleSection(child)}
                                 >
                                   <span className='cx-group-icon-slot' aria-hidden='true'>
                                     {renderSectionIcon(child)}
@@ -800,7 +835,7 @@ export function ConversationList({
                             kind='project-root'
                             sectionId={section.id}
                             loading={isTargetLoading(section.id)}
-                            onClick={() => handleExpandGroup(section.id, section.children!.length)}
+                            onClick={() => handleExpandGroup(section, section.children!.length)}
                           />
                         )}
                       </div>
@@ -811,16 +846,6 @@ export function ConversationList({
                   </section>
                 )
               })}
-
-            {showListLoadMoreFooter && (
-              <SidebarExpandMoreRow
-                t={t}
-                kind='list'
-                sectionId='__list_footer__'
-                loading={isTargetLoading('__list_footer__')}
-                onClick={handleExpandListFooter}
-              />
-            )}
           </div>
         )}
 
