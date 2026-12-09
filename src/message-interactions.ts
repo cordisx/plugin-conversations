@@ -1,4 +1,5 @@
 import type { CordisXSessionProjection, CordisXTurnProjection } from 'cordisx/contracts'
+import { parseCodexStructuredUserMessage } from './codex-structured-comments.js'
 import { parseHistoryActivity, parseUserAttachmentSummary } from './history-activity.js'
 import { caption, type Field, parseMessage } from './prefix.js'
 import type { Ref } from './session.js'
@@ -408,14 +409,18 @@ export function buildSessionTimeline(chat: CordisXSessionProjection | undefined)
       return
     }
     if (userItem) {
-      const { body } = extractMessageCopyBody(userItem.text)
+      const { body, literal } = extractMessageCopyBody(userItem.text)
+      const structured = !literal ? parseCodexStructuredUserMessage(body) : undefined
+      const snippetSource = structured
+        ? (structured.requestText || structured.comments.map(comment => comment.text).join(' · ') || body)
+        : body
       const imageCount = parseUserAttachmentSummary(userItem)?.images
       entries.push({
         turnId: turn.id,
         index: idx + 1,
         state: turn.state,
         labelKind: 'user',
-        snippet: summarizeSnippet(body),
+        snippet: summarizeSnippet(snippetSource),
         ...(replySnippet ? { replySnippet } : {}),
         ...(imageCount ? { imageCount } : {}),
         hasToolActivity,
