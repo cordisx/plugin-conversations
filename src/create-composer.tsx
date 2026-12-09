@@ -41,6 +41,12 @@ import {
 } from './runtime-targets.js'
 import type { Draft } from './session.js'
 import { WorkspacePicker } from './workspace-picker.js'
+import {
+  type CloudWorkspaceOption,
+  collectCloudWorkspaces,
+  isCloudRuntimeTarget,
+  pickTargetForCloudWorkspace,
+} from './workspace-picker-model.js'
 
 const ComposerMarkdownEditor = MarkdownEditor as ComponentType<
   ComponentProps<typeof MarkdownEditor> & { readonly maxLength?: number; readonly embedded?: boolean }
@@ -263,15 +269,20 @@ export function CreateComposer({
     hasRuntimeCatalog,
     disconnectedRemoteCwd,
   })
-  const localTargets = hasRuntimeCatalog ? runtimeTargets.filter(isLocalRuntimeTarget) : []
+  const localTargets = hasRuntimeCatalog
+    ? runtimeTargets.filter(target => isLocalRuntimeTarget(target) && !isCloudRuntimeTarget(target))
+    : []
   const canUseLocalWorkspace = !hasRuntimeCatalog || localTargets.length > 0
+  const cloudOptions = collectCloudWorkspaces(runtimeTargets)
   const pairedSshOptions = collectPairedSshWorkspaces(runtimeTargets)
   const discoveredLocalDirs = collectLocalWorkspaces(sessions, runtimeTargets)
   const localDirectoryOptions = isAbsoluteCwd(cwd) && !discoveredLocalDirs.includes(cwd.trim())
     ? [cwd.trim(), ...discoveredLocalDirs]
     : discoveredLocalDirs
 
-  if (workspace.kind === 'local' && matchedTarget) {
+  const isCloudSelected = Boolean(matchedTarget && isCloudRuntimeTarget(matchedTarget))
+
+  if (workspace.kind === 'local' && matchedTarget && !isCloudSelected) {
     lastLocalTargetKeyRef.current = modelSelectionKey(matchedTarget.model)
     lastRemoteSelectionRef.current = undefined
   } else if (workspace.kind === 'ssh' && matchedTarget) {
@@ -287,19 +298,40 @@ export function CreateComposer({
     setChoices({ ...defaults, effort: resolveNextEffort(nextTarget.model, true) })
   }
 
+  const switchToLocalTargetIfNeeded = () => {
+    if (!hasRuntimeCatalog || (workspace.kind === 'local' && !isCloudSelected)) return
+    const nextLocal = pickTargetForLocalWorkspace(localTargets, lastLocalTargetKeyRef.current, {
+      serviceId: matchedTarget?.serviceId,
+      modelId: selectedModel?.ref.modelId,
+    })
+    if (nextLocal) applyTargetSelection(nextLocal)
+  }
+
+  const clearWorkspace = () => {
+    lastRemoteSelectionRef.current = undefined
+    setCwd('')
+    setCustomPathDraft('')
+    switchToLocalTargetIfNeeded()
+    closeMenu(true)
+  }
+
   const selectLocalDirectory = (nextPath: string) => {
     const trimmed = nextPath.trim()
     if (!isAbsoluteCwd(trimmed)) return
     lastRemoteSelectionRef.current = undefined
     setCwd(trimmed)
-    if (hasRuntimeCatalog && workspace.kind !== 'local') {
-      const nextLocal = pickTargetForLocalWorkspace(runtimeTargets, lastLocalTargetKeyRef.current, {
-        serviceId: matchedTarget?.serviceId,
-        modelId: selectedModel?.ref.modelId,
-      })
-      if (nextLocal) applyTargetSelection(nextLocal)
-    }
+    switchToLocalTargetIfNeeded()
     setCustomPathDraft('')
+    closeMenu(true)
+  }
+
+  const selectCloudOption = (option: CloudWorkspaceOption) => {
+    lastRemoteSelectionRef.current = undefined
+    const nextCloud = pickTargetForCloudWorkspace(runtimeTargets, option, {
+      serviceId: matchedTarget?.serviceId,
+      modelId: selectedModel?.ref.modelId,
+    })
+    if (nextCloud) applyTargetSelection(nextCloud)
     closeMenu(true)
   }
 
@@ -319,12 +351,10 @@ export function CreateComposer({
     }
     setCustomPathDraft(workspace.kind === 'local' ? cwd : '')
     setOpenMenu('workspace')
-    if (canUseLocalWorkspace && localDirectoryOptions.length === 0) {
-      requestAnimationFrame(() => customPathInputRef.current?.focus())
-    }
   }
 
-  const cwdValid = workspace.valid
+  const isNoWorkspace = !isCloudSelected && workspace.kind === 'local' && !workspace.cwd
+  const cwdValid = workspace.valid || isNoWorkspace || isCloudSelected
   const runtimeMatched = !hasRuntimeCatalog || !!matchedTarget
   const showNote = noteOpen || !!draft.note
   const hasFiles = filesController.files.length > 0
@@ -597,6 +627,7 @@ export function CreateComposer({
                   workspace={workspace}
                   matchedTarget={matchedTarget}
                   canUseLocalWorkspace={canUseLocalWorkspace}
+                  cloudOptions={cloudOptions}
                   localDirectoryOptions={localDirectoryOptions}
                   pairedSshOptions={pairedSshOptions}
                   customPathDraft={customPathDraft}
@@ -605,6 +636,8 @@ export function CreateComposer({
                   customPathInputRef={customPathInputRef}
                   onOpenWorkspacePicker={openWorkspacePicker}
                   onClose={closeMenu}
+                  onClearWorkspace={clearWorkspace}
+                  onSelectCloudOption={selectCloudOption}
                   onSelectLocalDirectory={selectLocalDirectory}
                   onSelectPairedSshOption={selectPairedSshOption}
                 />
