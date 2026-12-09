@@ -3,12 +3,9 @@ import {
   formatExportTimestamp,
   type MessageBatchExportMeta,
   type MessageExportTheme,
-  roleDisplayLabel,
   type SelectableChatMessage,
 } from './message-batch-export.js'
 import {
-  CARD_PAD_X,
-  CARD_PAD_Y,
   fontSpec,
   getShareCardPalette,
   INLINE_CODE_PAD_X,
@@ -17,17 +14,21 @@ import {
   layoutMessageCard,
   type ShareCardPalette,
   splitGraphemes,
+  TIMESTAMP_GAP,
   wrapCanvasTextLines,
 } from './message-share-layout.js'
+import { generateQrCode, type QrMatrix } from './qr-code.js'
 
 export {
   type CardMarkdownBlock,
   type InlineSpan,
   type InlineSpanKind,
+  layoutMessageCard,
   parseInlineSpans,
   parseMarkdownBlocksForCard,
   wrapCanvasTextLines,
 } from './message-share-layout.js'
+export { generateQrCode, type QrEccLevel, type QrMatrix } from './qr-code.js'
 
 export type ShareImageOptions = {
   readonly theme?: MessageExportTheme
@@ -50,10 +51,144 @@ const DEFAULT_MAX_HEIGHT = 14_000
 const DEFAULT_SCALE = 2
 const MAX_CANVAS_PHYSICAL_DIM = 28_000
 const OUTER_PAD = 28
-const CONTAINER_PAD_X = 28
-const CONTAINER_PAD_TOP = 26
+const CONTAINER_PAD_X = 30
+const CONTAINER_PAD_TOP = 28
 const CONTAINER_PAD_BOTTOM = 22
-const CARD_GAP = 14
+const MESSAGE_GAP = 18
+const QR_BOX_SIZE = 92
+const QR_HEADER_GAP = 20
+
+type BrandSegment = {
+  readonly x1: number
+  readonly y1: number
+  readonly x2: number
+  readonly y2: number
+  readonly width: number
+  readonly depth: number
+}
+
+let cachedBrandSegments: readonly BrandSegment[] | undefined
+
+/**
+ * Compute the exact 3D three-ring spherical geometry of the official CordisX brand mark
+ * (`cordisx-mark-dark.svg` / `cordisx-mark-light.svg`, 1024×1024 viewBox, painter-sorted by depth).
+ */
+function getOfficialBrandSegments(): readonly BrandSegment[] {
+  if (cachedBrandSegments) return cachedBrandSegments
+  const center = 512
+  const radius = 340
+  const baseWidth = 56
+  const tilt = (64.8 * Math.PI) / 180
+  const steps = 180
+  const configs = [
+    { axis: null, direction: 0, distance: Number.POSITIVE_INFINITY },
+    { axis: (135 * Math.PI) / 180, direction: 1, distance: 4040 },
+    { axis: (45 * Math.PI) / 180, direction: -1, distance: 4500 },
+  ] as const
+
+  const rotate = (x: number, y: number, axisAngle: number, angle: number) => {
+    const ux = Math.cos(axisAngle)
+    const uy = Math.sin(axisAngle)
+    const c = Math.cos(angle)
+    const s = Math.sin(angle)
+    const dot = ux * x + uy * y
+    return {
+      x: x * c + ux * dot * (1 - c),
+      y: y * c + uy * dot * (1 - c),
+      z: (ux * y - uy * x) * s,
+    }
+  }
+
+  const segments: BrandSegment[] = []
+  for (const cfg of configs) {
+    for (let i = 0; i < steps; i += 1) {
+      const t1 = (i / steps) * Math.PI * 2
+      const t2 = ((i + 1) / steps) * Math.PI * 2
+      const x1 = radius * Math.cos(t1)
+      const y1 = radius * Math.sin(t1)
+      const x2 = radius * Math.cos(t2)
+      const y2 = radius * Math.sin(t2)
+      if (cfg.axis === null) {
+        segments.push({
+          x1: center + x1,
+          y1: center + y1,
+          x2: center + x2,
+          y2: center + y2,
+          width: baseWidth,
+          depth: 0,
+        })
+        continue
+      }
+      const angle = cfg.direction * tilt
+      const p1 = rotate(x1, y1, cfg.axis, angle)
+      const p2 = rotate(x2, y2, cfg.axis, angle)
+      const s1 = cfg.distance / (cfg.distance - p1.z)
+      const s2 = cfg.distance / (cfg.distance - p2.z)
+      const depth = (p1.z + p2.z) / 2
+      const width = baseWidth * (cfg.distance / (cfg.distance - depth))
+      segments.push({
+        x1: center + p1.x * s1,
+        y1: center + p1.y * s1,
+        x2: center + p2.x * s2,
+        y2: center + p2.y * s2,
+        width,
+        depth,
+      })
+    }
+  }
+
+  segments.sort((a, b) => a.depth - b.depth)
+  cachedBrandSegments = segments
+  return segments
+}
+
+function clampByte(value: number, min: number, max: number): number {
+  return Math.round(Math.min(max, Math.max(min, value)))
+}
+
+function hexByte(value: number): string {
+  return clampByte(value, 0, 255).toString(16).padStart(2, '0')
+}
+
+function brandSegmentColor(width: number, theme: MessageExportTheme): string {
+  const baseWidth = 56
+  if (theme === 'dark') {
+    const mid = Math.min(252, Math.max(123, 188 + (width - baseWidth) * 15.4))
+    return `#${hexByte(mid - 2)}${hexByte(mid)}${hexByte(mid + 2)}`
+  }
+  const mid = Math.min(139, Math.max(3, 71 - (width - baseWidth) * 16.5))
+  const channel = hexByte(mid)
+  return `#${channel}${channel}${channel}`
+}
+
+/** Draw the exact official CordisX 3-ring spherical mark directly onto Canvas 2D (100% offline). */
+function drawOfficialCordisXMark(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  theme: MessageExportTheme,
+): void {
+  const segments = getOfficialBrandSegments()
+  // Crop the 1024×1024 viewBox's outer padding (rings span 144..880) so the visible sphere fills `size`.
+  const viewMin = 136
+  const viewSpan = 752
+  const factor = size / viewSpan
+
+  ctx.save()
+  ctx.translate(x - viewMin * factor, y - viewMin * factor)
+  ctx.scale(factor, factor)
+  ctx.lineCap = 'round'
+  for (const seg of segments) {
+    ctx.beginPath()
+    ctx.moveTo(seg.x1, seg.y1)
+    ctx.lineTo(seg.x2, seg.y2)
+    ctx.strokeStyle = brandSegmentColor(seg.width, theme)
+    ctx.lineWidth = seg.width
+    ctx.stroke()
+  }
+  ctx.restore()
+}
 
 function drawRoundedRect(
   ctx: CanvasRenderingContext2D,
@@ -73,31 +208,56 @@ function drawRoundedRect(
   ctx.closePath()
 }
 
-function drawCordisXBadge(ctx: CanvasRenderingContext2D, x: number, y: number, palette: ShareCardPalette): void {
-  const size = 22
-  drawRoundedRect(ctx, x, y, size, size, 6)
-  ctx.fillStyle = palette.accentSoft
+function tryBuildHeaderQr(sessionUrl?: string): QrMatrix | undefined {
+  const normalized = sessionUrl?.trim()
+  if (!normalized) return undefined
+  try {
+    const byteLen = new TextEncoder().encode(normalized).length
+    // Prefer ECC M for typical URLs; automatically use ECC L for longer URLs to keep modules chunky & crisp.
+    return generateQrCode(normalized, { ecc: byteLen <= 106 ? 'M' : 'L', quietZone: 2 })
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Draw a crisp, phone-scannable QR code on a rounded white card backing.
+ * Snaps module coordinates to exact physical pixels so 2× Retina exports have zero subpixel blur.
+ */
+function drawHeaderQrCode(
+  ctx: CanvasRenderingContext2D,
+  qr: QrMatrix,
+  x: number,
+  y: number,
+  boxSize: number,
+  scale: number,
+  palette: ShareCardPalette,
+): void {
+  drawRoundedRect(ctx, x, y, boxSize, boxSize, 10)
+  ctx.fillStyle = palette.qrBg
   ctx.fill()
-  ctx.strokeStyle = palette.accent
-  ctx.lineWidth = 1.25
+  ctx.strokeStyle = palette.qrBorder
+  ctx.lineWidth = 1
   ctx.stroke()
 
-  const cx = x + size / 2
-  const cy = y + size / 2
-  ctx.beginPath()
-  ctx.moveTo(cx, cy - 5.5)
-  ctx.lineTo(cx + 5.5, cy)
-  ctx.lineTo(cx, cy + 5.5)
-  ctx.lineTo(cx - 5.5, cy)
-  ctx.closePath()
-  ctx.strokeStyle = palette.accent
-  ctx.lineWidth = 1.5
-  ctx.stroke()
+  const boxPhys = Math.round(boxSize * scale)
+  const modulePhys = Math.max(1, Math.floor(boxPhys / (qr.size + qr.quietZone * 2)))
+  const qrPhys = qr.size * modulePhys
+  const originX = Math.round(x * scale + (boxPhys - qrPhys) / 2)
+  const originY = Math.round(y * scale + (boxPhys - qrPhys) / 2)
 
-  ctx.beginPath()
-  ctx.arc(cx, cy, 1.8, 0, Math.PI * 2)
-  ctx.fillStyle = palette.accent
-  ctx.fill()
+  ctx.save()
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.fillStyle = palette.qrFg
+  for (let row = 0; row < qr.size; row += 1) {
+    const py = originY + row * modulePhys
+    for (let col = 0; col < qr.size; col += 1) {
+      if (qr.modules[row * qr.size + col]) {
+        ctx.fillRect(originX + col * modulePhys, py, modulePhys, modulePhys)
+      }
+    }
+  }
+  ctx.restore()
 }
 
 function drawInlineLine(
@@ -109,13 +269,14 @@ function drawInlineLine(
   isHeading: boolean,
   palette: ShareCardPalette,
   textColor: string,
+  inlineCodeBg: string,
 ): void {
   let cursorX = startX
   for (const token of line.tokens) {
     if (token.kind === 'code') {
       const codeFontSize = Math.max(11.5, fontSize - 1.5)
       drawRoundedRect(ctx, cursorX, baselineY - fontSize + 1, token.width, fontSize + 4, 4)
-      ctx.fillStyle = palette.inlineCodeBg
+      ctx.fillStyle = inlineCodeBg
       ctx.fill()
       ctx.font = fontSpec(codeFontSize, 500, true)
       ctx.fillStyle = palette.inlineCodeText
@@ -139,50 +300,37 @@ function drawMessageCard(
   palette: ShareCardPalette,
 ): void {
   const isUser = card.role === 'user'
+  const isSystem = card.role === 'system'
   const cardX = isUser ? contentX + (contentWidth - card.bubbleWidth) : contentX
 
-  drawRoundedRect(ctx, cardX, y, card.bubbleWidth, card.bubbleHeight, 14)
-  ctx.fillStyle = isUser ? palette.userBg : card.role === 'system' ? palette.systemBg : palette.assistantBg
-  ctx.fill()
-  ctx.strokeStyle = isUser
-    ? palette.userBorder
-    : card.role === 'system'
-    ? palette.systemBorder
-    : palette.assistantBorder
-  ctx.lineWidth = 1
-  ctx.stroke()
-
-  let pillX = cardX + CARD_PAD_X
-  const pillY = y + CARD_PAD_Y
-  ctx.font = fontSpec(11.5, 600)
-  const roleW = Math.ceil(ctx.measureText(card.roleLabel).width) + 16
-  drawRoundedRect(ctx, pillX, pillY, roleW, 20, 6)
-  ctx.fillStyle = isUser ? palette.userPillBg : palette.assistantPillBg
-  ctx.fill()
-  ctx.fillStyle = isUser ? palette.userPillText : palette.assistantPillText
-  ctx.fillText(card.roleLabel, pillX + 8, pillY + 14)
-  pillX += roleW + 8
-
-  if (card.delegatedBadge) {
-    ctx.font = fontSpec(11, 600)
-    const badgeW = Math.ceil(ctx.measureText(card.delegatedBadge).width) + 14
-    drawRoundedRect(ctx, pillX, pillY + 0.5, badgeW, 19, 9.5)
-    ctx.fillStyle = palette.badgeBg
-    ctx.fill()
-    ctx.fillStyle = palette.badgeText
-    ctx.fillText(card.delegatedBadge, pillX + 7, pillY + 13.5)
-    pillX += badgeW + 8
-  }
-
-  const metaChips = [card.modelLabel, card.timestamp].filter((v): v is string => Boolean(v))
-  if (metaChips.length > 0) {
-    ctx.font = fontSpec(11.5, 400)
+  // Optional third-party platform source caption strictly ABOVE the bubble (omitted for own-platform messages).
+  if (card.externalSource) {
+    ctx.font = fontSpec(11, 500)
     ctx.fillStyle = palette.muted
-    ctx.fillText(metaChips.join(' · '), pillX, pillY + 14)
+    const srcW = ctx.measureText(card.externalSource).width
+    const srcX = isUser ? cardX + card.bubbleWidth - srcW - 2 : cardX + 2
+    ctx.fillText(card.externalSource, srcX, y + 12)
   }
 
-  let cursorY = y + CARD_PAD_Y + 26
-  const bodyX = cardX + CARD_PAD_X
+  const bubbleY = y + card.sourceHeight
+
+  if (isUser) {
+    drawRoundedRect(ctx, cardX, bubbleY, card.bubbleWidth, card.bubbleHeight, 14)
+    ctx.fillStyle = palette.userBg
+    ctx.fill()
+  } else if (isSystem) {
+    drawRoundedRect(ctx, cardX, bubbleY, card.bubbleWidth, card.bubbleHeight, 12)
+    ctx.fillStyle = palette.systemBg
+    ctx.fill()
+    ctx.strokeStyle = palette.systemBorder
+    ctx.lineWidth = 1
+    ctx.stroke()
+  }
+  // Assistant messages render as clean borderless prose directly on the main card surface (1:1 real UI parity).
+
+  let cursorY = bubbleY + card.padY
+  const bodyX = cardX + card.padX
+  const inlineCodeBg = isUser ? palette.userInlineCodeBg : palette.inlineCodeBg
 
   for (const block of card.blocks) {
     cursorY += block.topGap
@@ -224,11 +372,11 @@ function drawMessageCard(
 
     if (block.kind === 'list-item') {
       ctx.font = fontSpec(14, 600)
-      ctx.fillStyle = palette.accent
+      ctx.fillStyle = palette.listMarker
       ctx.fillText(block.marker, bodyX + 2, cursorY + 16)
       let lineY = cursorY + 16
       for (const line of block.lines) {
-        drawInlineLine(ctx, line, bodyX + block.indent, lineY, 14, false, palette, palette.text)
+        drawInlineLine(ctx, line, bodyX + block.indent, lineY, 14, false, palette, palette.text, inlineCodeBg)
         lineY += block.lineHeight
       }
       cursorY += block.height
@@ -241,7 +389,7 @@ function drawMessageCard(
       ctx.fill()
       let lineY = cursorY + 16
       for (const line of block.lines) {
-        drawInlineLine(ctx, line, bodyX + 14, lineY, block.fontSize, false, palette, palette.muted)
+        drawInlineLine(ctx, line, bodyX + 14, lineY, block.fontSize, false, palette, palette.muted, inlineCodeBg)
         lineY += block.lineHeight
       }
       cursorY += block.height
@@ -250,10 +398,19 @@ function drawMessageCard(
 
     let lineY = cursorY + (block.isHeading ? 18 : 16)
     for (const line of block.lines) {
-      drawInlineLine(ctx, line, bodyX, lineY, block.fontSize, block.isHeading, palette, palette.text)
+      drawInlineLine(ctx, line, bodyX, lineY, block.fontSize, block.isHeading, palette, palette.text, inlineCodeBg)
       lineY += block.lineHeight
     }
     cursorY += block.height
+  }
+
+  // Timestamp strictly OUTSIDE directly below the bubble at bottom-right.
+  if (card.timestamp) {
+    ctx.font = fontSpec(11, 400)
+    ctx.fillStyle = palette.timestamp
+    const tsW = ctx.measureText(card.timestamp).width
+    const rightEdge = cardX + card.bubbleWidth - 2
+    ctx.fillText(card.timestamp, rightEdge - tsW, bubbleY + card.bubbleHeight + TIMESTAMP_GAP + 10)
   }
 }
 
@@ -263,7 +420,7 @@ function clampTitleLines(
   maxWidth: number,
   maxLines = 2,
 ): readonly string[] {
-  ctx.font = fontSpec(21, 700)
+  ctx.font = fontSpec(20, 700)
   const wrapped = wrapCanvasTextLines(title, maxWidth, s => ctx.measureText(s).width)
   if (wrapped.length <= maxLines) return wrapped
   const kept = wrapped.slice(0, maxLines)
@@ -296,7 +453,8 @@ async function canvasToPngBlob(canvas: HTMLCanvasElement, dataUrl: string): Prom
 
 /**
  * Render selected conversation messages into a publication-grade, 100% client-side 2× Retina PNG
- * using only local HTML5 Canvas 2D and system fonts (zero network or external font dependencies).
+ * with 1:1 visual parity to CordisX Web Chat (official brand mark, optional scannable QR code,
+ * borderless assistant prose, neutral user bubbles, and outside bottom-right timestamps).
  */
 export async function renderMessagesShareImage(
   messages: readonly SelectableChatMessage[],
@@ -324,20 +482,17 @@ export async function renderMessagesShareImage(
   const contentX = containerX + CONTAINER_PAD_X
   const contentW = containerW - CONTAINER_PAD_X * 2
 
-  const titleLines = clampTitleLines(measureCtx, meta.sessionTitle.trim() || '未命名对话', contentW, 2)
-  const subtitleText = [
-    meta.runtimeLabel?.trim(),
-    meta.modelLabel?.trim(),
-    `${messages.length} 条消息`,
-    formatExportTimestamp(options?.now ?? new Date()),
-  ]
-    .filter((part): part is string => Boolean(part))
-    .join(' · ')
+  const headerQr = tryBuildHeaderQr(meta.sessionUrl)
+  const headerTextW = headerQr ? contentW - QR_BOX_SIZE - QR_HEADER_GAP : contentW
 
-  const headerBrandH = 30
-  const headerHeight = headerBrandH + 8 + titleLines.length * 30 + 6 + 22 + 18
-  const footerHeight = 42
-  const truncationNoticeH = 38
+  const titleLines = clampTitleLines(measureCtx, meta.sessionTitle.trim() || '未命名对话', headerTextW, 2)
+  const subtitleText = `${messages.length} 条消息 · ${formatExportTimestamp(options?.now ?? new Date())}`
+
+  const brandRowH = 26
+  const leftHeaderH = brandRowH + 10 + titleLines.length * 28 + 6 + 18
+  const headerHeight = Math.max(leftHeaderH, headerQr ? QR_BOX_SIZE : 0) + 18
+  const footerHeight = 38
+  const truncationNoticeH = 36
 
   const placedCards: LaidOutMessage[] = []
   let cardsTotalHeight = 0
@@ -350,29 +505,27 @@ export async function renderMessagesShareImage(
       measureCtx,
       {
         role: message.role,
-        roleLabel: roleDisplayLabel(message.role),
         text: cleaned.text,
-        delegatedBadge: cleaned.delegatedBadge,
-        modelLabel: message.modelLabel,
+        externalSource: message.externalSource,
         timestamp: message.timestamp,
       },
       contentW,
     )
-    const gapBefore = placedCards.length > 0 ? CARD_GAP : 0
-    const reservedTrunc = messages.length - (i + 1) > 0 ? truncationNoticeH + CARD_GAP : 0
-    const projectedHeight = OUTER_PAD * 2 + CONTAINER_PAD_TOP + headerHeight + 20 + cardsTotalHeight + gapBefore
-      + card.bubbleHeight + reservedTrunc + 20 + footerHeight + CONTAINER_PAD_BOTTOM
+    const gapBefore = placedCards.length > 0 ? MESSAGE_GAP : 0
+    const reservedTrunc = messages.length - (i + 1) > 0 ? truncationNoticeH + MESSAGE_GAP : 0
+    const projectedHeight = OUTER_PAD * 2 + CONTAINER_PAD_TOP + headerHeight + 22 + cardsTotalHeight + gapBefore
+      + card.totalHeight + reservedTrunc + 20 + footerHeight + CONTAINER_PAD_BOTTOM
     if (projectedHeight > maxLogicalHeight && placedCards.length > 0) {
       truncatedCount = messages.length - i
       break
     }
     placedCards.push(card)
-    cardsTotalHeight += gapBefore + card.bubbleHeight
+    cardsTotalHeight += gapBefore + card.totalHeight
   }
 
   const emptyStateH = placedCards.length === 0 ? 52 : 0
-  const truncBlockH = truncatedCount > 0 ? CARD_GAP + truncationNoticeH : 0
-  const containerHeight = CONTAINER_PAD_TOP + headerHeight + 20 + cardsTotalHeight + emptyStateH + truncBlockH + 20
+  const truncBlockH = truncatedCount > 0 ? MESSAGE_GAP + truncationNoticeH : 0
+  const containerHeight = CONTAINER_PAD_TOP + headerHeight + 22 + cardsTotalHeight + emptyStateH + truncBlockH + 20
     + footerHeight + CONTAINER_PAD_BOTTOM
   const logicalHeight = Math.min(maxLogicalHeight, OUTER_PAD * 2 + containerHeight)
 
@@ -404,42 +557,37 @@ export async function renderMessagesShareImage(
   ctx.lineWidth = 1
   ctx.stroke()
 
-  let y = OUTER_PAD + CONTAINER_PAD_TOP
-  drawCordisXBadge(ctx, contentX, y, palette)
-  ctx.font = fontSpec(12.5, 700)
-  ctx.fillStyle = palette.accent
-  ctx.fillText('CORDISX', contentX + 30, y + 15.5)
-
-  const countPillText = `${messages.length} 条消息`
-  ctx.font = fontSpec(11.5, 600)
-  const countPillW = Math.ceil(ctx.measureText(countPillText).width) + 18
-  drawRoundedRect(ctx, contentX + contentW - countPillW, y + 1, countPillW, 21, 10.5)
-  ctx.fillStyle = palette.badgeBg
-  ctx.fill()
-  ctx.fillStyle = palette.badgeText
-  ctx.fillText(countPillText, contentX + contentW - countPillW + 9, y + 15)
-
-  y += headerBrandH + 8
-  ctx.font = fontSpec(21, 700)
+  const headerTop = OUTER_PAD + CONTAINER_PAD_TOP
+  drawOfficialCordisXMark(ctx, contentX, headerTop + 1, 22, theme)
+  ctx.font = fontSpec(14, 600)
   ctx.fillStyle = palette.text
-  for (const titleLine of titleLines) {
-    ctx.fillText(titleLine, contentX, y + 21)
-    y += 30
+  ctx.fillText('CordisX', contentX + 30, headerTop + 17)
+
+  if (headerQr) {
+    drawHeaderQrCode(ctx, headerQr, contentX + contentW - QR_BOX_SIZE, headerTop, QR_BOX_SIZE, scale, palette)
   }
 
-  y += 6
+  let textY = headerTop + brandRowH + 10
+  ctx.font = fontSpec(20, 700)
+  ctx.fillStyle = palette.text
+  for (const titleLine of titleLines) {
+    ctx.fillText(titleLine, contentX, textY + 20)
+    textY += 28
+  }
+
+  textY += 6
   ctx.font = fontSpec(12.5, 400)
   ctx.fillStyle = palette.muted
-  ctx.fillText(subtitleText, contentX, y + 14, contentW)
-  y += 40
+  ctx.fillText(subtitleText, contentX, textY + 13, headerTextW)
 
+  let y = headerTop + headerHeight
   ctx.strokeStyle = palette.divider
   ctx.lineWidth = 1
   ctx.beginPath()
   ctx.moveTo(contentX, y)
   ctx.lineTo(contentX + contentW, y)
   ctx.stroke()
-  y += 20
+  y += 22
 
   if (placedCards.length === 0) {
     ctx.font = fontSpec(14, 400)
@@ -447,21 +595,21 @@ export async function renderMessagesShareImage(
     ctx.fillText('未选择任何消息', contentX, y + 28)
   } else {
     for (let i = 0; i < placedCards.length; i += 1) {
-      if (i > 0) y += CARD_GAP
+      if (i > 0) y += MESSAGE_GAP
       drawMessageCard(ctx, placedCards[i]!, contentX, contentW, y, palette)
-      y += placedCards[i]!.bubbleHeight
+      y += placedCards[i]!.totalHeight
     }
   }
 
   if (truncatedCount > 0) {
-    y += CARD_GAP
+    y += MESSAGE_GAP
     drawRoundedRect(ctx, contentX, y, contentW, truncationNoticeH, 10)
-    ctx.fillStyle = palette.badgeBg
+    ctx.fillStyle = palette.noticeBg
     ctx.fill()
-    ctx.font = fontSpec(12.5, 600)
-    ctx.fillStyle = palette.badgeText
+    ctx.font = fontSpec(12.5, 500)
+    ctx.fillStyle = palette.noticeText
     const truncLabel = `… 还有 ${truncatedCount} 条消息未展示`
-    ctx.fillText(truncLabel, contentX + (contentW - ctx.measureText(truncLabel).width) / 2, y + 23.5)
+    ctx.fillText(truncLabel, contentX + (contentW - ctx.measureText(truncLabel).width) / 2, y + 22.5)
   }
 
   const footerTop = logicalHeight - OUTER_PAD - CONTAINER_PAD_BOTTOM - footerHeight
@@ -472,10 +620,10 @@ export async function renderMessagesShareImage(
   ctx.lineTo(contentX + contentW, footerTop)
   ctx.stroke()
 
-  const footerText = `Generated by CordisX · ${messages.length} messages`
-  ctx.font = fontSpec(12, 500)
+  const footerText = 'Generated by CordisX'
+  ctx.font = fontSpec(11.5, 500)
   ctx.fillStyle = palette.muted
-  ctx.fillText(footerText, contentX + (contentW - ctx.measureText(footerText).width) / 2, footerTop + 28)
+  ctx.fillText(footerText, contentX + (contentW - ctx.measureText(footerText).width) / 2, footerTop + 26)
 
   const dataUrl = canvas.toDataURL('image/png')
   const blob = await canvasToPngBlob(canvas, dataUrl)
