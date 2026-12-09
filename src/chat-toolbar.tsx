@@ -7,7 +7,6 @@ import {
   ProviderGlyph,
   type ProviderIconMap,
   resolveServiceDisplayLabel,
-  TriggerCaret,
 } from './brand-icons.js'
 import { ComposerPopover, hasHostPopover } from './host-popover.js'
 import { findTargetForModel, pickDefaultTarget, resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
@@ -438,7 +437,6 @@ export function ChatToolbar({
                 icon={providerIcons?.get(activeProviderKey)?.icon}
                 size={16}
               />
-              <TriggerCaret />
             </button>
           }
         />
@@ -471,7 +469,6 @@ export function ChatToolbar({
                     <ModelGlyph providerId={currentProvider} modelId={selection.modelId} label={modelLabel} />
                   )}
                   <span className='cx-model-trigger-label'>{modelDisplay}</span>
-                  <TriggerCaret />
                 </button>
               }
               content={
@@ -554,7 +551,6 @@ export function ChatToolbar({
                     <ModelGlyph providerId={currentProvider} modelId={selection.modelId} label={modelLabel} />
                   )}
                   <span className='cx-model-trigger-label'>{modelDisplay}</span>
-                  <TriggerCaret />
                 </button>
               }
             />

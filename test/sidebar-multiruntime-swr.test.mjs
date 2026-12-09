@@ -28,6 +28,7 @@ const {
   moveSession,
   PINNED_SECTION_ID,
   setAllSectionsCollapsed,
+  toggleSectionCollapsed,
   setGroupMode,
   setSessionGroup,
   toggleSessionPin,
@@ -251,19 +252,64 @@ test('native pins, user pins, persistent unpin override, native folders/projects
     ],
   )
 
-  // Collapse all & expand all toggle every section id cleanly.
+  // Collapse all & expand all use defaultCollapsed polarity so newly paginated groups also stay collapsed.
   const collapsedAll = setAllSectionsCollapsed(
     org,
     projectSections.map(s => s.id),
     true,
   )
-  assert.equal(projectSections.every(s => collapsedAll.collapsedSections[s.id] === true), true)
+  assert.equal(collapsedAll.defaultCollapsed, true)
+  assert.deepEqual(collapsedAll.collapsedSections, {})
+  const sLaterPaginated = makeSession('openai', 'paginated-later-1', {
+    title: 'Paginated Later',
+    runtime: 'codex',
+    projectName: 'newly-paginated-repo',
+    cwd: '/Users/dev/newly-paginated-repo',
+  })
+  const paginatedSections = buildConversationSections({
+    sessions: [sNativePin1, sNativePin0, sFolder, sProject, sRecent, sLaterPaginated],
+    org: collapsedAll,
+    models: [],
+    runtimeTargets: [],
+    nativeProjects,
+    t,
+  })
+  assert.equal(paginatedSections.every(s => s.collapsed === true), true)
+  const lateSection = paginatedSections.find(s => s.label === 'newly-paginated-repo')
+  assert.ok(lateSection)
+  assert.equal(lateSection.collapsed, true)
+  // Toggling a single group expands only that group while all others stay collapsed.
+  const oneExpanded = toggleSectionCollapsed(collapsedAll, lateSection.id)
+  const afterSingleToggle = buildConversationSections({
+    sessions: [sNativePin1, sNativePin0, sFolder, sProject, sRecent, sLaterPaginated],
+    org: oneExpanded,
+    models: [],
+    runtimeTargets: [],
+    nativeProjects,
+    t,
+  })
+  assert.equal(afterSingleToggle.find(s => s.id === lateSection.id)?.collapsed, false)
+  assert.equal(
+    afterSingleToggle.filter(s => s.id !== lateSection.id).every(s => s.collapsed === true),
+    true,
+  )
+
   const expandedAll = setAllSectionsCollapsed(
-    collapsedAll,
-    projectSections.map(s => s.id),
+    oneExpanded,
+    paginatedSections.map(s => s.id),
     false,
   )
+  assert.equal(expandedAll.defaultCollapsed, undefined)
   assert.deepEqual(expandedAll.collapsedSections, {})
+  const afterExpandAll = buildConversationSections({
+    sessions: [sNativePin1, sNativePin0, sFolder, sProject, sRecent, sLaterPaginated],
+    org: expandedAll,
+    models: [],
+    runtimeTargets: [],
+    nativeProjects,
+    t,
+  })
+  assert.equal(afterExpandAll.every(s => s.collapsed === false), true)
 })
 
 test('URI search extraction, metadata/preview search, and non-destructive search panel collapse work as specified', async () => {

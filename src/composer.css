@@ -264,6 +264,9 @@
   flex-shrink: 0;
   opacity: 0.6;
 }
+.cx-composer-subcard .cxr-exec-policy-caret {
+  display: none;
+}
 .cx-option-check {
   width: 14px;
   height: 14px;

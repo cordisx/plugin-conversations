@@ -46,6 +46,7 @@ export type SessionOrgRecord = {
 export type OrganizationState = {
   readonly groupMode: GroupMode
   readonly listCollapsed: boolean
+  readonly defaultCollapsed?: boolean
   readonly groups: readonly UserGroup[]
   readonly sessions: Readonly<Record<string, SessionOrgRecord>>
   readonly archivedSessions: Readonly<Record<string, ArchivedSessionRecord>>
@@ -161,19 +162,31 @@ export function setListCollapsed(state: OrganizationState, listCollapsed: boolea
   return { ...state, listCollapsed }
 }
 
+export function isSectionCollapsed(state: OrganizationState, sectionId: string): boolean {
+  if (sectionId.startsWith('custom:') && sectionId !== CUSTOM_UNGROUPED_SECTION_ID) {
+    const groupId = sectionId.slice('custom:'.length)
+    const group = state.groups.find(g => g.id === groupId)
+    if (group?.collapsed !== undefined) return group.collapsed === true
+    return state.defaultCollapsed === true
+  }
+  const explicit = state.collapsedSections[sectionId]
+  if (explicit !== undefined) return explicit === true
+  return state.defaultCollapsed === true
+}
+
 export function setAllSectionsCollapsed(
   state: OrganizationState,
-  sectionIds: readonly string[],
+  _sectionIds: readonly string[],
   collapsed: boolean,
 ): OrganizationState {
   const groups = state.groups.map(group => ({ ...group, collapsed }))
-  const collapsedSections = { ...state.collapsedSections }
-  for (const id of sectionIds) {
-    if (id.startsWith('custom:') && id !== CUSTOM_UNGROUPED_SECTION_ID) continue
-    if (collapsed) collapsedSections[id] = true
-    else delete collapsedSections[id]
+  const { defaultCollapsed: _prevDefault, ...rest } = state
+  return {
+    ...rest,
+    ...(collapsed ? { defaultCollapsed: true } : {}),
+    groups,
+    collapsedSections: {},
   }
-  return { ...state, groups, collapsedSections }
 }
 
 export function createGroup(
@@ -222,15 +235,20 @@ export function deleteGroup(state: OrganizationState, groupId: string): Organiza
 }
 
 export function toggleSectionCollapsed(state: OrganizationState, sectionId: string): OrganizationState {
+  const defaultVal = state.defaultCollapsed === true
   if (sectionId.startsWith('custom:') && sectionId !== CUSTOM_UNGROUPED_SECTION_ID) {
     const groupId = sectionId.slice('custom:'.length)
-    const groups = state.groups.map(group => group.id === groupId ? { ...group, collapsed: !group.collapsed } : group)
+    const groups = state.groups.map(group => {
+      if (group.id !== groupId) return group
+      const current = group.collapsed !== undefined ? group.collapsed : defaultVal
+      return { ...group, collapsed: !current }
+    })
     return { ...state, groups }
   }
-  const nextCollapsed = !state.collapsedSections[sectionId]
+  const nextCollapsed = !isSectionCollapsed(state, sectionId)
   const collapsedSections = { ...state.collapsedSections }
-  if (nextCollapsed) collapsedSections[sectionId] = true
-  else delete collapsedSections[sectionId]
+  if (nextCollapsed === defaultVal) delete collapsedSections[sectionId]
+  else collapsedSections[sectionId] = nextCollapsed
   return { ...state, collapsedSections }
 }
 
@@ -622,7 +640,7 @@ export function buildConversationSections(input: {
       id: PINNED_SECTION_ID,
       kind: 'pinned',
       label: t('group.pinned'),
-      collapsed: org.collapsedSections[PINNED_SECTION_ID] === true,
+      collapsed: isSectionCollapsed(org, PINNED_SECTION_ID),
       items: sortByManualOrder(
         pinnedItems,
         org.order[PINNED_SECTION_ID],
@@ -747,7 +765,7 @@ export function buildConversationSections(input: {
         kind: 'custom',
         label: group.name,
         groupId: group.id,
-        collapsed: group.collapsed === true,
+        collapsed: group.collapsed !== undefined ? group.collapsed === true : org.defaultCollapsed === true,
         items: sortByManualOrder(groupItems, org.order[sectionId]),
         emptyDroppable: true,
       })
@@ -768,7 +786,7 @@ export function buildConversationSections(input: {
         id: sectionId,
         kind: 'native-group',
         label: bucket.label,
-        collapsed: org.collapsedSections[sectionId] === true,
+        collapsed: isSectionCollapsed(org, sectionId),
         items: sortByManualOrder(
           bucket.items,
           org.order[sectionId],
@@ -794,7 +812,7 @@ export function buildConversationSections(input: {
         kind: 'project',
         label: bucket.label,
         ...(bucket.rootPath ? { projectPath: bucket.rootPath } : {}),
-        collapsed: org.collapsedSections[sectionId] === true,
+        collapsed: isSectionCollapsed(org, sectionId),
         items: sortByManualOrder(bucket.items, org.order[sectionId]),
         emptyDroppable: false,
       })
@@ -808,7 +826,7 @@ export function buildConversationSections(input: {
         id: CUSTOM_UNGROUPED_SECTION_ID,
         kind: 'ungrouped',
         label: t('group.ungrouped'),
-        collapsed: org.collapsedSections[CUSTOM_UNGROUPED_SECTION_ID] === true,
+        collapsed: isSectionCollapsed(org, CUSTOM_UNGROUPED_SECTION_ID),
         items: sortByManualOrder(ungrouped, org.order[CUSTOM_UNGROUPED_SECTION_ID]),
         emptyDroppable: true,
       })
@@ -846,7 +864,7 @@ export function buildConversationSections(input: {
         kind: 'project',
         label: bucket.label,
         ...(bucket.rootPath ? { projectPath: bucket.rootPath } : {}),
-        collapsed: org.collapsedSections[id] === true,
+        collapsed: isSectionCollapsed(org, id),
         items: sortByManualOrder(bucket.items, org.order[id]),
         emptyDroppable: false,
       })
@@ -881,7 +899,7 @@ export function buildConversationSections(input: {
         kind: 'model',
         label: bucket.label,
         modelIdentity: { providerId: bucket.providerId, modelId: bucket.modelId },
-        collapsed: org.collapsedSections[id] === true,
+        collapsed: isSectionCollapsed(org, id),
         items: sortByManualOrder(bucket.items, org.order[id]),
         emptyDroppable: false,
       })
@@ -911,7 +929,7 @@ export function buildConversationSections(input: {
         kind: 'runtime',
         label: bucket.label,
         ...(bucket.runtimeId ? { runtimeId: bucket.runtimeId } : {}),
-        collapsed: org.collapsedSections[id] === true,
+        collapsed: isSectionCollapsed(org, id),
         items: sortByManualOrder(bucket.items, org.order[id]),
         emptyDroppable: false,
       })
@@ -945,7 +963,7 @@ export function buildConversationSections(input: {
       kind: 'tag',
       label: bucket.label,
       tagName: bucket.label,
-      collapsed: org.collapsedSections[id] === true,
+      collapsed: isSectionCollapsed(org, id),
       items: sortByManualOrder(bucket.items, org.order[id]),
       emptyDroppable: true,
     })
@@ -955,7 +973,7 @@ export function buildConversationSections(input: {
       id: TAG_UNTAGGED_SECTION_ID,
       kind: 'untagged',
       label: t('group.untagged'),
-      collapsed: org.collapsedSections[TAG_UNTAGGED_SECTION_ID] === true,
+      collapsed: isSectionCollapsed(org, TAG_UNTAGGED_SECTION_ID),
       items: sortByManualOrder(untagged, org.order[TAG_UNTAGGED_SECTION_ID]),
       emptyDroppable: true,
     })

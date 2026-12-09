@@ -51,6 +51,7 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
   const knownTop = new Set([
     'groupMode',
     'listCollapsed',
+    'defaultCollapsed',
     'groups',
     'sessions',
     'archivedSessions',
@@ -64,6 +65,7 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
 
   const groupMode: GroupMode = isGroupMode(value.groupMode) ? value.groupMode : 'custom'
   const listCollapsed = typeof value.listCollapsed === 'boolean' ? value.listCollapsed : false
+  const defaultCollapsed = value.defaultCollapsed === true
 
   const groups: UserGroup[] = []
   const groupExtras: Record<string, UnknownBag> = {}
@@ -209,7 +211,16 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
   }
 
   return {
-    state: { groupMode, listCollapsed, groups, sessions, archivedSessions, order, collapsedSections },
+    state: {
+      groupMode,
+      listCollapsed,
+      ...(defaultCollapsed ? { defaultCollapsed: true } : {}),
+      groups,
+      sessions,
+      archivedSessions,
+      order,
+      collapsedSections,
+    },
     rootExtras,
     groupExtras,
     sessionExtras,
@@ -283,15 +294,17 @@ function serializeSnapshot(
     if (list.length > 0) order[bucket] = [...list]
   }
 
+  const defaultCollapsed = state.defaultCollapsed === true
   const collapsedSections: Record<string, boolean> = {}
   for (const [sectionKey, collapsed] of Object.entries(state.collapsedSections)) {
-    if (collapsed) collapsedSections[sectionKey] = true
+    if (collapsed !== defaultCollapsed) collapsedSections[sectionKey] = collapsed
   }
 
   return {
     ...structuredClone(extras.rootExtras),
     groupMode: state.groupMode,
     listCollapsed: state.listCollapsed,
+    ...(defaultCollapsed ? { defaultCollapsed: true } : {}),
     groups,
     sessions,
     ...(Object.keys(archivedSessions).length > 0 ? { archivedSessions } : {}),
