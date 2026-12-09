@@ -1,41 +1,49 @@
 /* Message multi-select visual state, bottom batch action bar, and share-image preview overlay. */
 
+.cx-chat-log[data-multiselect-active="true"] {
+  --cx-ms-gutter: 42px;
+  --cx-ms-end-bleed: 14px;
+  --cx-ms-check-inset: 10px;
+  --cx-ms-row-pad-y: 4px;
+  padding-inline: 46px;
+}
+
+.cx-chat-stage[data-has-timeline="true"]
+  .cx-chat-log[data-multiselect-active="true"] {
+  padding-inline: 50px 46px;
+}
+
 .cx-chat-log[data-multiselect-active="true"] .cx-message-selectable {
   user-select: none;
 }
 
-.cx-chat-message[data-multiselect="true"] {
+.cx-chat-log[data-multiselect-active="true"]
+  .cx-turn-items
+  > .cx-chat-message[data-multiselect="true"] {
   position: relative;
-  border-radius: 14px;
-  padding: 6px 10px;
+  align-self: stretch;
+  width: auto;
+  max-width: none;
+  margin-inline: calc(var(--cx-ms-gutter) * -1)
+    calc(var(--cx-ms-end-bleed) * -1);
+  padding-inline: var(--cx-ms-gutter) var(--cx-ms-end-bleed);
+  margin-block: calc(var(--cx-ms-row-pad-y) * -1);
+  padding-block: var(--cx-ms-row-pad-y);
+  border-radius: 8px;
   cursor: pointer;
-  transition: background-color 120ms ease, box-shadow 120ms ease;
+  transition: background-color 120ms ease;
 }
 
 .cx-chat-message[data-multiselect="true"]:hover {
-  background: color-mix(in srgb, currentColor 4%, transparent);
+  background: color-mix(in srgb, currentColor 3.5%, transparent);
 }
 
-.cx-chat-message[data-multiselect="true"][data-selected="true"] {
-  background: color-mix(
-    in srgb,
-    var(--cx-primary, #3b82f6) 9%,
-    transparent
-  );
-  box-shadow: inset 0 0 0 1px
-    color-mix(in srgb, var(--cx-primary, #3b82f6) 36%, transparent);
+.cx-chat-message[data-multiselect="true"]:is([data-selected="true"], [data-multiselect-selected="true"]) {
+  background: color-mix(in srgb, var(--cx-primary, #3b82f6) 11%, transparent);
 }
 
-.cx-msg-select-shell {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  min-width: 0;
-  width: 100%;
-}
-
-.cx-msg-select-shell[data-role="user-message"] {
-  flex-direction: row-reverse;
+.cx-chat-message[data-multiselect="true"]:is([data-selected="true"], [data-multiselect-selected="true"]):hover {
+  background: color-mix(in srgb, var(--cx-primary, #3b82f6) 15%, transparent);
 }
 
 .cx-msg-select-content {
@@ -43,33 +51,54 @@
   flex-direction: column;
   gap: 0.35rem;
   min-width: 0;
-  flex: 1;
+  width: 100%;
+  max-width: min(46rem, 94%);
 }
 
-.cx-msg-select-shell[data-role="user-message"] > .cx-msg-select-content {
+.cx-msg-select-content[data-role="user-message"] {
+  align-self: flex-end;
   align-items: flex-end;
+  width: auto;
+  max-width: min(38rem, 86%);
+}
+
+.cx-msg-select-content[data-role="user-message"] > .cx-message-selectable {
+  align-self: flex-end;
+  max-width: 100%;
 }
 
 .cx-msg-select-check {
+  position: absolute;
+  top: 11px;
+  inset-inline-start: var(--cx-ms-check-inset, 10px);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
-  margin-top: 6px;
+  width: 18px;
+  height: 18px;
+  margin: 0;
   padding: 0;
   border: 1.5px solid
-    var(--cx-border, color-mix(in srgb, currentColor 32%, transparent));
+    color-mix(in srgb, var(--cx-text, CanvasText) 30%, transparent);
   border-radius: 999px;
-  background: var(--cx-surface, Canvas);
+  background: transparent;
   color: transparent;
   cursor: pointer;
   flex-shrink: 0;
   transition:
     background-color 120ms ease,
     border-color 120ms ease,
-    color 120ms ease,
-    transform 120ms ease;
+    color 120ms ease;
+}
+
+.cx-chat-message[data-role="user-message"] > .cx-msg-select-check {
+  top: 18px;
+}
+
+.cx-chat-message[data-multiselect="true"]:hover
+  > .cx-msg-select-check:not([aria-checked="true"]),
+.cx-msg-select-check:hover {
+  border-color: var(--cx-primary, #3b82f6);
 }
 
 .cx-msg-select-check[aria-checked="true"] {
@@ -78,20 +107,55 @@
   color: #fff;
 }
 
-.cx-msg-select-check:hover {
-  border-color: var(--cx-primary, #3b82f6);
-}
-
 .cx-msg-select-check:focus-visible {
   outline: 2px solid var(--cx-focus, currentColor);
   outline-offset: 2px;
 }
 
 .cx-msg-select-check-svg {
-  width: 13px;
-  height: 13px;
+  width: 11px;
+  height: 11px;
   display: block;
   flex-shrink: 0;
+}
+
+.cx-conversations[data-narrow="true"]
+  .cx-chat-log[data-multiselect-active="true"] {
+  --cx-ms-gutter: 32px;
+  --cx-ms-end-bleed: 8px;
+  --cx-ms-check-inset: 6px;
+  padding-inline: 40px 14px;
+}
+
+.cx-conversations[data-narrow="true"]
+  .cx-chat-stage[data-has-timeline="true"]
+  .cx-chat-log[data-multiselect-active="true"] {
+  padding-inline: 48px 14px;
+}
+
+.cx-conversations[data-narrow="true"] .cx-msg-select-content,
+.cx-conversations[data-narrow="true"]
+  .cx-msg-select-content[data-role="user-message"] {
+  max-width: 96%;
+}
+
+@media (max-width: 760px) {
+  .cx-chat-log[data-multiselect-active="true"] {
+    --cx-ms-gutter: 32px;
+    --cx-ms-end-bleed: 8px;
+    --cx-ms-check-inset: 6px;
+    padding-inline: 40px 14px;
+  }
+
+  .cx-chat-stage[data-has-timeline="true"]
+    .cx-chat-log[data-multiselect-active="true"] {
+    padding-inline: 48px 14px;
+  }
+
+  .cx-msg-select-content,
+  .cx-msg-select-content[data-role="user-message"] {
+    max-width: 96%;
+  }
 }
 
 .cx-ms-bar {

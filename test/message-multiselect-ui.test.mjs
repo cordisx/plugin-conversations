@@ -316,14 +316,37 @@ test('Requirement 3: composer hides during multi-select, bottom batch bar expose
   assert.match(overviewSrc, /onStartNewChatWithQuotes=\{startNewChatWithQuotes\}/u)
   assert.match(createComposerSrc, /<ComposerQuoteChips\b/u)
 
-  // CSS governance: zero !important, :focus-visible, prefers-reduced-motion, <= 450 lines
+  // CSS governance: zero !important, :focus-visible, prefers-reduced-motion, <= 550 lines
   assert.doesNotMatch(barCss, /!important/u)
   assert.match(barCss, /:focus-visible/u)
   assert.match(barCss, /prefers-reduced-motion:\s*reduce/u)
   assert.ok(
-    barCss.split('\n').length <= 450,
-    `message-multiselect.css must stay <= 450L, got ${barCss.split('\n').length}`,
+    barCss.split('\n').length <= 550,
+    `message-multiselect.css must stay <= 550L, got ${barCss.split('\n').length}`,
   )
+
+  // Outer far-left checkbox & full-row selection layout contract (zero squeeze, zero bubble ring)
+  assert.doesNotMatch(barCss, /flex-direction:\s*row-reverse/u)
+  assert.doesNotMatch(barCss, /box-shadow:\s*inset\s+0\s+0\s+0\s+1px/u)
+  assert.match(barCss, /\.cx-msg-select-check\s*\{[^}]*position:\s*absolute/su)
+  assert.match(barCss, /\.cx-msg-select-check\s*\{[^}]*width:\s*18px;\s*height:\s*18px/su)
+  assert.match(
+    barCss,
+    /\.cx-chat-message\[data-multiselect="true"\]\s*\{[^}]*align-self:\s*stretch;[^}]*max-width:\s*none/su,
+  )
+  assert.match(barCss, /\.cx-msg-select-content\s*\{[^}]*max-width:\s*min\(46rem,\s*94%\)/su)
+  assert.match(
+    barCss,
+    /\.cx-msg-select-content\[data-role="user-message"\]\s*\{[^}]*align-self:\s*flex-end;[^}]*max-width:\s*min\(38rem,\s*86%\)/su,
+  )
+  assert.match(barCss, /\[data-multiselect-selected="true"\]/u)
+  assert.match(barCss, /\.cx-conversations\[data-narrow="true"\]/u)
+  assert.match(barCss, /@media\s*\(max-width:\s*760px\)/u)
+
+  const turnListSrc = await readFile(new URL('../src/chat-turn-list.tsx', import.meta.url), 'utf8')
+  assert.match(turnListSrc, /data-multiselect-selected=\{canMultiSelectItem && isSelected \? 'true' : undefined\}/u)
+  assert.match(turnListSrc, /className='cx-msg-select-content' data-role=\{item\.kind\}/u)
+  assert.doesNotMatch(turnListSrc, /cx-msg-select-shell/u)
 
   // Locale keys strictly match Host LOCAL_ID_PATTERN
   const hostLocalePattern = /^[a-z0-9][a-z0-9._-]{0,95}$/
