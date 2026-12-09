@@ -440,7 +440,6 @@ export function CreateComposer({
   return (
     <div className='cx-create-stage'>
       <div className='cx-create-composer-frame'>
-        {!canCreateAndSend && <p className='cx-notice cx-notice-warn' role='status'>{t('capability.missing')}</p>}
         <ComposerFileTray
           t={t}
           files={filesController.files}
@@ -703,8 +702,10 @@ export function CreateComposer({
                   presentation='icon'
                   className='cx-composer-send'
                   disabled={sendDisabled}
-                  aria-label={t('create.send')}
-                  title={`${t('create.send')} (${t('shortcut.submit')})`}
+                  aria-label={canCreateAndSend ? t('create.send') : t('capability.missing')}
+                  title={canCreateAndSend
+                    ? `${t('create.send')} (${t('shortcut.submit')})`
+                    : t('capability.missing')}
                   onClick={onSend}
                 >
                   <SendArrow />

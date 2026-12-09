@@ -17,31 +17,24 @@ import {
   normalizeSessionRef,
   type Notebook,
   type PendingCreateFileMigrationRecord,
-  readPendingCreateFileMigrations,
   type Ref,
-  sameDraft,
   type ViewMode,
 } from './session.js'
-import { creationSettings, defaults } from './create-settings.js'
+import { defaults } from './create-settings.js'
 import { modelSelectionKey } from './create-composer.js'
-import { createFirstMessage } from './create-first-message.js'
 import {
   CREATE_DRAFT_FILE_SCOPE,
-  finalizeCreateDraftFileMigration,
-  hasBlockedCreateMigrationFiles,
   reconcilePendingDraftFileDeletes,
   resolveDraftFilesService,
   resolveStagedFileDigests,
 } from './draft-files-client.js'
 import { useComposerFiles } from './use-composer-files.js'
 import {
-  appendPendingFileHandoff,
   createPendingFileHandoffCallbacks,
   type PendingFileHandoffStore,
   selectSessionPendingFiles,
 } from './file-handoff-store.js'
-import { findTargetForModel, resolveCreateWorkspace } from './runtime-targets.js'
-import { composeCreateDraft, hydrateInlineQuoteTokens, type QuoteChip } from './use-composer-quotes.js'
+import { hydrateInlineQuoteTokens, type QuoteChip } from './use-composer-quotes.js'
 import type { WorkspaceFileReference } from './workspace-mentions.js'
 import {
   ArchivedMutationTracker,
@@ -77,6 +70,12 @@ import { useOverviewCatalog } from './use-overview-catalog.js'
 import { useOverviewStartup } from './use-overview-startup.js'
 import { ConversationList } from './conversation-list.js'
 import { CreationNotices } from './creation-notices.js'
+import {
+  buildSidebarOptimisticOverlay,
+  executeOptimisticCreate,
+  isOptimisticSessionRef,
+  type OptimisticCreateSession,
+} from './optimistic-create.js'
 import { OverviewCreatePane, resolveCreateHydrationDefaults } from './overview-create-pane.js'
 import { OverviewEmptyPane } from './overview-empty-pane.js'
 import { OverviewWorkspaceLayout } from './overview-workspace-layout.js'
@@ -84,13 +83,10 @@ import { useProviderIcons, useWebChatHeaderBridge } from './overview-header-brid
 import { useOverviewSearch } from './overview-search.js'
 import { useOverviewSessionLifecycle } from './overview-session-lifecycle.js'
 import {
-  applyCreateIntentToOrg,
   type CreateChatIntent,
-  maybePinSessionNatively,
   normalizeCreateChatIntent,
   resolveWorkspaceIntentSelection,
 } from './sidebar-group-actions.js'
-import { isCloudRuntimeTarget } from './workspace-picker-model.js'
 import './conversation.css'
 import './conversation-list.css'
 import './conversation-menus.css'
@@ -99,6 +95,7 @@ import './composer-settings.css'
 import './message-history.css'
 import './session-timeline.css'
 import './message-interactions.css'
+import './optimistic-create.css'
 
 type Props = {
   t: Copy
@@ -110,6 +107,7 @@ type Props = {
   headerBridge?: WebChatHeaderBridge
   route?: ConversationRoute
   resolveSessionLink?: (ref: Ref) => Promise<string | undefined>
+  onCreateError?: (message: string) => void
 }
 
 export function OverviewPage({
@@ -122,6 +120,7 @@ export function OverviewPage({
   headerBridge,
   route,
   resolveSessionLink,
+  onCreateError,
 }: Props) {
   const providerIcons = useProviderIcons(modelProviders)
   const status = platform.status(), caps = status.supportedCapabilities
@@ -207,6 +206,7 @@ export function OverviewPage({
     [recentLiveTurn, setRecentLiveTurn] = useState<InitialLiveTurnHandoff>(),
     [pendingFileHandoffs, setPendingFileHandoffs] = useState<PendingFileHandoffStore>({}),
     [creating, createMode] = useState(initialView.creating),
+    [optimisticCreate, setOptimisticCreate] = useState<OptimisticCreateSession>(),
     [createDraft, setCreateDraft] = useState<Draft>({ text: '', note: '' }),
     [createQuotes, setCreateQuotes] = useState<readonly QuoteChip[]>([]),
     [createFileRefs, setCreateFileRefs] = useState<readonly WorkspaceFileReference[]>([]),
@@ -218,6 +218,7 @@ export function OverviewPage({
     select(nextView.selected)
     createMode(nextView.creating)
     setMobileList(nextView.mobileList)
+    if (route.view.kind !== 'create' && optimisticCreate) setOptimisticCreate(undefined)
   }
 
   const pendingFileHandoffsRef = useRef<PendingFileHandoffStore>({})
@@ -403,185 +404,50 @@ export function OverviewPage({
   }
 
   const create = () =>
-    work(async () => {
-      const model = models.find(m => modelSelectionKey(m) === chosen)
-        ?? models.find(m => JSON.stringify(m.ref) === chosen)
-      const book = journal.current
-      const hasRuntimeCatalog = runtimeTargets.length > 0
-      const matchedTarget = hasRuntimeCatalog && model
-        ? findTargetForModel(runtimeTargets, model.ref, model.hostId)
-        : undefined
-      const workspace = resolveCreateWorkspace({
-        localCwd: cwd,
-        target: matchedTarget,
-        hasRuntimeCatalog,
-      })
-      const hasCreateFiles = createFiles.files.length > 0
-      const stagedToSend = createFiles.readyStagedAttachments
-      const hasCreateContent = !!(
-        createDraft.text.trim() || createQuotes.length || createFileRefs.length || hasCreateFiles || stagedToSend.length
-      )
-      if (hasBlockedCreateMigrationFiles(pendingCreateMigrations, createFiles.files)) {
-        setError(t('attach.accepted.reconcile'))
-        return
-      }
-      const workspaceAllowed = workspace.valid
-        || (workspace.kind === 'local' && !workspace.cwd)
-        || (matchedTarget !== undefined && isCloudRuntimeTarget(matchedTarget))
-      if (
-        !book || !model || (hasRuntimeCatalog && !matchedTarget) || !workspaceAllowed || !hasCreateContent
-        || createFiles.reading || createFiles.stagedUploading || createFiles.pasteRejectionBlocked
-        || (hasCreateFiles && !createFiles.sendEvaluation.allowed)
-        || !caps.includes('tasks.create') || !caps.includes('turns.submit') || pending || !live.current
-      ) return
-      const activeIntent = createIntentRef.current
-      const settings = creationSettings(model, choices)
-      const createDraftEditVersion = book.currentDraftEditVersion()
-      const initialCreateDraft: Draft = { text: createDraft.text, note: createDraft.note }
-      const startRouteKey = latestRef.current.routeKey
-      const prepared = composeCreateDraft(createDraft, createQuotes, createFileRefs, hasCreateFiles, platform, t)
-      if (!prepared.ok) return setError(t('invalid.text'))
-      const { draft, fileReferences: createFileRefsPayload } = prepared
-      const filesToSend = hasCreateFiles ? [...createFiles.files] : undefined
-      setPending(true)
-      try {
-        const outcome = await createFirstMessage({
-          platform,
-          journal: book,
-          model,
-          cwd: workspace.cwd || undefined,
-          settings,
-          draft,
-          files: filesToSend,
-          stagedAttachments: stagedToSend,
-          fileReferences: createFileRefsPayload,
-          live: () => live.current,
-        })
-        if (outcome.status === 'cancelled') return
-        if (stagedToSend.length > 0 && outcome.sendError === undefined) {
-          createFiles.consumeStagedAttachments(stagedToSend.map(a => a.id))
-        }
-        let allFilesMoved = true
-        if (filesToSend) {
-          const draftFilesSvc = resolveDraftFilesService(platform)
-          const migrated = await finalizeCreateDraftFileMigration({
-            ...(outcome.migrationOperationId ? { operationId: outcome.migrationOperationId } : {}),
-            draftFiles: draftFilesSvc,
-            journal: book,
-            destination: outcome.session.ref,
-            fileSendStatus: outcome.fileSendStatus ?? 'unknown',
-            ...(outcome.turnId ? { turnId: outcome.turnId } : {}),
-            files: filesToSend,
-          })
-          if (!live.current) return
-          if (draftFilesSvc) {
-            if (migrated.movedIds.length > 0) createFiles.detachLocalFiles(migrated.movedIds)
-            setPendingCreateMigrations(readPendingCreateFileMigrations(book.data))
-            allFilesMoved = migrated.allMoved
-          } else {
-            createFiles.removeFiles(filesToSend.map(file => file.id))
-          }
-        } else if (!live.current) {
-          return
-        }
-        if (allFilesMoved) {
+    work(() =>
+      executeOptimisticCreate({
+        t,
+        platform,
+        hostId: status.hostId,
+        caps,
+        models,
+        runtimeTargets,
+        chosen,
+        cwd,
+        choices,
+        createDraft,
+        createQuotes,
+        createFileRefs,
+        createFiles,
+        pending,
+        pendingCreateMigrations,
+        getJournal: () => journal.current,
+        getCreateIntent: () => createIntentRef.current,
+        setCreateIntent: next => {
+          createIntentRef.current = next
+        },
+        getLatestView: () => latestRef.current,
+        isLive: () => live.current,
+        setError,
+        onCreateError,
+        setPending,
+        setPendingCreateMigrations,
+        setOptimisticCreate,
+        setCreateDraft,
+        setCreateQuotes,
+        setCreateFileRefs,
+        clearCreateComposer: () => {
+          setCreateDraft({ text: '', note: '' })
           setCreateQuotes([])
           setCreateFileRefs([])
-          setCreateDraft(current =>
-            book.currentDraftEditVersion() === createDraftEditVersion && sameDraft(current, initialCreateDraft)
-              ? { text: '', note: '' }
-              : current
-          )
-        }
-        setSessions(old => [outcome.session, ...old.filter(v => key(v.ref) !== key(outcome.session.ref))])
-        if (activeIntent) {
-          createIntentRef.current = undefined
-          mutateOrg(state => applyCreateIntentToOrg(state, outcome.session.ref, activeIntent))
-          if (activeIntent.pinOnCreate) void maybePinSessionNatively(platform, caps, outcome.session)
-        }
-        const stillInCreate = latestRef.current.route
-          ? latestRef.current.routeKey === startRouteKey && latestRef.current.route.view.kind === 'create'
-          : latestRef.current.creating
-        if (
-          filesToSend
-          && (outcome.fileSendStatus === 'rejected' || outcome.fileSendStatus === 'unknown'
-            || outcome.fileSendStatus === 'cancelled')
-        ) {
-          const targetKey = key(outcome.session.ref)
-          updatePendingFileHandoffs(current =>
-            appendPendingFileHandoff(current, {
-              id: crypto.randomUUID(),
-              targetKey,
-              files: filesToSend,
-            })
-          )
-          if (stillInCreate && allFilesMoved) {
-            activateSession(
-              outcome.session.ref,
-              outcome.fileSendStatus === 'unknown'
-                ? t('attach.uncertain')
-                : (outcome.sendError !== undefined ? diagnostic(outcome.sendError, t) : undefined),
-            )
-          } else if (stillInCreate && !allFilesMoved) {
-            setError(t('attach.uncertain'))
-          }
-        } else if (filesToSend && outcome.fileSendStatus === 'accepted') {
-          const targetKey = key(outcome.session.ref)
-          updatePendingFileHandoffs(current =>
-            appendPendingFileHandoff(current, {
-              id: crypto.randomUUID(),
-              targetKey,
-              files: filesToSend,
-              ...(outcome.persistedAccepted !== false && outcome.turnId
-                ? {
-                  acceptedHandoff: {
-                    action: 'send' as const,
-                    session: outcome.session.ref,
-                    turnId: outcome.turnId,
-                    sourceDraft: draft,
-                    editorDraft: draft,
-                    annotations: [],
-                    fileIds: filesToSend.map(file => file.id),
-                    ...(outcome.destinationDraftEditVersion !== undefined
-                      ? { draftEditVersion: outcome.destinationDraftEditVersion }
-                      : {}),
-                  },
-                }
-                : {}),
-            })
-          )
-          if (stillInCreate && allFilesMoved) {
-            setRecentLiveTurn(
-              buildLiveTurnHandoff(targetKey, {
-                turnId: outcome.turnId,
-                draft,
-                baselineTurnCount: 0,
-                initialProjection: outcome.initialProjection,
-              }),
-            )
-            activateSession(
-              outcome.session.ref,
-              outcome.persistedAccepted === false ? t('attach.accepted.reconcile') : undefined,
-            )
-          } else if (stillInCreate && !allFilesMoved) {
-            setError(t('attach.accepted.reconcile'))
-          }
-        } else if (stillInCreate) {
-          if (outcome.sendError !== undefined) setError(diagnostic(outcome.sendError, t))
-          else {setRecentLiveTurn(
-              buildLiveTurnHandoff(key(outcome.session.ref), {
-                turnId: outcome.turnId,
-                draft,
-                baselineTurnCount: 0,
-                initialProjection: outcome.initialProjection,
-              }),
-            )}
-          activateSession(outcome.session.ref)
-        }
-      } finally {
-        if (live.current) setPending(!!journal.current?.data.receipt)
-      }
-    })
+        },
+        setSessions,
+        mutateOrg,
+        updatePendingFileHandoffs,
+        setRecentLiveTurn,
+        activateSession,
+      })
+    )
 
   const openCreate = (rawIntent?: CreateChatIntent) => {
     userInteractedRef.current = true
@@ -715,21 +581,28 @@ export function OverviewPage({
   )
 
   const findSessionSummary = (ref: Ref) => effectiveSessions.find(s => key(s.ref) === key(ref))
+  const sidebarOverlay = buildSidebarOptimisticOverlay({
+    optimistic: optimisticCreate,
+    sessions: effectiveSessions,
+    org,
+    selected,
+    creating,
+  })
 
   const middlePane = (
     <ConversationList
       t={t}
       notices={useHostColumns && (!narrow || !showingDetail) ? notices : null}
-      sessions={effectiveSessions}
+      sessions={sidebarOverlay.sessions}
       archivedCatalogSessions={catalog.archivedCatalogSessions}
       nativeGroups={catalog.nativeGroups}
       nativeProjects={catalog.nativeProjects}
       ungroupedCount={catalog.ungroupedCount}
       models={models}
       runtimeTargets={runtimeTargets}
-      org={org}
-      selected={selected}
-      creating={creating}
+      org={sidebarOverlay.org}
+      selected={sidebarOverlay.selected}
+      creating={sidebarOverlay.creating}
       filter={search.filter}
       busy={busy}
       catalogLoaded={catalog.catalogLoaded}
@@ -755,7 +628,11 @@ export function OverviewPage({
       onClearLoadMoreFailure={catalog.clearFailedMoreCursor}
       onRefreshList={() => void work(() => catalog.refresh(false, { forceRuntimeCatalog: true }))}
       onOpenCreate={openCreate}
-      onSelectSession={ref => activateSession(ref)}
+      onSelectSession={ref => {
+        if (isOptimisticSessionRef(ref)) return
+        setOptimisticCreate(undefined)
+        activateSession(ref)
+      }}
       resolveSessionLink={effectiveResolveSessionLink}
       onArchiveOrRestore={lifecycle.archiveOrRestoreFromList}
       onRenameSessionNative={lifecycle.renameSessionFromList}
@@ -835,6 +712,7 @@ export function OverviewPage({
             busy={busy}
             pending={pending}
             canCreateAndSend={caps.includes('tasks.create') && caps.includes('turns.submit')}
+            optimisticSession={optimisticCreate}
             onExpandList={expandList}
             onReturnToList={returnToList}
             onCancel={() => {

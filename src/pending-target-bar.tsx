@@ -1,18 +1,21 @@
 import type { CordisXModelDescriptor, CordisXSessionProjection } from 'cordisx/contracts'
 import { useEffect, useRef, useState } from 'cordisx/react'
-import { Button } from 'cordisx/ui'
 import type { Copy } from './locales.js'
 import { effortDisplayLabel, modelTargetKey } from './reasoning-effort.js'
 import { findTargetForModel, isLocalRuntimeTarget, pickDefaultTarget, type RuntimeTarget } from './runtime-targets.js'
-import type { Notebook } from './session.js'
+import { key, type Notebook } from './session.js'
 import {
   type AppliedEffortRecord,
+  clearCreatedSessionTarget,
   currentTarget,
+  isHydratingSessionModel,
   isSameAsSessionTarget,
+  lookupCreatedSessionTarget,
   planTarget,
   readNativeReasoningEffort,
   reconcileSelectionOnChatRead,
   resolveAppliedReasoningEffort,
+  resolveEffectiveSessionTarget,
   sanitizePersistedTargetSelection,
   type TargetSelection,
 } from './target-selection.js'
@@ -35,7 +38,7 @@ export function resolvePendingTargetInfo(input: {
   readonly t: Copy
 }): PendingTargetInfo | undefined {
   const { chat, selection, models, runtimeTargets, canControl, appliedEffort, t } = input
-  if (!chat || !selection) return undefined
+  if (!chat || !selection || isHydratingSessionModel(chat.model.modelId)) return undefined
   const plan = planTarget(chat, selection, models, canControl, appliedEffort)
   if (plan.kind !== 'continuation' && plan.kind !== 'configure') return undefined
   const matched = findTargetForModel(runtimeTargets, plan.model.ref, plan.model.hostId)
@@ -99,6 +102,8 @@ export function resolveDefaultExternalTarget(input: {
 }): TargetSelection | undefined {
   const { chat, models, runtimeTargets = [] } = input
   if (!chat || models.length === 0) return undefined
+  const rawModelId = typeof chat.model.modelId === 'string' ? chat.model.modelId.trim() : ''
+  if (!rawModelId || rawModelId.toLowerCase() === 'unknown') return undefined
   const hasExactInPlaceModel = models.some(
     m =>
       m.hostId === chat.hostId
@@ -134,8 +139,9 @@ export function useChatTargetState(input: {
   readonly models: readonly CordisXModelDescriptor[]
   readonly runtimeTargets?: readonly RuntimeTarget[]
   readonly canControl: boolean
+  readonly initialTarget?: TargetSelection
 }) {
-  const { book, chat, models, runtimeTargets = [], canControl } = input
+  const { book, chat, models, runtimeTargets = [], canControl, initialTarget } = input
   const [selection, setSelection] = useState<TargetSelection>()
   const [targetEfforts, setTargetEfforts] = useState<Record<string, string>>({})
   const [confirmedApplied, setConfirmedApplied] = useState<AppliedEffortRecord>()
@@ -148,14 +154,32 @@ export function useChatTargetState(input: {
   targetEffortsRef.current = targetEfforts
   confirmedAppliedRef.current = confirmedApplied
 
+  const createdTarget = initialTarget ?? lookupCreatedSessionTarget({ bookId: book?.id, chat })
+  const createdTargetEffortFallback = (() => {
+    if (!chat || !createdTarget?.effort || confirmedApplied || nativeEffortObservedRef.current) return undefined
+    const sameConnection = createdTarget.providerId === chat.model.providerId
+      && (!createdTarget.hostId || createdTarget.hostId === chat.hostId)
+    if (!sameConnection) return undefined
+    if (!isHydratingSessionModel(chat.model.modelId) && chat.model.modelId !== createdTarget.modelId) {
+      return undefined
+    }
+    return {
+      hostId: chat.hostId,
+      providerId: chat.model.providerId,
+      modelId: chat.model.modelId,
+      effort: createdTarget.effort,
+    } satisfies AppliedEffortRecord
+  })()
+
   const effectiveAppliedEffort = resolveAppliedReasoningEffort({
     chat,
-    confirmedApplied,
+    confirmedApplied: confirmedApplied ?? createdTargetEffortFallback,
     nativeEffortObserved: nativeEffortObservedRef.current,
   })
 
   useEffect(() => {
     if (restoredPendingTargetRef.current || !book || !chat || models.length === 0) return
+    if (isHydratingSessionModel(chat.model.modelId)) return
     restoredPendingTargetRef.current = true
     if (selectionRef.current !== undefined) return
     const restored = sanitizePersistedTargetSelection({
@@ -182,13 +206,35 @@ export function useChatTargetState(input: {
   const observeRead = (accepted: CordisXSessionProjection) => {
     const nativeEffort = readNativeReasoningEffort(accepted)
     if (nativeEffort !== undefined) nativeEffortObservedRef.current = true
+    const matchedCreated = initialTarget ?? lookupCreatedSessionTarget({ bookId: book?.id, chat: accepted })
+    const hydrating = isHydratingSessionModel(accepted.model.modelId)
+    if (!hydrating && matchedCreated) {
+      const sameModel = matchedCreated.providerId === accepted.model.providerId
+        && matchedCreated.modelId === accepted.model.modelId
+        && (!matchedCreated.hostId || matchedCreated.hostId === accepted.hostId)
+      if (!sameModel) {
+        clearCreatedSessionTarget({ sessionKey: key(accepted.ref), bookId: book?.id })
+      } else if (
+        matchedCreated.effort && nativeEffort === undefined && !nativeEffortObservedRef.current
+        && !confirmedAppliedRef.current
+      ) {
+        const seeded: AppliedEffortRecord = {
+          hostId: accepted.hostId,
+          providerId: accepted.model.providerId,
+          modelId: accepted.model.modelId,
+          effort: matchedCreated.effort,
+        }
+        confirmedAppliedRef.current = seeded
+        setConfirmedApplied(seeded)
+      }
+    }
     const currentConfirmed = confirmedAppliedRef.current
     const keepConfirmed = !!currentConfirmed
       && nativeEffort === undefined
       && !nativeEffortObservedRef.current
       && currentConfirmed.hostId === accepted.hostId
       && currentConfirmed.providerId === accepted.model.providerId
-      && currentConfirmed.modelId === accepted.model.modelId
+      && (hydrating || currentConfirmed.modelId === accepted.model.modelId)
     const nextConfirmed = keepConfirmed ? currentConfirmed : undefined
     if (!keepConfirmed && currentConfirmed) {
       confirmedAppliedRef.current = undefined
@@ -216,10 +262,13 @@ export function useChatTargetState(input: {
       confirmedApplied: confirmedAppliedRef.current,
       nativeEffortObserved: nativeEffortObservedRef.current,
     })
+    const externalFallback = isHydratingSessionModel(freshChat.model.modelId)
+      ? undefined
+      : resolveDefaultExternalTarget({ chat: freshChat, models, runtimeTargets })
     return {
       latestAppliedEffort,
       activeChoice: selectionRef.current
-        ?? resolveDefaultExternalTarget({ chat: freshChat, models, runtimeTargets })
+        ?? externalFallback
         ?? currentTarget(freshChat, latestAppliedEffort),
     }
   }
@@ -318,13 +367,17 @@ export function useChatTargetState(input: {
     })
   }
 
-  const defaultExternalTarget = selection
+  const preservedSessionTarget = resolveEffectiveSessionTarget({
+    chat,
+    createdTarget,
+    appliedEffort: effectiveAppliedEffort,
+  })
+  const defaultExternalTarget = selection || (createdTarget && (!chat || isHydratingSessionModel(chat.model.modelId)))
     ? undefined
     : resolveDefaultExternalTarget({ chat, models, runtimeTargets })
 
   return {
-    activeSelection: selection ?? defaultExternalTarget
-      ?? (chat ? currentTarget(chat, effectiveAppliedEffort) : undefined),
+    activeSelection: selection ?? defaultExternalTarget ?? preservedSessionTarget,
     effectiveAppliedEffort,
     targetEfforts,
     loadFromBook,
@@ -337,39 +390,15 @@ export function useChatTargetState(input: {
   }
 }
 
-export function PendingTargetBar({
-  t,
-  info,
-  busy,
-  onReset,
-}: {
+/**
+ * Redundant inline "next send applies settings" banners above the composer are suppressed per
+ * CordisX UI guardrails; the composer model pill itself communicates the active/selected model.
+ */
+export function PendingTargetBar(_props: {
   readonly t: Copy
   readonly info: PendingTargetInfo
   readonly busy: boolean
   readonly onReset: () => void
 }) {
-  const summary = [
-    info.kind === 'continuation' ? info.runtimeLabel : undefined,
-    info.kind === 'continuation' ? info.serviceLabel : undefined,
-    info.modelLabel,
-    info.effortLabel ? `${t('effort')}: ${info.effortLabel}` : undefined,
-  ].filter(Boolean).join(' · ')
-
-  return (
-    <div className='cx-pending-target-bar' role='status'>
-      <span className='cx-pending-target-text'>
-        {t(info.kind === 'continuation' ? 'pending.target.continuation' : 'pending.target.configure')}
-        {': '}
-        {summary}
-      </span>
-      <Button
-        variant='ghost'
-        className='cx-pending-target-reset'
-        disabled={busy}
-        onClick={onReset}
-      >
-        {t('pending.target.reset')}
-      </Button>
-    </div>
-  )
+  return null
 }

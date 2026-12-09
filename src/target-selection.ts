@@ -1,5 +1,8 @@
 import type { CordisXModelDescriptor, CordisXSessionProjection } from 'cordisx/contracts'
 
+const sessionTargetKey = (ref: Pick<CordisXSessionProjection['ref'], 'providerId' | 'remoteSessionId'>) =>
+  JSON.stringify([ref.providerId, ref.remoteSessionId])
+
 /** Narrow structural projection for Host builds that report native session reasoning effort. */
 export type SessionWithReasoningEffort = Pick<CordisXSessionProjection, 'ref' | 'model' | 'hostId'> & {
   readonly reasoningEffort?: unknown
@@ -26,6 +29,136 @@ export type TargetPlan =
   | { kind: 'configure'; model: CordisXModelDescriptor; effort?: string }
   | { kind: 'continuation'; model: CordisXModelDescriptor; effort?: string }
   | { kind: 'unavailable' }
+
+const CREATED_TARGET_TTL_MS = 10 * 60 * 1000
+const CREATED_TARGET_MAX_ENTRIES = 64
+
+type CreatedSessionTargetEntry = {
+  readonly target: TargetSelection
+  readonly createdAt: number
+}
+
+const createdSessionTargetsBySessionKey = new Map<string, CreatedSessionTargetEntry>()
+const createdSessionTargetsByBookId = new Map<string, CreatedSessionTargetEntry>()
+
+function pruneCreatedTargets(now: number) {
+  for (const [k, entry] of createdSessionTargetsBySessionKey) {
+    if (now - entry.createdAt > CREATED_TARGET_TTL_MS) createdSessionTargetsBySessionKey.delete(k)
+  }
+  for (const [k, entry] of createdSessionTargetsByBookId) {
+    if (now - entry.createdAt > CREATED_TARGET_TTL_MS) createdSessionTargetsByBookId.delete(k)
+  }
+  while (createdSessionTargetsBySessionKey.size > CREATED_TARGET_MAX_ENTRIES) {
+    const oldest = createdSessionTargetsBySessionKey.keys().next().value
+    if (oldest === undefined) break
+    createdSessionTargetsBySessionKey.delete(oldest)
+  }
+  while (createdSessionTargetsByBookId.size > CREATED_TARGET_MAX_ENTRIES) {
+    const oldest = createdSessionTargetsByBookId.keys().next().value
+    if (oldest === undefined) break
+    createdSessionTargetsByBookId.delete(oldest)
+  }
+}
+
+/** Whether a session model ID is absent or still hydrating (`'unknown'`). */
+export function isHydratingSessionModel(modelId?: string): boolean {
+  if (typeof modelId !== 'string') return true
+  const trimmed = modelId.trim()
+  return trimmed.length === 0 || trimmed.toLowerCase() === 'unknown'
+}
+
+/**
+ * Record the exact `{ providerId, modelId, hostId, effort }` chosen when creating a new session,
+ * so `ChatPane` / `useChatTargetState` preserves it while initial `tasks.read` is pending or hydrating.
+ */
+export function registerCreatedSessionTarget(input: {
+  readonly sessionKey: string
+  readonly bookId?: string
+  readonly target: TargetSelection
+  readonly now?: number
+}): void {
+  const { sessionKey, bookId, target, now = Date.now() } = input
+  if (!sessionKey || !target.providerId || isHydratingSessionModel(target.modelId)) return
+  pruneCreatedTargets(now)
+  const normalized: TargetSelection = {
+    providerId: target.providerId,
+    modelId: target.modelId,
+    ...(target.hostId ? { hostId: target.hostId } : {}),
+    ...(target.effort ? { effort: target.effort } : {}),
+  }
+  const entry: CreatedSessionTargetEntry = { target: normalized, createdAt: now }
+  createdSessionTargetsBySessionKey.set(sessionKey, entry)
+  if (bookId) createdSessionTargetsByBookId.set(bookId, entry)
+}
+
+/** Look up the preserved creation target for a newly created session by `chat.ref` or `book.id`. */
+export function lookupCreatedSessionTarget(input: {
+  readonly sessionKey?: string
+  readonly bookId?: string
+  readonly chat?: Pick<CordisXSessionProjection, 'ref' | 'model' | 'hostId'>
+  readonly now?: number
+}): TargetSelection | undefined {
+  const { sessionKey, bookId, chat, now = Date.now() } = input
+  const resolvedSessionKey = sessionKey ?? (chat ? sessionTargetKey(chat.ref) : undefined)
+  const entry = (resolvedSessionKey ? createdSessionTargetsBySessionKey.get(resolvedSessionKey) : undefined)
+    ?? (bookId ? createdSessionTargetsByBookId.get(bookId) : undefined)
+  if (!entry) return undefined
+  if (now - entry.createdAt > CREATED_TARGET_TTL_MS) {
+    if (resolvedSessionKey) createdSessionTargetsBySessionKey.delete(resolvedSessionKey)
+    if (bookId) createdSessionTargetsByBookId.delete(bookId)
+    return undefined
+  }
+  if (chat) {
+    const providerMatches = entry.target.providerId === chat.ref.providerId
+      || entry.target.providerId === chat.model.providerId
+    const hostMatches = !entry.target.hostId || entry.target.hostId === chat.hostId
+    if (!providerMatches || !hostMatches) return undefined
+  }
+  return entry.target
+}
+
+/** Clear a created-session target record once the Host reports a different concrete model or on explicit reset. */
+export function clearCreatedSessionTarget(input: {
+  readonly sessionKey?: string
+  readonly bookId?: string
+}): void {
+  if (input.sessionKey) createdSessionTargetsBySessionKey.delete(input.sessionKey)
+  if (input.bookId) createdSessionTargetsByBookId.delete(input.bookId)
+}
+
+/** Reset module-level created-session target registry in unit tests. */
+export function resetCreatedSessionTargetsForTests(): void {
+  createdSessionTargetsBySessionKey.clear()
+  createdSessionTargetsByBookId.clear()
+}
+
+/**
+ * Resolve the effective displayed target for a session, preserving `createdTarget` when `chat`
+ * has not yet loaded or reports a hydrating `modelId === 'unknown'`.
+ */
+export function resolveEffectiveSessionTarget(input: {
+  readonly chat?: SessionWithReasoningEffort
+  readonly createdTarget?: TargetSelection
+  readonly appliedEffort?: string
+}): TargetSelection | undefined {
+  const { chat, createdTarget, appliedEffort } = input
+  if (!chat) return createdTarget
+  if (isHydratingSessionModel(chat.model.modelId) && createdTarget) {
+    const providerMatches = createdTarget.providerId === chat.ref.providerId
+      || createdTarget.providerId === chat.model.providerId
+    const hostMatches = !createdTarget.hostId || createdTarget.hostId === chat.hostId
+    if (providerMatches && hostMatches) {
+      const effectiveEffort = readNativeReasoningEffort(chat) ?? appliedEffort ?? createdTarget.effort
+      return {
+        providerId: createdTarget.providerId,
+        modelId: createdTarget.modelId,
+        hostId: createdTarget.hostId ?? chat.hostId,
+        ...(effectiveEffort ? { effort: effectiveEffort } : {}),
+      }
+    }
+  }
+  return currentTarget(chat, appliedEffort)
+}
 
 /**
  * Safely extract Host-reported native reasoning effort from a session projection.
