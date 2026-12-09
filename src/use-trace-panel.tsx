@@ -158,6 +158,7 @@ export function useTracePanel(input: {
           onTabChange={setActiveTab}
           onToolFilterChange={setSelectedToolFilter}
           onSelectTurn={selectTurnInChat}
+          onInspectStepInTimeline={locateStepInTrace}
           onLocateStepInChat={locateStepInChat}
           onCopyText={copyTraceText}
           onExportJson={exportTraceJson}
