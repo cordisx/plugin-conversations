@@ -492,11 +492,15 @@
   overflow: auto;
 }
 .cx-chat-activity {
+  align-self: stretch;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
   border-radius: 0.6rem;
   background: color-mix(in srgb, currentColor 2%, transparent);
   padding: 0.5rem 0.75rem;
-  max-width: min(46rem, 94%);
+  box-sizing: border-box;
 }
 .cx-activity-summary {
   font-size: 0.78rem;

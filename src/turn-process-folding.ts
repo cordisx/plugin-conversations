@@ -1,4 +1,5 @@
 import type { CordisXTaskContentItem, CordisXTurnProjection } from 'cordisx/contracts'
+import { resolveActivityRunDurationMs } from './activity-run-duration.js'
 import type { ActivityRunEntry } from './activity-run-group.js'
 import { resolveActivityProjection, type ResolvedActivityProjection } from './history-activity.js'
 import { parseMessage } from './prefix.js'
@@ -19,7 +20,12 @@ export type FoldedTurnSegment =
     readonly itemIndex: number
     readonly projection: ResolvedActivityProjection
   }
-  | { readonly kind: 'activity-run'; readonly id: string; readonly entries: readonly ActivityRunEntry[] }
+  | {
+    readonly kind: 'activity-run'
+    readonly id: string
+    readonly entries: readonly ActivityRunEntry[]
+    readonly durationMs?: number
+  }
 
 /**
  * Dynamically determine whether a tool call matches active turn-folding exception rules
@@ -59,6 +65,7 @@ export function foldFinishedTurnSegments(
   turnState: CordisXTurnProjection['state'],
   foldingRules?: readonly TurnFoldingRule[],
   mcpAppItemIds?: ReadonlySet<string>,
+  turn?: CordisXTurnProjection,
 ): readonly FoldedTurnSegment[] {
   const isFinished = turnState !== 'in-progress'
   const lastActivityIndex = items.findLastIndex(
@@ -134,5 +141,15 @@ export function foldFinishedTurnSegments(
   }
 
   flushRun()
-  return segments
+  const activityRunCount = segments.filter(segment => segment.kind === 'activity-run').length
+  if (activityRunCount === 0) return segments
+  return segments.map(segment => {
+    if (segment.kind !== 'activity-run') return segment
+    const durationMs = resolveActivityRunDurationMs(segment.entries, {
+      turn,
+      turnItems: items,
+      isSingleRunInTurn: activityRunCount === 1,
+    })
+    return durationMs !== undefined ? { ...segment, durationMs } : segment
+  })
 }

@@ -1,5 +1,6 @@
 import type { CordisXTaskContentItem, CordisXTurnProjection } from 'cordisx/contracts'
 import { type MouseEvent as ReactMouseEvent, useEffect, useRef, useState } from 'cordisx/react'
+import { formatActivityRunDuration, resolveActivityRunDurationMs } from './activity-run-duration.js'
 import {
   resolveActivityProjection,
   type ResolvedActivityDisplayState,
@@ -112,10 +113,13 @@ export function summarizeActivityRun(
   turnState: CordisXTurnProjection['state'],
   isLiveActiveRun: boolean,
   t: Copy,
+  durationMs?: number,
 ): {
   readonly label: string
   readonly live: boolean
   readonly hasIssue: boolean
+  readonly durationMs?: number
+  readonly durationText?: string
 } {
   const zh = isZhCopy(t)
   const latest = entries.at(-1)
@@ -123,6 +127,18 @@ export function summarizeActivityRun(
     e => e.projection.state === 'failed' || e.projection.state === 'declined',
   ).length
   const hasIssue = failedCount > 0
+  const effectiveDurationMs = !isLiveActiveRun ? (durationMs ?? resolveActivityRunDurationMs(entries)) : undefined
+  const durationText = formatActivityRunDuration(effectiveDurationMs)
+  const durationSuffix = durationText
+    ? (zh ? ` · ${t('activity.run.elapsed')} ${durationText}` : ` · ${durationText}`)
+    : ''
+  const withTiming = (label: string, live: boolean) => ({
+    label: live ? label : `${label}${durationSuffix}`,
+    live,
+    hasIssue,
+    ...(!live && effectiveDurationMs !== undefined ? { durationMs: effectiveDurationMs } : {}),
+    ...(!live && durationText ? { durationText } : {}),
+  })
 
   if (isLiveActiveRun && latest) {
     const latestPreview = stripMarkdownPreview(latest.item.text, 56)
@@ -136,29 +152,21 @@ export function summarizeActivityRun(
     const suffix = entries.length > 1
       ? (zh ? ` · ${entries.length} 步` : ` · ${entries.length} steps`)
       : ''
-    return { label: `${activeBase}${suffix}`, live: true, hasIssue }
+    return withTiming(`${activeBase}${suffix}`, true)
   }
 
   if (entries.length === 1 && latest) {
     const preview = stripMarkdownPreview(latest.item.text, 64)
     if (latest.commentary) {
       const unit = zh ? t('activity.run.commentary.unit') : t('activity.run.commentary.one')
-      return {
-        label: preview ? `1 ${unit} · ${preview}` : `1 ${unit}`,
-        live: false,
-        hasIssue,
-      }
+      return withTiming(preview ? `1 ${unit} · ${preview}` : `1 ${unit}`, false)
     }
     if (latest.projection.kind === 'reasoning') {
       const prefix = turnState === 'completed' ? t('activity.run.thought') : t('reasoning.event')
-      return {
-        label: preview ? `${prefix} · ${preview}` : prefix,
-        live: false,
-        hasIssue,
-      }
+      return withTiming(preview ? `${prefix} · ${preview}` : prefix, false)
     }
     if (latest.projection.kind === 'compaction') {
-      return { label: t('activity.compaction'), live: false, hasIssue }
+      return withTiming(t('activity.compaction'), false)
     }
     const toolName = latest.projection.name
     const isCompleted = latest.projection.state === 'completed' || turnState === 'completed'
@@ -171,7 +179,7 @@ export function summarizeActivityRun(
     const issueSuffix = latest.projection.state === 'failed' || latest.projection.state === 'declined'
       ? ` · ${formatActivityStatus(latest.projection.state, t)}`
       : ''
-    return { label: `${base}${argSuffix}${issueSuffix}`, live: false, hasIssue }
+    return withTiming(`${base}${argSuffix}${issueSuffix}`, false)
   }
 
   let toolCount = 0
@@ -224,7 +232,7 @@ export function summarizeActivityRun(
   const showCompletedPrefix = (turnState === 'completed' || allExplicitlyCompleted) && !hasIssue
   const joined = parts.join(' · ')
   const label = showCompletedPrefix ? `${t('activity.run.completed')} ${joined}` : joined
-  return { label, live: false, hasIssue }
+  return withTiming(label, false)
 }
 
 function RunChevron({ expanded }: { readonly expanded: boolean }) {
@@ -394,6 +402,7 @@ export function ActivityRunGroup({
   entries,
   turnState,
   isLiveActiveRun,
+  durationMs,
   highlightedStepId,
   t,
   onContextMenuRequest,
@@ -401,6 +410,7 @@ export function ActivityRunGroup({
   readonly entries: readonly ActivityRunEntry[]
   readonly turnState: CordisXTurnProjection['state']
   readonly isLiveActiveRun: boolean
+  readonly durationMs?: number
   readonly highlightedStepId?: string
   readonly t: Copy
   readonly onContextMenuRequest?: (request: ActivityContextMenuRequest) => void
@@ -427,7 +437,7 @@ export function ActivityRunGroup({
     }
   }, [containsHighlightedStep, highlightedStepId])
 
-  const summary = summarizeActivityRun(entries, turnState, isLiveActiveRun, t)
+  const summary = summarizeActivityRun(entries, turnState, isLiveActiveRun, t, durationMs)
   const singleEntry = entries.length === 1 ? entries[0] : undefined
   const singleIsTool = Boolean(singleEntry && !singleEntry.commentary && singleEntry.projection.kind === 'tool')
   const singleToolDisplay = singleIsTool && singleEntry
@@ -468,6 +478,7 @@ export function ActivityRunGroup({
       data-has-issue={summary.hasIssue ? 'true' : undefined}
       data-highlighted={singleEntry && highlightedStepId === singleEntry.item.id ? 'true' : undefined}
       data-step-count={entries.length}
+      data-duration-ms={summary.durationMs}
     >
       {isExpandable
         ? (

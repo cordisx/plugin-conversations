@@ -3,17 +3,21 @@
 .cx-activity-run {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: stretch;
+  align-self: stretch;
   gap: 4px;
-  max-width: min(46rem, 94%);
+  width: 100%;
+  max-width: 100%;
   min-width: 0;
+  box-sizing: border-box;
 }
 
 .cx-activity-run-toggle,
 .cx-activity-run-static {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 6px;
+  width: 100%;
   max-width: 100%;
   min-height: 26px;
   padding: 2px 6px 2px 2px;
@@ -101,7 +105,9 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  width: 100%;
+  align-self: stretch;
+  width: auto;
+  max-width: 100%;
   min-width: 0;
   margin-inline-start: 6px;
   padding-inline-start: 12px;
@@ -113,7 +119,9 @@
 .cx-activity-step {
   display: flex;
   flex-direction: column;
+  width: 100%;
   min-width: 0;
+  box-sizing: border-box;
 }
 
 .cx-activity-step-summary,
@@ -312,6 +320,14 @@
   color: var(--cx-text, inherit);
   box-shadow: 0 0 0 1px
     color-mix(in srgb, var(--cx-primary, currentColor) 38%, transparent);
+}
+
+.cx-notable-tool-wrap {
+  align-self: stretch;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .cx-notable-tool-wrap > .cx-chat-activity {
