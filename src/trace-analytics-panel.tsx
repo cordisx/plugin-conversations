@@ -260,6 +260,7 @@ export function TraceAnalyticsPanel({
             t={t}
             session={session}
             waterfall={waterfall}
+            sessionId={analytics.sessionId}
             totalSpanMs={analytics.durationMs}
             selectedStepId={selectedStepId}
             selectedToolFilter={selectedToolFilter}
@@ -268,6 +269,7 @@ export function TraceAnalyticsPanel({
             onSelectTurn={onSelectTurn}
             onLocateStepInChat={onLocateStepInChat}
             onCopyText={text => onCopyText(text, 'message.copied')}
+            onExportJson={onExportJson}
           />
         )
         : (

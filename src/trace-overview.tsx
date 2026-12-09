@@ -1,6 +1,7 @@
 import { type DOMAttributes, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import type { Copy } from './locales.js'
 import { formatCompactNumber, formatDurationMs } from './trace-analytics.js'
+import { TraceOverviewContextMenu } from './trace-overview-context-menu.js'
 import {
   buildOverviewBuckets,
   buildOverviewTurnSummaries,
@@ -19,16 +20,30 @@ import {
   zoomWaterfallRangeAt,
 } from './trace-overview-model.js'
 import {
+  buildRangeExportJson,
+  findGapAtPct,
+  findSlowestTurn,
+  formatActiveRangeSummary,
+  formatWallClockMs,
+  frameTurnRange,
+  type ProjectedIdleGap,
+  type TraceTimelineScale,
+} from './trace-waterfall-gaps.js'
+import { TraceGapTogglePill, TraceGapTooltip, TraceOverviewGapsLayer } from './trace-waterfall-gaps-ui.js'
+import {
   FULL_WATERFALL_RANGE,
   isWaterfallRangeBrushed,
   normalizeWaterfallRange,
   type TraceWaterfallData,
+  type WaterfallEntry,
   type WaterfallRange,
 } from './trace-waterfall-model.js'
 import './trace-overview.css'
+import './trace-waterfall-gaps.css'
 
 type DivPointerEvent = Parameters<NonNullable<DOMAttributes<HTMLDivElement>['onPointerDown']>>[0]
 type DivKeyboardEvent = Parameters<NonNullable<DOMAttributes<HTMLDivElement>['onKeyDown']>>[0]
+type DivMouseEvent = Parameters<NonNullable<DOMAttributes<HTMLDivElement>['onContextMenu']>>[0]
 
 type DragState =
   | {
@@ -58,17 +73,40 @@ type TooltipState = {
   readonly top: number
 }
 
+type GapTooltipState = {
+  readonly gap: ProjectedIdleGap
+  readonly left: number
+  readonly top: number
+}
+
+type ContextMenuState = {
+  readonly x: number
+  readonly y: number
+  readonly anchorPct: number
+  readonly targetGap?: ProjectedIdleGap
+  readonly targetTurn?: OverviewTurnSummary
+  readonly anchorTimeLabel?: string
+}
+
 export type TraceOverviewProps = {
   readonly t: Copy
   readonly waterfall: TraceWaterfallData
   readonly range: WaterfallRange
   readonly errorCount: number
   readonly narrow: boolean
+  readonly scale?: TraceTimelineScale
+  readonly filteredEntries?: readonly WaterfallEntry[]
+  readonly sessionId?: string
   readonly onRangeChange: (next: WaterfallRange) => void
   readonly onJumpToTurn: (turn: OverviewTurnSummary) => void
+  readonly onToggleGap?: (gapId: string) => void
+  readonly onToggleAllGaps?: () => void
+  readonly onCopyActiveRange?: (summaryText: string) => void
+  readonly onExportActiveRangeJson?: (jsonText: string) => void
 }
 
 const TOOLTIP_WIDTH_PX = 256
+const GAP_TOOLTIP_WIDTH_PX = 264
 const TOOLTIP_MARGIN_PX = 12
 const CLICK_THRESHOLD_PX = 4
 
@@ -78,8 +116,15 @@ export function TraceOverview({
   range,
   errorCount,
   narrow,
+  scale,
+  filteredEntries,
+  sessionId,
   onRangeChange,
   onJumpToTurn,
+  onToggleGap,
+  onToggleAllGaps,
+  onCopyActiveRange,
+  onExportActiveRangeJson,
 }: TraceOverviewProps) {
   const canvasRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<DragState | null>(null)
@@ -88,6 +133,8 @@ export function TraceOverview({
 
   const [canvasWidth, setCanvasWidth] = useState(720)
   const [hoverTip, setHoverTip] = useState<TooltipState | null>(null)
+  const [gapHoverTip, setGapHoverTip] = useState<GapTooltipState | null>(null)
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [isDragging, setIsDragging] = useState(false)
   const [dragMode, setDragMode] = useState<DragState['mode'] | null>(null)
 
@@ -187,11 +234,18 @@ export function TraceOverview({
       return
     }
     const pct = Math.min(100, Math.max(0, ((clientX - rect.left) / rect.width) * 100))
+    if (scale && findGapAtPct(scale.collapsedGaps, pct)) {
+      setHoverTip(null)
+      return
+    }
     const info = resolveOverviewHover(pct, turns, buckets, waterfall.hasRealTiming, waterfall.totalSpanMs)
     if (!info) {
       setHoverTip(null)
       return
     }
+    const scaledTimeOffsetMs = scale?.hasRealTiming && scale.minStartMs !== undefined
+      ? Math.max(0, Math.round(scale.pctToMs(pct) - scale.minStartMs))
+      : info.timeOffsetMs
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800
     const idealLeft = clientX - TOOLTIP_WIDTH_PX / 2
@@ -201,7 +255,51 @@ export function TraceOverview({
     )
     const belowTop = rect.bottom + 8
     const top = belowTop + 108 <= vh ? belowTop : Math.max(TOOLTIP_MARGIN_PX, rect.top - 104)
-    setHoverTip({ info, left: Math.round(left), top: Math.round(top) })
+    setHoverTip({
+      info: {
+        ...info,
+        ...(scaledTimeOffsetMs !== undefined ? { timeOffsetMs: scaledTimeOffsetMs } : {}),
+      },
+      left: Math.round(left),
+      top: Math.round(top),
+    })
+  }
+
+  const showGapTooltip = (gap: ProjectedIdleGap, targetEl: HTMLElement) => {
+    const rect = targetEl.getBoundingClientRect()
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800
+    const centerX = rect.left + rect.width / 2
+    const left = Math.min(
+      Math.max(TOOLTIP_MARGIN_PX, centerX - GAP_TOOLTIP_WIDTH_PX / 2),
+      Math.max(TOOLTIP_MARGIN_PX, vw - GAP_TOOLTIP_WIDTH_PX - TOOLTIP_MARGIN_PX),
+    )
+    const belowTop = rect.bottom + 8
+    const top = belowTop + 104 <= vh ? belowTop : Math.max(TOOLTIP_MARGIN_PX, rect.top - 102)
+    setHoverTip(null)
+    setGapHoverTip({ gap, left: Math.round(left), top: Math.round(top) })
+  }
+
+  const handleOverviewContextMenu = (event: DivMouseEvent) => {
+    event.preventDefault()
+    const anchorPct = pointerToPct(event.clientX)
+    const targetGap = scale ? findGapAtPct(scale.gaps, anchorPct) : undefined
+    const hover = resolveOverviewHover(anchorPct, turns, buckets, waterfall.hasRealTiming, waterfall.totalSpanMs)
+    const anchorTimeLabel = scale?.hasRealTiming && scale.minStartMs !== undefined
+      ? formatWallClockMs(scale.pctToMs(anchorPct))
+      : hover
+      ? `#${hover.turn.turnNumber}`
+      : `${Math.round(anchorPct)}%`
+    setHoverTip(null)
+    setGapHoverTip(null)
+    setContextMenu({
+      x: event.clientX,
+      y: event.clientY,
+      anchorPct,
+      ...(targetGap ? { targetGap } : {}),
+      ...(hover ? { targetTurn: hover.turn } : {}),
+      anchorTimeLabel,
+    })
   }
 
   const startDrag = (event: DivPointerEvent, state: DragState) => {
@@ -209,6 +307,8 @@ export function TraceOverview({
     setIsDragging(true)
     setDragMode(state.mode)
     setHoverTip(null)
+    setGapHoverTip(null)
+    setContextMenu(null)
     canvasRef.current?.setPointerCapture?.(event.pointerId)
   }
 
@@ -333,6 +433,23 @@ export function TraceOverview({
   }
 
   const hoveredBucketIdx = hoverTip?.info.bucket?.index
+  const detectedGaps = scale?.gaps ?? []
+  const collapsedGaps = scale?.collapsedGaps ?? []
+  const hasGaps = detectedGaps.length > 0
+  const hasCollapsedGaps = collapsedGaps.length > 0
+  const activeEntries = filteredEntries ?? waterfall.entries
+  const effectiveScale: TraceTimelineScale = scale ?? {
+    hasRealTiming: waterfall.hasRealTiming,
+    ...(waterfall.minStartMs !== undefined ? { minStartMs: waterfall.minStartMs } : {}),
+    ...(waterfall.maxEndMs !== undefined ? { maxEndMs: waterfall.maxEndMs } : {}),
+    ...(waterfall.totalSpanMs !== undefined ? { totalSpanMs: waterfall.totalSpanMs } : {}),
+    gaps: [],
+    collapsedGaps: [],
+    totalCollapsedMs: 0,
+    segments: [],
+    msToPct: () => 0,
+    pctToMs: () => 0,
+  }
 
   return (
     <div
@@ -340,6 +457,7 @@ export function TraceOverview({
       data-wf-overview='true'
       data-brushed={isBrushed ? 'true' : undefined}
       data-dragging={isDragging ? (dragMode ?? 'true') : undefined}
+      data-has-collapsed-gaps={hasCollapsedGaps ? 'true' : undefined}
       data-narrow={narrow ? 'true' : undefined}
       aria-label={t('trace.waterfall.overview.label')}
     >
@@ -380,6 +498,14 @@ export function TraceOverview({
               <span>{t('trace.overview.window.errors')}</span>
               <span className='cx-wf-overview-pill-count'>{errorCount}</span>
             </button>
+          )}
+          {hasGaps && onToggleAllGaps && (
+            <TraceGapTogglePill
+              t={t}
+              collapsedGaps={collapsedGaps}
+              totalCollapsedMs={scale?.totalCollapsedMs ?? 0}
+              onToggleAllGaps={onToggleAllGaps}
+            />
           )}
           {isBrushed && (
             <button
@@ -448,8 +574,12 @@ export function TraceOverview({
         onPointerUp={handleOverviewPointerUp}
         onPointerCancel={handleOverviewPointerUp}
         onPointerLeave={() => {
-          if (!dragRef.current) setHoverTip(null)
+          if (!dragRef.current) {
+            setHoverTip(null)
+            setGapHoverTip(null)
+          }
         }}
+        onContextMenu={handleOverviewContextMenu}
         onDoubleClick={() => onRangeChange(FULL_WATERFALL_RANGE)}
       >
         <span className='cx-wf-overview-grid' aria-hidden='true'>
@@ -520,6 +650,17 @@ export function TraceOverview({
             </span>
           ))}
         </div>
+
+        {hasGaps && (
+          <TraceOverviewGapsLayer
+            t={t}
+            gaps={detectedGaps}
+            canvasWidth={canvasWidth}
+            onToggleGap={onToggleGap}
+            onHoverGap={showGapTooltip}
+            onLeaveGap={() => setGapHoverTip(null)}
+          />
+        )}
 
         {isBrushed && (
           <>
@@ -615,9 +756,76 @@ export function TraceOverview({
             <span>~{formatCompactNumber(hoverTip.info.turn.totalTokens)} tok</span>
           </div>
           {hoverTip.info.turn.preview && <p className='cx-wf-overview-tooltip-preview'>{hoverTip.info.turn.preview}</p>}
-          <div className='cx-wf-overview-tooltip-hint'>{t('trace.overview.hint')}</div>
+          <div className='cx-wf-overview-tooltip-hint'>{t('trace.overview.hint.menu')}</div>
         </div>
       )}
+
+      {gapHoverTip && !isDragging && !contextMenu && (
+        <TraceGapTooltip
+          t={t}
+          gap={gapHoverTip.gap}
+          left={gapHoverTip.left}
+          top={gapHoverTip.top}
+        />
+      )}
+
+      <TraceOverviewContextMenu
+        open={contextMenu !== null}
+        anchor={contextMenu ? { x: contextMenu.x, y: contextMenu.y } : undefined}
+        t={t}
+        isBrushed={isBrushed}
+        hasGaps={hasGaps}
+        hasCollapsedGaps={hasCollapsedGaps}
+        targetGap={contextMenu?.targetGap}
+        targetTurn={contextMenu?.targetTurn}
+        hasTurns={turns.length > 0}
+        rangeLabel={isBrushed ? activeRangeLabel : t('trace.overview.window.all')}
+        anchorTimeLabel={contextMenu?.anchorTimeLabel}
+        returnFocusEl={canvasRef.current}
+        onClose={() => setContextMenu(null)}
+        onResetZoom={() => onRangeChange(FULL_WATERFALL_RANGE)}
+        onToggleAllGaps={() => onToggleAllGaps?.()}
+        onToggleTargetGap={onToggleGap}
+        onZoomInHere={() => {
+          if (!contextMenu) return
+          onRangeChange(zoomWaterfallRangeAt(range, contextMenu.anchorPct, 0.5))
+        }}
+        onZoomOut={() => {
+          if (!contextMenu) return
+          onRangeChange(zoomWaterfallRangeAt(range, contextMenu.anchorPct, 2))
+        }}
+        onLocateTurnHere={() => {
+          if (contextMenu?.targetTurn) onJumpToTurn(contextMenu.targetTurn)
+        }}
+        onFocusSlowestTurn={() => {
+          const slowest = findSlowestTurn(turns)
+          if (slowest) onRangeChange(frameTurnRange(slowest, collapsedGaps))
+        }}
+        onFocusLatestTurn={() => {
+          const latest = turns[turns.length - 1]
+          if (latest) onRangeChange(frameTurnRange(latest, collapsedGaps))
+        }}
+        onCopyActiveRange={() => {
+          const summary = formatActiveRangeSummary({
+            range,
+            turns,
+            filteredEntries: activeEntries,
+            scale: effectiveScale,
+            itemsWord: t('trace.waterfall.summary.items'),
+          })
+          onCopyActiveRange?.(summary)
+        }}
+        onExportActiveRangeJson={() => {
+          const json = buildRangeExportJson({
+            sessionId,
+            range,
+            turns,
+            filteredEntries: activeEntries,
+            scale: effectiveScale,
+          })
+          onExportActiveRangeJson?.(json)
+        }}
+      />
     </div>
   )
 }

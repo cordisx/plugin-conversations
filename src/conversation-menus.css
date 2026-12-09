@@ -294,6 +294,18 @@
   flex-shrink: 0;
 }
 
+/* Neutralize Host `.cxr-ui-icon-action + .cxr-ui-icon-action` joined-toolbar divider bleed on standalone rounded buttons. */
+.cx-header-actions .cx-header-quick-btn,
+.cx-header-actions .cx-header-quick-btn + .cx-header-quick-btn,
+.cx-header-actions .cx-header-menu-btn,
+.cx-header-actions .cx-header-quick-btn + .cx-header-menu-btn,
+.cx-trace-toolbar-actions .cx-header-quick-btn,
+.cx-trace-toolbar-actions .cx-header-quick-btn + .cx-header-quick-btn {
+  border: 0;
+  border-inline-start: 0;
+  box-shadow: none;
+}
+
 .cx-header-menu-btn .cx-btn-icon,
 .cx-header-quick-btn .cx-btn-icon,
 .cx-header-quick-link .cx-btn-icon {
