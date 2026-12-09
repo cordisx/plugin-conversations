@@ -148,6 +148,7 @@ export function useTracePanel(input: {
       ? (
         <TraceAnalyticsPanel
           t={t}
+          session={chat}
           analytics={analytics}
           waterfall={waterfall}
           narrow={narrow}

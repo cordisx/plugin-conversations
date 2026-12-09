@@ -1,0 +1,463 @@
+/* Chrome DevTools Network Timing-style multi-phase breakdown panel inside Trace inspector drawer. */
+
+.cx-timing-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 11px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 11%, transparent));
+  border-radius: 8px;
+  background: color-mix(in srgb, currentColor 2%, transparent);
+  flex-shrink: 0;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.cx-timing-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cx-timing-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cx-timing-title {
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.2;
+  color: var(--cx-text, inherit);
+  white-space: nowrap;
+}
+
+.cx-timing-source-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  color: var(--cx-muted, inherit);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.cx-timing-source-pill[data-source="measured"] {
+  background: color-mix(in srgb, #10b981 15%, transparent);
+  color: #10b981;
+}
+
+.cx-timing-source-pill[data-source="mixed"] {
+  background: color-mix(in srgb, #3b82f6 15%, transparent);
+  color: #3b82f6;
+}
+
+.cx-timing-source-pill[data-source="derived"] {
+  background: color-mix(in srgb, #8b5cf6 15%, transparent);
+  color: #8b5cf6;
+}
+
+.cx-timing-head-total {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1;
+  color: var(--cx-text, inherit);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cx-timing-empty {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px dashed
+    var(--cx-border, color-mix(in srgb, currentColor 14%, transparent));
+  border-radius: 6px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--cx-muted, inherit);
+}
+
+.cx-timing-summary-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cx-timing-summary-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 1.5px;
+  height: 8px;
+  width: 100%;
+  border-radius: 4px;
+  overflow: hidden;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.cx-timing-summary-seg {
+  display: block;
+  height: 100%;
+  min-width: 3px;
+  flex-shrink: 1;
+  transition: opacity 120ms ease;
+}
+
+.cx-timing-summary-seg:hover {
+  opacity: 0.85;
+}
+
+.cx-timing-axis {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--cx-muted, inherit);
+  font-variant-numeric: tabular-nums;
+}
+
+.cx-timing-table {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.cx-timing-table-head,
+.cx-timing-row {
+  display: grid;
+  grid-template-columns:
+    minmax(98px, 128px) minmax(74px, 1fr) minmax(80px, auto);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cx-timing-table-head {
+  padding: 0 3px 4px;
+  border-bottom: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 9%, transparent));
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--cx-muted, inherit);
+}
+
+.cx-timing-col-right {
+  text-align: end;
+}
+
+.cx-timing-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cx-timing-row {
+  min-height: 22px;
+  padding: 2px 3px;
+  border-radius: 5px;
+  transition: background-color 110ms ease;
+}
+
+.cx-timing-row:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 5%, transparent));
+}
+
+.cx-timing-phase-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cx-timing-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.cx-timing-phase-label {
+  font-size: 11.5px;
+  font-weight: 520;
+  line-height: 1.25;
+  color: var(--cx-text, inherit);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-timing-track {
+  position: relative;
+  display: block;
+  height: 16px;
+  border-radius: 3px;
+  background: color-mix(in srgb, currentColor 4.5%, transparent);
+  overflow: hidden;
+}
+
+.cx-timing-gridline {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(
+    --cx-border,
+    color-mix(in srgb, currentColor 8%, transparent)
+  );
+  pointer-events: none;
+}
+
+.cx-timing-bar {
+  position: absolute;
+  top: 3px;
+  height: 10px;
+  min-width: 4px;
+  border-radius: 3px;
+  box-shadow: 0 1px 2px color-mix(in srgb, #000 16%, transparent);
+}
+
+/* Distinct accessible phase colors across dark and light surfaces. */
+.cx-timing-swatch[data-phase="queue"],
+.cx-timing-summary-seg[data-phase="queue"],
+.cx-timing-bar[data-phase="queue"] {
+  background: #64748b;
+}
+
+.cx-timing-swatch[data-phase="model-generation"],
+.cx-timing-summary-seg[data-phase="model-generation"],
+.cx-timing-bar[data-phase="model-generation"] {
+  background: #3b82f6;
+}
+
+.cx-timing-swatch[data-phase="execution-overhead"],
+.cx-timing-summary-seg[data-phase="execution-overhead"],
+.cx-timing-bar[data-phase="execution-overhead"] {
+  background: #06b6d4;
+}
+
+.cx-timing-swatch[data-phase="tool-execution"],
+.cx-timing-summary-seg[data-phase="tool-execution"],
+.cx-timing-bar[data-phase="tool-execution"] {
+  background: #f59e0b;
+}
+
+.cx-timing-swatch[data-phase="post-handoff"],
+.cx-timing-summary-seg[data-phase="post-handoff"],
+.cx-timing-bar[data-phase="post-handoff"] {
+  background: #8b5cf6;
+}
+
+.cx-timing-swatch[data-phase="reasoning"],
+.cx-timing-summary-seg[data-phase="reasoning"],
+.cx-timing-bar[data-phase="reasoning"] {
+  background: #3b82f6;
+}
+
+.cx-timing-swatch[data-phase="first-token"],
+.cx-timing-summary-seg[data-phase="first-token"],
+.cx-timing-bar[data-phase="first-token"] {
+  background: #06b6d4;
+}
+
+.cx-timing-swatch[data-phase="response-generation"],
+.cx-timing-summary-seg[data-phase="response-generation"],
+.cx-timing-bar[data-phase="response-generation"] {
+  background: #10b981;
+}
+
+.cx-timing-swatch[data-phase="step-execution"],
+.cx-timing-summary-seg[data-phase="step-execution"],
+.cx-timing-bar[data-phase="step-execution"] {
+  background: #10b981;
+}
+
+.cx-timing-metrics {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cx-timing-dur {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--cx-text, inherit);
+}
+
+.cx-timing-pct {
+  min-width: 30px;
+  text-align: end;
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--cx-muted, inherit);
+}
+
+.cx-timing-subcommands {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 8px;
+  border-top: 1px dashed
+    var(--cx-border, color-mix(in srgb, currentColor 12%, transparent));
+}
+
+.cx-timing-sub-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--cx-muted, inherit);
+}
+
+.cx-timing-sub-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 15px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.cx-timing-sub-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cx-timing-sub-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1.45fr) minmax(52px, 0.8fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+  min-width: 0;
+}
+
+.cx-timing-sub-cmd-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.cx-timing-sub-cmd {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  line-height: 1.25;
+  color: var(--cx-text, inherit);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-timing-sub-exit {
+  display: inline-flex;
+  align-items: center;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, #ef4444 16%, transparent);
+  color: #ef4444;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.cx-timing-sub-track {
+  position: relative;
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  overflow: hidden;
+}
+
+.cx-timing-sub-bar {
+  display: block;
+  height: 100%;
+  min-width: 3px;
+  border-radius: 3px;
+  background: #f59e0b;
+}
+
+.cx-timing-sub-bar[data-error="true"] {
+  background: #ef4444;
+}
+
+.cx-timing-sub-dur {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--cx-muted, inherit);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-align: end;
+}
+
+.cx-timing-footer {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding-top: 7px;
+  border-top: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 9%, transparent));
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--cx-muted, inherit);
+}
+
+.cx-timing-note {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.cx-timing-total-summary {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cx-timing-total-summary strong {
+  color: var(--cx-text, inherit);
+  font-weight: 650;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-timing-summary-seg,
+  .cx-timing-row {
+    transition: none;
+  }
+}
