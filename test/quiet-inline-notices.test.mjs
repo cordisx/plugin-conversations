@@ -43,6 +43,7 @@ test('Notebook persists and silently restores session drafts without any draft-r
 test('ChatPane and ChatStatusTray restore drafts silently and omit routine inline status notices', async () => {
   const [
     chatPaneSrc,
+    chatHistorySrc,
     statusTraySrc,
     historyErrorSrc,
     quotesSrc,
@@ -54,6 +55,7 @@ test('ChatPane and ChatStatusTray restore drafts silently and omit routine inlin
     conversationCss,
   ] = await Promise.all([
     readFile(new URL('../src/chat-pane.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/use-chat-history.ts', import.meta.url), 'utf8'),
     readFile(new URL('../src/chat-status-tray.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/chat-history-error.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/use-composer-quotes.ts', import.meta.url), 'utf8'),
@@ -66,10 +68,11 @@ test('ChatPane and ChatStatusTray restore drafts silently and omit routine inlin
   ])
 
   // Silent draft restoration still hydrates draft, annotations, quotes, and target state on mount.
-  assert.match(chatPaneSrc, /setDraft\(b\.data\.draft\)/u)
-  assert.match(chatPaneSrc, /messageAnnotations\.loadFromBook\(b\)/u)
-  assert.match(chatPaneSrc, /composerQuotes\.loadFromBook\(b\)/u)
-  assert.match(chatPaneSrc, /targetState\.loadFromBook\(b\)/u)
+  assert.match(chatPaneSrc, /useChatPaneMount\(/u)
+  assert.match(chatHistorySrc, /cfg\.setDraft\(b\.data\.draft\)/u)
+  assert.match(chatPaneSrc, /loadAnnotationsFromBook:\s*messageAnnotations\.loadFromBook/u)
+  assert.match(chatPaneSrc, /loadQuotesFromBook:\s*composerQuotes\.loadFromBook/u)
+  assert.match(chatPaneSrc, /loadTargetStateFromBook:\s*targetState\.loadFromBook/u)
 
   // No restored-draft banner/state in ChatPane, ChatStatusTray, or quote hook.
   assert.doesNotMatch(chatPaneSrc, /restoredDraft|showRestoredDraft|draft\.restored|已恢复草稿/u)

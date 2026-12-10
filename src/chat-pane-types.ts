@@ -7,6 +7,7 @@ import type {
 } from 'cordisx/contracts'
 import type { ArchivedMutationTracker, ReconcileSnapshotToken } from './archived-sessions.js'
 import type { ProviderIconMap } from './brand-icons.js'
+import type { LinkedContinuationEdge } from './continuation-chain.js'
 import type { StagedTurnFile } from './composer-attachments.js'
 import type { RuntimeDefaultPolicyMap } from './execution-policy-preference.js'
 import type { PendingFileHandoffBatch, PendingFileHandoffCallbacks } from './file-handoff-store.js'
@@ -72,5 +73,7 @@ export type ChatPaneProps = {
   onDeletedSession?: (ref: Ref) => void
   onContinuedSession?: (destination: CordisXSessionProjection, notice?: string) => void
   onOpenLinkedSession?: (peerRef: Ref) => Promise<void> | void
+  onObserveContinuationLinks?: (edges: readonly LinkedContinuationEdge[]) => void
   onStartNewChatWithQuotes?: (quotes: readonly QuoteChip[]) => void
+  knownContinuationLinks?: readonly LinkedContinuationEdge[]
 }

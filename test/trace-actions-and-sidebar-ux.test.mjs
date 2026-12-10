@@ -506,15 +506,17 @@ test('Source wiring contract: turn-end actions, context menus, promoted header s
   assert.doesNotMatch(rulesDialogSrc, /<select\b/u)
 
   // Deliverable 8 (#221): zero layout-shift floating toast & in-place checkmark on copy (no inline feedback flow notice!)
-  const [actionBarSrc, activityCss] = await Promise.all([
+  const [actionBarSrc, activityCss, contTimelineSrc] = await Promise.all([
     readFile(new URL('../src/message-action-bar.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/activity-run.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/continuation-timeline.ts', import.meta.url), 'utf8'),
   ])
   assert.match(headerSrc, /cx-floating-feedback-toast/u)
   assert.doesNotMatch(headerSrc, /cx-chat-notices|cx-notice|pushToast\(/u)
   assert.match(interactionsCss, /\.cx-floating-feedback-toast[\s\S]*?position:\s*fixed/u)
   assert.match(actionBarSrc, /data-copied=\{copied \? 'true' : undefined\}/u)
-  assert.match(turnListSrc, /foldFinishedTurnSegments/u)
+  assert.match(turnListSrc, /prepareStitchedTurnsWithMultiSelect/u)
+  assert.match(contTimelineSrc, /foldFinishedTurnSegments/u)
   assert.match(activityCss, /\.cx-notable-tool-wrap/u)
   const permissionMenuSrc = await readFile(new URL('../src/execution-permission-menu.tsx', import.meta.url), 'utf8')
   assert.doesNotMatch(permissionMenuSrc, /cx-permission-axes/u)

@@ -41,13 +41,15 @@ test('conversation list preserves scroll position across archive toggles and pre
 })
 
 test('timeline jump-to-bottom lock, bottom active-turn sync, and empty annotation Escape close are wired', async () => {
-  const [turnListSrc, navSrc, actionBarSrc, settingsCss] = await Promise.all([
+  const [turnListSrc, timelineSrc, navSrc, actionBarSrc, settingsCss] = await Promise.all([
     readSrc('chat-turn-list.tsx'),
+    readSrc('continuation-timeline.ts'),
     readSrc('use-continuation-links.ts'),
     readSrc('message-action-bar.tsx'),
     readSrc('composer-settings.css'),
   ])
-  assert.match(turnListSrc, /const atBottom =/u)
+  assert.match(turnListSrc, /syncActiveTimelineEntry\(/u)
+  assert.match(timelineSrc, /const atBottom =/u)
   assert.match(navSrc, /jumpLockUntilRef\.current = Date\.now\(\) \+/u)
   assert.match(navSrc, /block: isLast \? 'end' : 'start'/u)
   assert.match(actionBarSrc, /if \(annotations\.length === 0\) \{\s*handlePopoverOpenChange\(false\)/u)

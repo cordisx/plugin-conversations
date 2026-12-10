@@ -25,6 +25,7 @@ export type ArchivedSessionRecord = {
 export type SessionWithOptionalRuntime = CordisXSessionSummary & {
   readonly runtimeId?: string
   readonly runtimeLabel?: string
+  readonly continuationEvents?: unknown
 }
 
 const DEFINITE_NO_EFFECT_CODES = new Set([
@@ -493,6 +494,7 @@ export function projectionToSummary(
   chat: SessionWithOptionalRuntime,
 ): SessionWithOptionalRuntime {
   const supportedControlActions = normalizeSupportedControlActions(chat.supportedControlActions)
+  const continuationEvents = Reflect.get(chat, 'continuationEvents')
   return {
     contract: chat.contract,
     schemaVersion: chat.schemaVersion,
@@ -510,6 +512,7 @@ export function projectionToSummary(
     state: chat.state,
     ...(chat.createdAt ? { createdAt: chat.createdAt } : {}),
     ...(chat.updatedAt ? { updatedAt: chat.updatedAt } : {}),
+    ...(continuationEvents !== undefined ? { continuationEvents } : {}),
   }
 }
 
@@ -541,12 +544,18 @@ export function patchSessionSummaryList(
   const current = rows.find(row => same(row.ref, summary.ref))
   if (!current) return insertMissing ? [summary, ...rows] : rows
   const nextActions = summary.supportedControlActions ?? current.supportedControlActions
+  const nextContinuationEvents = summary.continuationEvents !== undefined
+    ? summary.continuationEvents
+    : current.continuationEvents
+  const sameContinuation = current.continuationEvents === nextContinuationEvents
+    || JSON.stringify(current.continuationEvents ?? null) === JSON.stringify(nextContinuationEvents ?? null)
   if (
     current.title === summary.title
     && current.model.modelId === summary.model.modelId
     && current.model.providerId === summary.model.providerId
     && current.state === summary.state
     && sameControlActions(current.supportedControlActions, nextActions)
+    && sameContinuation
   ) return rows
   return rows.map(row =>
     row === current
@@ -556,6 +565,7 @@ export function patchSessionSummaryList(
         model: summary.model,
         state: summary.state,
         ...(nextActions !== undefined ? { supportedControlActions: nextActions } : {}),
+        ...(nextContinuationEvents !== undefined ? { continuationEvents: nextContinuationEvents } : {}),
       }
       : row
   )

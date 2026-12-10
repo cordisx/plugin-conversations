@@ -1,20 +1,23 @@
+import type { Context } from '@deepseek-ai/cordis'
 import type { CordisXPlatform, CordisXSessionProjection, CordisXTurnProjection } from 'cordisx/contracts'
-import { type RefObject, useLayoutEffect, useRef, useState } from 'cordisx/react'
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'cordisx/react'
 import {
   type ArchivedMutationTracker,
   createProjectedReadGate,
   type ProjectedReadGate,
   type ReconcileSnapshotToken,
 } from './archived-sessions.js'
+import { reconcilePendingContinuationOnMount } from './chat-composer-controls.js'
 import { type Copy, diagnostic } from './locales.js'
 import { type PaginatedSessionProjection, readTaskPaginated } from './native-session-metadata.js'
+import type { RuntimeTarget } from './runtime-targets.js'
 import {
   CHAT_TURNS_PAGE_LIMIT,
   mergePaginatedTurns,
   readCachedSessionProjection,
   writeCachedSessionProjection,
 } from './session-cache.js'
-import { type Ref, same } from './session.js'
+import { type Draft, Notebook, observe, type Ref, same } from './session.js'
 
 type Params = {
   readonly t: Copy
@@ -207,4 +210,72 @@ export function useChatHistory({
       failedBeforeCursorRef.current = undefined
     },
   }
+}
+
+export function useChatPaneMount(input: {
+  readonly t: Copy
+  readonly platform: CordisXPlatform
+  readonly documents: Context['documents']
+  readonly target: Ref
+  readonly initialDraft?: Draft
+  readonly runtimeTargets: readonly RuntimeTarget[]
+  readonly aliveRef: { current: boolean }
+  readonly setBook: (book: Notebook) => void
+  readonly setDraft: (draft: Draft) => void
+  readonly loadAnnotationsFromBook: (book: Notebook) => void
+  readonly loadQuotesFromBook: (book: Notebook) => { readonly hydratedDraftText?: string }
+  readonly loadTargetStateFromBook: (book: Notebook) => void
+  readonly read: () => Promise<CordisXSessionProjection>
+  readonly markInitialReadOk: () => void
+  readonly showError: (message: string) => void
+  readonly sync: () => void
+}): void {
+  const inputRef = useRef(input)
+  inputRef.current = input
+  useEffect(() => {
+    let current = true
+    inputRef.current.aliveRef.current = true
+    void (async () => {
+      const cfg = inputRef.current
+      const b = await Notebook.open(cfg.documents, cfg.target)
+      if (!current) return
+      if (cfg.initialDraft && b.revision === 0) {
+        await b.change(d => {
+          d.draft = cfg.initialDraft!
+        })
+      }
+      if (!current) return
+      cfg.setBook(b)
+      cfg.setDraft(b.data.draft)
+      cfg.loadAnnotationsFromBook(b)
+      const { hydratedDraftText } = cfg.loadQuotesFromBook(b)
+      if (hydratedDraftText !== undefined) cfg.setDraft({ ...b.data.draft, text: hydratedDraftText })
+      cfg.loadTargetStateFromBook(b)
+      const c = await cfg.read()
+      if (current) {
+        inputRef.current.markInitialReadOk()
+        await observe(b, c)
+      }
+      if (current) {
+        const latest = inputRef.current
+        await reconcilePendingContinuationOnMount({
+          platform: latest.platform,
+          documents: latest.documents,
+          sourceBook: b,
+          runtimeTargets: latest.runtimeTargets,
+          t: latest.t,
+          live: () => current && latest.aliveRef.current,
+          setDraft: latest.setDraft,
+          showError: latest.showError,
+        })
+      }
+      inputRef.current.sync()
+    })().catch(e => {
+      if (current) inputRef.current.showError(diagnostic(e, inputRef.current.t))
+    })
+    return () => {
+      current = false
+      inputRef.current.aliveRef.current = false
+    }
+  }, [])
 }

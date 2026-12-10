@@ -462,6 +462,7 @@ export function useOverviewCatalog({
 
   return {
     initialCachedOrg: initialCache?.org,
+    initialCachedKnownLinks: initialCache?.knownContinuationLinks,
     models,
     runtimeTargets,
     runtimeDefaultPolicies,

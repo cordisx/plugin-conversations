@@ -1,4 +1,5 @@
 import type { CordisXModelDescriptor, CordisXSessionSummary, CordisXTurnProjection } from 'cordisx/contracts'
+import type { LinkedContinuationEdge } from './continuation-chain.js'
 import type {
   NativeGroupDescriptor,
   NativeProjectDescriptor,
@@ -33,6 +34,7 @@ export type CachedCatalogSnapshot = {
   readonly nativeProjects: readonly NativeProjectDescriptor[]
   readonly models: readonly CordisXModelDescriptor[]
   readonly runtimeTargets: readonly RuntimeTarget[]
+  readonly knownContinuationLinks?: readonly LinkedContinuationEdge[]
   readonly org?: OrganizationState
   readonly catalogLoaded: boolean
   readonly updatedAt: number
@@ -102,6 +104,9 @@ export function readCachedCatalogSnapshot(hostId?: string): CachedCatalogSnapsho
       nativeProjects: Array.isArray(parsed.nativeProjects) ? parsed.nativeProjects : [],
       models: Array.isArray(parsed.models) ? parsed.models : [],
       runtimeTargets: Array.isArray(parsed.runtimeTargets) ? parsed.runtimeTargets : [],
+      ...(Array.isArray(parsed.knownContinuationLinks)
+        ? { knownContinuationLinks: parsed.knownContinuationLinks }
+        : {}),
       ...(parsed.org && typeof parsed.org === 'object' ? { org: parsed.org } : {}),
       catalogLoaded: parsed.catalogLoaded === true,
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
@@ -197,6 +202,7 @@ export function writeCachedCatalogSnapshot(
   const ungroupedCount = hasUngroupedKey ? patch.ungroupedCount : current.ungroupedCount
   const allModels = patch.models ?? current.models
   const allRuntimeTargets = patch.runtimeTargets ?? current.runtimeTargets
+  const nextKnownLinks = patch.knownContinuationLinks ?? current.knownContinuationLinks
   const next: CachedCatalogSnapshot = {
     sessions: boundCachedSessions(rawSessions, nextOrg),
     archivedCatalogSessions: (patch.archivedCatalogSessions ?? current.archivedCatalogSessions).slice(0, 60),
@@ -206,6 +212,7 @@ export function writeCachedCatalogSnapshot(
     nativeProjects: (patch.nativeProjects ?? current.nativeProjects).slice(0, 256),
     models: allModels,
     runtimeTargets: allRuntimeTargets,
+    ...(nextKnownLinks && nextKnownLinks.length > 0 ? { knownContinuationLinks: nextKnownLinks.slice(-128) } : {}),
     ...(nextOrg ? { org: nextOrg } : {}),
     catalogLoaded: patch.catalogLoaded ?? current.catalogLoaded,
     updatedAt: Date.now(),
@@ -391,6 +398,7 @@ function sessionFingerprint(session: CordisXSessionSummary): string {
     native.groupName ?? '',
     native.groupOrder ?? null,
     native.preview ?? '',
+    rec.continuationEvents ?? null,
   ])
 }
 
