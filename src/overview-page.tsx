@@ -1,5 +1,5 @@
 import { type Copy, diagnostic } from './locales.js'
-import { useEffect, useRef, useState } from 'cordisx/react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { CordisXPlatform } from 'cordisx/contracts'
 import {
@@ -65,6 +65,13 @@ import {
   toggleSessionPin,
 } from './organization.js'
 import type { OrganizationStore } from './organization-store.js'
+import {
+  buildLinkedChainIndex,
+  extractLinkedEdgesFromSession,
+  type LinkedContinuationEdge,
+  mergeKnownLinkedEdges,
+  resolveLinkedChainHead,
+} from './continuation-chain.js'
 import { writeCachedCatalogSnapshot } from './session-cache.js'
 import { useOverviewCatalog } from './use-overview-catalog.js'
 import { useOverviewStartup } from './use-overview-startup.js'
@@ -198,6 +205,20 @@ export function OverviewPage({
   })
   const { models, runtimeTargets, sessions, setSessions } = catalog
   const [org, setOrg] = useState<OrganizationState>(() => catalog.initialCachedOrg ?? emptyOrganizationState())
+  const [knownContinuationLinks, setKnownContinuationLinks] = useState<readonly LinkedContinuationEdge[]>(
+    () => catalog.initialCachedKnownLinks ?? [],
+  )
+  const observeContinuationLinks = useCallback((edges: readonly LinkedContinuationEdge[]) => {
+    if (edges.length === 0) return
+    setKnownContinuationLinks(current => {
+      const merged = mergeKnownLinkedEdges(current, edges)
+      if (merged.length === current.length && JSON.stringify(merged) === JSON.stringify(current)) {
+        return current
+      }
+      writeCachedCatalogSnapshot(status.hostId, { knownContinuationLinks: merged })
+      return merged
+    })
+  }, [status.hostId])
 
   const selectedModel = models.find(m => modelSelectionKey(m) === chosen)
     ?? models.find(m => JSON.stringify(m.ref) === chosen)
@@ -326,27 +347,29 @@ export function OverviewPage({
   }
 
   const activateSession = (ref: Ref, notice?: string) => {
+    const resolvedRef = resolveLinkedChainHead(chainIndexRef.current, ref) ?? ref
     userInteractedRef.current = true
     createIntentRef.current = undefined
-    setContinuedNotice(notice === undefined ? undefined : { targetKey: key(ref), text: notice })
-    if (navigateTo({ kind: 'session', ref })) return
-    select(ref)
-    persistViewState({ selectedSession: ref, activeView: 'session' })
+    setContinuedNotice(notice === undefined ? undefined : { targetKey: key(resolvedRef), text: notice })
+    if (navigateTo({ kind: 'session', ref: resolvedRef })) return
+    select(resolvedRef)
+    persistViewState({ selectedSession: resolvedRef, activeView: 'session' })
     createMode(false)
     setMobileList(false)
   }
 
   const openLinkedSession = async (peerRef: Ref) => {
+    const resolvedRef = resolveLinkedChainHead(chainIndexRef.current, peerRef) ?? peerRef
     userInteractedRef.current = true
     createIntentRef.current = undefined
     if (route) {
-      await route.navigate({ kind: 'session', ref: peerRef })
+      await route.navigate({ kind: 'session', ref: resolvedRef })
       if (live.current) setContinuedNotice(undefined)
       return
     }
     setContinuedNotice(undefined)
-    select(peerRef)
-    persistViewState({ selectedSession: peerRef, activeView: 'session' })
+    select(resolvedRef)
+    persistViewState({ selectedSession: resolvedRef, activeView: 'session' })
     createMode(false)
     setMobileList(false)
   }
@@ -524,15 +547,28 @@ export function OverviewPage({
   const effectiveResolveSessionLink = resolveSessionLink ?? route?.resolveSessionLink
   const mergedSessions = search.filter.trim() ? mergeSessionLists(search.searchHits, sessions) : sessions
   const effectiveSessions = filterLocallyArchivedSessions(mergedSessions, org.archivedSessions)
+  const chainIndex = useMemo(
+    () =>
+      buildLinkedChainIndex({
+        sessions: effectiveSessions,
+        org,
+        knownLinks: knownContinuationLinks,
+      }),
+    [effectiveSessions, org, knownContinuationLinks],
+  )
+  const chainIndexRef = useRef(chainIndex)
+  chainIndexRef.current = chainIndex
+  const resolvedSelected = resolveLinkedChainHead(chainIndex, selected)
   const currentSectionIds = () =>
     buildConversationSections({
-      sessions: effectiveSessions,
-      org,
+      sessions: chainIndex.sessions,
+      org: chainIndex.org,
       models,
       runtimeTargets,
       nativeGroups: catalog.nativeGroups,
       nativeProjects: catalog.nativeProjects,
       ungroupedCount: catalog.ungroupedCount,
+      ancestorsByHeadKey: chainIndex.ancestorsByHeadKey,
       t,
       searchTerm: search.filter,
     }).map(s => s.id)
@@ -613,9 +649,9 @@ export function OverviewPage({
   const findSessionSummary = (ref: Ref) => effectiveSessions.find(s => key(s.ref) === key(ref))
   const sidebarOverlay = buildSidebarOptimisticOverlay({
     optimistic: optimisticCreate,
-    sessions: effectiveSessions,
-    org,
-    selected,
+    sessions: chainIndex.sessions,
+    org: chainIndex.org,
+    selected: resolvedSelected,
     creating,
   })
 
@@ -628,6 +664,7 @@ export function OverviewPage({
       nativeGroups={catalog.nativeGroups}
       nativeProjects={catalog.nativeProjects}
       ungroupedCount={catalog.ungroupedCount}
+      ancestorsByHeadKey={chainIndex.ancestorsByHeadKey}
       models={models}
       runtimeTargets={runtimeTargets}
       org={sidebarOverlay.org}
@@ -687,16 +724,26 @@ export function OverviewPage({
       onDeleteGroup={groupId => mutateOrg(state => deleteGroup(state, groupId))}
       onToggleSectionCollapsed={sectionId => mutateOrg(state => toggleSectionCollapsed(state, sectionId))}
       onSetAllSectionsCollapsed={(ids, collapsed) => mutateOrg(state => setAllSectionsCollapsed(state, ids, collapsed))}
-      onTogglePin={(ref, nativePinned) => mutateOrg(state => toggleSessionPin(state, ref, nativePinned))}
+      onTogglePin={(ref, nativePinned) =>
+        mutateOrg(state =>
+          toggleSessionPin(state, ref, nativePinned || chainIndexRef.current.inheritedPinnedHeadKeys.has(key(ref)))
+        )}
       onSetSessionGroup={(ref, groupId, hasNativeBucket) =>
-        mutateOrg(state => setSessionGroup(state, ref, groupId, hasNativeBucket))}
+        mutateOrg(state =>
+          setSessionGroup(
+            state,
+            ref,
+            groupId,
+            hasNativeBucket || chainIndexRef.current.inheritedGroupHeadKeys.has(key(ref)),
+          )
+        )}
       onSetSessionTags={(ref, tags) => mutateOrg(state => setSessionTags(state, ref, tags))}
       onMoveSession={input => mutateOrg(state => moveSession(state, { ...input, mode: state.groupMode }))}
       onMoveSessionByDelta={input => mutateOrg(state => moveSessionByDelta(state, input))}
     />
   )
 
-  const selectedKey = selected ? key(selected) : undefined
+  const selectedKey = resolvedSelected ? key(resolvedSelected) : undefined
   const selectedFileBatches = selectedKey ? pendingFileHandoffs[selectedKey] : undefined
   const selectedMemoryFiles = selectedKey ? selectSessionPendingFiles(pendingFileHandoffs, selectedKey) : undefined
   const fileHandoffCallbacks = createPendingFileHandoffCallbacks({
@@ -769,12 +816,12 @@ export function OverviewPage({
             onSend={() => void create()}
           />
         )
-        : selected
+        : resolvedSelected
         ? (
           <ChatPane
             t={t}
-            key={key(selected)}
-            target={selected}
+            key={key(resolvedSelected)}
+            target={resolvedSelected}
             narrow={narrow}
             initialNotice={continuedNotice && continuedNotice.targetKey === selectedKey
               ? continuedNotice.text
@@ -787,16 +834,18 @@ export function OverviewPage({
             onBack={returnToList}
             onExpandList={showExpandListButton ? expandList : undefined}
             resolveSessionLink={effectiveResolveSessionLink}
-            org={org}
+            org={chainIndex.org}
             onTogglePin={ref => {
               const matched = findSessionSummary(ref)
-              const nativePinned = matched ? readNativeSessionMetadata(matched).pinned : false
+              const nativePinned = (matched ? readNativeSessionMetadata(matched).pinned : false)
+                || chainIndexRef.current.inheritedPinnedHeadKeys.has(key(ref))
               mutateOrg(state => toggleSessionPin(state, ref, nativePinned))
             }}
             onSetCustomTitle={(ref, title) => mutateOrg(state => setSessionCustomTitle(state, ref, title))}
             onSetSessionGroup={(ref, groupId) => {
               const matched = findSessionSummary(ref)
-              const hasNative = matched ? hasNativeBucketMetadata(matched) : false
+              const hasNative = (matched ? hasNativeBucketMetadata(matched) : false)
+                || chainIndexRef.current.inheritedGroupHeadKeys.has(key(ref))
               mutateOrg(state => setSessionGroup(state, ref, groupId, hasNative))
             }}
             onCreateGroupAndMove={(name, ref) =>
@@ -814,6 +863,16 @@ export function OverviewPage({
             onDeletedSession={lifecycle.handleDeletedSession}
             onContinuedSession={(destination, notice) => {
               const summary = projectionToSummary(destination)
+              const discovered = [
+                ...extractLinkedEdgesFromSession(destination),
+                ...(resolvedSelected && key(resolvedSelected) !== key(destination.ref)
+                  ? [{
+                    source: normalizeSessionRef(resolvedSelected),
+                    destination: normalizeSessionRef(destination.ref),
+                  }]
+                  : []),
+              ]
+              observeContinuationLinks(discovered)
               setSessions(old => [summary, ...old.filter(v => key(v.ref) !== key(summary.ref))])
               if (notice === undefined) {
                 setRecentLiveTurn(
@@ -826,6 +885,8 @@ export function OverviewPage({
               activateSession(destination.ref, notice)
             }}
             onOpenLinkedSession={openLinkedSession}
+            onObserveContinuationLinks={observeContinuationLinks}
+            knownContinuationLinks={knownContinuationLinks}
             onStartNewChatWithQuotes={startNewChatWithQuotes}
             updateSummary={lifecycle.handleObservedChatSummary}
             models={models}

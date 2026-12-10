@@ -60,6 +60,7 @@ type Props = {
   readonly nativeGroups?: readonly NativeGroupDescriptor[]
   readonly nativeProjects?: readonly NativeProjectDescriptor[]
   readonly ungroupedCount?: number
+  readonly ancestorsByHeadKey?: ReadonlyMap<string, readonly CordisXSessionSummary[]>
   readonly models: readonly CordisXModelDescriptor[]
   readonly runtimeTargets: readonly RuntimeTarget[]
   readonly org: OrganizationState
@@ -133,6 +134,7 @@ export function ConversationList({
   nativeGroups = [],
   nativeProjects = [],
   ungroupedCount,
+  ancestorsByHeadKey,
   models,
   runtimeTargets,
   org,
@@ -217,6 +219,7 @@ export function ConversationList({
     nativeGroups,
     nativeProjects,
     ungroupedCount,
+    ancestorsByHeadKey,
     t,
     searchTerm: filter,
   })

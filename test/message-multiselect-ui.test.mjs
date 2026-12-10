@@ -88,7 +88,10 @@ test('Requirement 1: inline action bar renders under EVERY user message and ONLY
 
   assert.match(turnListSrc, /const showInlineBar = shouldShowInlineMessageActionBar\(/u)
   assert.match(turnListSrc, /showInlineBar && \(\s*<MessageActionBar/u)
-  assert.match(turnListSrc, /onEnterMultiSelect=\{multiSelect \? \(\) => multiSelect\.enter\(item\.id\) : undefined\}/u)
+  assert.match(
+    turnListSrc,
+    /onEnterMultiSelect=\{multiSelect\s*\?\s*\(\) => multiSelect\.enter\((?:scopedItemId|item\.id)\)\s*:\s*undefined\}/u,
+  )
   assert.match(actionBarSrc, /data-menu-action='multi-select'/u)
   assert.match(actionBarSrc, /<EditDraftIcon \/>/u)
   assert.match(interactionsCss, /\.cx-chat-message\[data-role="user-message"\]\s*>\s*\.cx-message-selectable/u)

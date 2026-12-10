@@ -553,6 +553,7 @@ export function buildConversationSections(input: {
   readonly nativeGroups?: readonly NativeGroupDescriptor[]
   readonly nativeProjects?: readonly NativeProjectDescriptor[]
   readonly ungroupedCount?: number
+  readonly ancestorsByHeadKey?: ReadonlyMap<string, readonly CordisXSessionSummary[]>
   readonly t: Copy
   readonly searchTerm?: string
 }): readonly ConversationSection[] {
@@ -564,13 +565,22 @@ export function buildConversationSections(input: {
     nativeGroups = [],
     nativeProjects = [],
     ungroupedCount,
+    ancestorsByHeadKey,
     t,
     searchTerm = '',
   } = input
   const visibleSessions = filterLocallyArchivedSessions(sessions, org.archivedSessions)
   const trimmedSearch = searchTerm.trim()
   const filtered = trimmedSearch
-    ? visibleSessions.filter(s => matchesSessionSearch(s, trimmedSearch, org, runtimeTargets))
+    ? visibleSessions.filter(
+      s =>
+        matchesSessionSearch(s, trimmedSearch, org, runtimeTargets)
+        || Boolean(
+          ancestorsByHeadKey?.get(key(s.ref))?.some(anc =>
+            matchesSessionSearch(anc, trimmedSearch, org, runtimeTargets)
+          ),
+        ),
+    )
     : visibleSessions
 
   const pinnedItems: CordisXSessionSummary[] = []

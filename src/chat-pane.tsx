@@ -8,7 +8,6 @@ import {
   copyChatMessageText,
   type FastOpState,
   findSelectedTargetModel,
-  reconcilePendingContinuationOnMount,
   runInterruptChatTurn,
   runToggleChatFastMode,
   triggerSubmitShortcut,
@@ -28,9 +27,8 @@ import { pushToast } from './toast-notifications.js'
 import { useExecutionPolicyRecovery } from './use-execution-policy-recovery.js'
 import { readNativeFastMode } from './reasoning-effort.js'
 import { streamScrollSignature, useLiveSessionTurnWithStream } from './live-session-stream.js'
-import { useChatHistory } from './use-chat-history.js'
+import { useChatHistory, useChatPaneMount } from './use-chat-history.js'
 import { resolveContinuationService } from './continuation.js'
-import { buildUnifiedSessionTimeline } from './continuation-history.js'
 import { ChatTurnList } from './chat-turn-list.js'
 import { createMcpAppChatHandlers } from './mcp-app-composer.js'
 import { ComposerAnnotationsBar } from './message-action-bar.js'
@@ -51,12 +49,13 @@ import { ComposerStagedAttachments } from './staged-attachment-chips.js'
 import { useComposerFiles } from './use-composer-files.js'
 import { sessionDraftFileScope } from './draft-files-client.js'
 import { useComposerRecall } from './use-composer-recall.js'
-import { useContinuationLinks, useSessionTimelineNav } from './use-continuation-links.js'
+import { useContinuationAncestors } from './use-continuation-ancestors.js'
+import { useSessionTimelineNav } from './use-continuation-links.js'
 import { useEditAsDraft } from './use-edit-as-draft.js'
 import { useFileReceiptReconciliation } from './use-file-receipt-reconciliation.js'
 import * as fileHandoffStore from './file-handoff-store.js'
 import { useMessageAnnotations } from './use-message-annotations.js'
-import { collectSelectableChatMessages, useMessageMultiSelect } from './use-message-multiselect.js'
+import { useMessageMultiSelect } from './use-message-multiselect.js'
 import { useTracePanel } from './use-trace-panel.js'
 import { resolveSessionRuntime } from './runtime-targets.js'
 import { resolvePendingTargetInfo, useChatTargetState } from './pending-target-bar.js'
@@ -65,7 +64,7 @@ import { ComposerMarkdownEditor } from './composer-markdown-editor.js'
 import { hasHostPopover } from './host-popover.js'
 import { writeTextToClipboard } from './session-menu-actions.js'
 import type { CordisXSessionProjection } from 'cordisx/contracts'
-import { active, type Draft, key, Notebook, observe, sameDraft } from './session.js'
+import { active, type Draft, key, type Notebook, sameDraft } from './session.js'
 
 export function ChatPane(
   {
@@ -103,7 +102,9 @@ export function ChatPane(
     onDeletedSession,
     onContinuedSession,
     onOpenLinkedSession,
+    onObserveContinuationLinks,
     onStartNewChatWithQuotes,
+    knownContinuationLinks,
   }: ChatPaneProps,
 ) {
   const [book, setBook] = useState<Notebook>()
@@ -181,50 +182,24 @@ export function ChatPane(
   const sync = () => {
     if (alive.current) render(n => n + 1)
   }
-  useEffect(() => {
-    let current = true
-    alive.current = true
-    void (async () => {
-      const b = await Notebook.open(documents, target)
-      if (!current) return
-      if (initialDraft && b.revision === 0) {
-        await b.change(d => {
-          d.draft = initialDraft
-        })
-      }
-      if (!current) return
-      setBook(b)
-      setDraft(b.data.draft)
-      messageAnnotations.loadFromBook(b)
-      const { hydratedDraftText } = composerQuotes.loadFromBook(b)
-      if (hydratedDraftText !== undefined) setDraft({ ...b.data.draft, text: hydratedDraftText })
-      targetState.loadFromBook(b)
-      const c = await read()
-      if (current) {
-        liveTurn.markInitialReadOk()
-        await observe(b, c)
-      }
-      if (current) {
-        await reconcilePendingContinuationOnMount({
-          platform,
-          documents,
-          sourceBook: b,
-          runtimeTargets,
-          t,
-          live: () => current && alive.current,
-          setDraft,
-          showError,
-        })
-      }
-      sync()
-    })().catch(e => {
-      if (current) showError(diagnostic(e, t))
-    })
-    return () => {
-      current = false
-      alive.current = false
-    }
-  }, [])
+  useChatPaneMount({
+    t,
+    platform,
+    documents,
+    target,
+    initialDraft,
+    runtimeTargets,
+    aliveRef: alive,
+    setBook,
+    setDraft,
+    loadAnnotationsFromBook: messageAnnotations.loadFromBook,
+    loadQuotesFromBook: composerQuotes.loadFromBook,
+    loadTargetStateFromBook: targetState.loadFromBook,
+    read,
+    markInitialReadOk: () => liveTurn.markInitialReadOk(),
+    showError,
+    sync,
+  })
   useEffect(() => {
     if (externalSyncSeq === 0 || !alive.current) return
     void actions.current.refresh(async () => {
@@ -249,15 +224,6 @@ export function ChatPane(
       }
     }
   }
-  const continuationLinks = useContinuationLinks({
-    t,
-    platform,
-    chat,
-    book,
-    catalogSessions,
-    runtimeTargets,
-    onNavigateRef: onOpenLinkedSession,
-  })
   const prepareQueuedSend = createQueuedSendPreparer({
     platform,
     book,
@@ -283,10 +249,23 @@ export function ChatPane(
     sync,
   })
   const displayedChat = liveTurn.displayedChat
-  const timelineEntries = useMemo(
-    () => buildUnifiedSessionTimeline(displayedChat, continuationLinks.view),
-    [displayedChat, continuationLinks.view],
-  )
+  const continuationChain = useContinuationAncestors({
+    t,
+    platform,
+    documents,
+    hostId: status.hostId,
+    chat,
+    displayedChat,
+    book,
+    catalogSessions,
+    runtimeTargets,
+    knownLinks: knownContinuationLinks,
+    logRef,
+    stickBottom,
+    onNavigateRef: onOpenLinkedSession,
+    onObserveContinuationLinks,
+  })
+  const timelineEntries = continuationChain.timelineEntries
   const timelineNav = useSessionTimelineNav({
     entries: timelineEntries,
     logRef,
@@ -570,16 +549,12 @@ export function ChatPane(
   const scrollSig = streamScrollSignature(displayedChat), historyNoticesSig = historyNoticesSignature(historyNotices)
   useLayoutEffect(() => {
     if (stickBottom.current && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
-  }, [scrollSig, historyNoticesSig])
+  }, [scrollSig, historyNoticesSig, continuationChain.ancestorSignature])
   const showTraceStage = tracePanel.open && !!displayedChat, multiSelect = useMessageMultiSelect(targetSessionKey)
   const resolvedRuntime = displayedChat ? resolveSessionRuntime(runtimeTargets, displayedChat) : undefined
   const sessionDisplayTitle = org?.sessions[targetSessionKey]?.customTitle ?? displayedChat?.title
     ?? target.remoteSessionId
-  const selectableMessages = useMemo(
-    () => collectSelectableChatMessages(displayedChat, { modelLabel: displayedChat?.model.modelId }),
-    [displayedChat],
-  )
-  const orderedSelectableIds = useMemo(() => selectableMessages.map(msg => msg.id), [selectableMessages])
+  const { selectableMessages, orderedSelectableIds } = continuationChain
   const selectedMessages = useMemo(
     () => selectableMessages.filter(msg => multiSelect.selectedIds.has(msg.id)),
     [selectableMessages, multiSelect.selectedIds],
@@ -679,7 +654,9 @@ export function ChatPane(
                 busy={busy}
                 hasOlderTurns={history.hasOlderTurns}
                 loadingOlder={history.loadingOlder}
-                continuationView={continuationLinks.view}
+                continuationView={continuationChain.view}
+                stitchedSegments={continuationChain.segments}
+                providerIcons={providerIcons}
                 highlightedEntryId={timelineNav.highlightedEntryId}
                 highlightedStepId={tracePanel.highlightedStepId}
                 onLoadOlderTurns={() => {
@@ -695,7 +672,7 @@ export function ChatPane(
                 onCommentMessage={handleCommentMessage}
                 onAddAnnotation={(nextTarget, comment) => messageAnnotations.addAnnotation(comment, nextTarget)}
                 onEditAsDraft={editAsDraft.requestEditAsDraft}
-                onOpenContinuationPeer={continuationLinks.openPeer}
+                onOpenContinuationPeer={continuationChain.openPeer}
                 onInspectTurnInTrace={tracePanel.inspectTurnInTrace}
                 onLocateStepInTrace={tracePanel.locateStepInTrace}
                 onMcpAppMessage={mcpAppHandlers.onMcpAppMessage}

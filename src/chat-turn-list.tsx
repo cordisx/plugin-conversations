@@ -1,19 +1,31 @@
 import type { CordisXPlatform, CordisXSessionProjection } from 'cordisx/contracts'
-import { type KeyboardEvent as ReactKeyboardEvent, type RefObject, useEffect, useRef, useState } from 'cordisx/react'
+import {
+  Fragment,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from 'cordisx/react'
 import { Icon } from 'cordisx/ui'
-import { type ActivityContextMenuRequest, ActivityRunGroup } from './activity-run-group.js'
+import type { ActivityContextMenuRequest } from './activity-run-group.js'
+import type { ProviderIconMap } from './brand-icons.js'
 import { buildActivityContextMenuItems, buildMessageContextMenuItems } from './chat-context-menu-builders.js'
 import { type ChatHistoryNoticeEntry, ChatHistoryNoticeList } from './chat-history-error.js'
 import { CodexStructuredCommentBadges } from './codex-structured-comments-ui.js'
-import { foldFinishedTurnSegments } from './turn-process-folding.js'
 import { ContinuationEventCard } from './continuation-event-card.js'
 import type { ResolvedContinuationView } from './continuation-history.js'
+import {
+  prepareStitchedTurnsWithMultiSelect,
+  scopedSegmentItemKey,
+  type StitchedContinuationSegment,
+  syncActiveTimelineEntry,
+} from './continuation-timeline.js'
 import { DisplayRulesDialog } from './display-rules-dialog.js'
 import { extractHistoricalDraftCandidate, type HistoricalDraftCandidate } from './edit-as-draft.js'
 import { type CapturedMessageSelection, FloatingSelectionBar } from './floating-selection-bar.js'
 import { parseUserAttachmentSummary } from './history-activity.js'
 import { type Copy, stateLabel } from './locales.js'
-import { McpAppCard } from './mcp-app-card.js'
 import {
   type McpAppModelContextUpdateRequest,
   type McpAppUiMessageRequest,
@@ -23,7 +35,8 @@ import { MessageActionBar } from './message-action-bar.js'
 import { CheckGlyphIcon } from './message-action-icons.js'
 import { buildWholeMessageAnnotationTarget } from './message-annotations.js'
 import { type ContextMenuAction, MessageContextMenu } from './message-context-menu.js'
-import { MessageContent, ProjectedActivity } from './message-content.js'
+import { MessageContent } from './message-content.js'
+import { TurnActivitySegment } from './turn-activity-segment.js'
 import {
   extractMessageCopyBody,
   type MessageCommentTarget,
@@ -42,13 +55,9 @@ import {
   resolveTimestampLocale,
 } from './message-timestamp.js'
 import { caption, type Field, parseMessage } from './prefix.js'
-import type { Ref } from './session.js'
+import { key, type Ref } from './session.js'
 import { resolveLastTurnMessageItemId } from './trace-analytics.js'
-import {
-  type MessageMultiSelectController,
-  prepareChatTurnsWithMultiSelect,
-  shouldShowInlineMessageActionBar,
-} from './use-message-multiselect.js'
+import { type MessageMultiSelectController, shouldShowInlineMessageActionBar } from './use-message-multiselect.js'
 import {
   isExactToolKeptUnfolded,
   readTurnFoldingRules,
@@ -80,6 +89,8 @@ type Props = {
   readonly hasOlderTurns?: boolean
   readonly loadingOlder?: boolean
   readonly continuationView?: ResolvedContinuationView
+  readonly stitchedSegments?: readonly StitchedContinuationSegment[]
+  readonly providerIcons?: ProviderIconMap
   readonly highlightedEntryId?: string
   readonly highlightedStepId?: string
   readonly onLoadOlderTurns?: () => void
@@ -120,6 +131,8 @@ export function ChatTurnList({
   hasOlderTurns = false,
   loadingOlder = false,
   continuationView,
+  stitchedSegments,
+  providerIcons,
   highlightedEntryId,
   highlightedStepId,
   onLoadOlderTurns,
@@ -167,7 +180,9 @@ export function ChatTurnList({
     new Map<
       string,
       {
+        readonly sessionRef: Ref
         readonly turnId: string
+        readonly itemId: string
         readonly role: 'user-message' | 'assistant-message'
         readonly body: string
         readonly originSummary?: string
@@ -216,31 +231,8 @@ export function ChatTurnList({
     Boolean(onLoadOlderTurns),
   ])
 
-  const syncActiveEntry = (container: HTMLDivElement) => {
-    if (!onActiveEntryChange) return
-    const items = Array.from(container.querySelectorAll<HTMLElement>('[data-turn-id], [data-continuation-id]'))
-    if (items.length === 0) {
-      onActiveEntryChange(undefined)
-      return
-    }
-    const atBottom = container.scrollHeight > container.clientHeight + 8
-      && container.scrollHeight - container.scrollTop - container.clientHeight <= 8
-    if (atBottom) {
-      const last = items.at(-1)
-      onActiveEntryChange(last?.dataset.turnId ?? last?.dataset.continuationId)
-      return
-    }
-    const containerTop = container.getBoundingClientRect().top
-    let bestId = items[0]?.dataset.turnId ?? items[0]?.dataset.continuationId
-    for (const el of items) {
-      const top = el.getBoundingClientRect().top - containerTop
-      if (top <= 72) bestId = el.dataset.turnId ?? el.dataset.continuationId
-      else break
-    }
-    onActiveEntryChange(bestId)
-  }
-
   const captureBubbleSelection = (input: {
+    readonly sessionRef: Ref
     readonly turnId: string
     readonly itemId: string
     readonly role: 'user-message' | 'assistant-message'
@@ -272,7 +264,7 @@ export function ChatTurnList({
     const rangeContext = extractSelectionRangeContext(winSel, input.container)
     const resolvedAnchor = resolveSelectionAnchor(input.body, excerpt, rangeContext)
     setSelection({
-      sessionRef: chat.ref,
+      sessionRef: input.sessionRef,
       turnId: input.turnId,
       itemId: input.itemId,
       role: input.role,
@@ -312,8 +304,9 @@ export function ChatTurnList({
       const meta = itemMetaRef.current.get(itemId)
       if (!meta) return
       captureBubbleSelection({
+        sessionRef: meta.sessionRef,
         turnId: meta.turnId,
-        itemId,
+        itemId: meta.itemId,
         role: meta.role,
         body: meta.body,
         originSummary: meta.originSummary,
@@ -326,8 +319,11 @@ export function ChatTurnList({
 
   const openMessageContextMenu = (input: {
     readonly anchor: { readonly x: number; readonly y: number }
+    readonly sessionRef: Ref
     readonly turnId: string
     readonly itemId: string
+    readonly scopedItemId: string
+    readonly isHeadSegment: boolean
     readonly role: 'user-message' | 'assistant-message'
     readonly roleLabel: string
     readonly body: string
@@ -372,7 +368,7 @@ export function ChatTurnList({
 
     const items = buildMessageContextMenuItems({
       t,
-      sessionRef: chat.ref,
+      sessionRef: input.sessionRef,
       turnId: input.turnId,
       itemId: input.itemId,
       role: input.role,
@@ -389,13 +385,13 @@ export function ChatTurnList({
       onClearSelection: () => setSelection(undefined),
       onEditAsDraft,
       onEnterMultiSelect: multiSelect
-        ? targetItemId => {
+        ? () => {
           setSelection(undefined)
           setContextMenu(undefined)
-          multiSelect.enter(targetItemId)
+          multiSelect.enter(input.scopedItemId)
         }
         : undefined,
-      onInspectTurnInTrace,
+      onInspectTurnInTrace: input.isHeadSegment ? onInspectTurnInTrace : undefined,
     })
 
     const metaHeader = buildMessageContextMetaHeader({
@@ -413,7 +409,7 @@ export function ChatTurnList({
     })
   }
 
-  const openActivityContextMenu = (turnId: string, request: ActivityContextMenuRequest) => {
+  const openActivityContextMenu = (turnId: string, request: ActivityContextMenuRequest, isHeadSegment: boolean) => {
     const items = buildActivityContextMenuItems({
       t,
       turnId,
@@ -428,7 +424,7 @@ export function ChatTurnList({
       onOpenFoldingRules: () => setFoldingDialogOpen(true),
       onCopy: onCopyMessage,
       onQuote: onQuoteMessage,
-      onLocateStepInTrace,
+      onLocateStepInTrace: isHeadSegment ? onLocateStepInTrace : undefined,
     })
     if (items.length === 0) return
     setContextMenu({
@@ -441,12 +437,24 @@ export function ChatTurnList({
 
   itemMetaRef.current.clear()
 
-  const { preparedTurns, multiSelectJoinMap } = prepareChatTurnsWithMultiSelect({
-    turns: chat?.turns,
-    foldTurn: turn => foldFinishedTurnSegments(turn.items, turn.state, foldingRules, mcpAppItemIds, turn),
+  const effectiveSegments: readonly StitchedContinuationSegment[] = stitchedSegments
+    ?? (chat
+      ? [{
+        segmentKey: key(chat.ref),
+        chat,
+        isHead: true,
+        leadingEvents: continuationView?.leading ?? [],
+        trailingEvents: continuationView?.trailing ?? [],
+      }]
+      : [])
+  const { preparedSegments, multiSelectJoinMap, hasAnyContent } = prepareStitchedTurnsWithMultiSelect({
+    segments: effectiveSegments,
+    foldingRules,
+    headMcpAppItemIds: mcpAppItemIds,
     multiSelectActive,
     selectedIds: multiSelect?.selectedIds,
   })
+  const hasAnyTurns = preparedSegments.some(item => item.turns.length > 0)
   const resolvedHistoryNotices: readonly ChatHistoryNoticeEntry[] = historyNotices
     ?? (error.trim()
       ? [{
@@ -480,7 +488,7 @@ export function ChatTurnList({
           if (onActiveEntryChange && scrollFrameRef.current === undefined) {
             scrollFrameRef.current = requestAnimationFrame(() => {
               scrollFrameRef.current = undefined
-              if (logRef.current) syncActiveEntry(logRef.current)
+              if (logRef.current) syncActiveTimelineEntry(logRef.current, onActiveEntryChange)
             })
           }
         }}
@@ -500,7 +508,7 @@ export function ChatTurnList({
         <div className='cx-log-inner'>
           {!chat
             ? (resolvedHistoryNotices.length === 0 && <p className='cx-log-empty'>{t('chat.loading')}</p>)
-            : chat.turns.length === 0 && (!continuationView || continuationView.all.length === 0)
+            : !hasAnyContent
             ? (resolvedHistoryNotices.length === 0 && <p className='cx-log-empty'>{t('no.messages')}</p>)
             : (
               <>
@@ -509,379 +517,102 @@ export function ChatTurnList({
                     {t('continuation.history.truncated')}
                   </p>
                 )}
-                {continuationView?.leading.map(event => (
-                  <ContinuationEventCard
-                    key={event.eventId}
-                    t={t}
-                    event={event}
-                    highlighted={highlightedEntryId === event.eventId}
-                    busy={busy}
-                    onOpenPeer={onOpenContinuationPeer}
-                  />
-                ))}
-                {chat.turns.length === 0 && <p className='cx-log-empty'>{t('no.messages')}</p>}
-                {preparedTurns.map(({ turn, showFooter, segments, codexUserViews }) => {
-                  const lastRunIndex = segments.findLastIndex(segment => segment.kind === 'activity-run')
-                  const lastTurnMessageId = resolveLastTurnMessageItemId(turn.items)
-                  return (
-                    <section
-                      className='cx-turn'
-                      key={turn.id}
-                      data-turn-id={turn.id}
-                      data-state={turn.state}
-                      data-highlighted={highlightedEntryId === turn.id ? 'true' : undefined}
-                      tabIndex={-1}
-                    >
-                      <div className='cx-turn-items'>
-                        {segments.map((segment, segmentIndex) => {
-                          if (segment.kind === 'activity-run') {
-                            const isLiveActiveRun = turn.state === 'in-progress'
-                              && segmentIndex === lastRunIndex
-                              && segment.entries.some(entry => entry.projection.state === 'in-progress')
-                            return (
-                              <ActivityRunGroup
-                                key={segment.id}
-                                entries={segment.entries}
-                                turnState={turn.state}
-                                isLiveActiveRun={isLiveActiveRun}
-                                durationMs={segment.durationMs}
-                                highlightedStepId={highlightedStepId}
-                                t={t}
-                                onContextMenuRequest={request => openActivityContextMenu(turn.id, request)}
-                              />
-                            )
-                          }
-                          if (segment.kind === 'mcp-app') {
-                            const resolvedEntry = resolvedMcpApps.get(segment.item.id)
-                            const fallbackNode = (
-                              <ProjectedActivity
-                                item={segment.item}
-                                itemIndex={segment.itemIndex}
-                                turnState={turn.state}
-                                isLatestInActiveTurn={false}
-                                highlighted={highlightedStepId === segment.item.id}
-                                t={t}
-                                onContextMenuRequest={request => openActivityContextMenu(turn.id, request)}
-                              />
-                            )
-                            if (!resolvedEntry) return <div key={segment.item.id}>{fallbackNode}</div>
-                            return (
-                              <McpAppCard
-                                key={segment.item.id}
-                                t={t}
-                                item={segment.item}
-                                detected={resolvedEntry.detected}
-                                resolved={resolvedEntry.resolved}
-                                mcpApps={mcpApps}
-                                turnId={turn.id}
-                                highlighted={highlightedStepId === segment.item.id}
-                                fallback={fallbackNode}
-                                onSendMessage={onMcpAppMessage}
-                                onUpdateModelContext={onMcpAppModelContext}
-                              />
-                            )
-                          }
-                          if (segment.kind === 'notable-tool') {
-                            return (
-                              <div
-                                key={segment.item.id}
-                                className='cx-notable-tool-wrap'
-                                data-notable-tool='true'
-                              >
-                                <ProjectedActivity
-                                  item={segment.item}
-                                  itemIndex={segment.itemIndex}
-                                  turnState={turn.state}
-                                  isLatestInActiveTurn={false}
-                                  highlighted={highlightedStepId === segment.item.id}
-                                  t={t}
-                                  onContextMenuRequest={request => openActivityContextMenu(turn.id, request)}
-                                />
-                              </div>
-                            )
-                          }
-                          if (segment.kind === 'standalone') {
-                            return (
-                              <ProjectedActivity
-                                key={segment.item.id}
-                                item={segment.item}
-                                itemIndex={segment.itemIndex}
-                                turnState={turn.state}
-                                isLatestInActiveTurn={false}
-                                highlighted={highlightedStepId === segment.item.id}
-                                t={t}
-                                onContextMenuRequest={request => openActivityContextMenu(turn.id, request)}
-                              />
-                            )
-                          }
-                          const item = segment.item
-                          const codexUserView = item.kind === 'user-message' ? codexUserViews.get(item.id) : undefined
-                          if (codexUserView?.suppressed) return null
-                          const isLastTurnMessage = item.id === lastTurnMessageId
-                          const p = parseMessage(item.text ?? '')
-                          const metadata = p.metadata
-                          const shown = metadata ? originFields.filter(f => metadata[f]) : []
-                          const { body, literal, originSummary } = extractMessageCopyBody(item.text)
-                          const codexStructured = codexUserView?.parsed
-                          const codexImagePreviews = codexUserView?.imagePreviews ?? []
-                          const displayBody = codexStructured ? codexStructured.requestText : p.body
-                          const markdownBody = literal ? p.raw : (p.body || body)
-                          const hasTextBody = body.trim().length > 0
-                          const hasDisplayBody = displayBody.trim().length > 0
-                          const attachmentSummary = parseUserAttachmentSummary(item)
-                          const imageCount = codexUserView?.imageCount ?? attachmentSummary?.images
-                          const imageCountLabel = imageCount !== undefined
-                            ? (imageCount === 1
-                              ? t('message.images.one')
-                              : `${imageCount} ${t('message.images.many')}`)
-                            : undefined
-                          const imageSummaryA11y = imageCountLabel
-                            ? `${imageCountLabel} · ${
-                              hasTextBody ? t('message.images.with.text.a11y') : t('message.images.only.a11y')
-                            }`
-                            : undefined
-                          const roleLabel = item.kind === 'user-message' ? t('user') : t('assistant')
-                          const articleLabel = imageCountLabel ? `${roleLabel} · ${imageCountLabel}` : roleLabel
-                          const draftCandidate = extractHistoricalDraftCandidate({ chat, turn, item })
-                          const messageTimestampMs = resolveMessageTimestamp(item, turn)
-                          const isStreaming = turn.state === 'in-progress' && item.kind === 'assistant-message'
-                          const messageRole = item.kind as 'user-message' | 'assistant-message'
-                          if (hasTextBody) {
-                            itemMetaRef.current.set(item.id, {
-                              turnId: turn.id,
-                              role: messageRole,
-                              body,
-                              originSummary,
-                            })
-                          }
-
-                          const handleArticleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
-                            if (!hasTextBody) return
-                            if (!((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu')) return
-                            if (
-                              event.target instanceof Element
-                              && event.target.closest('input, textarea, [contenteditable="true"]')
-                            ) {
-                              return
-                            }
-                            event.preventDefault()
-                            event.stopPropagation()
-                            const box = event.currentTarget.getBoundingClientRect()
-                            const liveSel = typeof window !== 'undefined' ? window.getSelection() : null
-                            const selRect = liveSel && !liveSel.isCollapsed
-                                && liveSel.anchorNode && event.currentTarget.contains(liveSel.anchorNode)
-                              ? measureSelectionRange(liveSel)
-                              : undefined
-                            openMessageContextMenu({
-                              anchor: selRect
-                                ? { x: selRect.left, y: selRect.bottom + 4 }
-                                : { x: box.left + 20, y: box.top + 24 },
-                              turnId: turn.id,
-                              itemId: item.id,
-                              role: messageRole,
-                              roleLabel,
-                              body,
-                              markdownBody,
-                              originSummary,
-                              timestampMs: messageTimestampMs,
-                              draftCandidate,
-                              articleEl: event.currentTarget,
-                              returnFocusEl: document.activeElement instanceof HTMLElement
-                                ? document.activeElement
-                                : event.currentTarget,
-                            })
-                          }
-
-                          const isSelected = multiSelect?.selectedIds.has(item.id) ?? false
-                          const canMultiSelectItem = multiSelectActive && hasTextBody
-                          const joinState = canMultiSelectItem && isSelected
-                            ? multiSelectJoinMap?.get(item.id)
-                            : undefined
-                          const showInlineBar = shouldShowInlineMessageActionBar({
-                            role: messageRole,
-                            isLastTurnMessage,
-                            multiSelectActive,
-                          })
-
-                          const messageInnerNodes = (
-                            <>
-                              {metadata && shown.length > 0 && (
-                                <div className='cx-message-meta'>
-                                  <div className='cx-chat-source' title={t('message.origin.provenance.only')}>
-                                    {shown.map(f => (
-                                      <span key={f} className='cx-origin-field'>
-                                        <span className='cx-origin-key'>
-                                          {t(
-                                            f === 'source'
-                                              ? 'origin.source'
-                                              : f === 'sender'
-                                              ? 'origin.sender'
-                                              : 'origin.chat',
-                                          )}
-                                        </span>{' '}
-                                        <bdi className='cx-origin-val'>{caption(metadata, [f])}</bdi>
-                                      </span>
-                                    ))}
-                                  </div>
-                                </div>
-                              )}
-                              {!hasTextBody && imageCountLabel && imageSummaryA11y
-                                ? (
-                                  <div className='cx-chat-bubble cx-chat-bubble-images-only'>
-                                    <div
-                                      className='cx-user-attachment-summary'
-                                      role='note'
-                                      tabIndex={0}
-                                      aria-label={imageSummaryA11y}
-                                      title={imageSummaryA11y}
-                                    >
-                                      <Icon name='file' className='cx-attachment-summary-icon' aria-hidden='true' />
-                                      <span>{imageCountLabel}</span>
-                                    </div>
-                                  </div>
+                {preparedSegments.map(({ segment: seg, turns: segTurns }) => (
+                  <Fragment key={seg.segmentKey}>
+                    {seg.leadingEvents.map(event => (
+                      <ContinuationEventCard
+                        key={event.eventId}
+                        t={t}
+                        event={event}
+                        providerIcons={providerIcons}
+                        highlighted={highlightedEntryId === event.eventId}
+                        busy={busy}
+                        onOpenPeer={onOpenContinuationPeer}
+                      />
+                    ))}
+                    {segTurns.map(({ turn, scopedTurnId, showFooter, segments, codexUserViews }) => {
+                      const lastRunIndex = segments.findLastIndex(segment => segment.kind === 'activity-run')
+                      const lastTurnMessageId = resolveLastTurnMessageItemId(turn.items)
+                      return (
+                        <section
+                          className='cx-turn'
+                          key={scopedTurnId}
+                          data-turn-id={scopedTurnId}
+                          data-state={turn.state}
+                          data-highlighted={highlightedEntryId === scopedTurnId ? 'true' : undefined}
+                          tabIndex={-1}
+                        >
+                          <div className='cx-turn-items'>
+                            {segments.map((segment, segmentIndex) => {
+                              if (segment.kind !== 'message') {
+                                const segKey = segment.kind === 'activity-run' ? segment.id : segment.item.id
+                                return (
+                                  <TurnActivitySegment
+                                    key={segKey}
+                                    t={t}
+                                    segment={segment}
+                                    segmentIndex={segmentIndex}
+                                    lastRunIndex={lastRunIndex}
+                                    turn={turn}
+                                    isHeadSegment={seg.isHead}
+                                    highlightedStepId={highlightedStepId}
+                                    mcpApps={mcpApps}
+                                    resolvedMcpApps={resolvedMcpApps}
+                                    onOpenActivityContextMenu={openActivityContextMenu}
+                                    onMcpAppMessage={onMcpAppMessage}
+                                    onMcpAppModelContext={onMcpAppModelContext}
+                                  />
                                 )
-                                : (
-                                  <>
-                                    {imageCountLabel && imageSummaryA11y && codexStructured
-                                      && codexImagePreviews.length === 0 && (
-                                      <div
-                                        className='cx-user-attachment-summary'
-                                        role='note'
-                                        tabIndex={0}
-                                        aria-label={imageSummaryA11y}
-                                        title={imageSummaryA11y}
-                                      >
-                                        <Icon name='file' className='cx-attachment-summary-icon' aria-hidden='true' />
-                                        <span>{imageCountLabel}</span>
-                                      </div>
-                                    )}
-                                    {codexStructured && (
-                                      <CodexStructuredCommentBadges
-                                        parsed={codexStructured}
-                                        imagePreviews={codexImagePreviews}
-                                        t={t}
-                                      />
-                                    )}
-                                    {(!codexStructured || hasDisplayBody) && (() => {
-                                      const onCapture = (container: HTMLElement) => {
-                                        if (!multiSelectActive) {
-                                          captureBubbleSelection({
-                                            turnId: turn.id,
-                                            itemId: item.id,
-                                            role: messageRole,
-                                            body,
-                                            originSummary,
-                                            container,
-                                          })
-                                        }
-                                      }
-                                      return (
-                                        <div
-                                          className='cx-message-selectable'
-                                          onMouseUp={e => onCapture(e.currentTarget)}
-                                          onKeyUp={e => onCapture(e.currentTarget)}
-                                          onTouchEnd={e => onCapture(e.currentTarget)}
-                                        >
-                                          <MessageContent
-                                            text={displayBody}
-                                            literal={literal}
-                                            streaming={isStreaming}
-                                            t={t}
-                                          />
-                                        </div>
-                                      )
-                                    })()}
-                                    {imageCountLabel && imageSummaryA11y && !codexStructured && (
-                                      <div
-                                        className='cx-user-attachment-summary'
-                                        role='note'
-                                        tabIndex={0}
-                                        aria-label={imageSummaryA11y}
-                                        title={imageSummaryA11y}
-                                      >
-                                        <Icon name='file' className='cx-attachment-summary-icon' aria-hidden='true' />
-                                        <span>{imageCountLabel}</span>
-                                      </div>
-                                    )}
-                                  </>
-                                )}
-                              {showInlineBar && (
-                                <MessageActionBar
-                                  t={t}
-                                  body={body}
-                                  role={messageRole}
-                                  originSummary={originSummary}
-                                  messageId={item.id}
-                                  timestampMs={messageTimestampMs}
-                                  disabled={busy}
-                                  onCopy={onCopyMessage}
-                                  onQuote={excerpt =>
-                                    onQuoteMessage({
-                                      excerpt,
-                                      role: messageRole,
-                                      originSummary,
-                                      turnId: turn.id,
-                                      messageId: item.id,
-                                    })}
-                                  onComment={excerpt =>
-                                    onCommentMessage(
-                                      buildWholeMessageAnnotationTarget({
-                                        sessionRef: chat.ref,
-                                        turnId: turn.id,
-                                        itemId: item.id,
-                                        role: messageRole,
-                                        body: excerpt,
-                                        ...(originSummary ? { originSummary } : {}),
-                                      }),
-                                    )}
-                                  onEditAsDraft={draftCandidate && onEditAsDraft
-                                    ? () => onEditAsDraft(draftCandidate)
-                                    : undefined}
-                                  onEnterMultiSelect={multiSelect ? () => multiSelect.enter(item.id) : undefined}
-                                />
-                              )}
-                              {p.metadata && (
-                                <details className='cx-inline-disclosure'>
-                                  <summary className='cx-inline-summary'>{t('original')}</summary>
-                                  <pre className='cx-chat-original cx-original-box'>{p.raw}</pre>
-                                </details>
-                              )}
-                            </>
-                          )
+                              }
+                              const item = segment.item
+                              const scopedItemId = scopedSegmentItemKey(seg.chat.ref, item.id, seg.isHead)
+                              const codexUserView = item.kind === 'user-message'
+                                ? codexUserViews.get(item.id)
+                                : undefined
+                              if (codexUserView?.suppressed) return null
+                              const isLastTurnMessage = item.id === lastTurnMessageId
+                              const p = parseMessage(item.text ?? '')
+                              const metadata = p.metadata
+                              const shown = metadata ? originFields.filter(f => metadata[f]) : []
+                              const { body, literal, originSummary } = extractMessageCopyBody(item.text)
+                              const codexStructured = codexUserView?.parsed
+                              const codexImagePreviews = codexUserView?.imagePreviews ?? []
+                              const displayBody = codexStructured ? codexStructured.requestText : p.body
+                              const markdownBody = literal ? p.raw : (p.body || body)
+                              const hasTextBody = body.trim().length > 0
+                              const hasDisplayBody = displayBody.trim().length > 0
+                              const attachmentSummary = parseUserAttachmentSummary(item)
+                              const imageCount = codexUserView?.imageCount ?? attachmentSummary?.images
+                              const imageCountLabel = imageCount !== undefined
+                                ? (imageCount === 1
+                                  ? t('message.images.one')
+                                  : `${imageCount} ${t('message.images.many')}`)
+                                : undefined
+                              const imageSummaryA11y = imageCountLabel
+                                ? `${imageCountLabel} · ${
+                                  hasTextBody ? t('message.images.with.text.a11y') : t('message.images.only.a11y')
+                                }`
+                                : undefined
+                              const roleLabel = item.kind === 'user-message' ? t('user') : t('assistant')
+                              const articleLabel = imageCountLabel ? `${roleLabel} · ${imageCountLabel}` : roleLabel
+                              const draftCandidate = extractHistoricalDraftCandidate({ chat: seg.chat, turn, item })
+                              const messageTimestampMs = resolveMessageTimestamp(item, turn)
+                              const isStreaming = turn.state === 'in-progress' && item.kind === 'assistant-message'
+                              const messageRole = item.kind as 'user-message' | 'assistant-message'
+                              if (hasTextBody) {
+                                itemMetaRef.current.set(scopedItemId, {
+                                  sessionRef: seg.chat.ref,
+                                  turnId: turn.id,
+                                  itemId: item.id,
+                                  role: messageRole,
+                                  body,
+                                  originSummary,
+                                })
+                              }
 
-                          return (
-                            <article
-                              className='cx-chat-message'
-                              key={item.id}
-                              data-role={item.kind}
-                              data-item-id={item.id}
-                              data-turn-last-message={isLastTurnMessage ? 'true' : undefined}
-                              data-multiselect={canMultiSelectItem ? 'true' : undefined}
-                              data-selected={canMultiSelectItem && isSelected ? 'true' : undefined}
-                              data-multiselect-selected={canMultiSelectItem && isSelected ? 'true' : undefined}
-                              data-select-join-top={joinState?.top ? 'true' : undefined}
-                              data-select-join-bottom={joinState?.bottom ? 'true' : undefined}
-                              aria-label={articleLabel}
-                              aria-selected={canMultiSelectItem ? isSelected : undefined}
-                              onPointerDown={event => {
-                                if (hasTextBody && !multiSelectActive) longPress.onPointerDown(item.id, event)
-                              }}
-                              onPointerMove={longPress.onPointerMove}
-                              onPointerUp={longPress.onPointerEnd}
-                              onPointerCancel={longPress.onPointerEnd}
-                              onClick={event => {
-                                if (!canMultiSelectItem || !multiSelect) return
-                                if (longPress.consumeSuppressedClick(item.id)) {
-                                  event.preventDefault()
-                                  event.stopPropagation()
-                                  return
-                                }
-                                event.preventDefault()
-                                multiSelect.toggle(item.id, event.shiftKey, orderedSelectableIds)
-                              }}
-                              onKeyDown={handleArticleKeyDown}
-                              onContextMenu={event => {
-                                if (multiSelectActive || !hasTextBody || event.shiftKey) return
+                              const handleArticleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+                                if (!hasTextBody) return
+                                if (!((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu')) return
                                 if (
                                   event.target instanceof Element
                                   && event.target.closest('input, textarea, [contenteditable="true"]')
@@ -889,10 +620,22 @@ export function ChatTurnList({
                                   return
                                 }
                                 event.preventDefault()
+                                event.stopPropagation()
+                                const box = event.currentTarget.getBoundingClientRect()
+                                const liveSel = typeof window !== 'undefined' ? window.getSelection() : null
+                                const selRect = liveSel && !liveSel.isCollapsed
+                                    && liveSel.anchorNode && event.currentTarget.contains(liveSel.anchorNode)
+                                  ? measureSelectionRange(liveSel)
+                                  : undefined
                                 openMessageContextMenu({
-                                  anchor: { x: event.clientX, y: event.clientY },
+                                  anchor: selRect
+                                    ? { x: selRect.left, y: selRect.bottom + 4 }
+                                    : { x: box.left + 20, y: box.top + 24 },
+                                  sessionRef: seg.chat.ref,
                                   turnId: turn.id,
                                   itemId: item.id,
+                                  scopedItemId,
+                                  isHeadSegment: seg.isHead,
                                   role: messageRole,
                                   roleLabel,
                                   body,
@@ -903,56 +646,300 @@ export function ChatTurnList({
                                   articleEl: event.currentTarget,
                                   returnFocusEl: document.activeElement instanceof HTMLElement
                                     ? document.activeElement
-                                    : null,
+                                    : event.currentTarget,
                                 })
-                              }}
-                            >
-                              {canMultiSelectItem
-                                ? (
-                                  <>
-                                    <button
-                                      type='button'
-                                      role='checkbox'
-                                      className='cx-msg-select-check'
-                                      aria-checked={isSelected}
-                                      aria-label={isSelected
-                                        ? t('multiselect.checkbox.unselect')
-                                        : t('multiselect.checkbox.select')}
-                                      onClick={event => {
-                                        event.stopPropagation()
-                                        multiSelect?.toggle(item.id, event.shiftKey, orderedSelectableIds)
-                                      }}
-                                    >
-                                      <CheckGlyphIcon />
-                                    </button>
-                                    <div className='cx-msg-select-content' data-role={item.kind}>
-                                      {messageInnerNodes}
+                              }
+
+                              const isSelected = multiSelect?.selectedIds.has(scopedItemId) ?? false
+                              const canMultiSelectItem = multiSelectActive && hasTextBody
+                              const joinState = canMultiSelectItem && isSelected
+                                ? multiSelectJoinMap?.get(scopedItemId)
+                                : undefined
+                              const showInlineBar = shouldShowInlineMessageActionBar({
+                                role: messageRole,
+                                isLastTurnMessage,
+                                multiSelectActive,
+                              })
+
+                              const messageInnerNodes = (
+                                <>
+                                  {metadata && shown.length > 0 && (
+                                    <div className='cx-message-meta'>
+                                      <div className='cx-chat-source' title={t('message.origin.provenance.only')}>
+                                        {shown.map(f => (
+                                          <span key={f} className='cx-origin-field'>
+                                            <span className='cx-origin-key'>
+                                              {t(
+                                                f === 'source'
+                                                  ? 'origin.source'
+                                                  : f === 'sender'
+                                                  ? 'origin.sender'
+                                                  : 'origin.chat',
+                                              )}
+                                            </span>{' '}
+                                            <bdi className='cx-origin-val'>{caption(metadata, [f])}</bdi>
+                                          </span>
+                                        ))}
+                                      </div>
                                     </div>
-                                  </>
-                                )
-                                : messageInnerNodes}
-                            </article>
-                          )
-                        })}
-                      </div>
-                      {showFooter && (
-                        <div className='cx-turn-footer'>
-                          <span className='cx-turn-state' data-state={turn.state}>{stateLabel(turn.state, t)}</span>
-                        </div>
-                      )}
-                    </section>
-                  )
-                })}
-                {continuationView?.trailing.map(event => (
-                  <ContinuationEventCard
-                    key={event.eventId}
-                    t={t}
-                    event={event}
-                    highlighted={highlightedEntryId === event.eventId}
-                    busy={busy}
-                    onOpenPeer={onOpenContinuationPeer}
-                  />
+                                  )}
+                                  {!hasTextBody && imageCountLabel && imageSummaryA11y
+                                    ? (
+                                      <div className='cx-chat-bubble cx-chat-bubble-images-only'>
+                                        <div
+                                          className='cx-user-attachment-summary'
+                                          role='note'
+                                          tabIndex={0}
+                                          aria-label={imageSummaryA11y}
+                                          title={imageSummaryA11y}
+                                        >
+                                          <Icon name='file' className='cx-attachment-summary-icon' aria-hidden='true' />
+                                          <span>{imageCountLabel}</span>
+                                        </div>
+                                      </div>
+                                    )
+                                    : (
+                                      <>
+                                        {imageCountLabel && imageSummaryA11y && codexStructured
+                                          && codexImagePreviews.length === 0 && (
+                                          <div
+                                            className='cx-user-attachment-summary'
+                                            role='note'
+                                            tabIndex={0}
+                                            aria-label={imageSummaryA11y}
+                                            title={imageSummaryA11y}
+                                          >
+                                            <Icon
+                                              name='file'
+                                              className='cx-attachment-summary-icon'
+                                              aria-hidden='true'
+                                            />
+                                            <span>{imageCountLabel}</span>
+                                          </div>
+                                        )}
+                                        {codexStructured && (
+                                          <CodexStructuredCommentBadges
+                                            parsed={codexStructured}
+                                            imagePreviews={codexImagePreviews}
+                                            t={t}
+                                          />
+                                        )}
+                                        {(!codexStructured || hasDisplayBody) && (() => {
+                                          const onCapture = (container: HTMLElement) => {
+                                            if (!multiSelectActive) {
+                                              captureBubbleSelection({
+                                                sessionRef: seg.chat.ref,
+                                                turnId: turn.id,
+                                                itemId: item.id,
+                                                role: messageRole,
+                                                body,
+                                                originSummary,
+                                                container,
+                                              })
+                                            }
+                                          }
+                                          return (
+                                            <div
+                                              className='cx-message-selectable'
+                                              onMouseUp={e => onCapture(e.currentTarget)}
+                                              onKeyUp={e => onCapture(e.currentTarget)}
+                                              onTouchEnd={e => onCapture(e.currentTarget)}
+                                            >
+                                              <MessageContent
+                                                text={displayBody}
+                                                literal={literal}
+                                                streaming={isStreaming}
+                                                t={t}
+                                              />
+                                            </div>
+                                          )
+                                        })()}
+                                        {imageCountLabel && imageSummaryA11y && !codexStructured && (
+                                          <div
+                                            className='cx-user-attachment-summary'
+                                            role='note'
+                                            tabIndex={0}
+                                            aria-label={imageSummaryA11y}
+                                            title={imageSummaryA11y}
+                                          >
+                                            <Icon
+                                              name='file'
+                                              className='cx-attachment-summary-icon'
+                                              aria-hidden='true'
+                                            />
+                                            <span>{imageCountLabel}</span>
+                                          </div>
+                                        )}
+                                      </>
+                                    )}
+                                  {showInlineBar && (
+                                    <MessageActionBar
+                                      t={t}
+                                      body={body}
+                                      role={messageRole}
+                                      originSummary={originSummary}
+                                      messageId={item.id}
+                                      timestampMs={messageTimestampMs}
+                                      disabled={busy}
+                                      onCopy={onCopyMessage}
+                                      onQuote={excerpt =>
+                                        onQuoteMessage({
+                                          excerpt,
+                                          role: messageRole,
+                                          originSummary,
+                                          turnId: turn.id,
+                                          messageId: item.id,
+                                        })}
+                                      onComment={excerpt =>
+                                        onCommentMessage(
+                                          buildWholeMessageAnnotationTarget({
+                                            sessionRef: seg.chat.ref,
+                                            turnId: turn.id,
+                                            itemId: item.id,
+                                            role: messageRole,
+                                            body: excerpt,
+                                            ...(originSummary ? { originSummary } : {}),
+                                          }),
+                                        )}
+                                      onEditAsDraft={draftCandidate && onEditAsDraft
+                                        ? () => onEditAsDraft(draftCandidate)
+                                        : undefined}
+                                      onEnterMultiSelect={multiSelect
+                                        ? () => multiSelect.enter(scopedItemId)
+                                        : undefined}
+                                    />
+                                  )}
+                                  {p.metadata && (
+                                    <details className='cx-inline-disclosure'>
+                                      <summary className='cx-inline-summary'>{t('original')}</summary>
+                                      <pre className='cx-chat-original cx-original-box'>{p.raw}</pre>
+                                    </details>
+                                  )}
+                                </>
+                              )
+
+                              return (
+                                <article
+                                  className='cx-chat-message'
+                                  key={scopedItemId}
+                                  data-role={item.kind}
+                                  data-item-id={scopedItemId}
+                                  data-turn-last-message={isLastTurnMessage ? 'true' : undefined}
+                                  data-multiselect={canMultiSelectItem ? 'true' : undefined}
+                                  data-selected={canMultiSelectItem && isSelected ? 'true' : undefined}
+                                  data-multiselect-selected={canMultiSelectItem && isSelected ? 'true' : undefined}
+                                  data-select-join-top={joinState?.top ? 'true' : undefined}
+                                  data-select-join-bottom={joinState?.bottom ? 'true' : undefined}
+                                  aria-label={articleLabel}
+                                  aria-selected={canMultiSelectItem ? isSelected : undefined}
+                                  onPointerDown={event => {
+                                    if (hasTextBody && !multiSelectActive) longPress.onPointerDown(scopedItemId, event)
+                                  }}
+                                  onPointerMove={longPress.onPointerMove}
+                                  onPointerUp={longPress.onPointerEnd}
+                                  onPointerCancel={longPress.onPointerEnd}
+                                  onClick={event => {
+                                    if (!canMultiSelectItem || !multiSelect) return
+                                    if (longPress.consumeSuppressedClick(scopedItemId)) {
+                                      event.preventDefault()
+                                      event.stopPropagation()
+                                      return
+                                    }
+                                    event.preventDefault()
+                                    multiSelect.toggle(scopedItemId, event.shiftKey, orderedSelectableIds)
+                                  }}
+                                  onKeyDown={handleArticleKeyDown}
+                                  onContextMenu={event => {
+                                    if (multiSelectActive || !hasTextBody || event.shiftKey) return
+                                    if (
+                                      event.target instanceof Element
+                                      && event.target.closest('input, textarea, [contenteditable="true"]')
+                                    ) {
+                                      return
+                                    }
+                                    event.preventDefault()
+                                    openMessageContextMenu({
+                                      anchor: { x: event.clientX, y: event.clientY },
+                                      sessionRef: seg.chat.ref,
+                                      turnId: turn.id,
+                                      itemId: item.id,
+                                      scopedItemId,
+                                      isHeadSegment: seg.isHead,
+                                      role: messageRole,
+                                      roleLabel,
+                                      body,
+                                      markdownBody,
+                                      originSummary,
+                                      timestampMs: messageTimestampMs,
+                                      draftCandidate,
+                                      articleEl: event.currentTarget,
+                                      returnFocusEl: document.activeElement instanceof HTMLElement
+                                        ? document.activeElement
+                                        : null,
+                                    })
+                                  }}
+                                >
+                                  {canMultiSelectItem
+                                    ? (
+                                      <>
+                                        <button
+                                          type='button'
+                                          role='checkbox'
+                                          className='cx-msg-select-check'
+                                          aria-checked={isSelected}
+                                          aria-label={isSelected
+                                            ? t('multiselect.checkbox.unselect')
+                                            : t('multiselect.checkbox.select')}
+                                          onClick={event => {
+                                            event.stopPropagation()
+                                            multiSelect?.toggle(scopedItemId, event.shiftKey, orderedSelectableIds)
+                                          }}
+                                        >
+                                          <CheckGlyphIcon />
+                                        </button>
+                                        <div className='cx-msg-select-content' data-role={item.kind}>
+                                          {messageInnerNodes}
+                                        </div>
+                                      </>
+                                    )
+                                    : messageInnerNodes}
+                                </article>
+                              )
+                            })}
+                          </div>
+                          {showFooter && (
+                            <div className='cx-turn-footer'>
+                              <span className='cx-turn-state' data-state={turn.state}>{stateLabel(turn.state, t)}</span>
+                            </div>
+                          )}
+                        </section>
+                      )
+                    })}
+                    {seg.transitionToNext && (
+                      <ContinuationEventCard
+                        key={seg.transitionToNext.eventId}
+                        t={t}
+                        event={seg.transitionToNext}
+                        providerIcons={providerIcons}
+                        highlighted={highlightedEntryId === seg.transitionToNext.eventId}
+                        busy={busy}
+                        onOpenPeer={onOpenContinuationPeer}
+                      />
+                    )}
+                    {seg.trailingEvents.map(event => (
+                      <ContinuationEventCard
+                        key={event.eventId}
+                        t={t}
+                        event={event}
+                        providerIcons={providerIcons}
+                        highlighted={highlightedEntryId === event.eventId}
+                        busy={busy}
+                        onOpenPeer={onOpenContinuationPeer}
+                      />
+                    ))}
+                  </Fragment>
                 ))}
+                {!hasAnyTurns && <p className='cx-log-empty'>{t('no.messages')}</p>}
               </>
             )}
           <ChatHistoryNoticeList entries={resolvedHistoryNotices} />
