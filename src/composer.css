@@ -7,6 +7,11 @@
   justify-content: flex-end;
   padding: 24px 22px 20px;
 }
+.cx-create-stage[data-docked="true"] {
+  flex: 0 0 auto;
+  overflow: visible;
+  padding: 0.5rem 22px 1.1rem;
+}
 .cx-create-composer-frame {
   display: flex;
   flex-direction: column;

@@ -87,6 +87,7 @@ type Props = {
   busy: boolean
   pending: boolean
   canCreateAndSend: boolean
+  docked?: boolean
   onSend: () => void
 }
 
@@ -118,6 +119,7 @@ export function CreateComposer({
   busy,
   pending,
   canCreateAndSend,
+  docked = false,
   onSend,
 }: Props) {
   const [openMenu, setOpenMenu] = useState<CreateOpenMenu>(null)
@@ -438,7 +440,7 @@ export function CreateComposer({
     : undefined
 
   return (
-    <div className='cx-create-stage'>
+    <div className='cx-create-stage' data-docked={docked ? 'true' : undefined}>
       <div className='cx-create-composer-frame'>
         <ComposerFileTray
           t={t}

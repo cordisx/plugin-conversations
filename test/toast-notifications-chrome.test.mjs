@@ -97,14 +97,23 @@ function HarnessApp() {
 
   window.__toastHarness = {
     triggerAllErrors() {
-      setPendingCreation(true)
-      setHeaderError('本次操作未获授权。')
+      setSidebarError('刷新会话列表失败：本次操作未获授权。')
+      pushToast({
+        tone: 'warning',
+        message: '模型设置结果待核对，目标模型 gpt-5.4',
+        dedupeKey: 'model-pending:test',
+        durationMs: 8000,
+        action: {
+          label: '已核对记录，解除暂停',
+          onClick: () => setAckCalls(c => c + 1),
+        },
+      })
       setRejections([{ name: 'oversized-report.png', reason: 'file-too-large' }])
       setReselectNotice(true)
     },
     triggerDuplicateError() {
-      setSidebarError('本次操作未获授权。')
-      pushToast({ tone: 'error', message: '本次操作未获授权。' })
+      setSidebarError('刷新会话列表失败：本次操作未获授权。')
+      pushToast({ tone: 'error', message: '刷新会话列表失败：本次操作未获授权。' })
     },
     clearErrors() {
       setSidebarError('')

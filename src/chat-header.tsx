@@ -24,7 +24,6 @@ import {
   writeTextToClipboard,
 } from './session-menu-actions.js'
 import { key, type Ref, same } from './session.js'
-import { dismissToast, pushToast } from './toast-notifications.js'
 
 type Props = {
   readonly t: Copy
@@ -37,9 +36,9 @@ type Props = {
   readonly creationUnverified: boolean
   readonly hasOutstanding: boolean
   readonly busy: boolean
-  readonly error: string
+  readonly error?: string
   readonly feedback: string
-  readonly unsupportedQuestion: boolean
+  readonly unsupportedQuestion?: boolean
   readonly onExpandList?: () => void
   readonly onBack?: () => void
   readonly resolveSessionLink?: (ref: Ref) => Promise<string | undefined>
@@ -75,9 +74,7 @@ export function ChatHeader({
   creationUnverified,
   hasOutstanding,
   busy,
-  error,
   feedback,
-  unsupportedQuestion,
   onExpandList,
   onBack,
   resolveSessionLink,
@@ -104,12 +101,6 @@ export function ChatHeader({
   const [safeSessionUrl, setSafeSessionUrl] = useState<string | undefined>(undefined)
   const [linkCopied, setLinkCopied] = useState(false)
   const linkCopiedTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const errorToastIdRef = useRef<string | undefined>(undefined)
-  const lastErrorKeyRef = useRef<string>('')
-  const unverifiedToastIdRef = useRef<string | undefined>(undefined)
-  const lastUnverifiedKeyRef = useRef<string>('')
-  const unsupportedQuestionToastIdRef = useRef<string | undefined>(undefined)
-  const lastUnsupportedQuestionKeyRef = useRef<string>('')
   const targetKey = key(target)
   const targetOrg = org?.sessions[targetKey]
   const customTitle = targetOrg?.customTitle
@@ -118,71 +109,7 @@ export function ChatHeader({
 
   useEffect(() => () => {
     if (linkCopiedTimerRef.current !== undefined) clearTimeout(linkCopiedTimerRef.current)
-    if (errorToastIdRef.current) dismissToast(errorToastIdRef.current)
-    if (unverifiedToastIdRef.current) dismissToast(unverifiedToastIdRef.current)
-    if (unsupportedQuestionToastIdRef.current) dismissToast(unsupportedQuestionToastIdRef.current)
   }, [])
-
-  useEffect(() => {
-    const trimmed = error.trim()
-    if (!trimmed) {
-      if (errorToastIdRef.current) {
-        dismissToast(errorToastIdRef.current)
-        errorToastIdRef.current = undefined
-      }
-      lastErrorKeyRef.current = ''
-      return
-    }
-    const nextKey = `${targetKey}:${trimmed}`
-    if (lastErrorKeyRef.current === nextKey) return
-    if (errorToastIdRef.current) dismissToast(errorToastIdRef.current)
-    lastErrorKeyRef.current = nextKey
-    errorToastIdRef.current = pushToast({
-      tone: 'error',
-      message: trimmed,
-      dedupeKey: `chat-header:error:${nextKey}`,
-    })
-  }, [error, targetKey])
-
-  useEffect(() => {
-    if (!creationUnverified) {
-      if (unverifiedToastIdRef.current) {
-        dismissToast(unverifiedToastIdRef.current)
-        unverifiedToastIdRef.current = undefined
-      }
-      lastUnverifiedKeyRef.current = ''
-      return
-    }
-    if (lastUnverifiedKeyRef.current === targetKey) return
-    if (unverifiedToastIdRef.current) dismissToast(unverifiedToastIdRef.current)
-    lastUnverifiedKeyRef.current = targetKey
-    unverifiedToastIdRef.current = pushToast({
-      tone: 'warning',
-      message: t('unverified.session'),
-      dedupeKey: `chat-header:unverified:${targetKey}`,
-      durationMs: 6500,
-    })
-  }, [creationUnverified, targetKey, t])
-
-  useEffect(() => {
-    if (!unsupportedQuestion) {
-      if (unsupportedQuestionToastIdRef.current) {
-        dismissToast(unsupportedQuestionToastIdRef.current)
-        unsupportedQuestionToastIdRef.current = undefined
-      }
-      lastUnsupportedQuestionKeyRef.current = ''
-      return
-    }
-    if (lastUnsupportedQuestionKeyRef.current === targetKey) return
-    if (unsupportedQuestionToastIdRef.current) dismissToast(unsupportedQuestionToastIdRef.current)
-    lastUnsupportedQuestionKeyRef.current = targetKey
-    unsupportedQuestionToastIdRef.current = pushToast({
-      tone: 'warning',
-      message: t('question.native'),
-      dedupeKey: `chat-header:question-native:${targetKey}`,
-      durationMs: 6500,
-    })
-  }, [unsupportedQuestion, targetKey, t])
 
   useEffect(() => {
     setLinkCopied(false)

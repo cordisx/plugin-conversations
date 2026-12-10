@@ -39,6 +39,12 @@ const MAX_OPTIMISTIC_TITLE_LEN = 72
 const selectionKeyForModel = (model: Pick<CordisXModelDescriptor, 'hostId' | 'ref'>) =>
   JSON.stringify([model.hostId, model.ref.providerId, model.ref.modelId])
 
+export type FailedCreateAttempt = {
+  readonly messageText: string
+  readonly note: string
+  readonly attachmentNames: readonly string[]
+}
+
 export type OptimisticCreateSession = {
   readonly id: string
   readonly tempRef: Ref
@@ -244,6 +250,7 @@ export type ExecuteOptimisticCreateInput = {
   readonly isLive: () => boolean
   readonly setError: (message: string) => void
   readonly onCreateError?: (message: string) => void
+  readonly onCreateAttemptFailed?: (attempt: FailedCreateAttempt, message: string) => void
   readonly setPending: (next: boolean) => void
   readonly setPendingCreateMigrations: (next: readonly PendingCreateFileMigrationRecord[]) => void
   readonly setOptimisticCreate: (
@@ -291,6 +298,7 @@ export async function executeOptimisticCreate(input: ExecuteOptimisticCreateInpu
     isLive,
     setError,
     onCreateError,
+    onCreateAttemptFailed,
     setPending,
     setPendingCreateMigrations,
     setOptimisticCreate,
@@ -475,7 +483,16 @@ export async function executeOptimisticCreate(input: ExecuteOptimisticCreateInpu
         )
       } else if (stillInCreate && !allFilesMoved) {
         setOptimisticCreate(undefined)
-        setError(t('attach.uncertain'))
+        const message = t('attach.uncertain')
+        onCreateAttemptFailed?.(
+          {
+            messageText: initialCreateDraft.text,
+            note: initialCreateDraft.note,
+            attachmentNames: optimisticSession.attachmentNames,
+          },
+          message,
+        )
+        if (!onCreateAttemptFailed) setError(message)
       } else {
         setOptimisticCreate(undefined)
       }
@@ -515,13 +532,22 @@ export async function executeOptimisticCreate(input: ExecuteOptimisticCreateInpu
         finishTransition(outcome.persistedAccepted === false ? t('attach.accepted.reconcile') : undefined)
       } else if (stillInCreate && !allFilesMoved) {
         setOptimisticCreate(undefined)
-        setError(t('attach.accepted.reconcile'))
+        const message = t('attach.accepted.reconcile')
+        onCreateAttemptFailed?.(
+          {
+            messageText: initialCreateDraft.text,
+            note: initialCreateDraft.note,
+            attachmentNames: optimisticSession.attachmentNames,
+          },
+          message,
+        )
+        if (!onCreateAttemptFailed) setError(message)
       } else {
         setOptimisticCreate(undefined)
       }
     } else if (stillInCreate) {
-      if (outcome.sendError !== undefined) setError(diagnostic(outcome.sendError, t))
-      else {
+      const sendErrorNotice = outcome.sendError !== undefined ? diagnostic(outcome.sendError, t) : undefined
+      if (sendErrorNotice === undefined) {
         setRecentLiveTurn(
           buildLiveTurnHandoff(targetKey, {
             turnId: outcome.turnId,
@@ -531,17 +557,27 @@ export async function executeOptimisticCreate(input: ExecuteOptimisticCreateInpu
           }),
         )
       }
-      finishTransition()
+      finishTransition(sendErrorNotice)
     } else {
       setOptimisticCreate(undefined)
     }
   } catch (err) {
     if (isLive()) {
       restoreCreateInput()
+      const message = diagnostic(err, t)
+      onCreateAttemptFailed?.(
+        {
+          messageText: initialCreateDraft.text,
+          note: initialCreateDraft.note,
+          attachmentNames: optimisticSession.attachmentNames,
+        },
+        message,
+      )
       if (onCreateError) {
-        onCreateError(diagnostic(err, t))
+        onCreateError(message)
         return
       }
+      if (onCreateAttemptFailed) return
     }
     throw err
   } finally {

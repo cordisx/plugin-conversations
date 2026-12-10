@@ -1,17 +1,22 @@
 import type { CordisXModelDescriptor, CordisXPlatform, CordisXSessionSummary } from 'cordisx/contracts'
 import * as cordisxUi from 'cordisx/ui'
 import type { ProviderIconMap } from './brand-icons.js'
-import { CreateComposer } from './create-composer.js'
+import { type ChatHistoryNoticeEntry, ChatHistoryNoticeList, type HistoryNoticeAction } from './chat-history-error.js'
+import { CreateComposer, modelSelectionKey } from './create-composer.js'
 import type { Choices } from './create-settings.js'
 import type { RuntimeDefaultPolicyMap } from './execution-policy-preference.js'
 import type { Copy } from './locales.js'
-import { OptimisticCreateChatPane, type OptimisticCreateSession } from './optimistic-create.js'
+import { MessageContent } from './message-content.js'
+import {
+  type FailedCreateAttempt,
+  OptimisticCreateChatPane,
+  type OptimisticCreateSession,
+} from './optimistic-create.js'
 import type { QuoteChip } from './quote-attachment.js'
 import { pickDefaultTarget, pickInitialLocalCwd, type RuntimeTarget } from './runtime-targets.js'
-import type { Draft, Ref } from './session.js'
+import { type Draft, key, type PendingCreateFileMigrationRecord, type Ref } from './session.js'
 import type { ComposerFilesController } from './use-composer-files.js'
 import type { WorkspaceFileReference } from './workspace-mentions.js'
-import { modelSelectionKey } from './create-composer.js'
 
 const { Button, Icon } = cordisxUi
 
@@ -74,10 +79,104 @@ type Props = {
   readonly pending: boolean
   readonly canCreateAndSend: boolean
   readonly optimisticSession?: OptimisticCreateSession
+  readonly createError?: string
+  readonly failedAttempt?: FailedCreateAttempt
+  readonly pendingDraft?: Draft
+  readonly pendingCreateMigrations?: readonly PendingCreateFileMigrationRecord[]
+  readonly onDismissCreateError?: () => void
+  readonly onRefreshPendingCreation?: () => void
+  readonly onAckPendingCreation?: () => void
+  readonly onOpenPendingMigration?: (migration: PendingCreateFileMigrationRecord) => void
   readonly onExpandList: () => void
   readonly onReturnToList: () => void
   readonly onCancel: () => void
   readonly onSend: () => void
+}
+
+function buildCreateHistoryNotices(input: {
+  readonly t: Copy
+  readonly createError: string
+  readonly pending: boolean
+  readonly pendingCreateMigrations: readonly PendingCreateFileMigrationRecord[]
+  readonly busy: boolean
+  readonly onDismissCreateError?: () => void
+  readonly onRefreshPendingCreation?: () => void
+  readonly onAckPendingCreation?: () => void
+  readonly onOpenPendingMigration?: (migration: PendingCreateFileMigrationRecord) => void
+}): readonly ChatHistoryNoticeEntry[] {
+  const {
+    t,
+    createError,
+    pending,
+    pendingCreateMigrations,
+    busy,
+    onDismissCreateError,
+    onRefreshPendingCreation,
+    onAckPendingCreation,
+    onOpenPendingMigration,
+  } = input
+  const entries: ChatHistoryNoticeEntry[] = []
+
+  if (pending) {
+    const actions: HistoryNoticeAction[] = []
+    if (onRefreshPendingCreation) {
+      actions.push({
+        label: t('history.error.refresh'),
+        disabled: busy,
+        variant: 'secondary',
+        onClick: onRefreshPendingCreation,
+      })
+    }
+    if (onAckPendingCreation) {
+      actions.push({
+        label: t('ack.creation'),
+        disabled: busy,
+        variant: 'primary',
+        onClick: onAckPendingCreation,
+      })
+    }
+    entries.push({
+      id: 'create-pending',
+      tone: 'warning',
+      message: t('check.creation'),
+      ...(actions.length > 0 ? { actions } : {}),
+    })
+  }
+
+  for (const [idx, migration] of pendingCreateMigrations.entries()) {
+    const migrationKey = migration.operationId ?? `${key(migration.destination)}:${idx}`
+    entries.push({
+      id: `create-migration:${migrationKey}`,
+      tone: 'warning',
+      message: t('attach.accepted.reconcile'),
+      ...(onOpenPendingMigration
+        ? {
+          actions: [
+            {
+              label: t('continuation.open-destination'),
+              disabled: busy,
+              variant: 'primary',
+              onClick: () => onOpenPendingMigration(migration),
+            },
+          ],
+        }
+        : {}),
+    })
+  }
+
+  const trimmedError = createError.trim()
+  if (trimmedError && !(pending && trimmedError === t('create.pending'))) {
+    entries.push({
+      id: `create-error:${trimmedError}`,
+      tone: 'error',
+      message: trimmedError,
+      ...(onDismissCreateError
+        ? { onDismiss: onDismissCreateError, dismissLabel: t('history.error.dismiss') }
+        : {}),
+    })
+  }
+
+  return entries
 }
 
 export function OverviewCreatePane({
@@ -110,6 +209,14 @@ export function OverviewCreatePane({
   pending,
   canCreateAndSend,
   optimisticSession,
+  createError = '',
+  failedAttempt,
+  pendingDraft,
+  pendingCreateMigrations = [],
+  onDismissCreateError,
+  onRefreshPendingCreation,
+  onAckPendingCreation,
+  onOpenPendingMigration,
   onExpandList,
   onReturnToList,
   onCancel,
@@ -128,6 +235,28 @@ export function OverviewCreatePane({
       />
     )
   }
+
+  const historyNotices = buildCreateHistoryNotices({
+    t,
+    createError,
+    pending,
+    pendingCreateMigrations,
+    busy,
+    onDismissCreateError,
+    onRefreshPendingCreation,
+    onAckPendingCreation,
+    onOpenPendingMigration,
+  })
+  const attemptedMessage: FailedCreateAttempt | undefined = failedAttempt
+    ?? (pending && pendingDraft && (pendingDraft.text.trim() || pendingDraft.note.trim())
+      ? { messageText: pendingDraft.text, note: pendingDraft.note, attachmentNames: [] }
+      : undefined)
+  const attemptedBody = attemptedMessage
+    ? [attemptedMessage.messageText.trim(), attemptedMessage.note.trim()].filter(Boolean).join('\n\n')
+    : ''
+  const hasAttemptBubble = Boolean(attemptedBody || (attemptedMessage && attemptedMessage.attachmentNames.length > 0))
+  const showHistoryCanvas = historyNotices.length > 0
+
   return (
     <section className='cx-create-pane'>
       <header className='cx-pane-header'>
@@ -171,6 +300,32 @@ export function OverviewCreatePane({
           </Button>
         </div>
       </header>
+      {showHistoryCanvas && (
+        <div className='cx-chat-stage'>
+          <div className='cx-chat-log' role='log' aria-live='polite'>
+            <div className='cx-log-inner'>
+              {hasAttemptBubble && attemptedMessage && (
+                <section className='cx-turn' data-create-attempt='true'>
+                  <article className='cx-chat-message' data-role='user-message' aria-label={t('user')}>
+                    {attemptedBody && (
+                      <div className='cx-message-selectable'>
+                        <MessageContent text={attemptedBody} literal t={t} />
+                      </div>
+                    )}
+                    {attemptedMessage.attachmentNames.length > 0 && (
+                      <div className='cx-user-attachment-summary'>
+                        <Icon name='file' className='cx-attachment-summary-icon' aria-hidden='true' />
+                        <span>{attemptedMessage.attachmentNames.join(', ')}</span>
+                      </div>
+                    )}
+                  </article>
+                </section>
+              )}
+              <ChatHistoryNoticeList entries={historyNotices} />
+            </div>
+          </div>
+        </div>
+      )}
       <CreateComposer
         t={t}
         platform={platform}
@@ -199,6 +354,7 @@ export function OverviewCreatePane({
         busy={busy}
         pending={pending}
         canCreateAndSend={canCreateAndSend}
+        docked={showHistoryCanvas}
         onSend={onSend}
       />
     </section>

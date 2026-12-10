@@ -44,6 +44,7 @@ test('ChatPane and ChatStatusTray restore drafts silently and omit routine inlin
   const [
     chatPaneSrc,
     statusTraySrc,
+    historyErrorSrc,
     quotesSrc,
     chatHeaderSrc,
     turnListSrc,
@@ -54,6 +55,7 @@ test('ChatPane and ChatStatusTray restore drafts silently and omit routine inlin
   ] = await Promise.all([
     readFile(new URL('../src/chat-pane.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/chat-status-tray.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/chat-history-error.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/use-composer-quotes.ts', import.meta.url), 'utf8'),
     readFile(new URL('../src/chat-header.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/chat-turn-list.tsx', import.meta.url), 'utf8'),
@@ -74,32 +76,32 @@ test('ChatPane and ChatStatusTray restore drafts silently and omit routine inlin
   assert.doesNotMatch(statusTraySrc, /restoredDraft|draft\.restored|已恢复草稿/u)
   assert.doesNotMatch(quotesSrc, /onClearRestoredDraft/u)
 
-  // Routine transient/self-evident inline status notices are removed from ChatStatusTray.
+  // Routine transient/self-evident inline status notices are removed from ChatStatusTray;
+  // unconfirmed receipts, creation-unverified, unsupported questions, and session errors live in ChatHistoryErrorMessage inside .cx-log-inner.
   assert.doesNotMatch(statusTraySrc, /t\('action\.pending'\)/u)
   assert.doesNotMatch(statusTraySrc, /t\('steer\.observed'\)|t\('steer\.received'\)/u)
+  assert.doesNotMatch(statusTraySrc, /cx-notice|pushToast\(/u)
   assert.match(
-    statusTraySrc,
+    historyErrorSrc,
     /setTimeout\(\(\) => setStalledPlainReceiptId\(receiptId\), STALLED_ACCEPTED_RECEIPT_MS\)/u,
   )
-  assert.match(statusTraySrc, /const showReceiptNotice = shouldShowReceiptNotice\(receipt, stalledPlainReceiptId\)/u)
-  assert.match(statusTraySrc, /releaseReviewedReceipt\(/u)
-  assert.match(statusTraySrc, /pushToast\(/u)
-  assert.doesNotMatch(statusTraySrc, /cx-notice/u)
-  assert.match(statusTraySrc, /t\('accepted'\)/u)
+  assert.match(historyErrorSrc, /shouldShowReceiptNotice\(receipt, stalledPlainReceiptId\)/u)
+  assert.match(historyErrorSrc, /releaseReviewedReceipt\(/u)
+  assert.match(historyErrorSrc, /t\('accepted'\)/u)
+  assert.match(historyErrorSrc, /t\('uncertain'\)/u)
+  assert.match(historyErrorSrc, /t\('ack\.input'\)/u)
+  assert.match(historyErrorSrc, /t\('unverified\.session'\)/u)
+  assert.match(historyErrorSrc, /t\('question\.native'\)/u)
+  assert.match(turnListSrc, /<ChatHistoryNoticeList\b/u)
 
   // Genuinely actionable recovery/conflict/queue/approval surfaces remain intact.
   assert.match(statusTraySrc, /ContinuationBanner/u)
-  assert.match(statusTraySrc, /t\('uncertain'\)/u)
-  assert.match(statusTraySrc, /t\('ack\.input'\)/u)
   assert.match(statusTraySrc, /cx-draft-conflict/u)
   assert.match(chatPaneSrc, /<QuestionReply\b/u)
 
-  // ChatHeader routes errors, unverified creation, and unsupported native questions through floating toasts (zero inline notices).
+  // ChatHeader emits zero inline notices and zero chat-error Toasts (errors live inside .cx-log-inner).
   assert.doesNotMatch(chatHeaderSrc, /t\('agy\.tools'\)/u)
-  assert.doesNotMatch(chatHeaderSrc, /cx-chat-notices|cx-notice-danger|cx-notice-warn/u)
-  assert.match(chatHeaderSrc, /pushToast\(/u)
-  assert.match(chatHeaderSrc, /t\('unverified\.session'\)/u)
-  assert.match(chatHeaderSrc, /t\('question\.native'\)/u)
+  assert.doesNotMatch(chatHeaderSrc, /cx-chat-notices|cx-notice-danger|cx-notice-warn|pushToast\(/u)
 
   // Active turn footers and create composer/settings omit static coaching blurbs while keeping real disconnects/capability errors.
   assert.doesNotMatch(turnListSrc, /t\('native\.approvals'\)/u)

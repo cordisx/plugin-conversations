@@ -264,7 +264,9 @@ test('source wiring and CSS governance contracts for floating toast notification
   // Plugin root mounts ToastViewport for both chat and web-chat pages.
   assert.equal((pluginSrc.match(/<ToastViewport\b/gu) ?? []).length, 2)
 
-  // Zero inline .cx-notice across all migrated components.
+  // Zero inline .cx-notice across all migrated components, enforcing the 2-Tier Error Placement contract:
+  // - Tier 1 (conversation/turn errors & receipts): rendered inside .cx-log-inner (no pushToast in ChatHeader / ChatStatusTray)
+  // - Tier 2 (sidebar failures, pre-send file rejections, pending model switch): routed through pushToast
   for (
     const [fileName, src] of [
       ['creation-notices.tsx', creationSrc],
@@ -275,8 +277,18 @@ test('source wiring and CSS governance contracts for floating toast notification
     ]
   ) {
     assert.doesNotMatch(src, /cx-notice/u, `${fileName} must not render inline .cx-notice boxes`)
-    assert.match(src, /pushToast\(/u, `${fileName} must route critical errors/warnings through pushToast`)
   }
+  for (
+    const [fileName, src] of [
+      ['creation-notices.tsx', creationSrc],
+      ['chat-toolbar.tsx', toolbarSrc],
+      ['composer-file-tray.tsx', fileTraySrc],
+    ]
+  ) {
+    assert.match(src, /pushToast\(/u, `${fileName} must route global/pre-send utility errors through pushToast`)
+  }
+  assert.doesNotMatch(headerSrc, /pushToast\(/u, 'chat-header.tsx must not push chat errors to Toast')
+  assert.doesNotMatch(statusTraySrc, /pushToast\(/u, 'chat-status-tray.tsx must not push receipt notices to Toast')
 
   // Toast stylesheet follows CordisX CSS governance: fixed positioning, pointer-events isolation, focus-visible, reduced motion, zero !important, zero .cxr-* piercing.
   assert.match(toastSrc, /import '\.\/toast-notifications\.css'/u)

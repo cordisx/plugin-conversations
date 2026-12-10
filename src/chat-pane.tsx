@@ -22,7 +22,9 @@ import { buildChatTargetSelection, ChatToolbar } from './chat-toolbar.js'
 import { ChatComposerSubcard, ChatPermissionControl } from './composer-subcard.js'
 import { attachUnavailableNoteKey, ComposerFileTray } from './composer-file-tray.js'
 import { ChatHeader } from './chat-header.js'
+import { historyNoticesSignature, useChatHistoryNotices } from './chat-history-error.js'
 import { ChatStatusTray } from './chat-status-tray.js'
+import { pushToast } from './toast-notifications.js'
 import { useExecutionPolicyRecovery } from './use-execution-policy-recovery.js'
 import { readNativeFastMode } from './reasoning-effort.js'
 import { streamScrollSignature, useLiveSessionTurnWithStream } from './live-session-stream.js'
@@ -292,6 +294,7 @@ export function ChatPane(
     live: () => alive.current,
   })
   const targetSessionKey = key(target)
+  const pushUtilityError = (message: string) => void pushToast({ tone: 'error', message })
   const tracePanel = useTracePanel({
     t,
     sessionKey: targetSessionKey,
@@ -302,7 +305,7 @@ export function ChatPane(
     jumpToTurn: timelineNav.jumpToEntry,
     live: () => alive.current,
     onFeedback: setTransientFeedback,
-    onError: showError,
+    onError: pushUtilityError,
   })
   const userHistory = useMemo(() => extractUserMessageHistory(chat), [chat])
   const recall = useComposerRecall({
@@ -330,7 +333,7 @@ export function ChatPane(
       live: () => alive.current,
       writeClipboard: writeTextToClipboard,
       onCopied: setTransientFeedback,
-      onError: showError,
+      onError: pushUtilityError,
       formatError: diagnostic,
     })
   const handleCommentMessage = (nextTarget: MessageCommentTarget) => messageAnnotations.openForTarget(nextTarget)
@@ -528,34 +531,49 @@ export function ChatPane(
     resumeNeeded,
     canControlTasks: caps.includes('tasks.control'),
   })
-  const attachHint = composerFiles.stagingMode === 'path-based'
-    ? t('attach.hint.path.files')
-    : undefined
+  const attachHint = composerFiles.stagingMode === 'path-based' ? t('attach.hint.path.files') : undefined
   const unsupportedQuestion = !!(
     questions?.unsupported || (!!questions?.requests.length && !caps.includes('turns.control'))
   )
-  const receiptTurnState = book?.data.receipt?.turn
-    ? chat?.turns.find(item => item.id === book.data.receipt?.turn)?.state
-    : undefined
+  const isLive = () => alive.current
+  const historyNotices = useChatHistoryNotices({
+    t,
+    book,
+    chat,
+    error,
+    unsupportedQuestion,
+    omittedImageCount: editAsDraft.omittedImageCount,
+    hasMemoryFiles: hasFiles,
+    busy,
+    work,
+    read,
+    live: isLive,
+    onDismissError: () => showError(''),
+    onDismissOmittedImageNotice: editAsDraft.dismissOmittedImageNotice,
+    onReleasedFileReceipt: () => {
+      fileReceiptReconciliation.clearSnapshot()
+      if (matchedFileBatch?.id) fileHandoffCallbacks?.onReleaseFileHandoff(target, matchedFileBatch.id)
+      if (!composerFiles.files.length && (draft.text.trim() || draft.note.trim())) setReselectNotice(true)
+    },
+  })
   const showNote = noteOpen || !!draft.note
   const handleComposerKeyDown = (
     e: KeyboardEvent<HTMLTextAreaElement>,
     readSel?: () => { readonly start: number; readonly end: number },
   ) => {
-    if (workspaceMentions.handleComposerKeyDown(e, readSel)) return
-    if (composerQuotes.handleBackspaceKeyDown(e, readSel)) return
-    if (recall.handleRecallKeyDown(e, readSel)) return
+    if (
+      workspaceMentions.handleComposerKeyDown(e, readSel) || composerQuotes.handleBackspaceKeyDown(e, readSel)
+      || recall.handleRecallKeyDown(e, readSel)
+    ) return
     triggerSubmitShortcut(e, caps.includes('turns.submit') && !submitDisabled, () => void send(run ? 'queue' : 'send'))
   }
-  const scrollSig = streamScrollSignature(displayedChat)
+  const scrollSig = streamScrollSignature(displayedChat), historyNoticesSig = historyNoticesSignature(historyNotices)
   useLayoutEffect(() => {
     if (stickBottom.current && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
-  }, [scrollSig])
-  const showTraceStage = tracePanel.open && !!displayedChat
-  const multiSelect = useMessageMultiSelect(targetSessionKey)
+  }, [scrollSig, historyNoticesSig])
+  const showTraceStage = tracePanel.open && !!displayedChat, multiSelect = useMessageMultiSelect(targetSessionKey)
   const resolvedRuntime = displayedChat ? resolveSessionRuntime(runtimeTargets, displayedChat) : undefined
-  const sessionDisplayTitle = org?.sessions[targetSessionKey]?.customTitle
-    ?? displayedChat?.title
+  const sessionDisplayTitle = org?.sessions[targetSessionKey]?.customTitle ?? displayedChat?.title
     ?? target.remoteSessionId
   const selectableMessages = useMemo(
     () => collectSelectableChatMessages(displayedChat, { modelLabel: displayedChat?.model.modelId }),
@@ -566,20 +584,16 @@ export function ChatPane(
     () => selectableMessages.filter(msg => multiSelect.selectedIds.has(msg.id)),
     [selectableMessages, multiSelect.selectedIds],
   )
-  const exportMeta = useMemo(
-    () =>
-      buildChatExportMeta({
-        sessionTitle: sessionDisplayTitle,
-        runtimeLabel: resolvedRuntime?.runtimeLabel,
-        modelLabel: displayedChat?.model.modelId,
-      }),
-    [sessionDisplayTitle, resolvedRuntime?.runtimeLabel, displayedChat?.model.modelId],
-  )
+  const exportMeta = useMemo(() =>
+    buildChatExportMeta({
+      sessionTitle: sessionDisplayTitle,
+      runtimeLabel: resolvedRuntime?.runtimeLabel,
+      modelLabel: displayedChat?.model.modelId,
+    }), [sessionDisplayTitle, resolvedRuntime?.runtimeLabel, displayedChat?.model.modelId])
   const handleQuoteSelectedMessages = (picked: readonly SelectableChatMessage[]) => {
     const outcome = composerQuotes.quoteSelectedMessages(picked)
     multiSelect.exit()
-    if (outcome === 'capped') setTransientFeedback(t('multiselect.quote.capped'))
-    else if (outcome === 'added') setTransientFeedback(t('multiselect.quote.added'))
+    if (outcome === 'capped' || outcome === 'added') setTransientFeedback(t(`multiselect.quote.${outcome}`))
   }
   const handleNewChatFromSelectedMessages = onStartNewChatWithQuotes
     ? (picked: readonly SelectableChatMessage[]) => {
@@ -605,15 +619,13 @@ export function ChatPane(
         platform={platform}
         target={target}
         chat={displayedChat}
-        runtime={displayedChat ? resolveSessionRuntime(runtimeTargets, displayedChat) : undefined}
+        runtime={resolvedRuntime}
         run={run}
         supportedCapabilities={caps}
         creationUnverified={!!book?.data.creationUnverified}
         hasOutstanding={hasOutstanding}
         busy={busy}
-        error={error}
         feedback={feedback}
-        unsupportedQuestion={unsupportedQuestion}
         onExpandList={onExpandList}
         onBack={onBack}
         resolveSessionLink={resolveSessionLink}
@@ -631,7 +643,7 @@ export function ChatPane(
         read={read}
         live={() => alive.current}
         onFeedback={setTransientFeedback}
-        onError={showError}
+        onError={pushUtilityError}
         traceOpen={showTraceStage}
         traceIssueCount={tracePanel.issueCount}
         onToggleTrace={tracePanel.toggleOpen}
@@ -662,6 +674,7 @@ export function ChatPane(
                 platform={platform}
                 chat={displayedChat}
                 error={error}
+                historyNotices={historyNotices}
                 logRef={logRef}
                 busy={busy}
                 hasOlderTurns={history.hasOlderTurns}
@@ -709,7 +722,7 @@ export function ChatPane(
                         onQuoteFollowup={handleQuoteSelectedMessages}
                         onStartNewChat={handleNewChatFromSelectedMessages}
                         onFeedback={setTransientFeedback}
-                        onError={showError}
+                        onError={pushUtilityError}
                       />
                     )
                     : (
@@ -739,13 +752,9 @@ export function ChatPane(
                           canRestoreStashedDraft={recall.canRestoreStashedDraft}
                           editDraftConflict={editAsDraft.pendingConflict}
                           canUndoEditDraft={editAsDraft.canUndo}
-                          omittedImageCount={editAsDraft.omittedImageCount}
-                          hasMemoryFiles={hasFiles}
-                          receiptTurnState={receiptTurnState}
                           work={work}
                           read={read}
-                          live={() =>
-                            alive.current}
+                          live={isLive}
                           onResetPendingSelection={targetState.resetPendingSelection}
                           onDraftSync={setDraft}
                           onRestoreStashedDraft={() => {
@@ -754,16 +763,6 @@ export function ChatPane(
                           }}
                           onResolveEditDraftConflict={editAsDraft.resolveConflict}
                           onUndoEditDraft={editAsDraft.undoLastEdit}
-                          onDismissOmittedImageNotice={editAsDraft.dismissOmittedImageNotice}
-                          onReleasedFileReceipt={() => {
-                            fileReceiptReconciliation.clearSnapshot()
-                            if (matchedFileBatch?.id) {
-                              fileHandoffCallbacks?.onReleaseFileHandoff(target, matchedFileBatch.id)
-                            }
-                            if (!composerFiles.files.length && (draft.text.trim() || draft.note.trim())) {
-                              setReselectNotice(true)
-                            }
-                          }}
                           prepareQueuedSend={prepareQueuedSend}
                           onError={showError}
                           onContinuedSession={onContinuedSession}
@@ -813,7 +812,8 @@ export function ChatPane(
                               openAddSeq={messageAnnotations.openAddSeq}
                               disabled={busy}
                               onOpenChange={messageAnnotations.setPopoverOpen}
-                              onClearPendingTarget={() => messageAnnotations.setPendingTarget(undefined)}
+                              onClearPendingTarget={() =>
+                                messageAnnotations.setPendingTarget(undefined)}
                               onAddAnnotation={(comment, nextTarget) =>
                                 messageAnnotations.addAnnotation(comment, nextTarget)}
                               onUpdateAnnotation={messageAnnotations.updateAnnotation}
