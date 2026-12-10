@@ -1,71 +1,19 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { CordisXPlatform, CordisXSessionProjection } from 'cordisx/contracts'
-import { useEffect, useRef, useState } from 'cordisx/react'
+import { useEffect, useRef } from 'cordisx/react'
 import { Button } from 'cordisx/ui'
 import { ContinuationBanner } from './continuation-banner.js'
 import type { EditAsDraftResolutionAction, PendingEditAsDraftConflict } from './edit-as-draft.js'
 import type { Copy } from './locales.js'
 import { PendingTargetBar, type PendingTargetInfo } from './pending-target-bar.js'
 import type { RuntimeTarget } from './runtime-targets.js'
-import { dispatch, type Draft, type Notebook, type Receipt, releaseReviewedReceipt, removeQueued } from './session.js'
-import { dismissToast, getToastsSnapshot, pushToast, type ToastTone } from './toast-notifications.js'
+import { dispatch, type Draft, type Notebook, removeQueued } from './session.js'
 
-export const STALLED_ACCEPTED_RECEIPT_MS = 8_000
-const RECEIPT_TOAST_DURATION_MS = 8_000
-
-export function isPlainAcceptedSendReceipt(receipt: Receipt | null | undefined): receipt is Receipt {
-  return !!(receipt && receipt.state === 'accepted' && receipt.action === 'send' && !receipt.withFiles)
-}
-
-export function shouldShowReceiptNotice(
-  receipt: Receipt | null | undefined,
-  stalledPlainReceiptId: string | undefined,
-): boolean {
-  if (!receipt) return false
-  if (receipt.state === 'dispatching' || receipt.withFiles === true) return true
-  if (receipt.action === 'steer' && receipt.state === 'accepted') return true
-  return isPlainAcceptedSendReceipt(receipt) && stalledPlainReceiptId === receipt.id
-}
-
-function resolveReceiptToastContent(input: {
-  readonly t: Copy
-  readonly receipt: Receipt
-  readonly hasMemoryFiles: boolean
-  readonly receiptTurnState?: CordisXSessionProjection['turns'][number]['state']
-}): { readonly tone: ToastTone; readonly message: string } {
-  const { t, receipt, hasMemoryFiles, receiptTurnState } = input
-  const uncertain = receipt.state === 'dispatching'
-  const isFileReceipt = receipt.withFiles === true
-  const steerPending = receipt.action === 'steer' && receipt.state === 'accepted'
-  const isFailed = isFileReceipt && (receipt.turnOutcome === 'failed' || receiptTurnState === 'failed')
-
-  const message = isFileReceipt
-    ? (uncertain
-      ? (hasMemoryFiles ? t('attach.uncertain') : t('attach.uncertain.reloaded'))
-      : steerPending
-      ? (receipt.turnOutcome === 'completed'
-        ? t('attach.completed.reloaded')
-        : receiptTurnState === 'failed'
-        ? (hasMemoryFiles ? t('attach.turn.failed') : t('attach.turn.failed.reloaded'))
-        : receipt.matchingInputSeen && receiptTurnState === 'in-progress'
-        ? t('attach.steer.observed.running')
-        : (hasMemoryFiles ? t('attach.steer.pending') : t('attach.steer.pending.reloaded')))
-      : receipt.turnOutcome === 'failed'
-      ? (hasMemoryFiles ? t('attach.turn.failed') : t('attach.turn.failed.reloaded'))
-      : receipt.turnOutcome === 'completed'
-      ? t('attach.completed.reloaded')
-      : t('attach.accepted.pending'))
-    : uncertain
-    ? t('uncertain')
-    : steerPending
-    ? (receipt.matchingInputSeen ? t('matching.steer') : t('accepted.steer'))
-    : t('accepted')
-
-  return {
-    tone: isFailed ? 'error' : 'warning',
-    message,
-  }
-}
+export {
+  isPlainAcceptedSendReceipt,
+  shouldShowReceiptNotice,
+  STALLED_ACCEPTED_RECEIPT_MS,
+} from './chat-history-error.js'
 
 type Props = {
   readonly t: Copy
@@ -112,9 +60,6 @@ export function ChatStatusTray({
   canRestoreStashedDraft,
   editDraftConflict,
   canUndoEditDraft = false,
-  omittedImageCount,
-  hasMemoryFiles = false,
-  receiptTurnState,
   work,
   read,
   live,
@@ -123,34 +68,11 @@ export function ChatStatusTray({
   onRestoreStashedDraft,
   onResolveEditDraftConflict,
   onUndoEditDraft,
-  onDismissOmittedImageNotice,
-  onReleasedFileReceipt,
   prepareQueuedSend,
   onError,
   onContinuedSession,
 }: Props) {
   const conflictFocusRef = useRef<HTMLButtonElement>(null)
-  const receiptToastIdRef = useRef<string | undefined>(undefined)
-  const lastReceiptToastKeyRef = useRef<string>('')
-  const omittedToastIdRef = useRef<string | undefined>(undefined)
-  const lastOmittedCountRef = useRef<number>(0)
-
-  const callbacksRef = useRef({
-    work,
-    read,
-    live,
-    book,
-    onReleasedFileReceipt,
-    onDismissOmittedImageNotice,
-  })
-  callbacksRef.current = {
-    work,
-    read,
-    live,
-    book,
-    onReleasedFileReceipt,
-    onDismissOmittedImageNotice,
-  }
 
   const conflictKey = editDraftConflict
     ? `${editDraftConflict.candidate.turnId}:${editDraftConflict.candidate.itemId}`
@@ -162,91 +84,6 @@ export function ChatStatusTray({
   }, [conflictKey])
 
   const receipt = book.data.receipt
-  const isFileReceipt = receipt?.withFiles === true
-  const plainSendAccepted = isPlainAcceptedSendReceipt(receipt)
-  const [stalledPlainReceiptId, setStalledPlainReceiptId] = useState<string | undefined>(undefined)
-  useEffect(() => {
-    if (!plainSendAccepted || !receipt?.id) {
-      setStalledPlainReceiptId(undefined)
-      return
-    }
-    setStalledPlainReceiptId(undefined)
-    const receiptId = receipt.id
-    const timer = setTimeout(() => setStalledPlainReceiptId(receiptId), STALLED_ACCEPTED_RECEIPT_MS)
-    return () => clearTimeout(timer)
-  }, [plainSendAccepted, receipt?.id])
-  const showReceiptNotice = shouldShowReceiptNotice(receipt, stalledPlainReceiptId)
-  const receiptContent = showReceiptNotice && receipt
-    ? resolveReceiptToastContent({ t, receipt, hasMemoryFiles, receiptTurnState })
-    : undefined
-  const receiptToastKey = showReceiptNotice && receipt && receiptContent
-    ? `${receipt.id}:${receiptContent.tone}:${receiptContent.message}`
-    : ''
-
-  useEffect(() => {
-    if (!showReceiptNotice || !receipt || !receiptContent) {
-      if (receiptToastIdRef.current) {
-        dismissToast(receiptToastIdRef.current)
-        receiptToastIdRef.current = undefined
-      }
-      lastReceiptToastKeyRef.current = ''
-      return
-    }
-    const stillVisible = receiptToastIdRef.current
-      ? getToastsSnapshot().some(item => item.id === receiptToastIdRef.current)
-      : false
-    if (lastReceiptToastKeyRef.current === receiptToastKey && !stillVisible) return
-    lastReceiptToastKeyRef.current = receiptToastKey
-    const activeReceiptId = receipt.id
-    const activeIsFile = isFileReceipt
-    receiptToastIdRef.current = pushToast({
-      tone: receiptContent.tone,
-      message: receiptContent.message,
-      dedupeKey: `chat-status:receipt:${activeReceiptId}`,
-      durationMs: RECEIPT_TOAST_DURATION_MS,
-      action: {
-        label: t('ack.input'),
-        disabled: busy,
-        onClick: () => {
-          const cb = callbacksRef.current
-          void cb.work(async () => {
-            await cb.read()
-            if (cb.live()) {
-              await releaseReviewedReceipt(cb.book, activeReceiptId)
-              if (activeIsFile) cb.onReleasedFileReceipt?.()
-            }
-          })
-        },
-      },
-    })
-  }, [showReceiptNotice, receipt?.id, receiptToastKey, isFileReceipt, busy, t])
-
-  useEffect(() => {
-    const count = omittedImageCount ?? 0
-    if (count <= 0) {
-      if (omittedToastIdRef.current) {
-        dismissToast(omittedToastIdRef.current)
-        omittedToastIdRef.current = undefined
-      }
-      lastOmittedCountRef.current = 0
-      return
-    }
-    if (lastOmittedCountRef.current === count) return
-    if (omittedToastIdRef.current) dismissToast(omittedToastIdRef.current)
-    lastOmittedCountRef.current = count
-    const suffix = count === 1 ? t('message.images.one') : `${count} ${t('message.images.many')}`
-    omittedToastIdRef.current = pushToast({
-      tone: 'info',
-      message: `${t('message.edit.draft.images.omitted')} (${suffix})`,
-      dedupeKey: `chat-status:omitted-images:${count}`,
-      onDismiss: () => callbacksRef.current.onDismissOmittedImageNotice?.(),
-    })
-  }, [omittedImageCount, t])
-
-  useEffect(() => () => {
-    if (receiptToastIdRef.current) dismissToast(receiptToastIdRef.current)
-    if (omittedToastIdRef.current) dismissToast(omittedToastIdRef.current)
-  }, [])
 
   const continuation = book.data.continuation
   const showStatusStack = !!(

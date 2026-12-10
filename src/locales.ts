@@ -488,6 +488,8 @@ const strings = {
   'list.empty.search': ['未找到匹配的会话。', 'No matching chats.'],
   'chat.loading': ['正在加载会话记录…', 'Loading chat history…'],
   'no.messages': ['暂无消息记录，可在下方发送消息。', 'No messages yet. Send a message below.'],
+  'history.error.refresh': ['刷新核对', 'Refresh & check'],
+  'history.error.dismiss': ['关闭', 'Dismiss'],
   'message.placeholder': ['输入消息…', 'Write a message…'],
   'note.placeholder': ['补充批注，将随消息一并发送', 'Add a note to send with your message'],
   'queue.heading': ['待发送队列', 'Queued'],

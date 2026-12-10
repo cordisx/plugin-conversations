@@ -3,6 +3,7 @@ import { type KeyboardEvent as ReactKeyboardEvent, type RefObject, useEffect, us
 import { Icon } from 'cordisx/ui'
 import { type ActivityContextMenuRequest, ActivityRunGroup } from './activity-run-group.js'
 import { buildActivityContextMenuItems, buildMessageContextMenuItems } from './chat-context-menu-builders.js'
+import { type ChatHistoryNoticeEntry, ChatHistoryNoticeList } from './chat-history-error.js'
 import { CodexStructuredCommentBadges } from './codex-structured-comments-ui.js'
 import { foldFinishedTurnSegments } from './turn-process-folding.js'
 import { ContinuationEventCard } from './continuation-event-card.js'
@@ -72,6 +73,8 @@ type Props = {
   readonly platform?: CordisXPlatform
   readonly chat?: CordisXSessionProjection
   readonly error: string
+  readonly historyNotices?: readonly ChatHistoryNoticeEntry[]
+  readonly onDismissError?: () => void
   readonly logRef: RefObject<HTMLDivElement | null>
   readonly busy: boolean
   readonly hasOlderTurns?: boolean
@@ -110,6 +113,8 @@ export function ChatTurnList({
   platform,
   chat,
   error,
+  historyNotices,
+  onDismissError,
   logRef,
   busy,
   hasOlderTurns = false,
@@ -442,6 +447,15 @@ export function ChatTurnList({
     multiSelectActive,
     selectedIds: multiSelect?.selectedIds,
   })
+  const resolvedHistoryNotices: readonly ChatHistoryNoticeEntry[] = historyNotices
+    ?? (error.trim()
+      ? [{
+        id: `session-error:${error.trim()}`,
+        tone: 'error',
+        message: error.trim(),
+        ...(onDismissError ? { onDismiss: onDismissError, dismissLabel: t('history.error.dismiss') } : {}),
+      }]
+      : [])
 
   return (
     <>
@@ -485,9 +499,9 @@ export function ChatTurnList({
         )}
         <div className='cx-log-inner'>
           {!chat
-            ? (!error && <p className='cx-log-empty'>{t('chat.loading')}</p>)
+            ? (resolvedHistoryNotices.length === 0 && <p className='cx-log-empty'>{t('chat.loading')}</p>)
             : chat.turns.length === 0 && (!continuationView || continuationView.all.length === 0)
-            ? <p className='cx-log-empty'>{t('no.messages')}</p>
+            ? (resolvedHistoryNotices.length === 0 && <p className='cx-log-empty'>{t('no.messages')}</p>)
             : (
               <>
                 {continuationView?.truncated && (
@@ -748,51 +762,35 @@ export function ChatTurnList({
                                         t={t}
                                       />
                                     )}
-                                    {(!codexStructured || hasDisplayBody) && (
-                                      <div
-                                        className='cx-message-selectable'
-                                        onMouseUp={e => {
-                                          if (multiSelectActive) return
+                                    {(!codexStructured || hasDisplayBody) && (() => {
+                                      const onCapture = (container: HTMLElement) => {
+                                        if (!multiSelectActive) {
                                           captureBubbleSelection({
                                             turnId: turn.id,
                                             itemId: item.id,
                                             role: messageRole,
                                             body,
                                             originSummary,
-                                            container: e.currentTarget,
+                                            container,
                                           })
-                                        }}
-                                        onKeyUp={e => {
-                                          if (multiSelectActive) return
-                                          captureBubbleSelection({
-                                            turnId: turn.id,
-                                            itemId: item.id,
-                                            role: messageRole,
-                                            body,
-                                            originSummary,
-                                            container: e.currentTarget,
-                                          })
-                                        }}
-                                        onTouchEnd={e => {
-                                          if (multiSelectActive) return
-                                          captureBubbleSelection({
-                                            turnId: turn.id,
-                                            itemId: item.id,
-                                            role: messageRole,
-                                            body,
-                                            originSummary,
-                                            container: e.currentTarget,
-                                          })
-                                        }}
-                                      >
-                                        <MessageContent
-                                          text={displayBody}
-                                          literal={literal}
-                                          streaming={isStreaming}
-                                          t={t}
-                                        />
-                                      </div>
-                                    )}
+                                        }
+                                      }
+                                      return (
+                                        <div
+                                          className='cx-message-selectable'
+                                          onMouseUp={e => onCapture(e.currentTarget)}
+                                          onKeyUp={e => onCapture(e.currentTarget)}
+                                          onTouchEnd={e => onCapture(e.currentTarget)}
+                                        >
+                                          <MessageContent
+                                            text={displayBody}
+                                            literal={literal}
+                                            streaming={isStreaming}
+                                            t={t}
+                                          />
+                                        </div>
+                                      )
+                                    })()}
                                     {imageCountLabel && imageSummaryA11y && !codexStructured && (
                                       <div
                                         className='cx-user-attachment-summary'
@@ -957,6 +955,7 @@ export function ChatTurnList({
                 ))}
               </>
             )}
+          <ChatHistoryNoticeList entries={resolvedHistoryNotices} />
         </div>
       </div>
       {!multiSelectActive && (

@@ -69,10 +69,11 @@ import { writeCachedCatalogSnapshot } from './session-cache.js'
 import { useOverviewCatalog } from './use-overview-catalog.js'
 import { useOverviewStartup } from './use-overview-startup.js'
 import { ConversationList } from './conversation-list.js'
-import { CreationNotices } from './creation-notices.js'
+import { ackPendingCreationReceipt, CreationNotices, reconcileCreateFileMigration } from './creation-notices.js'
 import {
   buildSidebarOptimisticOverlay,
   executeOptimisticCreate,
+  type FailedCreateAttempt,
   isOptimisticSessionRef,
   type OptimisticCreateSession,
 } from './optimistic-create.js'
@@ -132,6 +133,8 @@ export function OverviewPage({
   const [moreMenuToggleSeq, setMoreMenuToggleSeq] = useState(0)
   const [chatSyncSeq, setChatSyncSeq] = useState(0)
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [pending, setPending] = useState(false)
+  const [createError, setCreateError] = useState('')
+  const [failedCreateAttempt, setFailedCreateAttempt] = useState<FailedCreateAttempt>()
   const [pendingCreateMigrations, setPendingCreateMigrations] = useState<readonly PendingCreateFileMigrationRecord[]>(
     [],
   )
@@ -403,8 +406,10 @@ export function OverviewPage({
     }
   }
 
-  const create = () =>
-    work(() =>
+  const create = () => {
+    setCreateError('')
+    setFailedCreateAttempt(undefined)
+    return work(() =>
       executeOptimisticCreate({
         t,
         platform,
@@ -428,8 +433,12 @@ export function OverviewPage({
         },
         getLatestView: () => latestRef.current,
         isLive: () => live.current,
-        setError,
+        setError: setCreateError,
         onCreateError,
+        onCreateAttemptFailed: (attempt, message) => {
+          setFailedCreateAttempt(attempt)
+          setCreateError(message)
+        },
         setPending,
         setPendingCreateMigrations,
         setOptimisticCreate,
@@ -448,6 +457,7 @@ export function OverviewPage({
         activateSession,
       })
     )
+  }
 
   const openCreate = (rawIntent?: CreateChatIntent) => {
     userInteractedRef.current = true
@@ -556,29 +566,49 @@ export function OverviewPage({
   const notices = (
     <CreationNotices
       t={t}
-      platform={platform}
       error={error}
-      pending={pending}
-      pendingCreateMigrations={pendingCreateMigrations}
-      busy={busy}
-      documents={documents}
-      getJournal={() => journal.current}
-      refresh={() => catalog.refresh()}
-      work={work}
-      live={() => live.current}
-      onRecoveredSession={destination => activateSession(destination)}
-      onRecoveredDraft={recovered => {
-        userInteractedRef.current = true
-        setCreateDraft(recovered)
-        if (navigateTo({ kind: 'create' })) return
-        createMode(true)
-        setMobileList(false)
-      }}
-      onClearedPending={() => setPending(false)}
-      onDetachMovedCreateFiles={ids => createFiles.detachLocalFiles(ids)}
-      onUpdatePendingCreateMigrations={setPendingCreateMigrations}
     />
   )
+
+  const handleAckPendingCreation = () =>
+    void work(() =>
+      ackPendingCreationReceipt({
+        documents,
+        getJournal: () => journal.current,
+        refresh: () => catalog.refresh(),
+        live: () => live.current,
+        onRecoveredSession: destination => {
+          setCreateError('')
+          setFailedCreateAttempt(undefined)
+          activateSession(destination)
+        },
+        onRecoveredDraft: recovered => {
+          userInteractedRef.current = true
+          setCreateDraft(recovered)
+          if (navigateTo({ kind: 'create' })) return
+          createMode(true)
+          setMobileList(false)
+        },
+        onClearedPending: () => {
+          setPending(false)
+          setCreateError('')
+          setFailedCreateAttempt(undefined)
+        },
+      })
+    )
+
+  const handleOpenPendingMigration = (migration: PendingCreateFileMigrationRecord) =>
+    void work(() =>
+      reconcileCreateFileMigration({
+        platform,
+        migration,
+        getJournal: () => journal.current,
+        live: () => live.current,
+        onRecoveredSession: destination => activateSession(destination),
+        onDetachMovedCreateFiles: ids => createFiles.detachLocalFiles(ids),
+        onUpdatePendingCreateMigrations: setPendingCreateMigrations,
+      })
+    )
 
   const findSessionSummary = (ref: Ref) => effectiveSessions.find(s => key(s.ref) === key(ref))
   const sidebarOverlay = buildSidebarOptimisticOverlay({
@@ -713,11 +743,24 @@ export function OverviewPage({
             pending={pending}
             canCreateAndSend={caps.includes('tasks.create') && caps.includes('turns.submit')}
             optimisticSession={optimisticCreate}
+            createError={createError}
+            failedAttempt={failedCreateAttempt}
+            pendingDraft={pending ? journal.current?.data.receipt?.draft : undefined}
+            pendingCreateMigrations={pendingCreateMigrations}
+            onDismissCreateError={() => {
+              setCreateError('')
+              setFailedCreateAttempt(undefined)
+            }}
+            onRefreshPendingCreation={() => void work(() => catalog.refresh(false, { forceRuntimeCatalog: true }))}
+            onAckPendingCreation={handleAckPendingCreation}
+            onOpenPendingMigration={handleOpenPendingMigration}
             onExpandList={expandList}
             onReturnToList={returnToList}
             onCancel={() => {
               userInteractedRef.current = true
               createIntentRef.current = undefined
+              setCreateError('')
+              setFailedCreateAttempt(undefined)
               if (navigateTo(selected ? { kind: 'session', ref: selected } : { kind: 'list' })) return
               persistViewState({ activeView: selected ? 'session' : null })
               createMode(false)
