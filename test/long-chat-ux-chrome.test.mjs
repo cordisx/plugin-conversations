@@ -738,7 +738,11 @@ test(
         }
         const beforeUnmountCount = window.__LONG_CHAT_TEST__.getReadLog().length
         window.__LONG_CHAT_TEST__.unmountChat()
-        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+        const unmountDeadline = Date.now() + 5000
+        while (Date.now() < unmountDeadline && document.querySelector('.cx-chat-pane')) {
+          await new Promise(r => setTimeout(r, 15))
+        }
+        await new Promise(r => setTimeout(r, 30))
         window.__LONG_CHAT_TEST__.releaseSlowPage()
         await new Promise(r => setTimeout(r, 100))
         return {

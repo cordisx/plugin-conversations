@@ -80,7 +80,7 @@ export function useChatHistory({
     undefined,
   )
 
-  useEffect(() => () => {
+  useLayoutEffect(() => () => {
     backfillGenerationRef.current += 1
     backfillingRef.current = false
   }, [sessionKey])
