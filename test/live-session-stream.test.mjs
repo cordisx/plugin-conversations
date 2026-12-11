@@ -14,6 +14,10 @@ const { parseToolActivityDisplay } = await import('../src/tool-activity-format.t
 const { resolveSessionIndicatorTone } = await import('../src/session-status.ts')
 const { areSessionListsEquivalent } = await import('../src/session-cache.ts')
 const {
+  ACTIVE_TURN_POLL_MS,
+  IDLE_POLL_MS,
+} = await import('../src/live-session-poll.ts')
+const {
   applySessionStatusEventToList,
   applyStreamEventToProjection,
   getPlatformTasksSubscribe,
@@ -189,7 +193,7 @@ function createFakeEnvironment(initialVisibility = 'visible') {
   const intervals = new Map()
   let nextTimerId = 1
 
-  globalThis.document = {
+  const doc = {
     visibilityState: initialVisibility,
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, new Set())
@@ -199,6 +203,7 @@ function createFakeEnvironment(initialVisibility = 'visible') {
       listeners.get(type)?.delete(fn)
     },
   }
+  globalThis.document = doc
   globalThis.setInterval = (fn, ms) => {
     const id = nextTimerId++
     intervals.set(id, { fn, ms })
@@ -210,8 +215,14 @@ function createFakeEnvironment(initialVisibility = 'visible') {
 
   return {
     activeIntervalCount: () => intervals.size,
+    intervalDelays: () => [...intervals.values()].map(entry => entry.ms),
     async fireIntervals() {
       for (const entry of [...intervals.values()]) entry.fn()
+      await flushMicrotasks()
+    },
+    async setVisibility(state) {
+      doc.visibilityState = state
+      for (const fn of [...(listeners.get('visibilitychange') ?? [])]) fn()
       await flushMicrotasks()
     },
     restore() {
@@ -413,7 +424,7 @@ test('applyStreamEventToProjection handles item lifecycle (in-progress -> comple
   assert.equal(isTerminalTurnStatus('idle'), true)
 })
 
-test('useLiveSessionTurnWithStream suppresses polling while connected, reconciles ONCE on terminal turn, refreshes on resync, and cleans up', async () => {
+test('useLiveSessionTurnWithStream suppresses polling while events actively flow, reconciles ONCE on terminal turn, refreshes on resync, and cleans up', async () => {
   const env = createFakeEnvironment('visible')
   const { streamMod, runtime, cleanupGlobal } = await loadStreamAndPollHooks()
   try {
@@ -525,12 +536,12 @@ test('useLiveSessionTurnWithStream suppresses polling while connected, reconcile
       session: { providerId: REF_A.providerId, sessionId: REF_A.remoteSessionId },
     })
     assert.equal(hookResult.streamConnected, true)
-    assert.equal(env.activeIntervalCount(), 0, 'connected WS stream must suppress repetitive poll timers')
-
-    await env.fireIntervals()
-    await env.fireIntervals()
-    assert.equal(readIfAuthorizedCalls, 0)
-    assert.equal(readCalls, 0)
+    assert.equal(hookResult.streamActive, false)
+    assert.deepEqual(
+      env.intervalDelays(),
+      [IDLE_POLL_MS],
+      'silent WS handshake on idle session must keep slow idle background poll armed',
+    )
 
     hookResult.markSubmittedTurn({
       mode: 'send',
@@ -570,6 +581,11 @@ test('useLiveSessionTurnWithStream suppresses polling while connected, reconcile
     })
     renderHook()
 
+    assert.equal(hookResult.streamActive, true)
+    assert.equal(env.activeIntervalCount(), 0, 'actively flowing WS stream must suppress repetitive poll timers')
+    await env.fireIntervals()
+    await env.fireIntervals()
+    assert.equal(readIfAuthorizedCalls, 0)
     assert.equal(readCalls, 0)
     assert.equal(hookResult.displayedChat.turns[1].items[0].kind, 'user-message')
     assert.equal(hookResult.displayedChat.turns[1].items[1].text, 'Streaming live!')
@@ -743,7 +759,7 @@ test('gracefully falls back to useLiveSessionPoll when subscribe is absent (olde
     },
   )
 
-  // Case 3: disconnect flips to silent polling fallback; resync recovery suppresses polling again
+  // Case 3: active stream suppresses polling; disconnect flips to silent polling fallback; resync recovery suppresses polling again
   await runFallbackCase(
     getChat => {
       let listener
@@ -767,15 +783,31 @@ test('gracefully falls back to useLiveSessionPoll when subscribe is absent (olde
     },
     async ({ env, ctx, renderHook, getResult }) => {
       assert.equal(getResult().streamConnected, true)
+      assert.equal(getResult().streamActive, false)
+      assert.deepEqual(env.intervalDelays(), [ACTIVE_TURN_POLL_MS])
+      ctx.emit({
+        kind: 'delta',
+        providerId: REF_A.providerId,
+        sessionId: REF_A.remoteSessionId,
+        turnId: 't1',
+        itemId: 'a1',
+        channel: 'text',
+        delta: 'live chunk',
+        ts: 4900,
+      })
+      renderHook()
+      assert.equal(getResult().streamActive, true)
       assert.equal(env.activeIntervalCount(), 0)
       ctx.emit({ kind: 'disconnected' })
       renderHook()
       assert.equal(getResult().streamConnected, false)
+      assert.equal(getResult().streamActive, false)
       assert.equal(env.activeIntervalCount(), 1)
       ctx.emit({ kind: 'resync', reason: 'reconnected', ts: 5000 })
       await flushMicrotasks()
       renderHook()
       assert.equal(getResult().streamConnected, true)
+      assert.equal(getResult().streamActive, true)
       assert.equal(env.activeIntervalCount(), 0)
     },
   )
