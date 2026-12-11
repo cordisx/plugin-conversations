@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'cordisx/react'
-import type { CordisXModelDescriptor, CordisXSessionSummary } from 'cordisx/contracts'
+import type { CordisXModelDescriptor, CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/contracts'
 import { Icon } from 'cordisx/ui'
 import { ModelGlyph, RuntimeGlyph } from './brand-icons.js'
 import { ArchivedList } from './archived-list.js'
@@ -56,6 +56,7 @@ type Props = {
   readonly t: Copy
   readonly notices?: ReactNode
   readonly sessions: readonly CordisXSessionSummary[]
+  readonly activeSessionProjection?: CordisXSessionProjection
   readonly archivedCatalogSessions?: readonly CordisXSessionSummary[]
   readonly nativeGroups?: readonly NativeGroupDescriptor[]
   readonly nativeProjects?: readonly NativeProjectDescriptor[]
@@ -130,6 +131,7 @@ export function ConversationList({
   t,
   notices,
   sessions,
+  activeSessionProjection,
   archivedCatalogSessions = [],
   nativeGroups = [],
   nativeProjects = [],
@@ -398,6 +400,7 @@ export function ConversationList({
     )
   }
 
+  const activeProjectionKey = activeSessionProjection ? key(activeSessionProjection.ref) : undefined
   const renderSectionItems = (
     section: ConversationSection,
     visibleItems: readonly CordisXSessionSummary[],
@@ -444,6 +447,7 @@ export function ConversationList({
                 key={cardInstanceId}
                 t={t}
                 session={session}
+                sessionProjection={activeProjectionKey === canonical ? activeSessionProjection : undefined}
                 customTitle={meta?.customTitle}
                 sectionId={section.id}
                 cardIndex={index}

@@ -160,18 +160,11 @@
   height: 16px;
   font-size: 16px;
 }
-.cx-header-status,
 .cx-header-actions {
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
   flex-shrink: 0;
-}
-.cx-header-status {
-  gap: 0.35rem;
-  white-space: nowrap;
-}
-.cx-header-actions {
   gap: 0.25rem;
 }
 .cx-badge {
@@ -187,10 +180,6 @@
   line-height: 1.4;
   white-space: nowrap;
   flex-shrink: 0;
-}
-.cx-badge-live {
-  border-color: color-mix(in srgb, currentColor 34%, transparent);
-  background: color-mix(in srgb, currentColor 10%, transparent);
 }
 .cx-empty-state {
   display: flex;

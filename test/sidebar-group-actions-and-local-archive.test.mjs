@@ -426,7 +426,7 @@ test('ArchivedList, ConversationCardMenu, SessionHeaderMenu, and ChatHeader expo
   assert.match(cardMenuHtml, />归档<\/span>/u)
   assert.doesNotMatch(cardMenuHtml, /原生会话/u)
 
-  // ChatHeader shows Archived badge + Restore quick button when viewing a locally archived session.
+  // ChatHeader shows Archived status tone on runtime icon + Restore quick button (without redundant header badge pills).
   const headerHtml = renderToStaticMarkup(
     React.createElement(ChatHeader, {
       t: tZh,
@@ -450,7 +450,8 @@ test('ArchivedList, ConversationCardMenu, SessionHeaderMenu, and ChatHeader expo
       onError: noop,
     }),
   )
-  assert.match(headerHtml, /data-state="archived"/u)
+  assert.match(headerHtml, /data-status-tone="archived"/u)
+  assert.doesNotMatch(headerHtml, /cx-header-status|cx-badge/u)
   assert.match(headerHtml, /data-icon="reset"/u)
 
   // SessionHeaderMenu renders cleanly with localArchiveAction='archive'.

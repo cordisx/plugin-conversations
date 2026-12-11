@@ -671,6 +671,7 @@
 .cx-status-hover-tooltip {
   position: fixed;
   z-index: 2147483614;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -685,7 +686,12 @@
   box-shadow: 0 10px 28px
     var(--cx-shadow, color-mix(in srgb, #000 22%, transparent));
   pointer-events: none;
+  visibility: hidden;
   box-sizing: border-box;
+}
+
+.cx-status-hover-tooltip[data-positioned="true"] {
+  visibility: visible;
 }
 
 .cx-status-tooltip-head {
@@ -726,7 +732,8 @@
   white-space: nowrap;
 }
 
-.cx-conversation-row[aria-pressed="true"] .cx-row-runtime-icon {
+.cx-conversation-row[aria-pressed="true"] .cx-row-runtime-icon,
+.cx-conversation-row[aria-current="page"] .cx-row-runtime-icon {
   color: var(--cx-text, inherit);
 }
 

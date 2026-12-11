@@ -1,6 +1,12 @@
-import type { CordisXPlatform, CordisXSessionSummary } from 'cordisx/contracts'
+import type { CordisXPlatform, CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/contracts'
 import { readInBackground } from './background-read.js'
 import { normalizeSupportedControlActions } from './session-menu-actions.js'
+import {
+  areSessionStatusFieldsEqual,
+  extractSessionStatusFields,
+  hasExplicitSessionStatusFields,
+  readSessionStatusFields,
+} from './session-status.js'
 import { key, normalizeSessionRef, type PersistedSessionRef, type Ref, same } from './session.js'
 
 export const MAX_ARCHIVED_SESSIONS = 200
@@ -495,6 +501,9 @@ export function projectionToSummary(
 ): SessionWithOptionalRuntime {
   const supportedControlActions = normalizeSupportedControlActions(chat.supportedControlActions)
   const continuationEvents = Reflect.get(chat, 'continuationEvents')
+  const statusFields = Array.isArray(Reflect.get(chat, 'turns'))
+    ? extractSessionStatusFields(chat as unknown as CordisXSessionProjection)
+    : readSessionStatusFields(chat)
   return {
     contract: chat.contract,
     schemaVersion: chat.schemaVersion,
@@ -513,6 +522,7 @@ export function projectionToSummary(
     ...(chat.createdAt ? { createdAt: chat.createdAt } : {}),
     ...(chat.updatedAt ? { updatedAt: chat.updatedAt } : {}),
     ...(continuationEvents !== undefined ? { continuationEvents } : {}),
+    ...statusFields,
   }
 }
 
@@ -549,13 +559,26 @@ export function patchSessionSummaryList(
     : current.continuationEvents
   const sameContinuation = current.continuationEvents === nextContinuationEvents
     || JSON.stringify(current.continuationEvents ?? null) === JSON.stringify(nextContinuationEvents ?? null)
+  const incomingStatus = hasExplicitSessionStatusFields(summary) ? readSessionStatusFields(summary) : undefined
+  const sameStatus = incomingStatus === undefined || areSessionStatusFieldsEqual(current, incomingStatus)
+  const nextUpdatedAt = (() => {
+    if (!summary.updatedAt) return current.updatedAt
+    if (!current.updatedAt) return summary.updatedAt
+    const nextMs = Date.parse(summary.updatedAt)
+    const curMs = Date.parse(current.updatedAt)
+    return !Number.isFinite(curMs) || (Number.isFinite(nextMs) && nextMs >= curMs)
+      ? summary.updatedAt
+      : current.updatedAt
+  })()
   if (
     current.title === summary.title
     && current.model.modelId === summary.model.modelId
     && current.model.providerId === summary.model.providerId
     && current.state === summary.state
+    && current.updatedAt === nextUpdatedAt
     && sameControlActions(current.supportedControlActions, nextActions)
     && sameContinuation
+    && sameStatus
   ) return rows
   return rows.map(row =>
     row === current
@@ -564,8 +587,10 @@ export function patchSessionSummaryList(
         title: summary.title,
         model: summary.model,
         state: summary.state,
+        ...(nextUpdatedAt ? { updatedAt: nextUpdatedAt } : {}),
         ...(nextActions !== undefined ? { supportedControlActions: nextActions } : {}),
         ...(nextContinuationEvents !== undefined ? { continuationEvents: nextContinuationEvents } : {}),
+        ...(incomingStatus ?? {}),
       }
       : row
   )

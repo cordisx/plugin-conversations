@@ -1,7 +1,7 @@
 import { type Copy, diagnostic } from './locales.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import type { Context } from '@deepseek-ai/cordis'
-import type { CordisXPlatform } from 'cordisx/contracts'
+import type { CordisXPlatform, CordisXSessionProjection } from 'cordisx/contracts'
 import {
   type ConversationRoute,
   type ConversationView,
@@ -227,6 +227,7 @@ export function OverviewPage({
   const initialView = initialRouteViewState(route?.view)
   const [syncedRouteKey, setSyncedRouteKey] = useState(routeKey)
   const [selected, select] = useState<Ref | undefined>(initialView.selected),
+    [activeSessionProjection, setActiveSessionProjection] = useState<CordisXSessionProjection | undefined>(undefined),
     [continuedNotice, setContinuedNotice] = useState<{ readonly targetKey: string; readonly text: string }>(),
     [recentLiveTurn, setRecentLiveTurn] = useState<InitialLiveTurnHandoff>(),
     [pendingFileHandoffs, setPendingFileHandoffs] = useState<PendingFileHandoffStore>({}),
@@ -661,6 +662,7 @@ export function OverviewPage({
       t={t}
       notices={useHostColumns && (!narrow || !showingDetail) ? notices : null}
       sessions={sidebarOverlay.sessions}
+      activeSessionProjection={!creating && resolvedSelected ? activeSessionProjection : undefined}
       archivedCatalogSessions={catalog.archivedCatalogSessions}
       nativeGroups={catalog.nativeGroups}
       nativeProjects={catalog.nativeProjects}
@@ -880,6 +882,13 @@ export function OverviewPage({
             knownContinuationLinks={knownContinuationLinks}
             onStartNewChatWithQuotes={startNewChatWithQuotes}
             updateSummary={lifecycle.handleObservedChatSummary}
+            onLiveProjectionChange={(ref, projection) => {
+              setActiveSessionProjection(prev => {
+                if (projection) return projection
+                return prev && key(prev.ref) === key(ref) ? undefined : prev
+              })
+              if (projection) lifecycle.handleObservedChatSummary(projection)
+            }}
             models={models}
             catalogSessions={sessions}
             runtimeTargets={runtimeTargets}

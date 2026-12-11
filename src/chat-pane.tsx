@@ -64,6 +64,7 @@ import type { MarkdownEditorHandle } from 'cordisx/ui'
 import { ComposerMarkdownEditor } from './composer-markdown-editor.js'
 import { hasHostPopover } from './host-popover.js'
 import { writeTextToClipboard } from './session-menu-actions.js'
+import { useLiveProjectionStatusSync } from './session-status-icon.js'
 import type { CordisXSessionProjection } from 'cordisx/contracts'
 import { active, type Draft, key, type Notebook, sameDraft } from './session.js'
 
@@ -87,6 +88,7 @@ export function ChatPane(
     fileHandoffCallbacks,
     externalSyncSeq = 0,
     updateSummary,
+    onLiveProjectionChange,
     archiveGuard,
     onBack,
     onExpandList,
@@ -251,6 +253,7 @@ export function ChatPane(
     sync,
   })
   const displayedChat = liveTurn.displayedChat
+  useLiveProjectionStatusSync(target, displayedChat, onLiveProjectionChange)
   const continuationChain = useContinuationAncestors({
     t,
     platform,
