@@ -545,21 +545,34 @@ test(
         await cdp.evalJson(`window.__SET_THEME__('dark'); new Promise(r => setTimeout(r, 60))`)
       }
 
-      // 2. Adjust reasoning effort slider from medium -> high while running (index 3 = 'high').
+      // 2. Adjust reasoning effort slider from medium -> high while running (index 2 = 'high', stops: low/medium/high/xhigh).
       const afterEffort = await cdp.evalJson(`(async () => {
         const slider = document.querySelector('[role="dialog"][aria-label="提供方和模型"] input[type="range"]')
+        const minBefore = slider.min
+        const maxBefore = slider.max
+        const valueBefore = slider.value
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
-        setter.call(slider, '3')
+        setter.call(slider, '2')
         slider.dispatchEvent(new Event('input', { bubbles: true }))
         slider.dispatchEvent(new Event('change', { bubbles: true }))
         await new Promise(r => setTimeout(r, 60))
         return {
+          minBefore,
+          maxBefore,
+          valueBefore,
           triggerText: document.querySelector('button.cx-model-trigger:not(.cx-trigger-icon-only) .cx-model-trigger-label')?.textContent,
           effortCurrent: document.querySelector('.cx-model-effort-current')?.textContent,
           state: window.__GET_STATE__(),
         }
       })()`)
 
+      assert.equal(afterEffort.minBefore, '0')
+      assert.equal(
+        afterEffort.maxBefore,
+        '3',
+        'slider must have 4 real stops (low/medium/high/xhigh) with no blank stop',
+      )
+      assert.equal(afterEffort.valueBefore, '1', 'medium must sit at index 1')
       assert.equal(afterEffort.triggerText, 'GPT-5.4 · 高')
       assert.equal(afterEffort.effortCurrent, '高')
       assert.equal(afterEffort.state.selection.effort, 'high')
@@ -673,7 +686,13 @@ test(
             },
             hostId: 'h-fm',
             label: 'fm-1dfff787aee618c2e446c911/aiden/aiden-fengzili-4188/gpt-6.1-sol',
-            features: ['creation-settings/v1', 'reasoning-effort/low', 'reasoning-effort/high'],
+            features: [
+              'creation-settings/v1',
+              'reasoning-effort/low',
+              'reasoning-effort/medium',
+              'reasoning-effort/high',
+              'default-reasoning-effort/low',
+            ],
           },
         ]
         window.__SET_SCENARIO__({
@@ -689,11 +708,15 @@ test(
         await new Promise(r => setTimeout(r, 80))
         const dialog = document.querySelector('[role="dialog"][aria-label="提供方和模型"]')
         const disclosure = dialog?.querySelector('[data-model-disclosure="true"]')
+        const slider = dialog?.querySelector('input[type="range"]')
         const collapsedText = dialog?.textContent ?? ''
         const triggerLabel = document.querySelector('button.cx-model-trigger:not(.cx-trigger-icon-only) .cx-model-trigger-label')?.textContent
         const disclosureLabel = disclosure?.querySelector('.cx-model-disclosure-label')?.textContent
         const disclosureMeta = disclosure?.querySelector('.cx-model-disclosure-meta')?.textContent
         const effortCurrent = dialog?.querySelector('.cx-model-effort-current')?.textContent ?? null
+        const sliderValue = slider?.value ?? null
+        const sliderMax = slider?.max ?? null
+        const selectionEffortUnset = window.__GET_STATE__().selection.effort ?? null
 
         disclosure.click()
         await new Promise(r => setTimeout(r, 80))
@@ -702,11 +725,26 @@ test(
           account: el.querySelector('.cx-model-option-account')?.textContent ?? null,
           title: el.getAttribute('title'),
         }))
+
+        // Select gpt-6.1-sol which advertises default-reasoning-effort/low.
+        dialog.querySelectorAll('[role="menuitemradio"]')[2].click()
+        await new Promise(r => setTimeout(r, 80))
+        const solSlider = dialog?.querySelector('input[type="range"]')
+        const solEffortCurrent = dialog?.querySelector('.cx-model-effort-current')?.textContent ?? null
+        const solSliderValue = solSlider?.value ?? null
+        const solSelectionEffort = window.__GET_STATE__().selection.effort ?? null
+
         return {
           triggerLabel,
           disclosureLabel,
           disclosureMeta,
           effortCurrent,
+          sliderValue,
+          sliderMax,
+          selectionEffortUnset,
+          solEffortCurrent,
+          solSliderValue,
+          solSelectionEffort,
           hasProviderDefaultText: collapsedText.includes('提供方默认设置'),
           hasContinuationHintText: collapsedText.includes('将在下次发送创建接续会话时应用'),
           options,
@@ -716,7 +754,21 @@ test(
       assert.equal(fmState.triggerLabel, 'gpt-6.1-terra (fengzili-4188)')
       assert.equal(fmState.disclosureLabel, 'gpt-6.1-terra')
       assert.equal(fmState.disclosureMeta, 'fengzili-4188')
-      assert.equal(fmState.effortCurrent, null, 'provider default effort must omit top-right effort label')
+      assert.equal(
+        fmState.effortCurrent,
+        '中',
+        'unset effort with no default feature must display fallback medium label',
+      )
+      assert.equal(fmState.sliderValue, '1', 'slider thumb must align with fallback medium stop (index 1)')
+      assert.equal(fmState.sliderMax, '2', '3 advertised levels must yield 3 stops (0..2) with no blank stop')
+      assert.equal(
+        fmState.selectionEffortUnset,
+        null,
+        'displaying effective default must not fabricate selection.effort',
+      )
+      assert.equal(fmState.solEffortCurrent, '低', 'default-reasoning-effort/low must display 低 in header')
+      assert.equal(fmState.solSliderValue, '0', 'default-reasoning-effort/low must place slider thumb at index 0 (low)')
+      assert.equal(fmState.solSelectionEffort, null, 'switching to gpt-6.1-sol must keep selection.effort unset')
       assert.equal(fmState.hasProviderDefaultText, false, '提供方默认设置 must not appear in popover')
       assert.equal(fmState.hasContinuationHintText, false, '将在下次发送创建接续会话时应用 must not appear in popover')
       assert.deepEqual(

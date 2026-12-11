@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import ts from 'typescript'
 import './source-imports.mjs'
 
 const { key } = await import('../src/session.ts')
@@ -46,22 +45,7 @@ const {
 } = await import('../src/session-cache.ts')
 
 async function loadResolveDefaultExternalTarget() {
-  const source = await readFile(new URL('../src/pending-target-bar.tsx', import.meta.url), 'utf8')
-  const runtimeUrl = new URL('../src/runtime-targets.ts', import.meta.url).href
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.ESNext,
-      target: ts.ScriptTarget.ES2022,
-      jsx: ts.JsxEmit.ReactJSX,
-      jsxImportSource: 'cordisx/react',
-    },
-  }).outputText
-  const start = compiled.indexOf('export function resolveDefaultExternalTarget')
-  const end = compiled.indexOf('export function useChatTargetState')
-  const snippet = `import { isLocalRuntimeTarget, pickDefaultTarget } from '${runtimeUrl}';\n${
-    compiled.slice(start, end)
-  }`
-  const mod = await import(`data:text/javascript;base64,${Buffer.from(snippet).toString('base64')}`)
+  const mod = await import('../src/pending-target-bar.tsx')
   return mod.resolveDefaultExternalTarget
 }
 

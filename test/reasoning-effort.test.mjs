@@ -29,6 +29,7 @@ async function loadReasoningHelpers() {
 }
 
 const {
+  advertisedDefaultEffort,
   advertisedEfforts,
   buildReasoningSliderOptions,
   configureSessionFastMode,
@@ -41,6 +42,7 @@ const {
   resolveChatEffortPolicy,
   resolveChatFastPolicy,
   resolveCreateFastPolicy,
+  resolveDisplayedReasoningEffort,
   restoreRememberedEffort,
 } = await loadReasoningHelpers()
 
@@ -512,23 +514,92 @@ test('reconcileSelectionOnChatRead preserves unsent target and effort choices ac
   )
 })
 
-test('buildReasoningSliderOptions preserves provider default first and appends Host-advertised effort levels', () => {
+test('buildReasoningSliderOptions builds stops strictly from Host-advertised effort levels with no blank default stop', () => {
   const t = key => ({
     'provider.default': '提供方默认设置',
     'effort.low': '低',
+    'effort.medium': '中',
     'effort.high': '高',
     'effort.max': '最高',
     'effort.ultra': '极致',
   }[key] ?? key)
   assert.deepEqual(buildReasoningSliderOptions([], t), [])
-  assert.deepEqual(buildReasoningSliderOptions(['low', 'high', 'max', 'ultra', 'custom-max'], t), [
-    { value: '', label: '提供方默认设置' },
+  const options = buildReasoningSliderOptions(['low', 'high', 'max', 'ultra', 'custom-max'], t)
+  assert.deepEqual(options, [
     { value: 'low', label: '低' },
     { value: 'high', label: '高' },
     { value: 'max', label: '最高' },
     { value: 'ultra', label: '极致' },
     { value: 'custom-max', label: 'custom-max' },
   ])
+  assert.equal(options.some(option => option.value === ''), false)
+})
+
+test('advertisedDefaultEffort and resolveDisplayedReasoningEffort validate Host defaults and pick sensible display fallbacks', () => {
+  const sol = {
+    features: [
+      'creation-settings/v1',
+      'reasoning-effort/low',
+      'reasoning-effort/medium',
+      'reasoning-effort/high',
+      'default-reasoning-effort/low',
+    ],
+  }
+  const flash = {
+    features: [
+      'creation-settings/v1',
+      'reasoning-effort/low',
+      'reasoning-effort/medium',
+      'reasoning-effort/high',
+      'default-reasoning-effort/high',
+    ],
+  }
+  const invalidDefault = {
+    features: [
+      'creation-settings/v1',
+      'reasoning-effort/low',
+      'reasoning-effort/high',
+      'default-reasoning-effort/xhigh',
+    ],
+  }
+  const noDefault = {
+    features: ['creation-settings/v1', 'reasoning-effort/low', 'reasoning-effort/medium', 'reasoning-effort/high'],
+  }
+
+  assert.equal(advertisedDefaultEffort(sol), 'low')
+  assert.equal(advertisedDefaultEffort(flash), 'high')
+  assert.equal(advertisedDefaultEffort(sol, ['medium', 'high']), undefined)
+  assert.equal(advertisedDefaultEffort(invalidDefault), undefined)
+  assert.equal(advertisedDefaultEffort(noDefault), undefined)
+  assert.equal(advertisedDefaultEffort(undefined), undefined)
+
+  // Explicit value always wins over advertised default.
+  assert.equal(
+    resolveDisplayedReasoningEffort({ value: 'high', efforts: ['low', 'medium', 'high'], defaultEffort: 'low' }),
+    'high',
+  )
+  // Unset value uses validated defaultEffort when present.
+  assert.equal(
+    resolveDisplayedReasoningEffort({ value: '', efforts: ['low', 'medium', 'high'], defaultEffort: 'low' }),
+    'low',
+  )
+  assert.equal(
+    resolveDisplayedReasoningEffort({ value: undefined, efforts: ['low', 'medium', 'high'], defaultEffort: 'high' }),
+    'high',
+  )
+  // Without defaultEffort, falls back to 'medium' if supported, otherwise first advertised effort.
+  assert.equal(
+    resolveDisplayedReasoningEffort({ value: '', efforts: ['low', 'medium', 'high'] }),
+    'medium',
+  )
+  assert.equal(
+    resolveDisplayedReasoningEffort({ value: '', efforts: ['low', 'high'] }),
+    'low',
+  )
+  assert.equal(
+    resolveDisplayedReasoningEffort({ value: '', efforts: [] }),
+    undefined,
+  )
 })
 
 test('Fast mode policy fails closed unless explicitly advertised and genuinely writable', () => {

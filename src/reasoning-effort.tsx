@@ -5,6 +5,7 @@ import { ComposerReasoningSlider, type HostReasoningSliderOption } from './host-
 import type { Copy, CopyKey } from './locales.js'
 
 const EFFORT_PREFIX = 'reasoning-effort/'
+const DEFAULT_EFFORT_PREFIX = 'default-reasoning-effort/'
 
 const KNOWN_EFFORT_KEYS: Readonly<Record<string, CopyKey>> = {
   none: 'effort.none',
@@ -90,6 +91,45 @@ export function advertisedEfforts(model: Pick<CordisXModelDescriptor, 'features'
 export function creationEfforts(model: Pick<CordisXModelDescriptor, 'features'> | undefined): readonly string[] {
   if (!model?.features?.includes('creation-settings/v1')) return []
   return advertisedEfforts(model)
+}
+
+/**
+ * Read the Host-advertised default reasoning effort from `default-reasoning-effort/<level>`,
+ * validated against the model's supported effort levels.
+ */
+export function advertisedDefaultEffort(
+  model: Pick<CordisXModelDescriptor, 'features'> | undefined,
+  allowedEfforts?: readonly string[],
+): string | undefined {
+  const features = model?.features
+  if (!features?.length) return undefined
+  const supported = allowedEfforts ?? advertisedEfforts(model)
+  if (supported.length === 0) return undefined
+  for (const feature of features) {
+    if (!feature.startsWith(DEFAULT_EFFORT_PREFIX)) continue
+    const level = feature.slice(DEFAULT_EFFORT_PREFIX.length).trim()
+    if (level && supported.includes(level)) return level
+  }
+  return undefined
+}
+
+/**
+ * Resolve the effective effort level displayed by the slider thumb and header label:
+ * - Explicit user/session effort always wins.
+ * - When unset, display the model's advertised default effort if supported.
+ * - Otherwise fall back to `'medium'` if supported, else the first advertised effort.
+ */
+export function resolveDisplayedReasoningEffort(input: {
+  readonly value?: string
+  readonly efforts: readonly string[]
+  readonly defaultEffort?: string
+}): string | undefined {
+  const explicit = input.value?.trim()
+  if (explicit) return explicit
+  if (input.efforts.length === 0) return undefined
+  if (input.defaultEffort && input.efforts.includes(input.defaultEffort)) return input.defaultEffort
+  if (input.efforts.includes('medium')) return 'medium'
+  return input.efforts[0]
 }
 
 /** Read optional Host-projected fastMode boolean without fabricating missing values. */
@@ -251,21 +291,19 @@ export function preserveCompatibleEffort(
   return advertisedEfforts(model).includes(currentEffort) ? currentEffort : undefined
 }
 
-/** Build ordered slider stops preserving Provider default (`''`) followed by Host-advertised effort levels. */
+/** Build ordered slider stops strictly from Host-advertised effort levels. */
 export function buildReasoningSliderOptions(
   efforts: readonly string[],
   t: Copy,
 ): readonly HostReasoningSliderOption[] {
   if (efforts.length === 0) return []
-  return [
-    { value: '', label: t('provider.default') },
-    ...efforts.map(level => ({ value: level, label: effortDisplayLabel(level, t) })),
-  ]
+  return efforts.map(level => ({ value: level, label: effortDisplayLabel(level, t) }))
 }
 
 export function ReasoningEffortSection({
   t,
   efforts,
+  defaultEffort,
   value,
   disabled = false,
   pending = false,
@@ -276,6 +314,7 @@ export function ReasoningEffortSection({
 }: {
   readonly t: Copy
   readonly efforts: readonly string[]
+  readonly defaultEffort?: string
   readonly value: string
   readonly disabled?: boolean
   readonly pending?: boolean
@@ -286,9 +325,10 @@ export function ReasoningEffortSection({
 }) {
   const showFast = Boolean(fast?.supported && fast.writable)
   const sliderOptions = buildReasoningSliderOptions(efforts, t)
-  if (sliderOptions.length === 0 && !showFast && !note && !fastNote && !value) return null
+  const displayedValue = resolveDisplayedReasoningEffort({ value, efforts, defaultEffort })
+  if (sliderOptions.length === 0 && !showFast && !note && !fastNote && !displayedValue) return null
 
-  const currentLabel = value ? effortDisplayLabel(value, t) : undefined
+  const currentLabel = displayedValue ? effortDisplayLabel(displayedValue, t) : undefined
   const fastState: FastToggleState = fast?.state ?? 'unknown'
   const fastEnabled = showFast && fastState === 'on'
   const fastPending = showFast && fast?.pending === true
@@ -303,7 +343,7 @@ export function ReasoningEffortSection({
 
   return (
     <div className='cx-model-effort-section'>
-      {(sliderOptions.length > 0 || value) && (
+      {(sliderOptions.length > 0 || displayedValue) && (
         <div className='cx-model-effort-header'>
           <span className='cx-model-effort-title'>{t('effort')}</span>
           {currentLabel && <span className='cx-model-effort-current'>{currentLabel}</span>}
@@ -331,7 +371,7 @@ export function ReasoningEffortSection({
               className='cx-model-effort-slider'
               aria-label={t('effort')}
               options={sliderOptions}
-              value={value}
+              value={displayedValue ?? ''}
               disabled={disabled}
               pending={pending}
               fast={fastEnabled}
