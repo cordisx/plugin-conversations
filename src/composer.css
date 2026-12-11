@@ -301,7 +301,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  max-width: 14rem;
+  max-width: 16rem;
 }
 .cx-trigger-icon-only {
   padding-inline: 6px;

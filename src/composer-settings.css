@@ -1,6 +1,6 @@
 .cx-model-menu-collapsible {
   gap: 4px;
-  width: min(17.5rem, calc(100vw - 1rem));
+  width: min(21rem, calc(100vw - 1rem));
   padding: 6px;
 }
 .cx-model-disclosure {
@@ -39,11 +39,43 @@
   width: 18px;
   height: 18px;
 }
+.cx-model-disclosure-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
 .cx-model-disclosure-label {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.cx-model-disclosure-meta,
+.cx-model-option-account {
+  flex: 0 1 auto;
+  max-width: 44%;
+  min-width: 0;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  color: var(--cx-muted, inherit);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cx-model-option-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
 }
 .cx-model-disclosure-chevron {
   display: block;

@@ -61,7 +61,7 @@ export function hasHostSearchableMenu(): boolean {
 }
 
 /** Filter menu items using order-independent multi-term substring matching while preserving catalog order. */
-export function filterMenuItems<Item extends Pick<SearchableMenuItem, 'id' | 'label' | 'searchText'>>(
+export function filterMenuItems<Item extends Pick<SearchableMenuItem, 'id' | 'label' | 'description' | 'searchText'>>(
   items: readonly Item[],
   query: string,
   locale?: string,
@@ -70,9 +70,12 @@ export function filterMenuItems<Item extends Pick<SearchableMenuItem, 'id' | 'la
   const terms = normalizedQuery.split(/\s+/u).filter(Boolean)
   if (terms.length === 0) return items
   return items.filter(item => {
-    const candidates = [item.label, item.id, ...(item.searchText ?? [])].map(value =>
-      locale ? value.toLocaleLowerCase(locale) : value.toLowerCase()
-    )
+    const candidates = [
+      item.label,
+      item.id,
+      ...(item.description ? [item.description] : []),
+      ...(item.searchText ?? []),
+    ].map(value => (locale ? value.toLocaleLowerCase(locale) : value.toLowerCase()))
     return terms.every(term => candidates.some(value => value.includes(term)))
   })
 }
@@ -243,7 +246,10 @@ function CollapsibleModelMenu(props: SearchableMenuProps & { readonly selectedIt
             }}
           >
             <span className='cx-model-disclosure-leading' aria-hidden='true'>{selectedItem.leading}</span>
-            <span className='cx-model-disclosure-label'>{selectedItem.label}</span>
+            <span className='cx-model-disclosure-main'>
+              <span className='cx-model-disclosure-label'>{selectedItem.label}</span>
+              {selectedItem.description && <span className='cx-model-disclosure-meta'>{selectedItem.description}</span>}
+            </span>
             <DisclosureChevron />
           </button>
           {expanded && (
@@ -302,7 +308,10 @@ function CollapsibleModelMenu(props: SearchableMenuProps & { readonly selectedIt
                       {item.leading}
                       <span className='cx-model-option-name'>{item.label}</span>
                     </span>
-                    {item.selected && <SelectedCheck />}
+                    {item.description && <span className='cx-model-option-account'>{item.description}</span>}
+                    <span className='cx-model-option-check' aria-hidden='true'>
+                      {item.selected ? <SelectedCheck /> : null}
+                    </span>
                   </button>
                 ))}
                 {filteredItems.length === 0 && (
@@ -385,7 +394,10 @@ export function SearchableMenu(props: SearchableMenuProps) {
                   {item.leading}
                   <span className='cx-model-option-name'>{item.label}</span>
                 </span>
-                {item.selected && <SelectedCheck />}
+                {item.description && <span className='cx-model-option-account'>{item.description}</span>}
+                <span className='cx-model-option-check' aria-hidden='true'>
+                  {item.selected ? <SelectedCheck /> : null}
+                </span>
               </button>
             ))}
             {items.length === 0 && <div className='cx-model-option-meta' role='status'>{emptyLabel}</div>}

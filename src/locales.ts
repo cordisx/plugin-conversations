@@ -549,10 +549,6 @@ const strings = {
     '当前会话不支持在线调整推理强度',
     'In-place reasoning effort changes are unavailable for this chat',
   ],
-  'effort.continuation.note': [
-    '将在下次发送创建接续会话时应用',
-    'Applied when creating the continued chat on next send',
-  ],
   'effort.continuation.unavailable': [
     '所选接续目标不支持配置推理强度',
     'Selected continuation target does not support configuring reasoning effort',

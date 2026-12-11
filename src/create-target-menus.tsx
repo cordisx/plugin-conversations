@@ -3,6 +3,7 @@ import type { RefObject } from 'cordisx/react'
 import { ModelGlyph, ProviderGlyph, type ProviderIconMap, resolveServiceDisplayLabel } from './brand-icons.js'
 import { type Choices, defaults } from './create-settings.js'
 import type { Copy } from './locales.js'
+import { buildProviderModelDisplayMap, formatDescriptorModelDisplay, formatModelTriggerLabel } from './model-display.js'
 import { modelTriggerDisplay, ReasoningEffortSection, resolveCreateFastPolicy } from './reasoning-effort.js'
 import { pickDefaultTarget, type RuntimeTarget } from './runtime-targets.js'
 import { SearchableMenu, type SearchableMenuItem } from './searchable-menu.js'
@@ -75,8 +76,18 @@ export function CreateTargetMenus({
   providerBtnRef,
   modelBtnRef,
 }: Props) {
-  const modelButtonText = selectedModel
-    ? modelTriggerDisplay(selectedModel.label, choices.effort || undefined, t)
+  const modelDisplayCatalog = buildProviderModelDisplayMap(filteredModels)
+  const selectedModelDisplay = selectedModel
+    ? (modelDisplayCatalog.byKey.get(
+      JSON.stringify([selectedModel.hostId ?? '', selectedModel.ref.providerId, selectedModel.ref.modelId]),
+    ) ?? formatDescriptorModelDisplay(selectedModel))
+    : undefined
+  const modelButtonText = selectedModelDisplay
+    ? modelTriggerDisplay(
+      formatModelTriggerLabel(selectedModelDisplay, modelDisplayCatalog.ambiguousModelNames),
+      choices.effort || undefined,
+      t,
+    )
     : t('choose')
   const fastPolicy = resolveCreateFastPolicy(selectedModel)
   const activeServiceEntry = activeServiceId ? services.find(s => s.id === activeServiceId) : undefined
@@ -125,19 +136,22 @@ export function CreateTargetMenus({
   const modelMenuItems: readonly SearchableMenuItem[] = filteredModels.map(m => {
     const refKey = selectionKey(m)
     const isSelected = refKey === chosen || JSON.stringify(m.ref) === chosen
-    const fullIdentity = `${m.label} (${m.ref.providerId} / ${m.ref.modelId})`
+    const formatted = modelDisplayCatalog.byKey.get(
+      JSON.stringify([m.hostId ?? '', m.ref.providerId, m.ref.modelId]),
+    ) ?? formatDescriptorModelDisplay(m)
     return {
       id: refKey,
-      label: m.label,
-      searchText: [m.ref.modelId, m.ref.providerId, m.hostId],
-      title: fullIdentity,
-      'aria-label': fullIdentity,
+      label: formatted.modelName,
+      ...(formatted.account ? { description: formatted.account } : {}),
+      searchText: [...formatted.searchTerms, m.hostId],
+      title: formatted.fullIdentity,
+      'aria-label': formatted.fullIdentity,
       selected: isSelected,
       leading: (
         <ModelGlyph
           providerId={m.ref.providerId}
           modelId={m.ref.modelId}
-          label={m.label}
+          label={formatted.modelName}
           size={16}
         />
       ),
@@ -250,12 +264,10 @@ export function CreateTargetMenus({
             ref={modelBtnRef}
             type='button'
             className='cx-model-trigger'
-            aria-label={selectedModel
-              ? `${t('model')}: ${selectedModel.label} (${selectedModel.ref.providerId} / ${selectedModel.ref.modelId})`
+            aria-label={selectedModelDisplay
+              ? `${t('model')}: ${selectedModelDisplay.fullIdentity}`
               : t('model')}
-            title={selectedModel
-              ? `${selectedModel.label} (${selectedModel.ref.providerId} / ${selectedModel.ref.modelId})`
-              : t('choose')}
+            title={selectedModelDisplay?.fullIdentity ?? t('choose')}
             aria-haspopup='dialog'
             aria-expanded={openMenu === 'model'}
             disabled={busy || filteredModels.length === 0}
@@ -265,7 +277,7 @@ export function CreateTargetMenus({
               <ModelGlyph
                 providerId={selectedModel.ref.providerId}
                 modelId={selectedModel.ref.modelId}
-                label={selectedModel.label}
+                label={selectedModelDisplay?.modelName ?? selectedModel.label}
                 size={16}
               />
             )}

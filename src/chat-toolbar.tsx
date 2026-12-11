@@ -19,6 +19,7 @@ import {
   restoreRememberedEffort,
 } from './reasoning-effort.js'
 import type { Copy } from './locales.js'
+import { buildProviderModelDisplayMap, formatModelDisplay, formatModelTriggerLabel } from './model-display.js'
 import { SearchableMenu, type SearchableMenuItem } from './searchable-menu.js'
 import type { Notebook } from './session.js'
 import type { TargetSelection } from './target-selection.js'
@@ -188,9 +189,13 @@ export function ChatToolbar({
       : false
     if (lastModelPendingIdRef.current === pendingModelId && !stillVisible) return
     lastModelPendingIdRef.current = pendingModelId
+    const pendingModelDisplay = formatModelDisplay({
+      modelId: pendingModelId,
+      providerId: selection?.providerId,
+    }).disambiguatedLabel
     modelPendingToastIdRef.current = pushToast({
       tone: 'warning',
-      message: `${t('model.pending')} ${pendingModelId}`,
+      message: `${t('model.pending')} ${pendingModelDisplay}`,
       dedupeKey: `chat-toolbar:model-pending:${pendingModelId}`,
       durationMs: 8000,
       action: {
@@ -296,8 +301,28 @@ export function ChatToolbar({
       && (!selection.hostId || m.hostId === selection.hostId)
     ))
     : undefined
-  const modelLabel = selectedModel?.label ?? (selection?.modelId || t('choose'))
-  const modelDisplay = modelTriggerDisplay(modelLabel, selection?.effort, t)
+  const modelDisplayCatalog = buildProviderModelDisplayMap(currentProviderModels)
+  const selectedModelDisplay = selectedModel
+    ? (modelDisplayCatalog.byKey.get(
+      JSON.stringify([selectedModel.hostId ?? '', selectedModel.ref.providerId, selectedModel.ref.modelId]),
+    )
+      ?? formatModelDisplay({
+        modelId: selectedModel.ref.modelId,
+        label: selectedModel.label,
+        providerId: selectedModel.ref.providerId,
+      }))
+    : selection?.modelId
+    ? formatModelDisplay({
+      modelId: selection.modelId,
+      providerId: currentProvider,
+    })
+    : undefined
+  const modelLabel = selectedModelDisplay?.modelName ?? t('choose')
+  const modelTriggerText = selectedModelDisplay
+    ? formatModelTriggerLabel(selectedModelDisplay, modelDisplayCatalog.ambiguousModelNames)
+    : t('choose')
+  const modelDisplay = modelTriggerDisplay(modelTriggerText, selection?.effort, t)
+  const selectedModelIdentity = selectedModelDisplay?.fullIdentity
   const effortPolicy = resolveChatEffortPolicy({ chat, model: selectedModel, canControl, running })
   const fastPolicy = resolveChatFastPolicy({ chat, model: selectedModel, canControl, running })
   const fastState = fastMode === true ? 'on' : fastMode === false ? 'off' : 'unknown'
@@ -314,11 +339,7 @@ export function ChatToolbar({
       ? t('fast.busy')
       : undefined)
     : undefined
-  const effortNote = effortPolicy.reasonKey
-    ? t(effortPolicy.reasonKey)
-    : effortPolicy.mode === 'continuation' && effortPolicy.canConfigure
-    ? t('effort.continuation.note')
-    : undefined
+  const effortNote = effortPolicy.reasonKey ? t(effortPolicy.reasonKey) : undefined
 
   const buildTargetSelection = (nextModel: CordisXModelDescriptor, preserveCurrent: boolean): TargetSelection =>
     buildChatTargetSelection({
@@ -368,19 +389,27 @@ export function ChatToolbar({
     const isSelected = selection?.providerId === m.ref.providerId
       && selection.modelId === m.ref.modelId
       && (!selection.hostId || selection.hostId === m.hostId)
-    const fullIdentity = `${m.label} (${m.ref.providerId} / ${m.ref.modelId})`
+    const formatted = modelDisplayCatalog.byKey.get(
+      JSON.stringify([m.hostId ?? '', m.ref.providerId, m.ref.modelId]),
+    )
+      ?? formatModelDisplay({
+        modelId: m.ref.modelId,
+        label: m.label,
+        providerId: m.ref.providerId,
+      })
     return {
       id: JSON.stringify([m.hostId, m.ref]),
-      label: m.label,
-      searchText: [m.ref.modelId, m.ref.providerId, m.hostId],
-      title: fullIdentity,
-      'aria-label': fullIdentity,
+      label: formatted.modelName,
+      ...(formatted.account ? { description: formatted.account } : {}),
+      searchText: [...formatted.searchTerms, m.hostId],
+      title: formatted.fullIdentity,
+      'aria-label': formatted.fullIdentity,
       selected: isSelected,
       leading: (
         <ModelGlyph
           providerId={m.ref.providerId}
           modelId={m.ref.modelId}
-          label={m.label}
+          label={formatted.modelName}
           size={16}
         />
       ),
@@ -563,12 +592,10 @@ export function ChatToolbar({
                   ref={modelBtnRef}
                   type='button'
                   className='cx-model-trigger'
-                  aria-label={selection?.modelId
-                    ? `${t('model')}: ${modelLabel} (${currentProvider} / ${selection.modelId})`
+                  aria-label={selectedModelIdentity
+                    ? `${t('model')}: ${selectedModelIdentity}`
                     : t('model')}
-                  title={selection?.modelId
-                    ? `${modelLabel} (${currentProvider} / ${selection.modelId})`
-                    : t('choose')}
+                  title={selectedModelIdentity ?? t('choose')}
                   aria-haspopup='dialog'
                   aria-expanded={openMenu === 'model'}
                   disabled={busy || !chat}
@@ -583,7 +610,10 @@ export function ChatToolbar({
               content={
                 <div className='cx-model-pending-popover' role='status'>
                   <span className='cx-model-pending-text'>
-                    {t('model.pending')} {book.data.modelChange.modelId}
+                    {t('model.pending')} {formatModelDisplay({
+                      modelId: book.data.modelChange.modelId,
+                      providerId: currentProvider,
+                    }).disambiguatedLabel}
                   </span>
                   <Button
                     variant='secondary'
@@ -645,12 +675,10 @@ export function ChatToolbar({
                   ref={modelBtnRef}
                   type='button'
                   className='cx-model-trigger'
-                  aria-label={selection?.modelId
-                    ? `${t('model')}: ${modelLabel} (${currentProvider} / ${selection.modelId})`
+                  aria-label={selectedModelIdentity
+                    ? `${t('model')}: ${selectedModelIdentity}`
                     : t('model')}
-                  title={selection?.modelId
-                    ? `${modelLabel} (${currentProvider} / ${selection.modelId})`
-                    : t('choose')}
+                  title={selectedModelIdentity ?? t('choose')}
                   aria-haspopup='dialog'
                   aria-expanded={openMenu === 'model'}
                   disabled={busy || !chat || !currentProviderModels.length}

@@ -288,7 +288,7 @@ export function ReasoningEffortSection({
   const sliderOptions = buildReasoningSliderOptions(efforts, t)
   if (sliderOptions.length === 0 && !showFast && !note && !fastNote && !value) return null
 
-  const currentLabel = value ? effortDisplayLabel(value, t) : t('provider.default')
+  const currentLabel = value ? effortDisplayLabel(value, t) : undefined
   const fastState: FastToggleState = fast?.state ?? 'unknown'
   const fastEnabled = showFast && fastState === 'on'
   const fastPending = showFast && fast?.pending === true
@@ -306,7 +306,7 @@ export function ReasoningEffortSection({
       {(sliderOptions.length > 0 || value) && (
         <div className='cx-model-effort-header'>
           <span className='cx-model-effort-title'>{t('effort')}</span>
-          <span className='cx-model-effort-current'>{currentLabel}</span>
+          {currentLabel && <span className='cx-model-effort-current'>{currentLabel}</span>}
         </div>
       )}
       {(sliderOptions.length > 0 || showFast) && (
