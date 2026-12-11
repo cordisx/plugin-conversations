@@ -89,6 +89,7 @@ import { createRoot } from 'react-dom/client'
 import ${p('src/conversation.css')}
 import ${p('src/composer.css')}
 import ${p('src/composer-settings.css')}
+import ${p('src/model-picker-actions.css')}
 import { ChatToolbar } from ${p('src/chat-toolbar.tsx')}
 import { ChatComposerPrimaryAction } from ${p('src/chat-composer-controls.tsx')}
 import { messages } from ${p('src/locales.ts')}

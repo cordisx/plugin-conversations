@@ -7,6 +7,7 @@ import type {
 } from './native-session-metadata.js'
 import { readNativeSessionMetadata } from './native-session-metadata.js'
 import type { OrganizationState } from './organization.js'
+import type { ModelPreferencesState } from './model-preferences.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import { key, type Ref } from './session.js'
 import { reconcileHostTurns } from './turn-reconciliation.js'
@@ -16,6 +17,9 @@ export const CHAT_TURNS_PAGE_LIMIT = 30
 
 const CATALOG_STORAGE_PREFIX = 'cordisx.conversations.swr.catalog.v1:'
 const CHATS_STORAGE_PREFIX = 'cordisx.conversations.swr.chats.v1:'
+const MODEL_PREFERENCES_STORAGE_KEY = 'cordisx.conversations.model-preferences.v1'
+const MODEL_PINNED_FEATURE = 'model-pinned/v1'
+const MODEL_FAVORITE_FEATURE = 'model-favorite/v1'
 const MAX_CACHED_SESSIONS = 80
 const MAX_PERSISTED_RUNTIME_TARGETS = 120
 const MAX_PERSISTED_MODELS = 160
@@ -118,28 +122,68 @@ export function readCachedCatalogSnapshot(hostId?: string): CachedCatalogSnapsho
   }
 }
 
+function readStoredModelPrefs(): ModelPreferencesState | undefined {
+  const storage = safeStorage()
+  if (!storage) return undefined
+  try {
+    const raw = storage.getItem(MODEL_PREFERENCES_STORAGE_KEY)
+    if (!raw) return undefined
+    const parsed = JSON.parse(raw) as Partial<ModelPreferencesState>
+    if (!parsed || typeof parsed !== 'object') return undefined
+    return {
+      pinned: parsed.pinned && typeof parsed.pinned === 'object' ? parsed.pinned : {},
+      pinnedOrder: Array.isArray(parsed.pinnedOrder) ? parsed.pinnedOrder : [],
+      hidden: Array.isArray(parsed.hidden) ? parsed.hidden : [],
+    }
+  } catch {
+    return undefined
+  }
+}
+
+function isPrioritizedCachedModel(
+  model: Pick<CordisXModelDescriptor, 'ref' | 'features'>,
+  prefs?: ModelPreferencesState,
+): boolean {
+  const k = JSON.stringify([model.ref.providerId.trim(), model.ref.modelId.trim()])
+  const override = prefs?.pinned[k]
+  if (override !== undefined) return override === true
+  const features = model.features
+  return Array.isArray(features)
+    && (features.includes(MODEL_PINNED_FEATURE) || features.includes(MODEL_FAVORITE_FEATURE))
+}
+
 /**
  * Bound persisted runtime targets without dropping any runtime: round-robin across
- * distinct `runtimeId` buckets (default models first per runtime) so cold SWR
- * hydration always surfaces every ready runtime rather than only the first one.
+ * distinct `runtimeId` buckets (default and pinned/favorited models first per runtime)
+ * so cold SWR hydration always surfaces every ready runtime and prioritized models.
  */
 export function boundPersistedRuntimeTargets(
   targets: readonly RuntimeTarget[],
   max = MAX_PERSISTED_RUNTIME_TARGETS,
+  prefs?: ModelPreferencesState,
 ): readonly RuntimeTarget[] {
   if (targets.length <= max) return targets
-  const buckets = new Map<string, RuntimeTarget[]>()
+  const resolvedPrefs = prefs ?? readStoredModelPrefs()
+  const buckets = new Map<
+    string,
+    {
+      readonly defaults: RuntimeTarget[]
+      readonly pinned: RuntimeTarget[]
+      readonly regular: RuntimeTarget[]
+    }
+  >()
   for (const target of targets) {
     const id = target.runtimeId || 'unknown'
-    let list = buckets.get(id)
-    if (!list) {
-      list = []
-      buckets.set(id, list)
+    let bucket = buckets.get(id)
+    if (!bucket) {
+      bucket = { defaults: [], pinned: [], regular: [] }
+      buckets.set(id, bucket)
     }
-    if (target.model.isDefault) list.unshift(target)
-    else list.push(target)
+    if (target.model.isDefault) bucket.defaults.push(target)
+    else if (isPrioritizedCachedModel(target.model, resolvedPrefs)) bucket.pinned.push(target)
+    else bucket.regular.push(target)
   }
-  const queues = [...buckets.values()]
+  const queues = [...buckets.values()].map(bucket => [...bucket.defaults, ...bucket.pinned, ...bucket.regular])
   const selected: RuntimeTarget[] = []
   let index = 0
   while (selected.length < max) {
@@ -161,8 +205,10 @@ function boundPersistedModels(
   models: readonly CordisXModelDescriptor[],
   persistedTargets: readonly RuntimeTarget[],
   max = MAX_PERSISTED_MODELS,
+  prefs?: ModelPreferencesState,
 ): readonly CordisXModelDescriptor[] {
   if (models.length <= max) return models
+  const resolvedPrefs = prefs ?? readStoredModelPrefs()
   const seen = new Set<string>()
   const result: CordisXModelDescriptor[] = []
   const pushModel = (model: CordisXModelDescriptor) => {
@@ -172,6 +218,10 @@ function boundPersistedModels(
     result.push(model)
   }
   for (const target of persistedTargets) pushModel(target.model)
+  for (const model of models) {
+    if (result.length >= max) break
+    if (model.isDefault || isPrioritizedCachedModel(model, resolvedPrefs)) pushModel(model)
+  }
   for (const model of models) {
     if (result.length >= max) break
     pushModel(model)
