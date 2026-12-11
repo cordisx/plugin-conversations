@@ -18,8 +18,26 @@ import {
 export const INITIAL_READBACK_POLL_MS = 850
 export const ACTIVE_TURN_POLL_MS = 1500
 export const IDLE_POLL_MS = 10_000
+export const STREAM_SILENCE_FALLBACK_MS = 6_000
 
 const AUTH_DENIED_CODES = new Set(['permission-denied', 'permission-undeclared', 'permission-scope-denied'])
+
+export function isStreamActivelyFlowing(input: {
+  readonly streamConnected: boolean
+  readonly lastStreamEventAt?: number
+  readonly now?: number
+  readonly silenceWindowMs?: number
+}): boolean {
+  if (!input.streamConnected) return false
+  const lastEventAt = input.lastStreamEventAt
+  if (typeof lastEventAt !== 'number' || !Number.isFinite(lastEventAt) || lastEventAt <= 0) {
+    return false
+  }
+  const windowMs = input.silenceWindowMs ?? STREAM_SILENCE_FALLBACK_MS
+  if (windowMs <= 0) return false
+  const now = input.now ?? Date.now()
+  return now - lastEventAt < windowMs
+}
 
 export type PollSessionOnceOutcome =
   | { readonly status: 'read'; readonly chat: CordisXSessionProjection; readonly usedFallback: boolean }
@@ -134,6 +152,10 @@ export function useLiveSessionPoll(input: {
   readonly awaitingInitialTurnReadback: boolean
   readonly allowAuthorizedReadFallback: boolean
   readonly streamConnected?: boolean
+  readonly streamActive?: boolean
+  readonly lastStreamEventAtRef?: RefObject<number>
+  readonly streamSilenceFallbackMs?: number
+  readonly now?: () => number
   readonly actionsRef: RefObject<SessionActions>
   readonly aliveRef: RefObject<boolean>
   readonly beginReadTicket: () => ReturnType<ProjectedReadGate['beginRead']>
@@ -159,6 +181,10 @@ export function useLiveSessionPoll(input: {
     awaitingInitialTurnReadback,
     allowAuthorizedReadFallback,
     streamConnected = false,
+    streamActive,
+    lastStreamEventAtRef,
+    streamSilenceFallbackMs = STREAM_SILENCE_FALLBACK_MS,
+    now = Date.now,
     actionsRef,
     aliveRef,
     beginReadTicket,
@@ -169,19 +195,56 @@ export function useLiveSessionPoll(input: {
     sync,
   } = input
   const fallbackDisabledRef = useRef(false)
-  const callbacksRef = useRef({ beginReadTicket, acceptRead, onReadSucceeded, prepareQueuedSend, showError, sync })
-  callbacksRef.current = { beginReadTicket, acceptRead, onReadSucceeded, prepareQueuedSend, showError, sync }
+  const callbacksRef = useRef({
+    beginReadTicket,
+    acceptRead,
+    onReadSucceeded,
+    prepareQueuedSend,
+    showError,
+    sync,
+    now,
+  })
+  callbacksRef.current = {
+    beginReadTicket,
+    acceptRead,
+    onReadSucceeded,
+    prepareQueuedSend,
+    showError,
+    sync,
+    now,
+  }
+  const streamFlowing = streamConnected && (
+    streamActive !== undefined
+      ? streamActive
+      : isStreamActivelyFlowing({
+        streamConnected,
+        lastStreamEventAt: lastStreamEventAtRef?.current,
+        now: now(),
+        silenceWindowMs: streamSilenceFallbackMs,
+      })
+  )
 
   useEffect(() => {
     fallbackDisabledRef.current = false
   }, [target.providerId, target.remoteSessionId])
 
   useEffect(() => {
-    if (streamConnected || !book || (!chat && !awaitingInitialTurnReadback)) return
+    if (streamFlowing || !book || (!chat && !awaitingInitialTurnReadback)) return
     let ended = false
     let stopped = false
     const tick = async () => {
       if (ended || stopped || !aliveRef.current || document.visibilityState === 'hidden') return
+      if (
+        streamConnected
+        && isStreamActivelyFlowing({
+          streamConnected,
+          lastStreamEventAt: lastStreamEventAtRef?.current,
+          now: callbacksRef.current.now(),
+          silenceWindowMs: streamSilenceFallbackMs,
+        })
+      ) {
+        return
+      }
       try {
         const ticket = callbacksRef.current.beginReadTicket()
         const result = await pollSessionOnce({
@@ -256,6 +319,8 @@ export function useLiveSessionPoll(input: {
     awaitingInitialTurnReadback,
     allowAuthorizedReadFallback,
     streamConnected,
+    streamFlowing,
+    streamSilenceFallbackMs,
   ])
 }
 
@@ -267,6 +332,10 @@ export type UseLiveSessionTurnInput = {
   readonly chat: PaginatedSessionProjection | undefined
   readonly initialLiveTurn?: InitialLiveTurnHandoff
   readonly streamConnected?: boolean
+  readonly streamActive?: boolean
+  readonly lastStreamEventAtRef?: RefObject<number>
+  readonly streamSilenceFallbackMs?: number
+  readonly now?: () => number
   readonly streamedChat?: PaginatedSessionProjection
   readonly actionsRef: RefObject<SessionActions>
   readonly aliveRef: RefObject<boolean>
@@ -337,6 +406,10 @@ export function useLiveSessionTurn(input: UseLiveSessionTurnInput) {
     chat,
     initialLiveTurn,
     streamConnected = false,
+    streamActive,
+    lastStreamEventAtRef,
+    streamSilenceFallbackMs,
+    now,
     streamedChat,
     actionsRef,
     aliveRef,
@@ -407,6 +480,10 @@ export function useLiveSessionTurn(input: UseLiveSessionTurnInput) {
     awaitingInitialTurnReadback,
     allowAuthorizedReadFallback: initialReadOk,
     streamConnected,
+    streamActive,
+    lastStreamEventAtRef,
+    streamSilenceFallbackMs,
+    now,
     actionsRef,
     aliveRef,
     beginReadTicket: input.beginReadTicket,

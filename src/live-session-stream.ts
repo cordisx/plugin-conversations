@@ -1,7 +1,12 @@
 import type { CordisXPlatform, CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/contracts'
 import { type Dispatch, type RefObject, type SetStateAction, useEffect, useRef, useState } from 'cordisx/react'
 import type { ProjectedReadGate } from './archived-sessions.js'
-import { useLiveSessionTurn, type UseLiveSessionTurnInput } from './live-session-poll.js'
+import {
+  isStreamActivelyFlowing,
+  STREAM_SILENCE_FALLBACK_MS,
+  useLiveSessionTurn,
+  type UseLiveSessionTurnInput,
+} from './live-session-poll.js'
 import {
   applySessionStatusEventToList,
   applyStreamEventToProjection,
@@ -155,7 +160,12 @@ export type UseLiveSessionStreamInput<T extends CordisXSessionProjection = Cordi
   ) => Promise<CordisXSessionProjection>
   readonly sync: () => void
   readonly readPaginatedFn?: typeof readTaskPaginated
+  readonly streamSilenceFallbackMs?: number
+  readonly now?: () => number
 }
+
+const MAX_BUSY_RECONCILE_RETRIES = 6
+const BUSY_RECONCILE_RETRY_MS = 150
 
 /**
  * Subscribe to the Host WebSocket real-time event stream for a single session via
@@ -164,14 +174,18 @@ export type UseLiveSessionStreamInput<T extends CordisXSessionProjection = Cordi
  * - Applies `snapshot`, `delta`, `item`, and `turn` events immediately onto `liveChat`.
  * - Schedules ONE lightweight authoritative `tasks.read` reconcile on terminal `turn` status
  *   or `resync` events.
- * - Exposes `streamConnected` so `useLiveSessionPoll` suppresses repetitive timers while live
- *   and falls back silently on older Hosts or disconnect/failure with zero inline banners.
+ * - Tracks actual stream payload activity (`streamActive` + `lastStreamEventAtRef`) so
+ *   `useLiveSessionPoll` only suppresses polling while realtime events are actively flowing,
+ *   and keeps active/idle polling alive whenever a connected WS stream is silent (e.g.
+ *   out-of-process Desktop/CLI turns or older Hosts).
  */
 export function useLiveSessionStream<T extends CordisXSessionProjection = CordisXSessionProjection>(
   input: UseLiveSessionStreamInput<T>,
 ): {
   readonly liveChat: T | undefined
   readonly streamConnected: boolean
+  readonly streamActive: boolean
+  readonly lastStreamEventAtRef: RefObject<number>
 } {
   const {
     platform,
@@ -186,10 +200,14 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
     prepareQueuedSend,
     sync,
     readPaginatedFn,
+    streamSilenceFallbackMs = STREAM_SILENCE_FALLBACK_MS,
+    now = Date.now,
   } = input
 
   const [streamConnected, setStreamConnected] = useState(false)
+  const [streamActive, setStreamActive] = useState(false)
   const [overlay, setOverlay] = useState<StreamOverlayState<T> | undefined>(undefined)
+  const lastStreamEventAtRef = useRef<number>(0)
 
   const chatRef = useRef<T | undefined>(chat)
   chatRef.current = chat
@@ -206,6 +224,8 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
     prepareQueuedSend,
     sync,
     readPaginatedFn: readPaginatedFn ?? readTaskPaginated,
+    silenceWindowMs: streamSilenceFallbackMs,
+    now,
   })
   callbacksRef.current = {
     beginReadTicket,
@@ -214,12 +234,16 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
     prepareQueuedSend,
     sync,
     readPaginatedFn: readPaginatedFn ?? readTaskPaginated,
+    silenceWindowMs: streamSilenceFallbackMs,
+    now,
   }
 
   useEffect(() => {
     overlayRef.current = undefined
+    lastStreamEventAtRef.current = 0
     setOverlay(undefined)
     setStreamConnected(false)
+    setStreamActive(false)
     const subscribe = getPlatformTasksSubscribe(platform)
     if (!subscribe) return
 
@@ -227,11 +251,53 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
     let reconcileScheduled = false
     let reconcileInFlight = false
     let followUpReconcile = false
+    let silenceTimer: ReturnType<typeof setTimeout> | undefined
+    let reconcileRetryTimer: ReturnType<typeof setTimeout> | undefined
+    let reconcileRetryCount = 0
+
+    const clearSilenceTimer = () => {
+      if (silenceTimer !== undefined) {
+        clearTimeout(silenceTimer)
+        silenceTimer = undefined
+      }
+    }
+
+    const clearReconcileRetryTimer = () => {
+      if (reconcileRetryTimer !== undefined) {
+        clearTimeout(reconcileRetryTimer)
+        reconcileRetryTimer = undefined
+      }
+    }
+
+    const markStreamDisconnected = () => {
+      clearSilenceTimer()
+      lastStreamEventAtRef.current = 0
+      setStreamActive(false)
+      setStreamConnected(false)
+    }
+
+    const recordStreamActivity = () => {
+      const windowMs = callbacksRef.current.silenceWindowMs
+      lastStreamEventAtRef.current = callbacksRef.current.now()
+      setStreamConnected(true)
+      clearSilenceTimer()
+      if (windowMs <= 0) {
+        setStreamActive(false)
+        return
+      }
+      setStreamActive(true)
+      silenceTimer = setTimeout(() => {
+        silenceTimer = undefined
+        if (!ended && aliveRef.current) {
+          setStreamActive(false)
+        }
+      }, windowMs)
+    }
 
     const runAuthoritativeReconcile = () => {
       if (ended || !aliveRef.current) return
       reconcileInFlight = true
-      void actionsRef.current.refresh(async () => {
+      const started = actionsRef.current.refresh(async () => {
         try {
           if (ended || !aliveRef.current) return
           const ticket = callbacksRef.current.beginReadTicket()
@@ -257,12 +323,25 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
           // Keep UI calm; if the stream drops, polling acts as silent fallback.
         } finally {
           reconcileInFlight = false
+          reconcileRetryCount = 0
           if (followUpReconcile && !ended && aliveRef.current) {
             followUpReconcile = false
             scheduleReconcile(false)
           }
         }
       })
+      if (!started) {
+        reconcileInFlight = false
+        if (reconcileRetryCount < MAX_BUSY_RECONCILE_RETRIES && reconcileRetryTimer === undefined) {
+          reconcileRetryCount += 1
+          reconcileRetryTimer = setTimeout(() => {
+            reconcileRetryTimer = undefined
+            if (!ended && aliveRef.current) {
+              scheduleReconcile(false)
+            }
+          }, BUSY_RECONCILE_RETRY_MS)
+        }
+      }
     }
 
     const scheduleReconcile = (queueIfInFlight: boolean) => {
@@ -282,21 +361,23 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
     const handleEvent = (event: CordisXTaskStreamEvent) => {
       if (ended || !aliveRef.current) return
       if (isStreamDisconnectEvent(event)) {
-        setStreamConnected(false)
+        markStreamDisconnected()
         return
       }
       if (event.kind === 'resync') {
-        setStreamConnected(true)
+        recordStreamActivity()
         scheduleReconcile(true)
         return
       }
-      if (event.kind === 'session-status') return
       if (event.providerId !== target.providerId || event.sessionId !== target.remoteSessionId) return
-
-      setStreamConnected(true)
+      if (event.kind === 'session-status') {
+        recordStreamActivity()
+        return
+      }
 
       if (event.kind === 'snapshot') {
         if (!event.chat || !same(target, event.chat.ref)) return
+        recordStreamActivity()
         const sanitized = (applyStreamEventToProjection(chatRef.current, event) ?? event.chat) as T
         const nextOverlay: StreamOverlayState<T> = {
           baseChat: chatRef.current,
@@ -327,6 +408,8 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
         return
       }
 
+      recordStreamActivity()
+
       const current = overlayRef.current && Object.is(overlayRef.current.baseChat, chatRef.current)
         ? overlayRef.current.projection
         : chatRef.current
@@ -345,6 +428,26 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
       }
     }
 
+    const handleVisibilityChange = () => {
+      if (ended || !aliveRef.current || typeof document === 'undefined' || document.visibilityState !== 'visible') {
+        return
+      }
+      if (
+        !isStreamActivelyFlowing({
+          streamConnected: true,
+          lastStreamEventAt: lastStreamEventAtRef.current,
+          now: callbacksRef.current.now(),
+          silenceWindowMs: callbacksRef.current.silenceWindowMs,
+        })
+      ) {
+        clearSilenceTimer()
+        setStreamActive(false)
+      }
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange)
+    }
+
     const dispose = attachManagedSubscription({
       subscribe,
       request: {
@@ -355,17 +458,28 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
         },
       },
       onEvent: handleEvent,
-      onConnectedChange: setStreamConnected,
+      onConnectedChange: connected => {
+        if (connected) {
+          setStreamConnected(true)
+        } else {
+          markStreamDisconnected()
+        }
+      },
     })
 
     return () => {
       ended = true
+      clearSilenceTimer()
+      clearReconcileRetryTimer()
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange)
+      }
       dispose()
     }
   }, [platform, target.providerId, target.remoteSessionId])
 
   const liveChat = overlay && Object.is(overlay.baseChat, chat) ? overlay.projection : chat
-  return { liveChat, streamConnected }
+  return { liveChat, streamConnected, streamActive, lastStreamEventAtRef }
 }
 
 /**
@@ -438,15 +552,20 @@ export function useLiveSessionTurnWithStream(input: UseLiveSessionTurnInput) {
     acceptRead: input.acceptRead,
     prepareQueuedSend: input.prepareQueuedSend,
     sync: input.sync,
+    streamSilenceFallbackMs: input.streamSilenceFallbackMs,
+    now: input.now,
   })
   const turn = useLiveSessionTurn({
     ...input,
     streamConnected: stream.streamConnected,
+    streamActive: stream.streamActive,
+    lastStreamEventAtRef: stream.lastStreamEventAtRef,
     streamedChat: stream.liveChat,
   })
   return {
     ...turn,
     liveChat: stream.liveChat,
     streamConnected: stream.streamConnected,
+    streamActive: stream.streamActive,
   }
 }
