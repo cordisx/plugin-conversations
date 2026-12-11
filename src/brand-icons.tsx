@@ -86,7 +86,10 @@ export function isKnownProviderId(providerId: string) {
 
 export function isOpenAiModel(_providerId: string, modelId: string) {
   const normalized = modelId.trim().toLowerCase()
-  return /^(?:openai[/:])?(?:gpt|chatgpt|codex-mini|o[134])(?:[-.\s_]|$)/u.test(normalized)
+  const rule = /^(?:openai[/:])?(?:gpt|chatgpt|codex-mini|o[134])(?:[-.\s_]|$)/u
+  if (rule.test(normalized)) return true
+  const slug = normalized.split(/[/:]/u).at(-1)
+  return slug !== undefined && slug !== normalized && rule.test(slug)
 }
 
 export function hasVerifiedModelBrand(modelId: string) {

@@ -1,5 +1,6 @@
 import type { CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/contracts'
 import type { Copy } from './locales.js'
+import { formatModelDisplay } from './model-display.js'
 import { readNativeSessionMetadata } from './native-session-metadata.js'
 import { questionCatalog } from './questions.js'
 
@@ -124,7 +125,10 @@ export function buildSessionStatusIndicator(input: {
   const label = t(labelKey)
   const description = t(descKey)
   const serviceName = session.ref.providerId || undefined
-  const modelId = session.model?.modelId || undefined
+  const rawModelId = session.model?.modelId || undefined
+  const modelId = rawModelId
+    ? formatModelDisplay({ modelId: rawModelId, providerId: serviceName }).disambiguatedLabel
+    : undefined
   const lastActiveLabel = formatRelativeActiveTime(session.updatedAt ?? session.createdAt, t, nowMs)
 
   const summaryParts = [

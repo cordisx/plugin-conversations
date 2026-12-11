@@ -161,6 +161,7 @@ const BOOK = { data: { draft: { text: '', note: '' }, queue: [], receipt: null, 
 
 function Harness() {
   const [theme, setTheme] = useState('dark')
+  const [models, setModels] = useState(MODELS)
   const [selection, setSelection] = useState({
     providerId: 'openai',
     modelId: 'gpt-5.4',
@@ -169,6 +170,10 @@ function Harness() {
   })
   const [selectionChanges, setSelectionChanges] = useState([])
   window.__SET_THEME__ = next => setTheme(next)
+  window.__SET_SCENARIO__ = ({ nextModels, nextSelection }) => {
+    setModels(nextModels)
+    setSelection(nextSelection)
+  }
   window.__GET_STATE__ = () => ({ selection, selectionChanges })
 
   return (
@@ -189,7 +194,7 @@ function Harness() {
             />
             <ChatToolbar
               t={t}
-              models={MODELS}
+              models={models}
               chat={CHAT}
               book={BOOK}
               selection={selection}
@@ -630,6 +635,109 @@ test(
 
       assert.equal(reopenState.expandedOnReopen, 'false', 'reopening popover must always reset to collapsed')
       assert.equal(reopenState.optionCountOnReopen, 0)
+
+      // 6. Switch to FakeModel fm-* multi-account models in continuation mode at provider-default effort.
+      const fmState = await cdp.evalJson(`(async () => {
+        const trigger = document.querySelector('button.cx-model-trigger:not(.cx-trigger-icon-only)')
+        trigger.click()
+        await new Promise(r => setTimeout(r, 40))
+        const fmModels = [
+          {
+            contract: 'cordisx.platform-model/v1',
+            schemaVersion: 1,
+            ref: {
+              providerId: 'fm-aiden',
+              modelId: 'fm-1dfff787aee618c2e446c911/aiden/aiden-fengzili-4188/gpt-6.1-terra',
+            },
+            hostId: 'h-fm',
+            label: 'fm-1dfff787aee618c2e446c911/aiden/aiden-fengzili-4188/gpt-6.1-terra',
+            features: ['creation-settings/v1', 'reasoning-effort/low', 'reasoning-effort/medium', 'reasoning-effort/high'],
+          },
+          {
+            contract: 'cordisx.platform-model/v1',
+            schemaVersion: 1,
+            ref: {
+              providerId: 'fm-aiden',
+              modelId: 'fm-1dfff787aee618c2e446c911/aiden/aiden-local-fakemodel-admin/gpt-6.1-terra',
+            },
+            hostId: 'h-fm',
+            label: 'fm-1dfff787aee618c2e446c911/aiden/aiden-local-fakemodel-admin/gpt-6.1-terra',
+            features: ['creation-settings/v1', 'reasoning-effort/low', 'reasoning-effort/medium', 'reasoning-effort/high'],
+          },
+          {
+            contract: 'cordisx.platform-model/v1',
+            schemaVersion: 1,
+            ref: {
+              providerId: 'fm-aiden',
+              modelId: 'fm-1dfff787aee618c2e446c911/aiden/aiden-fengzili-4188/gpt-6.1-sol',
+            },
+            hostId: 'h-fm',
+            label: 'fm-1dfff787aee618c2e446c911/aiden/aiden-fengzili-4188/gpt-6.1-sol',
+            features: ['creation-settings/v1', 'reasoning-effort/low', 'reasoning-effort/high'],
+          },
+        ]
+        window.__SET_SCENARIO__({
+          nextModels: fmModels,
+          nextSelection: {
+            providerId: 'fm-aiden',
+            modelId: fmModels[0].ref.modelId,
+            hostId: 'h-fm',
+          },
+        })
+        await new Promise(r => setTimeout(r, 60))
+        document.querySelector('button.cx-model-trigger:not(.cx-trigger-icon-only)').click()
+        await new Promise(r => setTimeout(r, 80))
+        const dialog = document.querySelector('[role="dialog"][aria-label="提供方和模型"]')
+        const disclosure = dialog?.querySelector('[data-model-disclosure="true"]')
+        const collapsedText = dialog?.textContent ?? ''
+        const triggerLabel = document.querySelector('button.cx-model-trigger:not(.cx-trigger-icon-only) .cx-model-trigger-label')?.textContent
+        const disclosureLabel = disclosure?.querySelector('.cx-model-disclosure-label')?.textContent
+        const disclosureMeta = disclosure?.querySelector('.cx-model-disclosure-meta')?.textContent
+        const effortCurrent = dialog?.querySelector('.cx-model-effort-current')?.textContent ?? null
+
+        disclosure.click()
+        await new Promise(r => setTimeout(r, 80))
+        const options = [...dialog.querySelectorAll('[role="menuitemradio"]')].map(el => ({
+          name: el.querySelector('.cx-model-option-name')?.textContent,
+          account: el.querySelector('.cx-model-option-account')?.textContent ?? null,
+          title: el.getAttribute('title'),
+        }))
+        return {
+          triggerLabel,
+          disclosureLabel,
+          disclosureMeta,
+          effortCurrent,
+          hasProviderDefaultText: collapsedText.includes('提供方默认设置'),
+          hasContinuationHintText: collapsedText.includes('将在下次发送创建接续会话时应用'),
+          options,
+        }
+      })()`)
+
+      assert.equal(fmState.triggerLabel, 'gpt-6.1-terra (fengzili-4188)')
+      assert.equal(fmState.disclosureLabel, 'gpt-6.1-terra')
+      assert.equal(fmState.disclosureMeta, 'fengzili-4188')
+      assert.equal(fmState.effortCurrent, null, 'provider default effort must omit top-right effort label')
+      assert.equal(fmState.hasProviderDefaultText, false, '提供方默认设置 must not appear in popover')
+      assert.equal(fmState.hasContinuationHintText, false, '将在下次发送创建接续会话时应用 must not appear in popover')
+      assert.deepEqual(
+        fmState.options.map(({ name, account }) => ({ name, account })),
+        [
+          { name: 'gpt-6.1-terra', account: 'fengzili-4188' },
+          { name: 'gpt-6.1-terra', account: 'local:admin' },
+          { name: 'gpt-6.1-sol', account: 'fengzili-4188' },
+        ],
+      )
+      assert.ok(
+        fmState.options[0].title.includes('fm-1dfff787aee618c2e446c911/aiden/aiden-fengzili-4188/gpt-6.1-terra'),
+      )
+
+      if (shotDir) {
+        await cdp.screenshot(path.join(shotDir, 'fm-model-picker-dark.png'))
+        await cdp.evalJson(`window.__SET_THEME__('light'); new Promise(r => setTimeout(r, 60))`)
+        await cdp.screenshot(path.join(shotDir, 'fm-model-picker-light.png'))
+        await cdp.evalJson(`window.__SET_THEME__('dark'); new Promise(r => setTimeout(r, 60))`)
+      }
+
       assert.deepEqual(cdp.exceptions, [])
     } finally {
       if (cdp) await cdp.close()

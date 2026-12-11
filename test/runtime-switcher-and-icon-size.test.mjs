@@ -150,7 +150,7 @@ test('composer Model Provider and Model trigger icons match at exact 16px across
   assert.match(createMenusSrc, /<ProviderGlyph[\s\S]*?size=\{16\}/u)
   assert.match(
     createMenusSrc,
-    /<ModelGlyph\s+providerId=\{selectedModel\.ref\.providerId\}\s+modelId=\{selectedModel\.ref\.modelId\}\s+label=\{selectedModel\.label\}\s+size=\{16\}\s*\/>/u,
+    /<ModelGlyph\s+providerId=\{selectedModel\.ref\.providerId\}\s+modelId=\{selectedModel\.ref\.modelId\}\s+label=\{selectedModelDisplay\?\.modelName \?\? selectedModel\.label\}\s+size=\{16\}\s*\/>/u,
   )
 
   // Session composer trigger buttons (both pending modelChange and active model menu) pass size={16}.

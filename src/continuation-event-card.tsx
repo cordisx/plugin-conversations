@@ -11,6 +11,7 @@ import {
 } from './brand-icons.js'
 import type { ResolvedEndpointDisplay, SessionContinuationEvent } from './continuation-history.js'
 import type { Copy } from './locales.js'
+import { formatModelDisplay } from './model-display.js'
 import type { ContinuationHistoryCategory, ContinuationLinkScope, Ref } from './session.js'
 import './continuation-event.css'
 
@@ -48,7 +49,14 @@ function resolveEndpointParts(
     ? `${runtimeLabel} · ${serviceLabel}`
     : (runtimeLabel || serviceLabel)
   const modelId = endpoint.modelId?.trim() || undefined
-  const modelLabel = endpoint.modelLabel?.trim() || modelId || ''
+  const formattedModel = modelId || endpoint.modelLabel?.trim()
+    ? formatModelDisplay({
+      modelId: modelId ?? endpoint.modelLabel?.trim() ?? '',
+      label: endpoint.modelLabel,
+      providerId: serviceId,
+    })
+    : undefined
+  const modelLabel = formattedModel?.disambiguatedLabel || ''
   const showProviderGlyph = Boolean(
     showService
       && serviceId
@@ -83,6 +91,10 @@ function EndpointInline({
   if (!parts || !parts.plainText) {
     if (fallbackTargetModel) {
       const hasBrand = hasVerifiedModelBrand(fallbackTargetModel.modelId)
+      const fallbackFormatted = formatModelDisplay({
+        modelId: fallbackTargetModel.modelId,
+        providerId: fallbackTargetModel.providerId,
+      })
       return (
         <span className='cx-continuation-endpoint'>
           {hasBrand && (
@@ -90,12 +102,13 @@ function EndpointInline({
               <ModelGlyph
                 providerId={fallbackTargetModel.providerId}
                 modelId={fallbackTargetModel.modelId}
+                label={fallbackFormatted.modelName}
                 size={14}
               />
             </span>
           )}
           <span className='cx-continuation-endpoint-model'>
-            <span className='cx-continuation-endpoint-text'>{fallbackTargetModel.modelId}</span>
+            <span className='cx-continuation-endpoint-text'>{fallbackFormatted.disambiguatedLabel}</span>
           </span>
         </span>
       )

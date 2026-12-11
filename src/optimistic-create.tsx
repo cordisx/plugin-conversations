@@ -12,6 +12,7 @@ import { ComposerSubcard } from './composer-subcard.js'
 import { ComposerWorkspaceBadge } from './composer-workspace-badge.js'
 import { type Copy, stateLabel } from './locales.js'
 import { MessageContent } from './message-content.js'
+import { formatDescriptorModelDisplay } from './model-display.js'
 import {
   buildCreatedSessionInitialProjection,
   buildOptimisticSessionSummary,
@@ -85,7 +86,8 @@ export function OptimisticCreateChatPane({
     optimistic.matchedTarget?.serviceLabel,
     providerIcons,
   )
-  const modelDisplay = modelTriggerDisplay(optimistic.model.label, optimistic.effort, t)
+  const optimisticModelDisplay = formatDescriptorModelDisplay(optimistic.model)
+  const modelDisplay = modelTriggerDisplay(optimisticModelDisplay.disambiguatedLabel, optimistic.effort, t)
   const thinkingText = optimisticThinkingLabel(t)
   const runtimeAccessibleLabel = runtime
     ? `${t('runtime.short')}: ${runtime.runtimeLabel}`
@@ -216,15 +218,13 @@ export function OptimisticCreateChatPane({
                     className='cx-model-trigger'
                     data-optimistic-model={optimistic.model.ref.modelId}
                     disabled
-                    aria-label={`${
-                      t('model')
-                    }: ${optimistic.model.label} (${optimistic.model.ref.providerId} / ${optimistic.model.ref.modelId})`}
-                    title={`${optimistic.model.label} (${optimistic.model.ref.providerId} / ${optimistic.model.ref.modelId})`}
+                    aria-label={`${t('model')}: ${optimisticModelDisplay.fullIdentity}`}
+                    title={optimisticModelDisplay.fullIdentity}
                   >
                     <ModelGlyph
                       providerId={optimistic.model.ref.providerId}
                       modelId={optimistic.model.ref.modelId}
-                      label={optimistic.model.label}
+                      label={optimisticModelDisplay.modelName}
                       size={16}
                     />
                     <span className='cx-model-trigger-label'>{modelDisplay}</span>
