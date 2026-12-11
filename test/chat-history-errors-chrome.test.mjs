@@ -295,7 +295,6 @@ function HarnessApp() {
                 onAckPendingCreation={() => setCreatePending(false)}
                 onExpandList={() => {}}
                 onReturnToList={() => {}}
-                onCancel={() => setMode('chat')}
                 onSend={() => {}}
               />
             )

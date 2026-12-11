@@ -251,11 +251,6 @@ export function ExecutionPermissionMenu({
       }
       content={
         <div className='cx-permission-panel'>
-          <div className='cx-permission-header'>
-            <span className='cx-permission-title'>{t('permission.menu')}</span>
-            <span className='cx-permission-badge' data-permission-source={resolved.source}>{statusBadge}</span>
-          </div>
-
           <div
             className='cx-permission-list'
             role={selectable ? 'group' : 'list'}

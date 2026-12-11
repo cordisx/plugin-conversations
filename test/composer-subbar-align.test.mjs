@@ -79,11 +79,14 @@ test('composer subcard shares exact outer geometry and vertical icon axes with c
   assert.match(badgeRule, /padding:\s*0\s+8px\s+0\s+var\(--cx-composer-subcard-trigger-pad-start,\s*6px\);/u)
   assert.equal(readPxProp(badgeIconRule, 'width'), subcardIconSize)
 
+  const workspaceControlRule = extractRuleBody(settingsCss, '.cx-workspace-control')
   const workspaceTriggerRule = extractRuleBody(settingsCss, '.cx-workspace-trigger')
   const cwdIconWrapRule = extractRuleBody(settingsCss, '.cx-cwd-icon-wrap')
   const cwdIconRule = extractRuleBody(settingsCss, '.cx-cwd-icon')
+  assert.match(workspaceControlRule, /box-sizing:\s*border-box;/u)
+  assert.match(workspaceControlRule, /border:\s*1px solid transparent;/u)
   assert.match(workspaceTriggerRule, /box-sizing:\s*border-box;/u)
-  assert.match(workspaceTriggerRule, /border:\s*1px solid transparent;/u)
+  assert.match(workspaceTriggerRule, /border:\s*0;/u)
   assert.match(
     workspaceTriggerRule,
     /padding:\s*0\s+8px\s+0\s+var\(--cx-composer-subcard-trigger-pad-start,\s*6px\);/u,

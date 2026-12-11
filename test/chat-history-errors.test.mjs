@@ -310,13 +310,17 @@ test('OverviewCreatePane renders failed creation attempts and pending creation c
     canCreateAndSend: true,
     onExpandList: () => {},
     onReturnToList: () => {},
-    onCancel: () => {},
     onSend: () => {},
   }
 
-  // Clean state: no history stage, composer not docked.
+  // Clean state: no history stage, composer not docked; header shows left create icon and omits close button.
   const cleanHtml = renderToStaticMarkup(React.createElement(OverviewCreatePane, baseProps))
   assert.doesNotMatch(cleanHtml, /cx-history-error|data-docked="true"/u)
+  assert.match(
+    cleanHtml,
+    /<div class="cx-header-identity"><span class="cx-header-title-icon" aria-hidden="true">[\s\S]*?<\/span><h2 class="cx-pane-title" title="新建对话">新建对话<\/h2><\/div>/u,
+  )
+  assert.doesNotMatch(cleanHtml, /取消新建对话|cx-header-actions/u)
 
   // Creation error + pending check: renders user's attempted bubble + error & pending notices in .cx-log-inner!
   const failedHtml = renderToStaticMarkup(

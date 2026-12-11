@@ -333,7 +333,11 @@ test('composer subcard, icon-only runtime switch, Codex slider, and read-only pe
   // "权限未观测"/"未观测 · 只读", allows interactive selection when non-observed, and highlights full-access in warning tone.
   assert.doesNotMatch(permissionMenu, /cx-permission-note|permission\.unobserved[')]|permission\.separation\.note/u)
   assert.doesNotMatch(permissionMenu, /permission\.unobserved\.badge|permission\.unobserved\.trigger/u)
-  assert.doesNotMatch(composerSettingsCss, /\.cx-permission-note/u)
+  assert.doesNotMatch(permissionMenu, /cx-permission-header|cx-permission-title|cx-permission-badge/u)
+  assert.doesNotMatch(
+    composerSettingsCss,
+    /\.cx-permission-note|\.cx-permission-header|\.cx-permission-title|\.cx-permission-badge/u,
+  )
   assert.doesNotMatch(locales, /'permission\.unobserved'|'permission\.separation\.note'/u)
   assert.match(permissionMenu, /resolveEffectiveExecutionPolicy/u)
   assert.match(permissionMenu, /writeLastExecutionPreset/u)
