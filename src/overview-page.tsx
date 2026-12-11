@@ -804,16 +804,6 @@ export function OverviewPage({
             onOpenPendingMigration={handleOpenPendingMigration}
             onExpandList={expandList}
             onReturnToList={returnToList}
-            onCancel={() => {
-              userInteractedRef.current = true
-              createIntentRef.current = undefined
-              setCreateError('')
-              setFailedCreateAttempt(undefined)
-              if (navigateTo(selected ? { kind: 'session', ref: selected } : { kind: 'list' })) return
-              persistViewState({ activeView: selected ? 'session' : null })
-              createMode(false)
-              if (!selected) setMobileList(true)
-            }}
             onSend={() => void create()}
           />
         )

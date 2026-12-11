@@ -147,6 +147,19 @@
   flex: 1;
   min-width: 0;
 }
+.cx-header-title-icon {
+  display: inline-grid;
+  width: 16px;
+  height: 16px;
+  place-items: center;
+  flex-shrink: 0;
+  color: var(--cx-text, inherit);
+}
+.cx-header-title-icon .cx-btn-icon {
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
+}
 .cx-header-status,
 .cx-header-actions {
   display: flex;

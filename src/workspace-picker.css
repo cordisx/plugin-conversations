@@ -1,38 +1,33 @@
 /* New-chat Workspace Picker: left vertical icon rail (Local / SSH / Cloud), clean flat list, and 1:1 Model-Dropdown bottom search bar. */
 
-.cx-workspace-control {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-  max-width: 100%;
-}
-
 .cx-workspace-clear-btn {
   display: inline-grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
-  flex: 0 0 22px;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 5px;
   background: transparent;
   color: var(--cx-muted, inherit);
-  opacity: 0.7;
+  opacity: 0.72;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 
 .cx-workspace-clear-btn:hover:not(:disabled) {
-  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+  background: var(
+    --cx-hover,
+    color-mix(in srgb, currentColor 11%, transparent)
+  );
   color: var(--cx-text, inherit);
   opacity: 1;
 }
 
 .cx-workspace-clear-btn:focus-visible {
   outline: 2px solid var(--cx-focus, currentColor);
-  outline-offset: 1px;
+  outline-offset: -1px;
   opacity: 1;
 }
 
@@ -417,9 +412,9 @@
 
 @media (pointer: coarse) {
   .cx-workspace-clear-btn {
-    width: 28px;
-    height: 28px;
-    flex-basis: 28px;
+    width: 24px;
+    height: 24px;
+    flex-basis: 24px;
   }
 
   .cx-workspace-rail-tab {

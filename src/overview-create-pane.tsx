@@ -89,7 +89,6 @@ type Props = {
   readonly onOpenPendingMigration?: (migration: PendingCreateFileMigrationRecord) => void
   readonly onExpandList: () => void
   readonly onReturnToList: () => void
-  readonly onCancel: () => void
   readonly onSend: () => void
 }
 
@@ -219,7 +218,6 @@ export function OverviewCreatePane({
   onOpenPendingMigration,
   onExpandList,
   onReturnToList,
-  onCancel,
   onSend,
 }: Props) {
   if (optimisticSession) {
@@ -285,19 +283,12 @@ export function OverviewCreatePane({
               <Icon name='host:back' className='cx-btn-icon' aria-hidden='true' />
             </Button>
           </span>
-          <h2 className='cx-pane-title' title={t('new.chat')}>{t('new.chat')}</h2>
-        </div>
-        <div className='cx-header-actions'>
-          <Button
-            variant='ghost'
-            presentation='icon'
-            disabled={busy}
-            aria-label={t('cancel.create')}
-            title={t('cancel.create')}
-            onClick={onCancel}
-          >
-            <Icon name='host:close' className='cx-btn-icon' aria-hidden='true' />
-          </Button>
+          <div className='cx-header-identity'>
+            <span className='cx-header-title-icon' aria-hidden='true'>
+              <Icon name='create' className='cx-btn-icon' aria-hidden='true' />
+            </span>
+            <h2 className='cx-pane-title' title={t('new.chat')}>{t('new.chat')}</h2>
+          </div>
         </div>
       </header>
       {showHistoryCanvas && (

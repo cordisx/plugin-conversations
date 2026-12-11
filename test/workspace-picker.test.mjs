@@ -302,10 +302,12 @@ test('WorkspacePicker SSR renders left vertical icon rail (Local/SSH/Cloud), fla
   }
 
   const localZh = renderToStaticMarkup(React.createElement(WorkspacePicker, { ...baseProps, t: tZh }))
+  assert.match(localZh, /class="cx-workspace-control"[^>]*data-expanded="true"/u)
+  assert.doesNotMatch(localZh, /data-has-clear="true"/u)
   assert.match(localZh, /class="cx-workspace-trigger"[^>]*data-empty="true"/u)
   assert.match(localZh, /aria-label="工作目录: 无工作项目"/u)
   assert.match(localZh, /class="cx-workspace-name">无工作项目</u)
-  assert.doesNotMatch(localZh, /cx-workspace-clear-btn/u)
+  assert.doesNotMatch(localZh, /cx-workspace-clear-btn|cx-trigger-caret/u)
 
   // Vertical left icon rail with exact 3 tabs (Local -> SSH -> Cloud), NO "all" tab, NO counts, NO section headers, NO bottom custom-input box.
   assert.match(localZh, /class="cx-workspace-rail"[^>]*role="tablist"[^>]*aria-orientation="vertical"/u)
@@ -335,7 +337,7 @@ test('WorkspacePicker SSR renders left vertical icon rail (Local/SSH/Cloud), fla
   assert.match(localEn, /aria-label="Local"[^>]*title="Local"/u)
   assert.match(localEn, /placeholder="Search local projects"/u)
 
-  // Selected local directory shows inline clear button + checkmark on matching row.
+  // Selected local directory renders clear button inside the right side of .cx-workspace-control pill (not nested in <button>, no caret).
   const populatedLocalZh = renderToStaticMarkup(
     React.createElement(WorkspacePicker, {
       ...baseProps,
@@ -344,7 +346,11 @@ test('WorkspacePicker SSR renders left vertical icon rail (Local/SSH/Cloud), fla
       workspace: { kind: 'local', cwd: '/Users/dev/cordisxmono', editable: true, valid: true },
     }),
   )
-  assert.match(populatedLocalZh, /class="cx-workspace-clear-btn"[^>]*aria-label="清除工作目录"/u)
+  assert.match(
+    populatedLocalZh,
+    /<span class="cx-workspace-control"[^>]*data-has-selection="true"[^>]*data-has-clear="true"[^>]*><button[^>]*class="cx-workspace-trigger"[\s\S]*?<\/button><button[^>]*class="cx-workspace-clear-btn"[^>]*aria-label="清除工作目录"[\s\S]*?<\/button><\/span>/u,
+  )
+  assert.doesNotMatch(populatedLocalZh, /cx-trigger-caret/u)
   assert.match(populatedLocalZh, /data-option-id="local:\/Users\/dev\/cordisxmono"[^>]*data-selected="true"/u)
 
   // Active SSH workspace opens directly on SSH tab with SSH placeholder and paired SSH row.
