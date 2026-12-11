@@ -1,4 +1,4 @@
-import type { CordisXSessionProjection } from 'cordisx/contracts'
+import type { CordisXSessionProjection, CordisXTurnProjection } from 'cordisx/contracts'
 import { useCallback, useEffect, useState } from 'cordisx/react'
 import { type ResolvedTurnCodexUserItem, resolveTurnCodexStructuredItems } from './codex-structured-comments.js'
 import { extractMessageCopyBody } from './message-interactions.js'
@@ -137,18 +137,47 @@ export function clearMultiSelectState(state: MultiSelectState): MultiSelectState
 }
 
 /**
+ * Check whether a rendered message segment is followed by a tool call or activity block
+ * (`activity-run`, `notable-tool`, or `mcp-app`) in the same turn.
+ */
+export function hasFollowingTurnActivity(
+  segments: readonly FoldedTurnSegment[],
+  segmentIndex: number,
+): boolean {
+  for (let i = segmentIndex + 1; i < segments.length; i += 1) {
+    const next = segments[i]
+    if (
+      next
+      && (next.kind === 'activity-run' || next.kind === 'notable-tool' || next.kind === 'mcp-app')
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+/**
  * Determine whether a message bubble should render its inline `<MessageActionBar />`:
  * - Hidden while multi-select mode is active so clicking toggles selection cleanly.
  * - Shown under EVERY user message (including delegated/follow-up user items).
- * - Shown under ONLY the last assistant message of each turn (intermediate assistant messages stay clean).
+ * - Hidden for assistant messages while the turn is running (`in-progress`) or streaming.
+ * - Hidden for intermediate assistant commentary messages (not the final turn message or
+ *   followed by a tool call / activity segment in the same turn).
+ * - Shown under ONLY the final completed assistant reply of each finished turn.
  */
 export function shouldShowInlineMessageActionBar(input: {
   readonly role: 'user-message' | 'assistant-message'
   readonly isLastTurnMessage: boolean
   readonly multiSelectActive?: boolean
+  readonly turnState?: CordisXTurnProjection['state']
+  readonly hasFollowingActivity?: boolean
+  readonly isStreaming?: boolean
 }): boolean {
   if (input.multiSelectActive) return false
-  return input.role === 'user-message' || input.isLastTurnMessage
+  if (input.role === 'user-message') return true
+  if (input.turnState === 'in-progress' || input.isStreaming) return false
+  if (input.hasFollowingActivity) return false
+  return input.isLastTurnMessage
 }
 
 /** Check whether a pointerdown target belongs to an interactive control that must never trigger long-press. */
