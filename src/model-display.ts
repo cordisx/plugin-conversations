@@ -39,6 +39,19 @@ export type ModelDisplayInput = {
   readonly providerId?: string
 }
 
+export type ModelMatchHint = {
+  /** Optional provider/service prefix extracted from `<providerHint>::<rest>` (e.g. `fm-aiden`). */
+  readonly providerHint?: string
+  /** Channel segment parsed from a scoped model ID (e.g. `aiden`, `bytedance-ark`). */
+  readonly channel?: string
+  /** Concise cleaned account identifier parsed from a scoped model ID, if present. */
+  readonly account?: string
+  /** Original account segment parsed from a scoped model ID, if present. */
+  readonly rawAccount?: string
+  /** Clean model name leaf parsed from raw modelId (ignoring curated display labels). */
+  readonly modelLeaf: string
+}
+
 type ParsedScopedModel = {
   readonly modelName: string
   readonly account?: string
@@ -52,7 +65,7 @@ function normalizeProviderBase(providerId?: string): string {
   return normalized.startsWith('fm-') ? normalized.slice(3) : normalized
 }
 
-function matchesChannelProvider(channel: string, providerId?: string): boolean {
+export function matchesChannelProvider(channel: string, providerId?: string): boolean {
   const ch = channel.trim().toLowerCase()
   if (!ch) return false
   const rawProvider = providerId?.trim().toLowerCase() ?? ''
@@ -222,6 +235,38 @@ function parseScopedModelId(rawId: string, providerId?: string): ParsedScopedMod
   }
 
   return { modelName: working, isScoped: false }
+}
+
+const SERVICE_PREFIX_RE = /^[a-z0-9][a-z0-9._-]*$/iu
+
+function extractServiceDoubleColon(value: string): { readonly providerHint?: string; readonly rest: string } {
+  const idx = value.indexOf('::')
+  if (idx <= 0) return { rest: value }
+  const prefix = value.slice(0, idx).trim()
+  const rest = value.slice(idx + 2).trim()
+  if (!prefix || !rest || !SERVICE_PREFIX_RE.test(prefix)) return { rest: value }
+  return { providerHint: prefix, rest }
+}
+
+/**
+ * Extract clean provider hint, channel, account, and model leaf from a raw model ID
+ * for matching migrated/stale session models against the current Host catalog.
+ */
+export function extractModelMatchHint(input: {
+  readonly modelId: string
+  readonly providerId?: string
+}): ModelMatchHint {
+  const trimmed = input.modelId.trim()
+  if (!trimmed) return { modelLeaf: '' }
+  const { providerHint, rest } = extractServiceDoubleColon(trimmed)
+  const parsed = parseScopedModelId(rest, providerHint ?? input.providerId)
+  return {
+    ...(providerHint ? { providerHint } : {}),
+    ...(parsed.channel ? { channel: parsed.channel } : {}),
+    ...(parsed.account ? { account: parsed.account } : {}),
+    ...(parsed.rawAccount ? { rawAccount: parsed.rawAccount } : {}),
+    modelLeaf: parsed.modelName || rest,
+  }
 }
 
 export function isRawScopedModelLabel(label: string | undefined): boolean {

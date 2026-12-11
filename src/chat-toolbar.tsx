@@ -11,6 +11,7 @@ import {
 import { ComposerPopover, hasHostPopover } from './host-popover.js'
 import { findTargetForModel, pickDefaultTarget, resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
 import {
+  advertisedDefaultEffort,
   modelTriggerDisplay,
   preserveCompatibleEffort,
   ReasoningEffortSection,
@@ -652,6 +653,7 @@ export function ChatToolbar({
                   <ReasoningEffortSection
                     t={t}
                     efforts={effortPolicy.efforts}
+                    defaultEffort={advertisedDefaultEffort(selectedModel, effortPolicy.efforts)}
                     value={selection?.effort ?? ''}
                     disabled={busy || !effortPolicy.canConfigure}
                     fast={fastPolicy.supported && fastPolicy.writable && onToggleFastMode

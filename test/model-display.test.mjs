@@ -7,6 +7,7 @@ import './source-imports.mjs'
 const {
   buildProviderModelDisplayMap,
   cleanAccountIdentifier,
+  extractModelMatchHint,
   formatDescriptorModelDisplay,
   formatModelDisplay,
   formatModelTriggerLabel,
@@ -273,21 +274,63 @@ test('buildSessionStatusIndicator formats FakeModel model IDs cleanly in status 
   assert.ok(!indicator.titleText.includes('fm-1dfff787'))
 })
 
-test('model/effort popover omits provider-default header text and continuation next-send hint', async () => {
-  const [effortSrc, toolbarSrc, localesSrc, searchableSrc] = await Promise.all([
+test('extractModelMatchHint extracts providerHint, channel, account, and clean model leaf', () => {
+  assert.deepEqual(
+    extractModelMatchHint({
+      providerId: 'fakemodel_aiden_dev',
+      modelId: 'fm-aiden::fm-1dfff787aee618c2e446c911/aiden/aiden-fengzili-4188/gpt-6.1-sol',
+    }),
+    {
+      providerHint: 'fm-aiden',
+      channel: 'aiden',
+      account: 'fengzili-4188',
+      rawAccount: 'aiden-fengzili-4188',
+      modelLeaf: 'gpt-6.1-sol',
+    },
+  )
+  assert.deepEqual(
+    extractModelMatchHint({
+      providerId: 'legacy_gw',
+      modelId: 'openai::gpt-5.4',
+    }),
+    {
+      providerHint: 'openai',
+      modelLeaf: 'gpt-5.4',
+    },
+  )
+  assert.deepEqual(
+    extractModelMatchHint({
+      providerId: 'fm-aiden',
+      modelId: 'fm-de2e6585b57af6e4463ecf59/aiden/aiden-local-fakemodel-admin/gpt-6.1-sol',
+    }),
+    {
+      channel: 'aiden',
+      account: 'local:admin',
+      rawAccount: 'aiden-local-fakemodel-admin',
+      modelLeaf: 'gpt-6.1-sol',
+    },
+  )
+})
+
+test('model/effort popover omits provider-default stop/text, displays effective default effort, and removes continuation hint', async () => {
+  const [effortSrc, toolbarSrc, createMenusSrc, localesSrc, searchableSrc] = await Promise.all([
     readFile(new URL('../src/reasoning-effort.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/chat-toolbar.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/create-target-menus.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/locales.ts', import.meta.url), 'utf8'),
     readFile(new URL('../src/searchable-menu.tsx', import.meta.url), 'utf8'),
   ])
 
-  // Top-right reasoning effort label is omitted when effort is at provider default (empty value).
-  assert.doesNotMatch(
+  // Slider and header never inject synthetic provider.default copy; they display the resolved effective effort.
+  assert.doesNotMatch(effortSrc, /t\('provider\.default'\)/u)
+  assert.match(
     effortSrc,
-    /const currentLabel = value \? effortDisplayLabel\(value, t\) : t\('provider\.default'\)/u,
+    /const displayedValue = resolveDisplayedReasoningEffort\(\{ value, efforts, defaultEffort \}\)/u,
   )
-  assert.match(effortSrc, /const currentLabel = value \? effortDisplayLabel\(value, t\) : undefined/u)
+  assert.match(effortSrc, /const currentLabel = displayedValue \? effortDisplayLabel\(displayedValue, t\) : undefined/u)
   assert.match(effortSrc, /\{currentLabel && <span className='cx-model-effort-current'>\{currentLabel\}<\/span>\}/u)
+  assert.match(toolbarSrc, /defaultEffort=\{advertisedDefaultEffort\(selectedModel, effortPolicy\.efforts\)\}/u)
+  assert.match(createMenusSrc, /defaultEffort=\{advertisedDefaultEffort\(selectedModel, efforts\)\}/u)
 
   // Unsolicited continuation next-send hint below slider is removed.
   assert.doesNotMatch(toolbarSrc, /effort\.continuation\.note/u)

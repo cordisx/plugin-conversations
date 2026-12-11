@@ -1,8 +1,21 @@
 import type { CordisXModelDescriptor, CordisXSessionProjection } from 'cordisx/contracts'
 import { useEffect, useRef, useState } from 'cordisx/react'
 import type { Copy } from './locales.js'
-import { effortDisplayLabel, modelTargetKey } from './reasoning-effort.js'
-import { findTargetForModel, isLocalRuntimeTarget, pickDefaultTarget, type RuntimeTarget } from './runtime-targets.js'
+import {
+  extractModelMatchHint,
+  formatDescriptorModelDisplay,
+  matchesChannelProvider,
+  type ModelMatchHint,
+} from './model-display.js'
+import { advertisedEfforts, creationEfforts, effortDisplayLabel, modelTargetKey } from './reasoning-effort.js'
+import {
+  canonicalRuntimeId,
+  findTargetForModel,
+  isLocalRuntimeTarget,
+  pickDefaultTarget,
+  resolveSessionRuntime,
+  type RuntimeTarget,
+} from './runtime-targets.js'
 import { key, type Notebook } from './session.js'
 import {
   type AppliedEffortRecord,
@@ -95,6 +108,105 @@ function omitEffortKey(
   return Object.fromEntries(Object.entries(targetEfforts).filter(([k]) => k !== targetKey))
 }
 
+type FallbackMatchCandidate = {
+  readonly model: CordisXModelDescriptor
+  readonly serviceId?: string
+  readonly hint: ModelMatchHint
+  readonly matchKeys: ReadonlySet<string>
+}
+
+function buildFallbackCandidate(
+  model: CordisXModelDescriptor,
+  serviceId?: string,
+): FallbackMatchCandidate {
+  const hint = extractModelMatchHint({ modelId: model.ref.modelId, providerId: model.ref.providerId })
+  const display = formatDescriptorModelDisplay(model)
+  const keys = new Set<string>()
+  for (const candidate of [hint.modelLeaf, display.modelName, model.label]) {
+    const normalized = candidate?.trim().toLowerCase()
+    if (normalized) keys.add(normalized)
+  }
+  return { model, ...(serviceId ? { serviceId } : {}), hint, matchKeys: keys }
+}
+
+function matchesExactProviderHint(
+  candidate: FallbackMatchCandidate,
+  providerHints: readonly string[],
+): boolean {
+  if (providerHints.length === 0) return false
+  const ids = [candidate.model.ref.providerId, candidate.serviceId]
+    .map(value => value?.trim().toLowerCase())
+    .filter((value): value is string => Boolean(value))
+  return ids.some(id => providerHints.includes(id))
+}
+
+function matchesChannelHint(candidate: FallbackMatchCandidate, channel: string | undefined): boolean {
+  if (!channel) return false
+  return matchesChannelProvider(channel, candidate.model.ref.providerId)
+    || matchesChannelProvider(channel, candidate.serviceId)
+}
+
+function pickBestMatchedCandidate(
+  matches: readonly FallbackMatchCandidate[],
+  sessionHint: ModelMatchHint,
+): CordisXModelDescriptor | undefined {
+  if (matches.length === 0) return undefined
+  if (matches.length === 1) return matches[0]!.model
+  const sessionAccounts = [sessionHint.account, sessionHint.rawAccount]
+    .map(value => value?.trim().toLowerCase())
+    .filter((value): value is string => Boolean(value))
+  if (sessionAccounts.length > 0) {
+    const sameAccount = matches.filter(candidate => {
+      const candidateAccounts = [candidate.hint.account, candidate.hint.rawAccount]
+        .map(value => value?.trim().toLowerCase())
+        .filter((value): value is string => Boolean(value))
+      return candidateAccounts.some(account => sessionAccounts.includes(account))
+    })
+    if (sameAccount.length > 0) {
+      return sameAccount.find(c => c.model.isDefault)?.model ?? sameAccount[0]!.model
+    }
+  }
+  return matches.find(c => c.model.isDefault)?.model ?? matches[0]!.model
+}
+
+function matchFallbackModelByName(
+  candidates: readonly FallbackMatchCandidate[],
+  sessionHint: ModelMatchHint,
+  sessionProviderId: string,
+): CordisXModelDescriptor | undefined {
+  const primaryLeaf = sessionHint.modelLeaf.trim().toLowerCase()
+  if (!primaryLeaf || candidates.length === 0) return undefined
+  const trailingLeaf = primaryLeaf.includes('/') ? primaryLeaf.split('/').at(-1)?.trim() : undefined
+  const leafTiers = trailingLeaf && trailingLeaf !== primaryLeaf ? [primaryLeaf, trailingLeaf] : [primaryLeaf]
+  const exactProviderHints = [
+    ...new Set(
+      [sessionHint.providerHint, sessionProviderId]
+        .map(value => value?.trim().toLowerCase())
+        .filter((value): value is string => Boolean(value)),
+    ),
+  ]
+
+  for (const leaf of leafTiers) {
+    const leafMatches = candidates.filter(candidate => candidate.matchKeys.has(leaf))
+    if (leafMatches.length === 0) continue
+
+    const exactProviderMatches = leafMatches.filter(candidate =>
+      matchesExactProviderHint(candidate, exactProviderHints)
+    )
+    if (exactProviderMatches.length > 0) {
+      return pickBestMatchedCandidate(exactProviderMatches, sessionHint)
+    }
+
+    const channelMatches = leafMatches.filter(candidate => matchesChannelHint(candidate, sessionHint.channel))
+    if (channelMatches.length > 0) {
+      return pickBestMatchedCandidate(channelMatches, sessionHint)
+    }
+
+    return pickBestMatchedCandidate(leafMatches, sessionHint)
+  }
+  return undefined
+}
+
 export function resolveDefaultExternalTarget(input: {
   readonly chat?: CordisXSessionProjection
   readonly models: readonly CordisXModelDescriptor[]
@@ -116,20 +228,51 @@ export function resolveDefaultExternalTarget(input: {
   if (runtimeTargets.some(rt => !isLocalRuntimeTarget(rt) && rt.model.hostId === chat.hostId)) return undefined
 
   const localTargets = runtimeTargets.filter(isLocalRuntimeTarget)
+  const sessionRuntime = resolveSessionRuntime(runtimeTargets, chat)
+  const sameRuntimeLocalTargets = sessionRuntime
+    ? localTargets.filter(rt => canonicalRuntimeId(rt.runtimeId) === sessionRuntime.runtimeId)
+    : []
+  const preferredTargets = sameRuntimeLocalTargets.length > 0 ? sameRuntimeLocalTargets : localTargets
+
+  const sessionHint = extractModelMatchHint({ modelId: rawModelId, providerId: chat.model.providerId })
+  const matchedByName = preferredTargets.length > 0
+    ? matchFallbackModelByName(
+      preferredTargets.map(rt => buildFallbackCandidate(rt.model, rt.serviceId)),
+      sessionHint,
+      chat.model.providerId,
+    )
+    : matchFallbackModelByName(
+      models.map(model => buildFallbackCandidate(model)),
+      sessionHint,
+      chat.model.providerId,
+    )
+
   const sameServiceDefault = pickDefaultTarget(
     localTargets.filter(
       rt => rt.model.hostId === chat.hostId && rt.model.ref.providerId === chat.model.providerId,
     ),
   )?.model
-  const fallbackModel = sameServiceDefault
+  const fallbackModel = matchedByName
+    ?? sameServiceDefault
+    ?? pickDefaultTarget(preferredTargets)?.model
     ?? pickDefaultTarget(localTargets)?.model
     ?? models.find(m => m.isDefault)
     ?? models[0]
   if (!fallbackModel) return undefined
+
+  const nativeEffort = readNativeReasoningEffort(chat)
+  const sameConnection = fallbackModel.hostId === chat.hostId
+    && fallbackModel.ref.providerId === chat.ref.providerId
+  const supportedEfforts = sameConnection && fallbackModel.features?.includes('configure-idle-model/v1')
+    ? advertisedEfforts(fallbackModel)
+    : creationEfforts(fallbackModel)
+  const preservedEffort = nativeEffort && supportedEfforts.includes(nativeEffort) ? nativeEffort : undefined
+
   return {
     providerId: fallbackModel.ref.providerId,
     modelId: fallbackModel.ref.modelId,
     hostId: fallbackModel.hostId,
+    ...(preservedEffort ? { effort: preservedEffort } : {}),
   }
 }
 

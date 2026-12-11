@@ -4,7 +4,12 @@ import { ModelGlyph, ProviderGlyph, type ProviderIconMap, resolveServiceDisplayL
 import { type Choices, defaults } from './create-settings.js'
 import type { Copy } from './locales.js'
 import { buildProviderModelDisplayMap, formatDescriptorModelDisplay, formatModelTriggerLabel } from './model-display.js'
-import { modelTriggerDisplay, ReasoningEffortSection, resolveCreateFastPolicy } from './reasoning-effort.js'
+import {
+  advertisedDefaultEffort,
+  modelTriggerDisplay,
+  ReasoningEffortSection,
+  resolveCreateFastPolicy,
+} from './reasoning-effort.js'
 import { pickDefaultTarget, type RuntimeTarget } from './runtime-targets.js'
 import { SearchableMenu, type SearchableMenuItem } from './searchable-menu.js'
 
@@ -244,6 +249,7 @@ export function CreateTargetMenus({
             <ReasoningEffortSection
               t={t}
               efforts={efforts}
+              defaultEffort={advertisedDefaultEffort(selectedModel, efforts)}
               value={choices.effort}
               disabled={busy}
               fast={fastPolicy.supported && fastPolicy.writable
