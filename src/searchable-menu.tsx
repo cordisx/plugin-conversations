@@ -1,16 +1,23 @@
-import {
-  type KeyboardEvent,
-  type ReactElement,
-  type ReactNode,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from 'cordisx/react'
+import { type ReactElement, type ReactNode, useEffect, useId, useRef, useState } from 'cordisx/react'
 import * as cordisxUi from 'cordisx/ui'
-import { SelectedCheck } from './brand-icons.js'
 import { ComposerPopover } from './host-popover.js'
+import type { SearchableMenuProviderSibling } from './model-picker-flyout.js'
+import { ModelMenuListPanel } from './model-picker-panel.js'
+
+export type { SearchableMenuProviderSibling }
+
+export type SearchableMenuModelLabels = {
+  readonly pin?: string
+  readonly unpin?: string
+  readonly hide?: string
+  readonly unhide?: string
+  readonly hiddenToggle?: string
+  readonly showHidden?: string
+  readonly hideHidden?: string
+  readonly hiddenSection?: string
+  readonly expandProviders?: string
+  readonly providersMenu?: string
+}
 
 export type SearchableMenuItem = {
   readonly id: string
@@ -22,6 +29,11 @@ export type SearchableMenuItem = {
   readonly 'aria-label'?: string
   readonly selected?: boolean
   readonly disabled?: boolean
+  readonly pinned?: boolean
+  readonly hidden?: boolean
+  readonly onTogglePin?: () => void
+  readonly onToggleHide?: () => void
+  readonly providerSiblings?: readonly SearchableMenuProviderSibling[]
 }
 
 export type SearchableMenuProps = {
@@ -29,6 +41,7 @@ export type SearchableMenuProps = {
   readonly onOpenChange: (open: boolean) => void
   readonly trigger: ReactElement
   readonly items: readonly SearchableMenuItem[]
+  readonly hiddenItems?: readonly SearchableMenuItem[]
   readonly onSelect: (id: string) => void
   readonly 'aria-label': string
   readonly placement?: 'top' | 'bottom'
@@ -37,6 +50,8 @@ export type SearchableMenuProps = {
   readonly header?: ReactNode
   readonly footer?: ReactNode
   readonly collapsible?: boolean
+  readonly modelPicker?: boolean
+  readonly labels?: SearchableMenuModelLabels
   readonly searchable?: 'always' | 'auto' | 'never'
   readonly searchThreshold?: number
   readonly searchPlaceholder?: string
@@ -100,6 +115,7 @@ function CollapsibleModelMenu(props: SearchableMenuProps & { readonly selectedIt
     onOpenChange,
     trigger,
     items,
+    hiddenItems,
     selectedItem,
     onSelect,
     'aria-label': ariaLabel,
@@ -108,6 +124,7 @@ function CollapsibleModelMenu(props: SearchableMenuProps & { readonly selectedIt
     className,
     header,
     footer,
+    labels,
     searchable = 'auto',
     searchThreshold = 6,
     searchPlaceholder = 'Search',
@@ -122,8 +139,6 @@ function CollapsibleModelMenu(props: SearchableMenuProps & { readonly selectedIt
   const [query, setQuery] = useState('')
   const panelId = `cx-model-panel-${useId().replace(/:/gu, '')}`
   const disclosureBtnRef = useRef<HTMLButtonElement>(null)
-  const searchWrapRef = useRef<HTMLDivElement>(null)
-  const listRef = useRef<HTMLDivElement>(null)
 
   // Always start collapsed with a clean query every time the popover opens or closes.
   useEffect(() => {
@@ -131,39 +146,8 @@ function CollapsibleModelMenu(props: SearchableMenuProps & { readonly selectedIt
     setQuery('')
   }, [open])
 
-  const showSearch = searchable === 'always' || (searchable === 'auto' && items.length >= searchThreshold)
-  const filteredItems = useMemo(
-    () => (showSearch ? filterMenuItems(items, query, locale) : items),
-    [items, query, locale, showSearch],
-  )
-
-  const enabledOptions = () =>
-    Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]:not(:disabled)') ?? [])
-
-  const focusOption = (direction: 'first' | 'last') => {
-    const options = enabledOptions()
-    const target = direction === 'last' ? options.at(-1) : options[0]
-    target?.focus()
-    target?.scrollIntoView?.({ block: 'nearest' })
-  }
-
-  useEffect(() => {
-    if (!open || !expanded) return
-    const frame = requestAnimationFrame(() => {
-      if (showSearch) {
-        const input = searchWrapRef.current?.querySelector<HTMLInputElement>('input')
-        if (input) {
-          input.focus({ preventScroll: true })
-          return
-        }
-      }
-      const selected = listRef.current?.querySelector<HTMLButtonElement>(
-        '[role="menuitemradio"][aria-checked="true"]:not(:disabled)',
-      )
-      ;(selected ?? enabledOptions()[0])?.focus({ preventScroll: true })
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [open, expanded, showSearch])
+  const totalCount = items.length + (hiddenItems?.length ?? 0)
+  const showSearch = searchable === 'always' || (searchable === 'auto' && totalCount >= searchThreshold)
 
   const handleSelectOption = (id: string) => {
     onSelect(id)
@@ -172,48 +156,12 @@ function CollapsibleModelMenu(props: SearchableMenuProps & { readonly selectedIt
     requestAnimationFrame(() => disclosureBtnRef.current?.focus({ preventScroll: true }))
   }
 
-  const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'ArrowDown') {
-      event.preventDefault()
-      focusOption('first')
-      return
-    }
-    if (event.key === 'ArrowUp') {
-      event.preventDefault()
-      focusOption('last')
-      return
-    }
-    if (event.key === 'Enter' && query.trim().length > 0) {
-      const first = filteredItems.find(item => item.disabled !== true)
-      if (first) {
-        event.preventDefault()
-        handleSelectOption(first.id)
-      }
-    }
+  const handleSelectSiblingAndClose = (sibling: SearchableMenuProviderSibling) => {
+    sibling.onSelect()
+    setQuery('')
+    setExpanded(false)
+    onOpenChange(false)
   }
-
-  const handleListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const options = enabledOptions()
-    if (options.length === 0) return
-    const index = options.indexOf(document.activeElement as HTMLButtonElement)
-    const next = event.key === 'ArrowDown'
-      ? options[(index + 1 + options.length) % options.length]
-      : event.key === 'ArrowUp'
-      ? options[(index - 1 + options.length) % options.length]
-      : event.key === 'Home'
-      ? options[0]
-      : event.key === 'End'
-      ? options.at(-1)
-      : undefined
-    if (next) {
-      event.preventDefault()
-      event.stopPropagation()
-      next.focus()
-      next.scrollIntoView?.({ block: 'nearest' })
-    }
-  }
-
-  const HostSearchField = cordisxUi.SearchField
 
   return (
     <ComposerPopover
@@ -253,76 +201,108 @@ function CollapsibleModelMenu(props: SearchableMenuProps & { readonly selectedIt
             <DisclosureChevron />
           </button>
           {expanded && (
-            <div id={panelId} className='cx-model-disclosure-panel' data-expanded='true'>
-              {showSearch && (
-                <div ref={searchWrapRef} className='cx-model-search'>
-                  {typeof HostSearchField === 'function'
-                    ? (
-                      <HostSearchField
-                        className='cx-model-search-field'
-                        value={query}
-                        onChange={setQuery}
-                        clearable
-                        clearLabel={clearSearchLabel}
-                        placeholder={searchPlaceholder}
-                        aria-label={searchLabel ?? searchPlaceholder}
-                        onKeyDown={handleSearchKeyDown}
-                      />
-                    )
-                    : (
-                      <input
-                        type='text'
-                        role='searchbox'
-                        className='cx-model-search-fallback'
-                        value={query}
-                        placeholder={searchPlaceholder}
-                        aria-label={searchLabel ?? searchPlaceholder}
-                        onChange={event => setQuery(event.currentTarget.value)}
-                        onKeyDown={handleSearchKeyDown}
-                      />
-                    )}
-                </div>
-              )}
-              <div
-                ref={listRef}
-                className='cx-model-list'
-                role='menu'
-                aria-label={ariaLabel}
-                onKeyDown={handleListKeyDown}
-              >
-                {filteredItems.map(item => (
-                  <button
-                    key={item.id}
-                    type='button'
-                    role='menuitemradio'
-                    aria-checked={item.selected === true}
-                    aria-label={item['aria-label'] ?? item.label}
-                    title={item.title ?? item.label}
-                    disabled={item.disabled}
-                    data-option-id={item.id}
-                    data-selected={item.selected ? 'true' : undefined}
-                    className='cx-model-option'
-                    onClick={() => handleSelectOption(item.id)}
-                  >
-                    <span className='cx-option-identity'>
-                      {item.leading}
-                      <span className='cx-model-option-name'>{item.label}</span>
-                    </span>
-                    {item.description && <span className='cx-model-option-account'>{item.description}</span>}
-                    <span className='cx-model-option-check' aria-hidden='true'>
-                      {item.selected ? <SelectedCheck /> : null}
-                    </span>
-                  </button>
-                ))}
-                {filteredItems.length === 0 && (
-                  <div className='cx-model-option-meta cx-model-empty-state' role='status'>
-                    {query.trim().length > 0 ? noMatchesLabel : emptyLabel}
-                  </div>
-                )}
-              </div>
-              {footer}
-            </div>
+            <ModelMenuListPanel
+              panelId={panelId}
+              items={items}
+              hiddenItems={hiddenItems}
+              query={query}
+              setQuery={setQuery}
+              showSearch={showSearch}
+              ariaLabel={ariaLabel}
+              searchPlaceholder={searchPlaceholder}
+              searchLabel={searchLabel}
+              clearSearchLabel={clearSearchLabel}
+              emptyLabel={emptyLabel}
+              noMatchesLabel={noMatchesLabel}
+              locale={locale}
+              footer={footer}
+              labels={labels}
+              onSelectOption={handleSelectOption}
+              onSelectSiblingAndClose={handleSelectSiblingAndClose}
+              active={open && expanded}
+            />
           )}
+        </>
+      }
+    />
+  )
+}
+
+function ExpandedModelMenu(props: SearchableMenuProps) {
+  const {
+    open,
+    onOpenChange,
+    trigger,
+    items,
+    hiddenItems,
+    onSelect,
+    'aria-label': ariaLabel,
+    placement = 'top',
+    align = 'start',
+    className,
+    header,
+    footer,
+    labels,
+    searchable = 'always',
+    searchThreshold = 6,
+    searchPlaceholder = 'Search',
+    searchLabel,
+    clearSearchLabel = 'Clear search',
+    emptyLabel = 'No options available',
+    noMatchesLabel = 'No matching options',
+    locale,
+  } = props
+
+  const [query, setQuery] = useState('')
+  useEffect(() => {
+    if (!open) setQuery('')
+  }, [open])
+
+  const totalCount = items.length + (hiddenItems?.length ?? 0)
+  const showSearch = searchable === 'always' || (searchable === 'auto' && totalCount >= searchThreshold)
+
+  return (
+    <ComposerPopover
+      open={open}
+      onOpenChange={onOpenChange}
+      trigger={trigger}
+      placement={placement}
+      align={align}
+      role='dialog'
+      aria-label={ariaLabel}
+      className={['cx-composer-menu', 'cx-model-menu', 'cx-model-menu-collapsible', className].filter(Boolean).join(
+        ' ',
+      )}
+      content={
+        <>
+          {header}
+          <ModelMenuListPanel
+            items={items}
+            hiddenItems={hiddenItems}
+            query={query}
+            setQuery={setQuery}
+            showSearch={showSearch}
+            ariaLabel={ariaLabel}
+            searchPlaceholder={searchPlaceholder}
+            searchLabel={searchLabel}
+            clearSearchLabel={clearSearchLabel}
+            emptyLabel={emptyLabel}
+            noMatchesLabel={noMatchesLabel}
+            locale={locale}
+            footer={footer}
+            labels={labels}
+            onSelectOption={id => {
+              onSelect(id)
+              setQuery('')
+              onOpenChange(false)
+            }}
+            onSelectSiblingAndClose={sibling => {
+              sibling.onSelect()
+              setQuery('')
+              onOpenChange(false)
+            }}
+            active={open}
+          />
         </>
       }
     />
@@ -331,15 +311,19 @@ function CollapsibleModelMenu(props: SearchableMenuProps & { readonly selectedIt
 
 /**
  * Delegates to the public `cordisx/ui` SearchableMenu on Hosts that publish it.
- * When used as a collapsible model+effort selector (defaulting to collapsible when a header section
- * and a selected model are both present), renders a compact Codex-style disclosure row that stays
- * collapsed by default on every open and expands the searchable model list on click.
+ * When used as a model picker (collapsible or explicitly marked `modelPicker`), renders the
+ * model selector with bottom-pinned aligned search, hover/focus row actions (pin/hide/expand),
+ * secondary hidden-models submenu, and right-side cross-provider switcher flyout.
  */
 export function SearchableMenu(props: SearchableMenuProps) {
   const selectedItem = props.items.find(item => item.selected === true)
+    ?? props.hiddenItems?.find(item => item.selected === true)
   const shouldCollapse = (props.collapsible ?? props.header !== undefined) && selectedItem !== undefined
   if (shouldCollapse) {
     return <CollapsibleModelMenu {...props} selectedItem={selectedItem} />
+  }
+  if (props.modelPicker) {
+    return <ExpandedModelMenu {...props} />
   }
   const HostSearchableMenu = resolveHostSearchableMenu()
   if (HostSearchableMenu !== undefined) {
@@ -395,9 +379,6 @@ export function SearchableMenu(props: SearchableMenuProps) {
                   <span className='cx-model-option-name'>{item.label}</span>
                 </span>
                 {item.description && <span className='cx-model-option-account'>{item.description}</span>}
-                <span className='cx-model-option-check' aria-hidden='true'>
-                  {item.selected ? <SelectedCheck /> : null}
-                </span>
               </button>
             ))}
             {items.length === 0 && <div className='cx-model-option-meta' role='status'>{emptyLabel}</div>}

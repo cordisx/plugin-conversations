@@ -4,6 +4,7 @@ import { ModelGlyph, ProviderGlyph, type ProviderIconMap, resolveServiceDisplayL
 import { type Choices, defaults } from './create-settings.js'
 import type { Copy } from './locales.js'
 import { buildProviderModelDisplayMap, formatDescriptorModelDisplay, formatModelTriggerLabel } from './model-display.js'
+import { buildModelPickerLabels, buildModelPickerMenuItems, useModelPreferences } from './model-picker-items.js'
 import {
   advertisedDefaultEffort,
   modelTriggerDisplay,
@@ -27,6 +28,7 @@ type Props = {
   readonly busy: boolean
   readonly hasRuntimeCatalog: boolean
   readonly runtimeScopedTargets: readonly RuntimeTarget[]
+  readonly allRuntimeTargets?: readonly RuntimeTarget[]
   readonly services: readonly { readonly id: string; readonly label: string }[]
   readonly providers: readonly string[]
   readonly models: readonly CordisXModelDescriptor[]
@@ -58,6 +60,7 @@ export function CreateTargetMenus({
   busy,
   hasRuntimeCatalog,
   runtimeScopedTargets,
+  allRuntimeTargets,
   services,
   providers,
   models,
@@ -81,6 +84,7 @@ export function CreateTargetMenus({
   providerBtnRef,
   modelBtnRef,
 }: Props) {
+  const modelPrefs = useModelPreferences()
   const modelDisplayCatalog = buildProviderModelDisplayMap(filteredModels)
   const selectedModelDisplay = selectedModel
     ? (modelDisplayCatalog.byKey.get(
@@ -138,30 +142,34 @@ export function CreateTargetMenus({
     ]
 
   const modelByKey = new Map(filteredModels.map(m => [selectionKey(m), m] as const))
-  const modelMenuItems: readonly SearchableMenuItem[] = filteredModels.map(m => {
-    const refKey = selectionKey(m)
-    const isSelected = refKey === chosen || JSON.stringify(m.ref) === chosen
-    const formatted = modelDisplayCatalog.byKey.get(
-      JSON.stringify([m.hostId ?? '', m.ref.providerId, m.ref.modelId]),
-    ) ?? formatDescriptorModelDisplay(m)
-    return {
-      id: refKey,
-      label: formatted.modelName,
-      ...(formatted.account ? { description: formatted.account } : {}),
-      searchText: [...formatted.searchTerms, m.hostId],
-      title: formatted.fullIdentity,
-      'aria-label': formatted.fullIdentity,
-      selected: isSelected,
-      leading: (
-        <ModelGlyph
-          providerId={m.ref.providerId}
-          modelId={m.ref.modelId}
-          label={formatted.modelName}
-          size={16}
-        />
-      ),
-    }
+  const applySelectedModel = (m: CordisXModelDescriptor) => {
+    setChosen(selectionKey(m))
+    setProviderFilter(m.ref.providerId)
+    const nextFast = resolveCreateFastPolicy(m).writable ? choices.fastMode : undefined
+    setChoices({
+      ...defaults,
+      effort: resolveNextEffort(m, true),
+      ...(nextFast !== undefined ? { fastMode: nextFast } : {}),
+    })
+  }
+  const { visibleItems: modelMenuItems, hiddenItems: hiddenModelMenuItems } = buildModelPickerMenuItems({
+    models: filteredModels,
+    getId: selectionKey,
+    isSelected: m => {
+      const refKey = selectionKey(m)
+      return refKey === chosen || JSON.stringify(m.ref) === chosen
+    },
+    prefs: modelPrefs,
+    hasRuntimeCatalog,
+    activeRuntimeId,
+    activeServiceId,
+    runtimeScopedTargets,
+    allRuntimeTargets: allRuntimeTargets ?? runtimeScopedTargets,
+    allModels: models,
+    providerIcons,
+    onSelectCrossProviderModel: applySelectedModel,
   })
+  const modelPickerLabels = buildModelPickerLabels(t)
 
   return (
     <>
@@ -226,12 +234,15 @@ export function CreateTargetMenus({
         onOpenChange={next => setOpenMenu(next ? 'model' : null)}
         aria-label={t('model')}
         collapsible={Boolean(selectedModel)}
+        modelPicker
+        labels={modelPickerLabels}
         searchable='always'
         searchPlaceholder={t('model.search')}
         clearSearchLabel={t('search.clear')}
         emptyLabel={t('model.empty')}
         noMatchesLabel={t('model.search.empty')}
         items={modelMenuItems}
+        hiddenItems={hiddenModelMenuItems}
         onSelect={selectedKey => {
           const m = modelByKey.get(selectedKey)
           if (!m) return

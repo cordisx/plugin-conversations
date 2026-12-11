@@ -21,6 +21,7 @@ import {
 } from './reasoning-effort.js'
 import type { Copy } from './locales.js'
 import { buildProviderModelDisplayMap, formatModelDisplay, formatModelTriggerLabel } from './model-display.js'
+import { buildModelPickerLabels, buildModelPickerMenuItems, useModelPreferences } from './model-picker-items.js'
 import { SearchableMenu, type SearchableMenuItem } from './searchable-menu.js'
 import type { Notebook } from './session.js'
 import type { TargetSelection } from './target-selection.js'
@@ -166,6 +167,7 @@ export function ChatToolbar({
   children,
 }: Props) {
   const [openMenu, setOpenMenu] = useState<'plus' | 'provider' | 'model' | null>(null)
+  const modelPrefs = useModelPreferences()
   const toolbarLeftRef = useRef<HTMLDivElement>(null)
   const plusWrapRef = useRef<HTMLDivElement>(null)
   const providerBtnRef = useRef<HTMLButtonElement>(null)
@@ -386,36 +388,26 @@ export function ChatToolbar({
   const modelChoiceByKey = new Map(
     currentProviderModels.map(m => [JSON.stringify([m.hostId, m.ref]), m] as const),
   )
-  const modelMenuItems: readonly SearchableMenuItem[] = currentProviderModels.map(m => {
-    const isSelected = selection?.providerId === m.ref.providerId
+  const { visibleItems: modelMenuItems, hiddenItems: hiddenModelMenuItems } = buildModelPickerMenuItems({
+    models: currentProviderModels,
+    getId: m => JSON.stringify([m.hostId, m.ref]),
+    isSelected: m =>
+      selection?.providerId === m.ref.providerId
       && selection.modelId === m.ref.modelId
-      && (!selection.hostId || selection.hostId === m.hostId)
-    const formatted = modelDisplayCatalog.byKey.get(
-      JSON.stringify([m.hostId ?? '', m.ref.providerId, m.ref.modelId]),
-    )
-      ?? formatModelDisplay({
-        modelId: m.ref.modelId,
-        label: m.label,
-        providerId: m.ref.providerId,
-      })
-    return {
-      id: JSON.stringify([m.hostId, m.ref]),
-      label: formatted.modelName,
-      ...(formatted.account ? { description: formatted.account } : {}),
-      searchText: [...formatted.searchTerms, m.hostId],
-      title: formatted.fullIdentity,
-      'aria-label': formatted.fullIdentity,
-      selected: isSelected,
-      leading: (
-        <ModelGlyph
-          providerId={m.ref.providerId}
-          modelId={m.ref.modelId}
-          label={formatted.modelName}
-          size={16}
-        />
-      ),
-    }
+      && (!selection.hostId || selection.hostId === m.hostId),
+    prefs: modelPrefs,
+    hasRuntimeCatalog,
+    activeRuntimeId,
+    activeServiceId,
+    runtimeScopedTargets,
+    allRuntimeTargets: runtimeTargets,
+    allModels: models,
+    providerIcons,
+    onSelectCrossProviderModel: nextModel => {
+      onSelectionChange(buildTargetSelection(nextModel, true))
+    },
   })
+  const modelPickerLabels = buildModelPickerLabels(t)
 
   const activeServiceEntry = activeServiceId ? services.find(s => s.id === activeServiceId) : undefined
   const providerLabelText = hasRuntimeCatalog
@@ -638,12 +630,15 @@ export function ChatToolbar({
               open={openMenu === 'model' && !!chat}
               onOpenChange={next => setOpenMenu(next ? 'model' : null)}
               aria-label={t('model')}
+              modelPicker
+              labels={modelPickerLabels}
               searchable='always'
               searchPlaceholder={t('model.search')}
               clearSearchLabel={t('search.clear')}
               emptyLabel={t('model.empty')}
               noMatchesLabel={t('model.search.empty')}
               items={modelMenuItems}
+              hiddenItems={hiddenModelMenuItems}
               onSelect={selectedKey => {
                 const chosenModel = modelChoiceByKey.get(selectedKey)
                 if (chosenModel) onSelectionChange(buildTargetSelection(chosenModel, true))

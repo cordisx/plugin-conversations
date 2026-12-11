@@ -657,6 +657,7 @@ export function CreateComposer({
                   busy={busy}
                   hasRuntimeCatalog={hasRuntimeCatalog}
                   runtimeScopedTargets={runtimeScopedTargets}
+                  allRuntimeTargets={runtimeTargets}
                   services={services}
                   providers={providers}
                   models={models}

@@ -1,5 +1,10 @@
 import type { PlatformRuntimeModelsV1, PlatformRuntimeTargetV1 } from '@cordisx/protocol/platform-runtime-catalog/v1'
 import type { CordisXModelDescriptor, CordisXPlatform } from 'cordisx/contracts'
+import type { ModelPreferencesState } from './model-preferences.js'
+
+const MODEL_PINNED_FEATURE = 'model-pinned/v1'
+const MODEL_FAVORITE_FEATURE = 'model-favorite/v1'
+const MODEL_PREFERENCES_STORAGE_KEY = 'cordisx.conversations.model-preferences.v1'
 
 const RUNTIME_DISPLAY_LABELS: Readonly<Record<string, string>> = {
   codex: 'Codex',
@@ -390,8 +395,57 @@ export function findTargetForModel(
   return matches.length === 1 ? matches[0] : undefined
 }
 
-export function pickDefaultTarget(targets: readonly RuntimeTarget[]): RuntimeTarget | undefined {
-  return targets.find(t => t.model.isDefault) ?? targets[0]
+function readRuntimeTargetModelPrefs(): ModelPreferencesState | undefined {
+  try {
+    if (typeof globalThis === 'undefined' || !('localStorage' in globalThis)) return undefined
+    const raw = globalThis.localStorage.getItem(MODEL_PREFERENCES_STORAGE_KEY)
+    if (!raw) return undefined
+    const parsed = JSON.parse(raw) as Partial<ModelPreferencesState>
+    if (!parsed || typeof parsed !== 'object') return undefined
+    return {
+      pinned: parsed.pinned && typeof parsed.pinned === 'object' ? parsed.pinned : {},
+      pinnedOrder: Array.isArray(parsed.pinnedOrder) ? parsed.pinnedOrder : [],
+      hidden: Array.isArray(parsed.hidden) ? parsed.hidden : [],
+    }
+  } catch {
+    return undefined
+  }
+}
+
+function isTargetModelPinned(
+  model: Pick<CordisXModelDescriptor, 'ref' | 'features'>,
+  prefs?: ModelPreferencesState,
+): boolean {
+  const k = JSON.stringify([model.ref.providerId.trim(), model.ref.modelId.trim()])
+  const override = prefs?.pinned[k]
+  if (override !== undefined) return override === true
+  const features = model.features
+  return Array.isArray(features)
+    && (features.includes(MODEL_PINNED_FEATURE) || features.includes(MODEL_FAVORITE_FEATURE))
+}
+
+function isTargetModelHidden(
+  model: Pick<CordisXModelDescriptor, 'ref'>,
+  prefs?: ModelPreferencesState,
+): boolean {
+  if (!prefs?.hidden.length) return false
+  return prefs.hidden.includes(JSON.stringify([model.ref.providerId.trim(), model.ref.modelId.trim()]))
+}
+
+export function pickDefaultTarget(
+  targets: readonly RuntimeTarget[],
+  prefs?: ModelPreferencesState,
+): RuntimeTarget | undefined {
+  if (targets.length === 0) return undefined
+  const resolvedPrefs = prefs ?? readRuntimeTargetModelPrefs()
+  const visible = targets.filter(t => !isTargetModelHidden(t.model, resolvedPrefs))
+  const pool = visible.length > 0 ? visible : targets
+  return (
+    pool.find(t => t.model.isDefault && isTargetModelPinned(t.model, resolvedPrefs))
+      ?? pool.find(t => t.model.isDefault)
+      ?? pool.find(t => isTargetModelPinned(t.model, resolvedPrefs))
+      ?? pool[0]
+  )
 }
 
 function uniqueRuntime(
