@@ -21,14 +21,62 @@
   inset-block: 10px;
   inset-inline-start: 0;
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  min-height: 0;
+  overflow: hidden;
   pointer-events: none;
+}
+
+.cx-timeline-older-indicator {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2.5px;
+  width: var(--cx-tick-hit);
+  padding: 2px 0 4px var(--cx-tick-inset);
+  box-sizing: border-box;
+  flex-shrink: 0;
+  pointer-events: auto;
+}
+
+.cx-timeline-older-dot {
+  display: block;
+  width: 5px;
+  height: 1.5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 30%, transparent);
+}
+
+.cx-timeline-older-dot:first-child {
+  width: 3px;
+  opacity: 0.45;
+}
+
+.cx-timeline-older-dot:nth-child(2) {
+  width: 4px;
+  opacity: 0.7;
+}
+
+.cx-timeline-older-indicator[data-loading="true"] .cx-timeline-older-dot {
+  animation: cx-timeline-older-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes cx-timeline-older-pulse {
+  0%, 100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 0.85;
+  }
 }
 
 .cx-timeline-list {
   display: flex;
   flex-direction: column;
   width: var(--cx-tick-hit-expanded);
+  min-height: 0;
   max-height: 100%;
   overflow-y: auto;
   scrollbar-width: none;
@@ -58,6 +106,14 @@
   pointer-events: auto;
 }
 
+.cx-timeline-list[data-density="compact"] .cx-timeline-btn {
+  height: 6px;
+}
+
+.cx-timeline-list[data-density="dense"] .cx-timeline-btn {
+  height: 4px;
+}
+
 .cx-timeline-nav[data-expanded="true"] .cx-timeline-btn {
   width: var(--cx-tick-hit-expanded);
 }
@@ -79,6 +135,10 @@
     background-color 150ms ease;
 }
 
+.cx-timeline-list[data-density="dense"] .cx-timeline-tick {
+  height: 1.25px;
+}
+
 .cx-timeline-btn[data-distance="3"] .cx-timeline-tick {
   width: var(--cx-tick-w-3);
   background: color-mix(in srgb, currentColor 24%, transparent);
@@ -95,8 +155,9 @@
 }
 
 .cx-timeline-btn[data-current="true"] .cx-timeline-tick {
+  width: 15px;
   height: 2px;
-  background: color-mix(in srgb, currentColor 62%, transparent);
+  background: color-mix(in srgb, currentColor 66%, transparent);
 }
 
 .cx-timeline-btn[data-distance="0"] .cx-timeline-tick,
@@ -242,12 +303,15 @@
 }
 
 @media (pointer: coarse) {
-  .cx-timeline-btn {
+  .cx-timeline-btn,
+  .cx-timeline-list[data-density="compact"] .cx-timeline-btn,
+  .cx-timeline-list[data-density="dense"] .cx-timeline-btn {
     height: 20px;
   }
 }
 
 @media (forced-colors: active) {
+  .cx-timeline-older-dot,
   .cx-timeline-tick {
     background: GrayText;
   }
@@ -270,5 +334,10 @@
   .cx-timeline-tick,
   .cx-timeline-preview {
     transition: none;
+  }
+
+  .cx-timeline-older-indicator[data-loading="true"] .cx-timeline-older-dot {
+    animation: none;
+    opacity: 0.65;
   }
 }

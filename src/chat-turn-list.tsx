@@ -92,6 +92,7 @@ type Props = {
   readonly busy: boolean
   readonly hasOlderTurns?: boolean
   readonly loadingOlder?: boolean
+  readonly backfilling?: boolean
   readonly continuationView?: ResolvedContinuationView
   readonly stitchedSegments?: readonly StitchedContinuationSegment[]
   readonly providerIcons?: ProviderIconMap
@@ -134,6 +135,7 @@ export function ChatTurnList({
   busy,
   hasOlderTurns = false,
   loadingOlder = false,
+  backfilling = false,
   continuationView,
   stitchedSegments,
   providerIcons,
@@ -211,14 +213,13 @@ export function ChatTurnList({
 
   // Natural upward scroll pagination via top sentinel IntersectionObserver.
   useEffect(() => {
-    if (!chat || !hasOlderTurns || loadingOlder || !onLoadOlderTurns) return
-    const sentinel = olderSentinelRef.current
-    const root = logRef.current
+    if (!chat || !hasOlderTurns || loadingOlder || backfilling || !onLoadOlderTurns) return
+    const sentinel = olderSentinelRef.current, root = logRef.current
     const Observer = sentinel?.ownerDocument.defaultView?.IntersectionObserver
     if (!sentinel || !root || !Observer) return
     const observer = new Observer(
       entries => {
-        if (entries.some(entry => entry.isIntersecting)) {
+        if (root.scrollHeight > root.clientHeight + 24 && entries.some(entry => entry.isIntersecting)) {
           onLoadOlderRef.current?.()
         }
       },
@@ -232,6 +233,7 @@ export function ChatTurnList({
     chat?.turns.length,
     hasOlderTurns,
     loadingOlder,
+    backfilling,
     Boolean(onLoadOlderTurns),
   ])
 

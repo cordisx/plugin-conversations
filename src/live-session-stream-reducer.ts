@@ -126,7 +126,9 @@ export function streamScrollSignature(chat: CordisXSessionProjection | undefined
   if (!chat) return ''
   const lastTurn = chat.turns.at(-1)
   const lastItem = lastTurn?.items.at(-1)
-  return `${chat.turns.length}:${lastTurn?.items.length ?? 0}:${lastItem?.text?.length ?? 0}:${lastTurn?.state ?? ''}`
+  return `${chat.turns.length}:${lastTurn?.id ?? ''}:${lastTurn?.items.length ?? 0}:${lastItem?.text?.length ?? 0}:${
+    lastTurn?.state ?? ''
+  }`
 }
 
 function mapTurnStatusToState(status: CordisXTaskStreamTurnStatus): CordisXTurnProjection['state'] {

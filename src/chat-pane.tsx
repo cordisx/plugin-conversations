@@ -28,6 +28,7 @@ import { useExecutionPolicyRecovery } from './use-execution-policy-recovery.js'
 import { readNativeFastMode } from './reasoning-effort.js'
 import { streamScrollSignature, useLiveSessionTurnWithStream } from './live-session-stream.js'
 import { useChatHistory, useChatPaneMount } from './use-chat-history.js'
+import { ChatScrollToBottomButton, useChatScrollToBottom } from './chat-scroll-to-bottom.js'
 import { resolveContinuationService } from './continuation.js'
 import { ChatTurnList } from './chat-turn-list.js'
 import { createMcpAppChatHandlers } from './mcp-app-composer.js'
@@ -130,6 +131,7 @@ export function ChatPane(
     target,
     archiveGuard,
     logRef,
+    stickBottomRef: stickBottom,
     aliveRef: alive,
     onObserveAccepted: accepted => observeAcceptedRef.current?.(accepted),
     updateSummary,
@@ -551,6 +553,13 @@ export function ChatPane(
     if (stickBottom.current && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
   }, [scrollSig, historyNoticesSig, continuationChain.ancestorSignature])
   const showTraceStage = tracePanel.open && !!displayedChat, multiSelect = useMessageMultiSelect(targetSessionKey)
+  const scrollToBottom = useChatScrollToBottom({
+    logRef,
+    stickBottom,
+    active: !showTraceStage,
+    syncKey: `${scrollSig}|${historyNoticesSig}|${continuationChain.ancestorSignature}`,
+    isScrollRestoreActive: tracePanel.isScrollRestoreActive,
+  })
   const resolvedRuntime = displayedChat ? resolveSessionRuntime(runtimeTargets, displayedChat) : undefined
   const sessionDisplayTitle = org?.sessions[targetSessionKey]?.customTitle ?? displayedChat?.title
     ?? target.remoteSessionId
@@ -641,6 +650,8 @@ export function ChatPane(
                 t={t}
                 entries={timelineEntries}
                 activeEntryId={timelineNav.effectiveActiveEntryId}
+                hasOlderTurns={history.hasOlderTurns}
+                loadingOlder={history.loadingOlder || history.backfilling}
                 narrow={narrow}
                 onSelectEntry={timelineNav.jumpToEntry}
               />
@@ -654,6 +665,7 @@ export function ChatPane(
                 busy={busy}
                 hasOlderTurns={history.hasOlderTurns}
                 loadingOlder={history.loadingOlder}
+                backfilling={history.backfilling}
                 continuationView={continuationChain.view}
                 stitchedSegments={continuationChain.segments}
                 providerIcons={providerIcons}
@@ -679,6 +691,11 @@ export function ChatPane(
                 onMcpAppModelContext={mcpAppHandlers.onMcpAppModelContext}
                 multiSelect={multiSelect}
                 orderedSelectableIds={orderedSelectableIds}
+              />
+              <ChatScrollToBottomButton
+                t={t}
+                visible={scrollToBottom.visible}
+                onClick={scrollToBottom.scrollToBottom}
               />
             </div>
             {book && (

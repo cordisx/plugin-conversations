@@ -725,6 +725,12 @@ const strings = {
   'timeline.toggle': ['切换会话时间线', 'Toggle chat timeline'],
   'timeline.hide': ['隐藏时间线', 'Hide timeline'],
   'timeline.turn': ['轮次', 'Turn'],
+  'timeline.older.available': [
+    '上方还有更早的历史记录，向上滚动自动加载',
+    'Older history above — scroll up to load more',
+  ],
+  'timeline.older.loading': ['正在加载更早的历史记录…', 'Loading older history…'],
+  'history.scroll.bottom': ['滚动到底部', 'Scroll to bottom'],
   'message.actions': ['消息操作', 'message actions'],
   'message.more': ['更多操作', 'More actions'],
   'message.copy': ['复制', 'Copy'],
