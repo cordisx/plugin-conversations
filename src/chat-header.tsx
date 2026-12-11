@@ -9,7 +9,7 @@ import { Button, Icon } from 'cordisx/ui'
 import { isLocalArchivedRecord } from './archived-sessions.js'
 import { SelectedCheck } from './brand-icons.js'
 import { resolveSessionArchiveSupport } from './local-archive.js'
-import { type Copy, diagnostic, stateLabel } from './locales.js'
+import { type Copy, diagnostic } from './locales.js'
 import { ExternalTabIcon, TraceAnalyticsIcon } from './message-action-icons.js'
 import { collectAllTags, isSessionPinned, type OrganizationState } from './organization.js'
 import { displayTitle } from './prefix.js'
@@ -265,6 +265,7 @@ export function ChatHeader({
                 session={chat}
                 projection={chat}
                 runtime={runtime}
+                archived={isLocallyArchived}
                 placement='below'
                 size={16}
                 className='cx-header-runtime-icon'
@@ -291,20 +292,6 @@ export function ChatHeader({
                   {titleText || t('sessions')}
                 </h2>
               )}
-            {chat && (chat.state !== 'active' || isLocallyArchived || run) && (
-              <div className='cx-header-status'>
-                {(chat.state !== 'active' || isLocallyArchived) && (
-                  <span className='cx-badge' data-state={isLocallyArchived ? 'archived' : chat.state}>
-                    {stateLabel(isLocallyArchived ? 'archived' : chat.state, t)}
-                  </span>
-                )}
-                {run && (
-                  <span className='cx-badge cx-badge-live' data-state='in-progress'>
-                    {stateLabel(run.state, t)}
-                  </span>
-                )}
-              </div>
-            )}
           </div>
         </div>
         {chat && (

@@ -10,7 +10,7 @@ import {
 } from './brand-icons.js'
 import { ComposerSubcard } from './composer-subcard.js'
 import { ComposerWorkspaceBadge } from './composer-workspace-badge.js'
-import { type Copy, stateLabel } from './locales.js'
+import type { Copy } from './locales.js'
 import { MessageContent } from './message-content.js'
 import { formatDescriptorModelDisplay } from './model-display.js'
 import {
@@ -132,11 +132,6 @@ export function OptimisticCreateChatPane({
                 className='cx-header-runtime-icon'
               />
               <h2 className='cx-pane-title' title={optimistic.title}>{optimistic.title}</h2>
-              <div className='cx-header-status'>
-                <span className='cx-badge cx-badge-live' data-state='in-progress'>
-                  {stateLabel('in-progress', t)}
-                </span>
-              </div>
             </div>
           </div>
         </header>

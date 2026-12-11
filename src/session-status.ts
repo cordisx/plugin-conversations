@@ -3,8 +3,22 @@ import type { Copy } from './locales.js'
 import { formatModelDisplay } from './model-display.js'
 import { readNativeSessionMetadata } from './native-session-metadata.js'
 import { questionCatalog } from './questions.js'
+import { key } from './session.js'
 
 export type SessionIndicatorTone = 'running' | 'waiting' | 'error' | 'interrupted' | 'idle' | 'archived'
+
+export type SessionStatusSummaryFields = {
+  readonly runState?: string
+  readonly activeTurn?: boolean
+  readonly isRunning?: boolean
+  readonly running?: boolean
+  readonly pendingApproval?: boolean
+  readonly waitingForApproval?: boolean
+  readonly hasPendingApproval?: boolean
+  readonly lastTurnState?: string
+  readonly connectionState?: string
+  readonly historySource?: string
+}
 
 export type SessionStatusIndicator = {
   readonly tone: SessionIndicatorTone
@@ -35,21 +49,99 @@ function readBoolField(obj: unknown, keys: readonly string[]): boolean {
   return false
 }
 
+const STATUS_FIELD_KEYS = [
+  'runState',
+  'activeTurn',
+  'isRunning',
+  'running',
+  'pendingApproval',
+  'waitingForApproval',
+  'hasPendingApproval',
+  'lastTurnState',
+  'connectionState',
+  'historySource',
+] as const
+
+function readRawStringField(obj: unknown, keyName: string): string | undefined {
+  if (!obj || typeof obj !== 'object') return undefined
+  const v = Reflect.get(obj, keyName)
+  return typeof v === 'string' && v.trim() ? v.trim() : undefined
+}
+
+function resolveToneFromProjection(projection: CordisXSessionProjection): SessionIndicatorTone {
+  const native = readNativeSessionMetadata(projection)
+  if (projection.state === 'archived' || projection.state === 'deleted' || native.archived) {
+    return 'archived'
+  }
+
+  const pendingApproval = (questionCatalog(projection)?.requests.length ?? 0) > 0
+    || readBoolField(projection, ['pendingApproval', 'waitingForApproval', 'hasPendingApproval'])
+  const rawStatus = readStringField(projection, ['runState', 'turnState', 'lastTurnState', 'activityState', 'status'])
+  if (
+    pendingApproval
+    || rawStatus === 'waiting-approval'
+    || rawStatus === 'awaiting-approval'
+    || rawStatus === 'waiting'
+    || rawStatus === 'approval'
+  ) {
+    return 'waiting'
+  }
+
+  const activeTurnInProjection = projection.turns.some(turn => turn.state === 'in-progress')
+  const hasActiveTurnFlag = readBoolField(projection, ['activeTurn', 'isRunning', 'running'])
+  if (
+    activeTurnInProjection
+    || hasActiveTurnFlag
+    || (projection.turns.length === 0
+      && (rawStatus === 'running' || rawStatus === 'in-progress' || rawStatus === 'streaming'))
+  ) {
+    return 'running'
+  }
+
+  const lastProjectionTurn = projection.turns.at(-1)?.state
+  if (
+    lastProjectionTurn === 'failed'
+    || (projection.turns.length === 0 && (rawStatus === 'failed' || rawStatus === 'error'))
+  ) {
+    return 'error'
+  }
+  if (
+    lastProjectionTurn === 'interrupted'
+    || (projection.turns.length === 0 && rawStatus === 'interrupted')
+  ) {
+    return 'interrupted'
+  }
+
+  const connectionState = readStringField(projection, ['connectionState'])
+  const historySource = readStringField(projection, ['historySource'])
+  if (projection.state === 'unknown' || connectionState === 'resume-required' || historySource === 'raw-transcript') {
+    return 'archived'
+  }
+
+  return 'idle'
+}
+
 /**
- * Resolve honest, visual session-status tone for sidebar row runtime icons from
- * `CordisXSessionSummary` and optional hydrated projection.
+ * Resolve honest, visual session-status tone for sidebar row and chat header runtime icons
+ * from `CordisXSessionSummary` and optional hydrated projection. When a live `projection` is
+ * present, its turn/question state is authoritative so stale list summaries cannot diverge
+ * from the open chat header.
  */
 export function resolveSessionIndicatorTone(
   session: CordisXSessionSummary,
   projection?: CordisXSessionProjection,
+  options?: { readonly archived?: boolean },
 ): SessionIndicatorTone {
   const native = readNativeSessionMetadata(session)
-  if (session.state === 'archived' || session.state === 'deleted' || native.archived) {
+  if (options?.archived || session.state === 'archived' || session.state === 'deleted' || native.archived) {
     return 'archived'
   }
 
+  if (projection) {
+    return resolveToneFromProjection(projection)
+  }
+
   const pendingApproval = readBoolField(session, ['pendingApproval', 'waitingForApproval', 'hasPendingApproval'])
-    || (projection ? (questionCatalog(projection)?.requests.length ?? 0) > 0 : false)
   const rawStatus = readStringField(session, ['runState', 'turnState', 'lastTurnState', 'activityState', 'status'])
   if (
     pendingApproval
@@ -61,11 +153,9 @@ export function resolveSessionIndicatorTone(
     return 'waiting'
   }
 
-  const activeTurnInProjection = projection?.turns.some(turn => turn.state === 'in-progress') ?? false
   const hasActiveTurnFlag = readBoolField(session, ['activeTurn', 'isRunning', 'running'])
   if (
-    activeTurnInProjection
-    || hasActiveTurnFlag
+    hasActiveTurnFlag
     || rawStatus === 'running'
     || rawStatus === 'in-progress'
     || rawStatus === 'streaming'
@@ -73,11 +163,10 @@ export function resolveSessionIndicatorTone(
     return 'running'
   }
 
-  const lastProjectionTurn = projection?.turns.at(-1)?.state
-  if (rawStatus === 'failed' || rawStatus === 'error' || lastProjectionTurn === 'failed') {
+  if (rawStatus === 'failed' || rawStatus === 'error') {
     return 'error'
   }
-  if (rawStatus === 'interrupted' || lastProjectionTurn === 'interrupted') {
+  if (rawStatus === 'interrupted') {
     return 'interrupted'
   }
 
@@ -88,6 +177,92 @@ export function resolveSessionIndicatorTone(
   }
 
   return 'idle'
+}
+
+/** Derive normalized summary status fields from a hydrated session projection. */
+export function extractSessionStatusFields(
+  projection: CordisXSessionProjection,
+): SessionStatusSummaryFields {
+  const tone = resolveToneFromProjection(projection)
+  const isWaiting = tone === 'waiting'
+  const isRunning = tone === 'running' || isWaiting
+  const runState = tone === 'waiting'
+    ? 'awaiting-approval'
+    : tone === 'running'
+    ? 'running'
+    : tone === 'error'
+    ? 'error'
+    : tone === 'interrupted'
+    ? 'interrupted'
+    : tone === 'idle'
+    ? 'idle'
+    : undefined
+  const lastTurnState = projection.turns.at(-1)?.state
+    ?? (isRunning
+      ? 'in-progress'
+      : tone === 'error'
+      ? 'failed'
+      : tone === 'interrupted'
+      ? 'interrupted'
+      : 'completed')
+  const connectionState = readRawStringField(projection, 'connectionState')
+  const historySource = readRawStringField(projection, 'historySource')
+  return {
+    ...(runState !== undefined ? { runState } : {}),
+    activeTurn: isRunning,
+    isRunning,
+    running: isRunning,
+    pendingApproval: isWaiting,
+    waitingForApproval: isWaiting,
+    hasPendingApproval: isWaiting,
+    lastTurnState,
+    ...(connectionState !== undefined ? { connectionState } : {}),
+    ...(historySource !== undefined ? { historySource } : {}),
+  }
+}
+
+/** Read any explicit status fields already present on a summary-like session object. */
+export function readSessionStatusFields(session: unknown): SessionStatusSummaryFields {
+  if (!session || typeof session !== 'object') return {}
+  const fields: Record<string, unknown> = {}
+  for (const field of STATUS_FIELD_KEYS) {
+    const value = Reflect.get(session, field)
+    if (value !== undefined) fields[field] = value
+  }
+  return fields as SessionStatusSummaryFields
+}
+
+export function hasExplicitSessionStatusFields(session: unknown): boolean {
+  if (!session || typeof session !== 'object') return false
+  return STATUS_FIELD_KEYS.some(field => Reflect.get(session, field) !== undefined)
+}
+
+export function areSessionStatusFieldsEqual(a: unknown, b: unknown): boolean {
+  for (const field of STATUS_FIELD_KEYS) {
+    const left = a && typeof a === 'object' ? Reflect.get(a, field) : undefined
+    const right = b && typeof b === 'object' ? Reflect.get(b, field) : undefined
+    if (left !== right) return false
+  }
+  return true
+}
+
+/** Compact signature covering status & summary metadata so streaming text deltas do not churn the sidebar. */
+export function sessionProjectionStatusSignature(projection: CordisXSessionProjection): string {
+  const fields = extractSessionStatusFields(projection)
+  return JSON.stringify([
+    key(projection.ref),
+    projection.state,
+    projection.title ?? '',
+    projection.model.providerId,
+    projection.model.modelId,
+    projection.updatedAt ?? '',
+    fields.runState ?? '',
+    fields.activeTurn === true,
+    fields.pendingApproval === true,
+    fields.lastTurnState ?? '',
+    fields.connectionState ?? '',
+    fields.historySource ?? '',
+  ])
 }
 
 /** Format a compact relative active timestamp from an ISO string (`updatedAt` / `createdAt`). */
@@ -110,26 +285,32 @@ export function formatRelativeActiveTime(
   return iso.slice(0, 10)
 }
 
-/** Build full status metadata & accessible tooltip copy for a sidebar session row icon. */
+/** Build full status metadata & accessible tooltip copy for a sidebar or chat-header session icon. */
 export function buildSessionStatusIndicator(input: {
   readonly session: CordisXSessionSummary
   readonly projection?: CordisXSessionProjection
+  readonly archived?: boolean
   readonly runtimeName?: string
   readonly t: Copy
   readonly nowMs?: number
 }): SessionStatusIndicator {
-  const { session, projection, runtimeName, t, nowMs } = input
-  const tone = resolveSessionIndicatorTone(session, projection)
+  const { session, projection, archived, runtimeName, t, nowMs } = input
+  const tone = resolveSessionIndicatorTone(session, projection, { archived })
+  const effective = projection ?? session
   const labelKey = `status.${tone}.label` as const
   const descKey = `status.${tone}.desc` as const
   const label = t(labelKey)
   const description = t(descKey)
-  const serviceName = session.ref.providerId || undefined
-  const rawModelId = session.model?.modelId || undefined
+  const serviceName = effective.ref.providerId || session.ref.providerId || undefined
+  const rawModelId = effective.model?.modelId || session.model?.modelId || undefined
   const modelId = rawModelId
     ? formatModelDisplay({ modelId: rawModelId, providerId: serviceName }).disambiguatedLabel
     : undefined
-  const lastActiveLabel = formatRelativeActiveTime(session.updatedAt ?? session.createdAt, t, nowMs)
+  const lastActiveLabel = formatRelativeActiveTime(
+    effective.updatedAt ?? session.updatedAt ?? effective.createdAt ?? session.createdAt,
+    t,
+    nowMs,
+  )
 
   const summaryParts = [
     runtimeName ? `${t('runtime.short')}: ${runtimeName}` : t('runtime.short'),

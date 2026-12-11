@@ -50,6 +50,7 @@ export type ChatPaneProps = {
   target: Ref
   narrow?: boolean
   updateSummary: (chat: CordisXSessionProjection, token?: ReconcileSnapshotToken) => void
+  onLiveProjectionChange?: (ref: Ref, chat: CordisXSessionProjection | undefined) => void
   archiveGuard?: ArchivedMutationTracker
   initialDraft?: Draft
   initialNotice?: string
