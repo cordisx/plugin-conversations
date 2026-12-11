@@ -7,6 +7,11 @@ import {
   type ProjectedReadGate,
   type ReconcileSnapshotToken,
 } from './archived-sessions.js'
+import {
+  type BackfillPageOutcome,
+  backfillRecentHistoryTurns,
+  RECENT_TIMELINE_TURN_TARGET,
+} from './chat-history-backfill.js'
 import { reconcilePendingContinuationOnMount } from './chat-composer-controls.js'
 import { type Copy, diagnostic } from './locales.js'
 import { type PaginatedSessionProjection, readTaskPaginated } from './native-session-metadata.js'
@@ -17,7 +22,7 @@ import {
   readCachedSessionProjection,
   writeCachedSessionProjection,
 } from './session-cache.js'
-import { type Draft, Notebook, observe, type Ref, same } from './session.js'
+import { type Draft, key, Notebook, observe, type Ref, same } from './session.js'
 
 type Params = {
   readonly t: Copy
@@ -26,6 +31,7 @@ type Params = {
   readonly target: Ref
   readonly archiveGuard?: ArchivedMutationTracker
   readonly logRef: RefObject<HTMLDivElement | null>
+  readonly stickBottomRef?: { current: boolean }
   readonly aliveRef: RefObject<boolean>
   readonly onObserveAccepted: (accepted: CordisXSessionProjection) => void
   readonly updateSummary: (chat: CordisXSessionProjection, token?: ReconcileSnapshotToken) => void
@@ -39,31 +45,45 @@ export function useChatHistory({
   target,
   archiveGuard,
   logRef,
+  stickBottomRef,
   aliveRef,
   onObserveAccepted,
   updateSummary,
   showError,
 }: Params) {
+  const sessionKey = key(target)
   const initialCached = readCachedSessionProjection(hostId, target)
   const [chat, showChat] = useState<PaginatedSessionProjection | undefined>(() => initialCached)
   const [hasOlderTurns, setHasOlderTurns] = useState<boolean>(() => initialCached?.hasOlderTurns === true)
   const [beforeCursor, setBeforeCursor] = useState<string | undefined>(() => initialCached?.nextBeforeCursor)
   const [totalTurnCount, setTotalTurnCount] = useState<number | undefined>(() => initialCached?.totalTurnCount)
   const [loadingOlder, setLoadingOlder] = useState(false)
+  const [backfilling, setBackfilling] = useState(false)
 
   const archiveGuardRef = useRef(archiveGuard)
   archiveGuardRef.current = archiveGuard
   const readGateRef = useRef<ProjectedReadGate>(createProjectedReadGate(() => archiveGuardRef.current))
-  const prependedTurnsRef = useRef<readonly CordisXTurnProjection[]>([])
+  const chatRef = useRef<PaginatedSessionProjection | undefined>(initialCached)
+  const prependedTurnsRef = useRef<readonly CordisXTurnProjection[]>(
+    initialCached && initialCached.turns.length > CHAT_TURNS_PAGE_LIMIT
+      ? initialCached.turns.slice(0, -CHAT_TURNS_PAGE_LIMIT)
+      : [],
+  )
   const beforeCursorRef = useRef<string | undefined>(initialCached?.nextBeforeCursor)
-  beforeCursorRef.current = beforeCursor
   const hasOlderRef = useRef<boolean>(initialCached?.hasOlderTurns === true)
-  hasOlderRef.current = hasOlderTurns
   const loadingOlderRef = useRef(false)
+  const backfillingRef = useRef(false)
+  const backfillGenerationRef = useRef(0)
+  const backfillStartedForKeyRef = useRef<string | undefined>(undefined)
   const failedBeforeCursorRef = useRef<string | undefined>(undefined)
   const pendingScrollRestoreRef = useRef<{ readonly prevHeight: number; readonly prevTop: number } | undefined>(
     undefined,
   )
+
+  useEffect(() => () => {
+    backfillGenerationRef.current += 1
+    backfillingRef.current = false
+  }, [sessionKey])
 
   useLayoutEffect(() => {
     const restore = pendingScrollRestoreRef.current
@@ -71,6 +91,10 @@ export function useChatHistory({
     pendingScrollRestoreRef.current = undefined
     const el = logRef.current
     if (!el) return
+    if (stickBottomRef?.current) {
+      el.scrollTop = el.scrollHeight
+      return
+    }
     const delta = el.scrollHeight - restore.prevHeight
     if (delta !== 0) {
       el.scrollTop = Math.max(0, restore.prevTop + delta)
@@ -80,6 +104,15 @@ export function useChatHistory({
   const mergeWithPrepended = (incoming: CordisXSessionProjection): PaginatedSessionProjection => {
     const record = incoming as unknown as Partial<PaginatedSessionProjection>
     const pendingQuestions = Reflect.get(incoming, 'pendingQuestions')
+    if (prependedTurnsRef.current.length > 0 && chatRef.current && incoming.turns.length > 0) {
+      const firstIncomingId = incoming.turns[0]?.id
+      const splitIdx = firstIncomingId
+        ? chatRef.current.turns.findIndex(turn => turn.id === firstIncomingId)
+        : -1
+      if (splitIdx > 0) {
+        prependedTurnsRef.current = chatRef.current.turns.slice(0, splitIdx)
+      }
+    }
     const mergedTurns = mergePaginatedTurns(
       prependedTurnsRef.current,
       incoming.turns,
@@ -107,6 +140,9 @@ export function useChatHistory({
   ): boolean =>
     readGateRef.current.accept(projected, ticket, (accepted, token) => {
       const merged = mergeWithPrepended(accepted)
+      chatRef.current = merged
+      beforeCursorRef.current = merged.nextBeforeCursor
+      hasOlderRef.current = merged.hasOlderTurns
       onObserveAccepted(merged)
       showChat(merged)
       setHasOlderTurns(merged.hasOlderTurns)
@@ -116,58 +152,83 @@ export function useChatHistory({
       updateSummary(merged, token)
     })
 
-  const read = async (): Promise<CordisXSessionProjection> => {
-    const ticket = readGateRef.current.beginRead()
-    const r = await readTaskPaginated(platform, {
-      session: target,
-      limit: CHAT_TURNS_PAGE_LIMIT,
-    })
-    if (!r.ok) throw Error(r.error.code)
-    if (!same(target, r.value.ref)) throw Error('wrong.ref')
-    if (aliveRef.current) acceptRead(r.value, ticket)
-    return r.value
-  }
-
-  const loadOlderTurns = async () => {
-    if (
-      loadingOlderRef.current
-      || !hasOlderRef.current
-      || !beforeCursorRef.current
-      || failedBeforeCursorRef.current === beforeCursorRef.current
-    ) {
-      return
+  const fetchOlderPage = async (input: {
+    readonly cursor: string
+    readonly limit: number
+    readonly mode: 'scroll' | 'backfill'
+    readonly generation?: number
+  }): Promise<BackfillPageOutcome> => {
+    if (loadingOlderRef.current) return { ok: false, reason: 'busy' }
+    const isBackfill = input.mode === 'backfill'
+    const isStaleBackfill = () => isBackfill && input.generation !== backfillGenerationRef.current
+    if (!aliveRef.current || isStaleBackfill()) return { ok: false, reason: 'cancelled' }
+    if (!hasOlderRef.current || beforeCursorRef.current !== input.cursor) {
+      return { ok: false, reason: 'stale-cursor' }
     }
-    const cursorToFetch = beforeCursorRef.current
+    if (!isBackfill && failedBeforeCursorRef.current === input.cursor) {
+      return { ok: false, reason: 'error' }
+    }
+
     loadingOlderRef.current = true
-    setLoadingOlder(true)
+    if (!isBackfill) setLoadingOlder(true)
     try {
       const r = await readTaskPaginated(platform, {
         session: target,
-        limit: CHAT_TURNS_PAGE_LIMIT,
-        beforeCursor: cursorToFetch,
+        limit: input.limit,
+        beforeCursor: input.cursor,
       })
-      if (!aliveRef.current || beforeCursorRef.current !== cursorToFetch) return
+      if (!aliveRef.current || isStaleBackfill()) return { ok: false, reason: 'cancelled' }
+      if (beforeCursorRef.current !== input.cursor) return { ok: false, reason: 'stale-cursor' }
       if (!r.ok) {
-        failedBeforeCursorRef.current = cursorToFetch
-        showError(diagnostic(Error(r.error.code), t))
-        return
+        if (!isBackfill) {
+          failedBeforeCursorRef.current = input.cursor
+          showError(diagnostic(Error(r.error.code), t))
+        }
+        return { ok: false, reason: 'error' }
       }
       if (!same(target, r.value.ref)) {
-        failedBeforeCursorRef.current = cursorToFetch
-        showError(t('wrong.ref'))
-        return
+        if (!isBackfill) {
+          failedBeforeCursorRef.current = input.cursor
+          showError(t('wrong.ref'))
+        }
+        return { ok: false, reason: 'error' }
       }
+
       failedBeforeCursorRef.current = undefined
       prependedTurnsRef.current = mergePaginatedTurns(r.value.turns, prependedTurnsRef.current)
+      const prevBase = chatRef.current
+      const prevCount = prevBase?.turns.length ?? 0
+      const prevPendingQuestions = prevBase ? Reflect.get(prevBase, 'pendingQuestions') : undefined
+      const previewMergedTurns = prevBase
+        ? mergePaginatedTurns(
+          r.value.turns,
+          prevBase.turns,
+          Array.isArray(prevPendingQuestions) ? prevPendingQuestions : undefined,
+        )
+        : r.value.turns
+      const addedCount = Math.max(0, previewMergedTurns.length - prevCount)
       const nextCursor = r.value.nextBeforeCursor
-      const nextHasOlder = r.value.hasOlderTurns && Boolean(nextCursor) && r.value.turns.length > 0
-      beforeCursorRef.current = nextCursor
+      const cursorAdvanced = Boolean(nextCursor) && nextCursor !== input.cursor
+      const nextHasOlder = r.value.hasOlderTurns && cursorAdvanced && r.value.turns.length > 0 && addedCount > 0
+      beforeCursorRef.current = nextHasOlder ? nextCursor : undefined
       hasOlderRef.current = nextHasOlder
-      const liveEl = logRef.current
-      pendingScrollRestoreRef.current = liveEl
-        ? { prevHeight: liveEl.scrollHeight, prevTop: liveEl.scrollTop }
-        : undefined
-      setBeforeCursor(nextCursor)
+      const nextCursorSnapshot = beforeCursorRef.current
+      const syncUpdated: PaginatedSessionProjection = {
+        ...(prevBase ?? r.value),
+        turns: previewMergedTurns,
+        hasOlderTurns: nextHasOlder,
+        ...(nextCursorSnapshot ? { nextBeforeCursor: nextCursorSnapshot } : {}),
+        ...(r.value.totalTurnCount !== undefined ? { totalTurnCount: r.value.totalTurnCount } : {}),
+      }
+      chatRef.current = syncUpdated
+
+      if (addedCount > 0) {
+        const liveEl = logRef.current
+        pendingScrollRestoreRef.current = pendingScrollRestoreRef.current
+          ?? (liveEl ? { prevHeight: liveEl.scrollHeight, prevTop: liveEl.scrollTop } : undefined)
+      }
+
+      setBeforeCursor(nextCursorSnapshot)
       setHasOlderTurns(nextHasOlder)
       if (r.value.totalTurnCount !== undefined) setTotalTurnCount(r.value.totalTurnCount)
       showChat(current => {
@@ -182,19 +243,110 @@ export function useChatHistory({
           ...base,
           turns: mergedTurns,
           hasOlderTurns: nextHasOlder,
-          ...(nextCursor ? { nextBeforeCursor: nextCursor } : {}),
+          ...(nextCursorSnapshot ? { nextBeforeCursor: nextCursorSnapshot } : {}),
           ...(r.value.totalTurnCount !== undefined ? { totalTurnCount: r.value.totalTurnCount } : {}),
         }
+        chatRef.current = updated
         writeCachedSessionProjection(hostId, updated)
         return updated
       })
+
+      return {
+        ok: true,
+        addedCount,
+        totalLoadedCount: previewMergedTurns.length,
+        hasOlderTurns: nextHasOlder,
+        ...(beforeCursorRef.current ? { nextBeforeCursor: beforeCursorRef.current } : {}),
+      }
     } catch (err) {
-      failedBeforeCursorRef.current = cursorToFetch
-      if (aliveRef.current) showError(diagnostic(err, t))
+      if (!isBackfill) {
+        failedBeforeCursorRef.current = input.cursor
+        if (aliveRef.current) showError(diagnostic(err, t))
+      }
+      return { ok: false, reason: 'error' }
     } finally {
       loadingOlderRef.current = false
-      if (aliveRef.current) setLoadingOlder(false)
+      if (!isBackfill && aliveRef.current) setLoadingOlder(false)
     }
+  }
+
+  const startRecentBackfill = async () => {
+    const initialCount = chatRef.current?.turns.length ?? 0
+    if (
+      !aliveRef.current
+      || backfillingRef.current
+      || !hasOlderRef.current
+      || !beforeCursorRef.current
+      || initialCount >= RECENT_TIMELINE_TURN_TARGET
+    ) {
+      return
+    }
+    const generation = ++backfillGenerationRef.current
+    backfillingRef.current = true
+    setBackfilling(true)
+    try {
+      await backfillRecentHistoryTurns({
+        initialTurnCount: initialCount,
+        initialHasOlder: hasOlderRef.current,
+        initialBeforeCursor: beforeCursorRef.current,
+        targetTurnCount: RECENT_TIMELINE_TURN_TARGET,
+        pageLimit: CHAT_TURNS_PAGE_LIMIT,
+        isCancelled: () => !aliveRef.current || backfillGenerationRef.current !== generation,
+        fetchOlderPage: (cursor, limit) =>
+          fetchOlderPage({
+            cursor,
+            limit,
+            mode: 'backfill',
+            generation,
+          }),
+      })
+    } finally {
+      if (backfillGenerationRef.current === generation) {
+        backfillingRef.current = false
+        if (aliveRef.current) {
+          setBackfilling(false)
+          setLoadingOlder(false)
+        }
+      }
+    }
+  }
+
+  const read = async (): Promise<CordisXSessionProjection> => {
+    const ticket = readGateRef.current.beginRead()
+    const r = await readTaskPaginated(platform, {
+      session: target,
+      limit: CHAT_TURNS_PAGE_LIMIT,
+    })
+    if (!r.ok) throw Error(r.error.code)
+    if (!same(target, r.value.ref)) throw Error('wrong.ref')
+    if (aliveRef.current) {
+      const accepted = acceptRead(r.value, ticket)
+      if (accepted && backfillStartedForKeyRef.current !== sessionKey) {
+        backfillStartedForKeyRef.current = sessionKey
+        void startRecentBackfill()
+      }
+    }
+    return r.value
+  }
+
+  const loadOlderTurns = async () => {
+    if (loadingOlderRef.current) {
+      if (backfillingRef.current && aliveRef.current) setLoadingOlder(true)
+      return
+    }
+    if (
+      pendingScrollRestoreRef.current
+      || !hasOlderRef.current
+      || !beforeCursorRef.current
+      || failedBeforeCursorRef.current === beforeCursorRef.current
+    ) {
+      return
+    }
+    await fetchOlderPage({
+      cursor: beforeCursorRef.current,
+      limit: CHAT_TURNS_PAGE_LIMIT,
+      mode: 'scroll',
+    })
   }
 
   return {
@@ -202,6 +354,7 @@ export function useChatHistory({
     hasOlderTurns,
     totalTurnCount,
     loadingOlder,
+    backfilling,
     beginReadTicket: () => readGateRef.current.beginRead(),
     acceptRead,
     read,

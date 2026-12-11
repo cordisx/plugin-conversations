@@ -7,6 +7,80 @@
   overflow: hidden;
 }
 
+.cx-scroll-bottom-wrap {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 14px;
+  z-index: 5;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.cx-chat-stage[data-has-timeline="true"] .cx-scroll-bottom-wrap {
+  padding-inline-start: 26px;
+}
+
+.cx-chat-stage[data-timeline-narrow="true"] .cx-scroll-bottom-wrap {
+  padding-inline-start: 20px;
+}
+
+.cx-scroll-bottom-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 16%, transparent));
+  border-radius: 999px;
+  background: color-mix(
+    in srgb,
+    var(--cx-surface-raised, var(--cx-surface, Canvas)) 90%,
+    transparent
+  );
+  color: var(--cx-text, inherit);
+  box-shadow: 0 4px 14px
+    var(--cx-shadow, color-mix(in srgb, #000 14%, transparent));
+  backdrop-filter: blur(10px);
+  cursor: pointer;
+  pointer-events: auto;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    transform 140ms ease;
+}
+
+.cx-scroll-bottom-btn:hover {
+  background: var(--cx-surface-raised, var(--cx-surface, Canvas));
+  border-color: color-mix(
+    in srgb,
+    var(--cx-text, currentColor) 24%,
+    var(--cx-border, transparent)
+  );
+  box-shadow: 0 6px 18px
+    var(--cx-shadow, color-mix(in srgb, #000 18%, transparent));
+  transform: translateY(-1px);
+}
+
+.cx-scroll-bottom-btn:active {
+  transform: translateY(0);
+}
+
+.cx-scroll-bottom-btn:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 2px;
+}
+
+.cx-scroll-bottom-icon {
+  display: block;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
 .cx-older-turns-sentinel {
   display: flex;
   align-items: center;
@@ -568,10 +642,25 @@
   }
 }
 
+@media (forced-colors: active) {
+  .cx-scroll-bottom-btn {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cx-turn,
-  .cx-msg-action-btn {
+  .cx-msg-action-btn,
+  .cx-scroll-bottom-btn {
     transition: none;
+  }
+
+  .cx-scroll-bottom-btn:hover,
+  .cx-scroll-bottom-btn:active {
+    transform: none;
   }
 
   .cx-scroll-loading-bar {

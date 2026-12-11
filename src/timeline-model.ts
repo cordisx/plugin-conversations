@@ -3,12 +3,20 @@ import { type Copy, stateLabel } from './locales.js'
 import type { SessionTimelineEntry } from './message-interactions.js'
 
 export type TimelineTickTier = '0' | '1' | '2' | '3' | 'rest'
+export type TimelineDensity = 'comfortable' | 'compact' | 'dense'
 
 export type TimelineEntryPreview = {
   readonly title: string
   readonly summary?: string
   readonly status?: string
   readonly accessibleName: string
+}
+
+/** Resolve visual tick density so up to ~100 loaded turns fit cleanly inside the viewport without overflowing. */
+export function resolveTimelineDensity(entryCount: number): TimelineDensity {
+  if (entryCount > 64) return 'dense'
+  if (entryCount > 32) return 'compact'
+  return 'comfortable'
 }
 
 /** Resolve the visual wave tier for a tick based on distance from the previewed index. */

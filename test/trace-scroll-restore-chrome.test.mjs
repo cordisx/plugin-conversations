@@ -176,12 +176,25 @@ function Harness() {
         read: async req => {
           if (req && req.beforeCursor) {
             olderRequestsRef.current += 1
+            if (req.beforeCursor === 'cursor-older-1') {
+              const backfillTurns = Array.from({ length: 84 }, (_, idx) => makeTurn(idx - 83))
+              return {
+                ok: true,
+                value: {
+                  ...buildSession(backfillTurns),
+                  hasOlderTurns: true,
+                  nextBeforeCursor: 'cursor-older-2',
+                  totalTurnCount: 140,
+                },
+              }
+            }
             return {
               ok: true,
               value: {
-                ...buildSession([makeTurn(0)]),
+                ...buildSession([makeTurn(-84)]),
                 hasOlderTurns: false,
                 nextBeforeCursor: undefined,
+                totalTurnCount: 140,
               },
             }
           }
@@ -468,19 +481,21 @@ test(
       server = started.server
       cdp = await launchChromeCdp(chromeBin, userDataDir, started.url)
 
-      // Wait for ChatPane to finish initial read and render all 16 turns pinned at bottom.
+      // Wait for ChatPane to finish initial read + progressive backfill (100 turns) pinned at bottom with older sentinel active.
       const initial = await cdp.evalJson(`new Promise((resolve, reject) => {
         const deadline = Date.now() + 8000
         const check = () => {
           const log = document.querySelector('.cx-chat-log')
           const traceBtn = document.querySelector('button[aria-label="Trace 分析"]')
           const turns = document.querySelectorAll('.cx-turn')
-          if (log && traceBtn && turns.length >= 16 && log.scrollHeight > log.clientHeight + 800) {
+          const sentinel = document.querySelector('.cx-older-turns-sentinel')
+          if (log && traceBtn && sentinel && turns.length >= 100 && log.scrollHeight > log.clientHeight + 800) {
             resolve({
               scrollTop: log.scrollTop,
               scrollHeight: log.scrollHeight,
               clientHeight: log.clientHeight,
               distFromBottom: log.scrollHeight - log.clientHeight - log.scrollTop,
+              turnCount: turns.length,
               olderRequests: window.__TEST_API__.getOlderRequests(),
             })
             return
@@ -492,7 +507,7 @@ test(
       })`)
 
       assert.ok(initial.distFromBottom <= 1, `expected initial scroll at bottom, got ${initial.distFromBottom}px`)
-      assert.equal(initial.olderRequests, 0)
+      assert.equal(initial.olderRequests, 1)
 
       // 1. At-bottom case: open Trace -> close via Trace button -> still at exact bottom & no spurious older-turn load.
       const afterBottomToggle = await cdp.evalJson(`(async () => {
@@ -549,8 +564,12 @@ test(
         afterBottomToggle.distAfterAppend <= 1,
         `stickBottom must remain true after closing Trace (appended turn dist=${afterBottomToggle.distAfterAppend})`,
       )
-      assert.equal(afterBottomToggle.turnCount, 17)
-      assert.equal(afterBottomToggle.olderRequests, 0, 'closing Trace from bottom must not trigger older-turn load')
+      assert.equal(afterBottomToggle.turnCount, initial.turnCount + 1)
+      assert.equal(
+        afterBottomToggle.olderRequests,
+        initial.olderRequests,
+        'closing Trace from bottom must not trigger older-turn load',
+      )
 
       // 2. Mid-page case: scroll to scrollTop=420 -> open Trace -> close Trace -> scrollTop===420 (<= 1px) & stickBottom=false.
       const afterMidPageToggle = await cdp.evalJson(`(async () => {
@@ -593,7 +612,7 @@ test(
         Math.abs(afterMidPageToggle.afterAppendTop - 420) <= 1,
         `stickBottom must stay false after mid-page restore, got ${afterMidPageToggle.afterAppendTop}`,
       )
-      assert.equal(afterMidPageToggle.olderRequests, 0)
+      assert.equal(afterMidPageToggle.olderRequests, initial.olderRequests)
 
       // 3. Locate-step case: from bottom, open Trace -> Timeline -> select Turn #2 tool step -> click 在对话中定位 -> scrolls to Turn #2.
       const afterLocateStep = await cdp.evalJson(`(async () => {

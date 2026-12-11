@@ -9,12 +9,19 @@ import {
 } from 'cordisx/react'
 import type { UnifiedTimelineEntry } from './continuation-history.js'
 import type { Copy } from './locales.js'
-import { clampTimelineCardTop, projectTimelineEntryPreview, resolveTimelineTickTier } from './timeline-model.js'
+import {
+  clampTimelineCardTop,
+  projectTimelineEntryPreview,
+  resolveTimelineDensity,
+  resolveTimelineTickTier,
+} from './timeline-model.js'
 
 type Props = {
   readonly t: Copy
   readonly entries: readonly UnifiedTimelineEntry[]
   readonly activeEntryId?: string
+  readonly hasOlderTurns?: boolean
+  readonly loadingOlder?: boolean
   readonly narrow: boolean
   readonly onSelectEntry: (entryId: string) => void
 }
@@ -25,6 +32,8 @@ export function SessionTimeline({
   t,
   entries,
   activeEntryId,
+  hasOlderTurns = false,
+  loadingOlder = false,
   narrow,
   onSelectEntry,
 }: Props) {
@@ -220,11 +229,15 @@ export function SessionTimeline({
     onSelectEntry(targetId)
   }
 
+  const density = resolveTimelineDensity(entries.length)
+  const olderLabel = t(loadingOlder ? 'timeline.older.loading' : 'timeline.older.available')
+
   return (
     <div ref={overlayRef} className='cx-timeline-overlay' data-narrow={narrow ? 'true' : undefined}>
       <nav
         ref={navRef}
         className='cx-timeline-nav'
+        data-density={density}
         data-expanded={effectivePreviewIndex !== null ? 'true' : undefined}
         aria-label={t('timeline.nav')}
         onPointerEnter={event => {
@@ -235,9 +248,23 @@ export function SessionTimeline({
         }}
         onBlur={handleNavBlur}
       >
+        {hasOlderTurns && (
+          <div
+            className='cx-timeline-older-indicator'
+            data-loading={loadingOlder ? 'true' : undefined}
+            role='note'
+            title={olderLabel}
+            aria-label={olderLabel}
+          >
+            <span className='cx-timeline-older-dot' aria-hidden='true' />
+            <span className='cx-timeline-older-dot' aria-hidden='true' />
+            <span className='cx-timeline-older-dot' aria-hidden='true' />
+          </div>
+        )}
         <div
           ref={listRef}
           className='cx-timeline-list'
+          data-density={density}
           onKeyDown={handleListKeyDown}
           onScroll={() => {
             if (previewEntry) measurePreviewCardTop()
