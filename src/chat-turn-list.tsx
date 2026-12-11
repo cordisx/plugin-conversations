@@ -57,7 +57,11 @@ import {
 import { caption, type Field, parseMessage } from './prefix.js'
 import { key, type Ref } from './session.js'
 import { resolveLastTurnMessageItemId } from './trace-analytics.js'
-import { type MessageMultiSelectController, shouldShowInlineMessageActionBar } from './use-message-multiselect.js'
+import {
+  hasFollowingTurnActivity,
+  type MessageMultiSelectController,
+  shouldShowInlineMessageActionBar,
+} from './use-message-multiselect.js'
 import {
   isExactToolKeptUnfolded,
   readTurnFoldingRules,
@@ -597,7 +601,10 @@ export function ChatTurnList({
                               const articleLabel = imageCountLabel ? `${roleLabel} · ${imageCountLabel}` : roleLabel
                               const draftCandidate = extractHistoricalDraftCandidate({ chat: seg.chat, turn, item })
                               const messageTimestampMs = resolveMessageTimestamp(item, turn)
-                              const isStreaming = turn.state === 'in-progress' && item.kind === 'assistant-message'
+                              const itemRec = item as unknown as Record<string, unknown>
+                              const isItemInProgress = itemRec.streaming === true || itemRec.status === 'in-progress'
+                              const isStreaming = (turn.state === 'in-progress' || isItemInProgress)
+                                && item.kind === 'assistant-message'
                               const messageRole = item.kind as 'user-message' | 'assistant-message'
                               if (hasTextBody) {
                                 itemMetaRef.current.set(scopedItemId, {
@@ -655,10 +662,15 @@ export function ChatTurnList({
                               const joinState = canMultiSelectItem && isSelected
                                 ? multiSelectJoinMap?.get(scopedItemId)
                                 : undefined
+                              const hasFollowingActivity = messageRole === 'assistant-message'
+                                && hasFollowingTurnActivity(segments, segmentIndex)
                               const showInlineBar = shouldShowInlineMessageActionBar({
                                 role: messageRole,
                                 isLastTurnMessage,
                                 multiSelectActive,
+                                turnState: turn.state,
+                                hasFollowingActivity,
+                                isStreaming,
                               })
 
                               const messageInnerNodes = (
