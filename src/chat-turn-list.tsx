@@ -57,6 +57,8 @@ import {
 import { isSystemNoticeEnvelope, parseMessageEnvelope } from './message-envelope.js'
 import { MessageEnvelopeHeader, MessageEnvelopeNoticeRow } from './message-envelope-ui.js'
 import { key, type Ref } from './session.js'
+import { useToolRenderersRegistry } from './tool-presentation-ui.js'
+import type { ConversationsToolRenderersService } from './tool-renderers.js'
 import { resolveLastTurnMessageItemId } from './trace-analytics.js'
 import {
   hasFollowingTurnActivity,
@@ -121,6 +123,7 @@ type Props = {
   readonly onMcpAppModelContext?: (req: McpAppModelContextUpdateRequest) => Promise<void> | void
   readonly multiSelect?: MessageMultiSelectController
   readonly orderedSelectableIds?: readonly string[]
+  readonly toolRenderers?: ConversationsToolRenderersService
 }
 
 export function ChatTurnList({
@@ -156,7 +159,9 @@ export function ChatTurnList({
   onMcpAppModelContext,
   multiSelect,
   orderedSelectableIds,
+  toolRenderers,
 }: Props) {
+  const activeToolRenderers = useToolRenderersRegistry(toolRenderers)
   const [selection, setSelection] = useState<CapturedMessageSelection | undefined>(undefined)
   const [contextMenu, setContextMenu] = useState<OpenContextMenuState | undefined>(undefined)
   const [foldingRules, setFoldingRules] = useState<readonly TurnFoldingRule[]>(() => readTurnFoldingRules())
@@ -456,6 +461,7 @@ export function ChatTurnList({
     segments: effectiveSegments,
     foldingRules,
     headMcpAppItemIds: mcpAppItemIds,
+    toolRenderers: activeToolRenderers,
     multiSelectActive,
     selectedIds: multiSelect?.selectedIds,
   })
@@ -563,6 +569,7 @@ export function ChatTurnList({
                                     highlightedStepId={highlightedStepId}
                                     mcpApps={mcpApps}
                                     resolvedMcpApps={resolvedMcpApps}
+                                    onCopyMessage={onCopyMessage}
                                     onOpenActivityContextMenu={openActivityContextMenu}
                                     onMcpAppMessage={onMcpAppMessage}
                                     onMcpAppModelContext={onMcpAppModelContext}

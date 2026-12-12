@@ -7,6 +7,7 @@ import { modelPickerStrings } from './locales-model-picker.js'
 import { multiSelectStrings } from './locales-multiselect.js'
 import { organizationStrings } from './locales-organization.js'
 import { timestampStrings } from './locales-timestamp.js'
+import { toolPresentationStrings } from './locales-tool-presentation.js'
 import { traceTimingStrings } from './locales-trace-timing.js'
 import { traceStrings } from './locales-trace.js'
 import { workspaceStrings } from './locales-workspace.js'
@@ -21,6 +22,7 @@ const strings = {
   ...modelPickerStrings,
   ...multiSelectStrings,
   ...timestampStrings,
+  ...toolPresentationStrings,
   ...traceStrings,
   ...traceTimingStrings,
   ...workspaceStrings,
