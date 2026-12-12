@@ -45,7 +45,7 @@ export type MessageContextMenuInput = {
   readonly onClearSelection: () => void
   readonly onEditAsDraft?: (candidate: HistoricalDraftCandidate) => void
   readonly onEnterMultiSelect?: (itemId: string) => void
-  readonly onInspectTurnInTrace?: (turnId: string) => void
+  readonly onInspectTurnInTrace?: (turnId: string, preferredStepId?: string) => void
 }
 
 /** Build right-click context menu actions for any user or assistant message inside a turn. */
@@ -192,7 +192,7 @@ export function buildMessageContextMenuItems(input: MessageContextMenuInput): re
         label: t('message.view.in.trace'),
         icon: <TraceAnalyticsIcon />,
         dividerBefore: !onEnterMultiSelect,
-        onSelect: () => onInspectTurnInTrace(turnId),
+        onSelect: () => onInspectTurnInTrace(turnId, itemId),
       }]
       : []),
   )

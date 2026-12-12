@@ -11,6 +11,7 @@ import {
   type TraceIssueEntry,
 } from './trace-analytics.js'
 import { TraceOverviewDashboard } from './trace-overview-dashboard.js'
+import type { TraceTurnFocusRequest } from './trace-turn-focus.js'
 import type { TraceWaterfallData } from './trace-waterfall-model.js'
 import { TraceWaterfall } from './trace-waterfall.js'
 import './trace-analytics.css'
@@ -26,7 +27,9 @@ type Props = {
   readonly activeTab: TracePanelTab
   readonly selectedTurnId?: string
   readonly selectedStepId?: string
+  readonly turnFocusRequest?: TraceTurnFocusRequest
   readonly selectedToolFilter?: string
+  readonly onConsumeTurnFocus?: (seq: number) => void
   readonly onTabChange: (tab: TracePanelTab) => void
   readonly onToolFilterChange: (toolName: string | undefined) => void
   readonly onSelectTurn: (turnId: string) => void
@@ -108,7 +111,9 @@ export function TraceAnalyticsPanel({
   activeTab,
   selectedTurnId,
   selectedStepId,
+  turnFocusRequest,
   selectedToolFilter,
+  onConsumeTurnFocus,
   onTabChange,
   onToolFilterChange,
   onSelectTurn,
@@ -263,8 +268,10 @@ export function TraceAnalyticsPanel({
             sessionId={analytics.sessionId}
             totalSpanMs={analytics.durationMs}
             selectedStepId={selectedStepId}
+            turnFocusRequest={turnFocusRequest}
             selectedToolFilter={selectedToolFilter}
             narrow={narrow}
+            onConsumeTurnFocus={onConsumeTurnFocus}
             onToolFilterChange={onToolFilterChange}
             onSelectTurn={onSelectTurn}
             onLocateStepInChat={onLocateStepInChat}
