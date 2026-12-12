@@ -280,7 +280,6 @@ export function SessionRuntimeStatusIcon({
       tabIndex={tabIndex}
       aria-label={statusIndicator.ariaLabel}
       aria-describedby={tooltipOpen ? tooltipId : undefined}
-      title={statusIndicator.titleText}
       data-status-tone={statusIndicator.tone}
       onMouseEnter={openTooltip}
       onMouseLeave={closeTooltip}

@@ -641,8 +641,12 @@ test('Real Headless Chrome 2x Retina: header omits status pill, header & sidebar
         headerText: header?.textContent ?? '',
         headerTone: headerIcon?.getAttribute('data-status-tone') ?? null,
         headerAria: headerIcon?.getAttribute('aria-label') ?? null,
+        headerTitle: headerIcon?.getAttribute('title') ?? null,
+        headerAncestorTitle: headerIcon?.closest('[title]')?.getAttribute('title') ?? null,
         sidebarTone: sidebarIcon?.getAttribute('data-status-tone') ?? null,
         sidebarAria: sidebarIcon?.getAttribute('aria-label') ?? null,
+        sidebarTitle: sidebarIcon?.getAttribute('title') ?? null,
+        sidebarAncestorTitle: sidebarIcon?.closest('[title]')?.getAttribute('title') ?? null,
         headerDotStyle: dotStyle(headerDot),
         sidebarDotStyle: dotStyle(sidebarDot),
       }
@@ -655,6 +659,10 @@ test('Real Headless Chrome 2x Retina: header omits status pill, header & sidebar
     assert.equal(runningInspection.sidebarTone, 'running')
     assert.equal(runningInspection.headerAria, '运行时: Codex · 运行中')
     assert.equal(runningInspection.sidebarAria, '运行时: Codex · 运行中')
+    assert.equal(runningInspection.headerTitle, null, 'header status icon must not set native title')
+    assert.equal(runningInspection.headerAncestorTitle, null, 'header status icon must not inherit native title')
+    assert.equal(runningInspection.sidebarTitle, null, 'sidebar status icon must not set native title')
+    assert.equal(runningInspection.sidebarAncestorTitle, null, 'sidebar status icon must not inherit native title')
     assert.deepEqual(
       runningInspection.sidebarDotStyle,
       runningInspection.headerDotStyle,

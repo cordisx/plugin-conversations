@@ -298,7 +298,6 @@ export function ConversationCard({
           draggable={false}
           aria-pressed={isSelected}
           aria-current={isSelected ? 'page' : undefined}
-          title={rowTooltip}
           onClick={handleRowClick}
           onKeyDown={handleRowKeyDown}
         >
@@ -310,7 +309,7 @@ export function ConversationCard({
             placement='right'
             size={16}
           />
-          <span className='cx-row-title-wrap'>
+          <span className='cx-row-title-wrap' title={rowTooltip}>
             <span className='cx-row-title'>{title}</span>
             {showPinMark && (
               <Icon

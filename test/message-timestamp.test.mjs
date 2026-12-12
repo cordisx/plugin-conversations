@@ -94,6 +94,9 @@ function createInteractiveBadgeHarness() {
     useLayoutEffect(fn) {
       effects.push(fn)
     },
+    useId() {
+      return ':msg-ts-test:'
+    },
   }
 
   return {
@@ -418,7 +421,7 @@ test('MessageTimestampBadge double-click copies messageId with zero layout shift
   globalThis[fakeReactKey] = harness.fakeReactModule
   const fakeReactUrl = `data:text/javascript;base64,${
     Buffer.from(
-      `const r = globalThis.${fakeReactKey}; export const useEffect = r.useEffect; export const useLayoutEffect = r.useLayoutEffect; export const useRef = r.useRef; export const useState = r.useState;`,
+      `const r = globalThis.${fakeReactKey}; export const useEffect = r.useEffect; export const useId = r.useId; export const useLayoutEffect = r.useLayoutEffect; export const useRef = r.useRef; export const useState = r.useState;`,
     ).toString('base64')
   }`
   const fakeTsHelperUrl = `data:text/javascript;base64,${
@@ -489,6 +492,9 @@ test('MessageTimestampBadge double-click copies messageId with zero layout shift
     const btn = findElements(tree, el => el.type === 'button' && el.props?.className === 'cx-msg-timestamp-btn')[0]
     assert.ok(btn, 'expected timestamp button')
     assert.equal(btn.props['data-copied'], undefined)
+    assert.equal(btn.props.title, undefined, 'timestamp button with custom tooltip must not set native title')
+    assert.match(btn.props['aria-label'], /2026年12月09日/u)
+    assert.equal(btn.props['aria-describedby'], undefined)
 
     // 1. Double-click copies exact messageId with stopPropagation & preventDefault
     let prevented = false
@@ -518,6 +524,10 @@ test('MessageTimestampBadge double-click copies messageId with zero layout shift
     tree = renderBadge()
     const tooltip = findElements(tree, el => el.props?.role === 'tooltip')[0]
     assert.ok(tooltip, 'expected hover tooltip')
+    assert.ok(tooltip.props.id, 'expected tooltip id for aria-describedby')
+    const hoveredBtn = findElements(tree, el => el.props?.className === 'cx-msg-timestamp-btn')[0]
+    assert.equal(hoveredBtn.props.title, undefined)
+    assert.equal(hoveredBtn.props['aria-describedby'], tooltip.props.id)
 
     // 3. Right-click suppresses tooltip and opens full detail popover with copy buttons
     let ctxPrevented = false

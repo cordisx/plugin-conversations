@@ -1,10 +1,16 @@
-import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'cordisx/react'
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'cordisx/react'
 import { SelectedCheck } from './brand-icons.js'
 import type { Copy } from './locales.js'
 import { CopyIcon } from './message-action-icons.js'
 import {
   formatMessageTimestampDetail,
-  formatMessageTimestampTitle,
   formatRelativeMessageTimestamp,
   resolveTimestampLocale,
   useRelativeTimeNow,
@@ -56,6 +62,7 @@ export function MessageTimestampBadge({
   const [detailAnchor, setDetailAnchor] = useState<AnchorPoint | undefined>(undefined)
   const [detailPos, setDetailPos] = useState<{ readonly left: number; readonly top: number } | null>(null)
   const [copiedKind, setCopiedKind] = useState<CopyKind | undefined>(undefined)
+  const tooltipId = `cx-msg-ts-tip-${useId().replaceAll(':', '')}`
 
   const buttonRef = useRef<HTMLButtonElement>(null)
   const tooltipRef = useRef<HTMLDivElement>(null)
@@ -136,7 +143,6 @@ export function MessageTimestampBadge({
   const fullDetail = formatMessageTimestampDetail(timestampMs, locale)
   const isoString = new Date(timestampMs).toISOString()
   const hint = cleanId ? t('message.time.dblclick-hint') : t('message.time.rightclick-hint')
-  const titleText = formatMessageTimestampTitle({ fullDetail, messageId: cleanId, hint })
 
   const triggerCopy = async (text: string, kind: CopyKind) => {
     try {
@@ -186,8 +192,8 @@ export function MessageTimestampBadge({
         data-copied={badgeCopied ? 'true' : undefined}
         data-detail-open={detailOpen ? 'true' : undefined}
         data-message-id={cleanId}
-        title={titleText}
         aria-label={badgeCopied ? t('message.time.copied-id') : `${relativeText} · ${fullDetail}`}
+        aria-describedby={showTooltip ? tooltipId : undefined}
         aria-haspopup='dialog'
         aria-expanded={detailOpen}
         onMouseEnter={() => setHovered(true)}
@@ -219,6 +225,7 @@ export function MessageTimestampBadge({
       {showTooltip && (
         <div
           ref={tooltipRef}
+          id={tooltipId}
           role='tooltip'
           className='cx-msg-timestamp-tooltip'
           data-positioned={tooltipPos !== null ? 'true' : undefined}

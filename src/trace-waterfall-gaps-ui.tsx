@@ -98,8 +98,7 @@ export function TraceOverviewGapsLayer({
               data-wf-gap-id={gap.id}
               data-wf-gap-collapsed='true'
               style={{ left: `${gap.displayStartPct}%`, width: `${gap.displayWidthPct}%` }}
-              aria-label={`${t('trace.gap.collapsed.title')} ${gap.rangeLabel} (${gap.durationLabel})`}
-              title={`${t('trace.gap.collapsed.title')} ${gap.rangeLabel} (${gap.durationLabel}) · ${
+              aria-label={`${t('trace.gap.collapsed.title')} ${gap.rangeLabel} (${gap.durationLabel}) · ${
                 t('trace.gap.click.expand')
               }`}
               onPointerDown={event => {
@@ -136,9 +135,6 @@ export function TraceOverviewGapsLayer({
               type='button'
               className='cx-wf-gap-expanded-btn'
               aria-label={`${t('trace.gap.expanded.title')} ${gap.rangeLabel} (${gap.durationLabel}) · ${
-                t('trace.gap.click.collapse')
-              }`}
-              title={`${t('trace.gap.expanded.title')} ${gap.rangeLabel} (${gap.durationLabel}) · ${
                 t('trace.gap.click.collapse')
               }`}
               onPointerDown={event => {
