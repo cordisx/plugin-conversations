@@ -89,6 +89,7 @@ import ${p('src/message-history.css')}
 import ${p('src/message-interactions.css')}
 import ${p('src/activity-run.css')}
 import ${p('src/tool-presentation.css')}
+import ${p('src/tool-presentation-batch.css')}
 import { messages } from ${p('src/locales.ts')}
 
 const dict = messages(0)
@@ -307,11 +308,108 @@ const SCENE_ZERO_MCP = {
   ],
 }
 
+const SCENE_OUTBOUND_V2 = {
+  ref: { providerId: 'codex', remoteSessionId: 'sess-outbound-v2' },
+  title: '出站卡片 v2：单发、批量同质（部分送达）与批量异质',
+  model: { providerId: 'codex', modelId: 'gpt-5.4' },
+  cwd: '/workspace/cordisx',
+  state: 'active',
+  turns: [
+    {
+      id: 'turn-outbound-v2',
+      state: 'completed',
+      items: [
+        { id: 'u-v2', kind: 'user-message', text: '把最新灰度进度分别同步给奉自利、核心研发群和发布群。' },
+        makeTool(
+          't-single-rich',
+          'exec_command',
+          JSON.stringify({
+            cmd: "node /app/cli.js channel send --profile default --input '{}'",
+          }) + '\\n\\noutput:\\n' + JSON.stringify({
+            ok: true,
+            operationId: 'op-single-v2',
+            externalMessageId: 'om_single_v2',
+            deliveryState: 'delivered',
+            $cordisx: {
+              contract: TOOL_PRESENTATION_CONTRACT_V1,
+              placement: 'promoted-message',
+              type: 'channel.send',
+              channel: { adapterId: 'feishu', platform: 'feishu', accountLabel: 'miniapp gear[dev]' },
+              target: { id: 'oc_dm_1', label: '奉自利', kind: 'direct', replyMode: 'conversation' },
+              sentAt: '2026-12-12T02:46:48.000Z',
+              body: '你好！我是 miniapp gear[dev]，最新灰度包已通过全部检查，可以开始验证。',
+              status: 'delivered',
+              meta: { operationId: 'op-single-v2', externalMessageId: 'om_single_v2' },
+            },
+          }),
+        ),
+        makeTool(
+          't-batch-homo',
+          'exec_command',
+          JSON.stringify({ cmd: "node /app/cli.js channel send-many --profile default --input '{}'" })
+            + '\\n\\noutput:\\n' + JSON.stringify({
+              ok: false,
+              $cordisx: {
+                contract: TOOL_PRESENTATION_CONTRACT_V1,
+                placement: 'promoted-message',
+                type: 'channel.send-many',
+                channel: { adapterId: 'feishu', platform: 'feishu', accountLabel: 'miniapp gear[dev]' },
+                sentAt: '2026-12-12T02:48:12.000Z',
+                body: '灰度发布窗口将于 15:00 开始，预计耗时 10 分钟，请留意群内播报。',
+                status: 'partial',
+                batch: { totalCount: 3, sentCount: 2, queuedCount: 0, pendingCount: 0, failedCount: 1 },
+                items: [
+                  { target: { id: 'oc_1', label: '奉自利', kind: 'direct' }, status: 'delivered' },
+                  { target: { id: 'oc_2', label: '核心研发群', kind: 'group' }, status: 'delivered' },
+                  { target: { id: 'oc_3', label: '运维值班群', kind: 'group' }, status: 'failed', error: '机器人已被移出该群' },
+                ],
+              },
+            }),
+        ),
+        makeTool(
+          't-batch-hetero',
+          'exec_command',
+          JSON.stringify({ cmd: "node /app/cli.js channel send-many --profile default --input '{}'" })
+            + '\\n\\noutput:\\n' + JSON.stringify({
+              ok: true,
+              $cordisx: {
+                contract: TOOL_PRESENTATION_CONTRACT_V1,
+                placement: 'promoted-message',
+                type: 'channel.send-many',
+                channel: { adapterId: 'feishu', platform: 'feishu', accountLabel: 'miniapp gear[dev]' },
+                sentAt: '2026-12-12T02:51:30.000Z',
+                status: 'delivered',
+                batch: { totalCount: 2, sentCount: 2, queuedCount: 0, pendingCount: 0, failedCount: 0 },
+                items: [
+                  {
+                    target: { id: 'oc_1', label: '奉自利', kind: 'direct' },
+                    body: '你的 PR #809 已通过全部 CI 门禁，可随时合并。',
+                    status: 'delivered',
+                  },
+                  {
+                    target: { id: 'oc_2', label: '发布协同群', kind: 'group' },
+                    body: 'v1.1.3 候选包已上传，请 QA 同学核对变更单。',
+                    status: 'delivered',
+                  },
+                ],
+              },
+            }),
+        ),
+        { id: 'a-v2', kind: 'assistant-message', text: '已完成单发与批量同步，其中运维值班群因权限不足发送失败。' },
+      ],
+    },
+  ],
+}
+
 function App() {
   const logRef = useRef(null)
   const [scene, setScene] = useState('channel')
   window.__setScene = next => setScene(next)
-  const chat = scene === 'channel' ? SCENE_CHANNEL : SCENE_ZERO_MCP
+  const chat = scene === 'channel'
+    ? SCENE_CHANNEL
+    : scene === 'outbound-v2'
+    ? SCENE_OUTBOUND_V2
+    : SCENE_ZERO_MCP
   return (
     <div className='cx-conversations' style={{ height: '100vh', display: 'flex', flexDirection: 'column' }}>
       <div className='cx-chat-main' style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
@@ -649,6 +747,61 @@ test('Headless Chrome renders promoted Feishu channel messages (running + sent +
       )
       assert.equal(lightThemeProp, 'light')
       await saveShot('zero-mcp-and-plugin-light.png')
+
+      // (d) Outbound v2 scene: single send (platform + account + target + timestamp + body),
+      // homogeneous batch (partial 2/3), and heterogeneous batch (per-target rows) in dark & light
+      await evalJson(`(() => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        window.__setScene('outbound-v2')
+      })()`)
+      await evalJson(`new Promise((resolve, reject) => {
+        const start = Date.now()
+        const tick = () => {
+          if (document.querySelector('[data-step-id="t-batch-hetero"]')) return resolve(true)
+          if (Date.now() - start > 10000) return reject(new Error('outbound-v2 scene not ready'))
+          setTimeout(tick, 30)
+        }
+        tick()
+      })`)
+
+      const outboundV2 = await evalJson(`(() => {
+        const single = document.querySelector('[data-step-id="t-single-rich"]')
+        const homo = document.querySelector('[data-step-id="t-batch-homo"]')
+        const hetero = document.querySelector('[data-step-id="t-batch-hetero"]')
+        return {
+          singleText: single?.innerText ?? '',
+          singleTimestamp: single?.querySelector('[data-tool-timestamp]')?.getAttribute('data-tool-timestamp') ?? '',
+          singleHasSvg: (single?.querySelectorAll('.cx-tool-brand-svg path')?.length ?? 0) === 3,
+          homoText: homo?.innerText ?? '',
+          homoLayout: homo?.querySelector('[data-batch-layout]')?.getAttribute('data-batch-layout') ?? '',
+          homoStatus: homo?.dataset.status ?? '',
+          homoChipCount: homo?.querySelectorAll('.cx-tool-batch-chip')?.length ?? 0,
+          heteroText: hetero?.innerText ?? '',
+          heteroLayout: hetero?.querySelector('[data-batch-layout]')?.getAttribute('data-batch-layout') ?? '',
+          heteroRowCount: hetero?.querySelectorAll('.cx-tool-batch-row')?.length ?? 0,
+        }
+      })()`)
+
+      assert.equal(outboundV2.singleHasSvg, true)
+      assert.equal(outboundV2.singleTimestamp, '2026-12-12T02:46:48.000Z')
+      assert.ok(outboundV2.singleText.includes('miniapp gear[dev]'))
+      assert.ok(outboundV2.singleText.includes('奉自利'))
+      assert.ok(outboundV2.singleText.includes('最新灰度包已通过全部检查'))
+      assert.equal(outboundV2.homoLayout, 'homogeneous')
+      assert.equal(outboundV2.homoStatus, 'partial')
+      assert.equal(outboundV2.homoChipCount, 3)
+      assert.ok(outboundV2.homoText.includes('2/3 部分送达'))
+      assert.ok(outboundV2.homoText.includes('核心研发群'))
+      assert.equal(outboundV2.heteroLayout, 'heterogeneous')
+      assert.equal(outboundV2.heteroRowCount, 2)
+      assert.ok(outboundV2.heteroText.includes('2/2 已送达'))
+      assert.ok(outboundV2.heteroText.includes('PR #809 已通过全部 CI 门禁'))
+      assert.ok(outboundV2.heteroText.includes('发布协同群'))
+
+      await saveShot('outbound-v2-dark.png')
+      await evalJson(`document.documentElement.setAttribute('data-theme', 'light')`)
+      await new Promise(r => setTimeout(r, 80))
+      await saveShot('outbound-v2-light.png')
     } finally {
       ws.close()
     }

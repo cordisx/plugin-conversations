@@ -89,10 +89,19 @@
   flex-shrink: 0;
 }
 
+.cx-tool-brand-svg-compact {
+  width: 13px;
+  height: 13px;
+}
+
 .cx-tool-glyph-icon {
   font-size: 14px;
   color: var(--cx-muted, inherit);
   flex-shrink: 0;
+}
+
+.cx-tool-glyph-icon-compact {
+  font-size: 12px;
 }
 
 .cx-tool-promoted-channel {
@@ -100,6 +109,59 @@
   font-weight: 600;
   color: var(--cx-text, inherit);
   line-height: 1.35;
+}
+
+.cx-tool-promoted-account,
+.cx-tool-promoted-action-cue,
+.cx-tool-batch-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--cx-muted, inherit);
+  line-height: 1.35;
+}
+
+.cx-tool-meta-sep {
+  opacity: 0.55;
+  flex-shrink: 0;
+}
+
+.cx-tool-account-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 14rem;
+}
+
+.cx-tool-reply-cue {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  color: var(--cx-muted, inherit);
+  font-size: 10.5px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.cx-tool-timestamp {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--cx-muted, inherit);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  opacity: 0.85;
+  border-radius: 4px;
+  padding: 1px 3px;
+}
+
+.cx-tool-timestamp:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 1px;
+  opacity: 1;
 }
 
 .cx-tool-promoted-target,
@@ -284,6 +346,32 @@
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.cx-tool-placeholder-text {
+  color: var(--cx-muted, inherit);
+  font-size: 12.5px;
+}
+
+.cx-tool-raw-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cx-tool-raw-continuation {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px dashed
+    color-mix(in srgb, var(--cx-border, currentColor) 65%, transparent);
+}
+
+.cx-tool-raw-continuation-label {
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--cx-muted, inherit);
 }
 
 .cx-tool-options-wrap {

@@ -19,7 +19,7 @@ import { CHAT_TURNS_PAGE_LIMIT, writeCachedSessionProjection } from './session-c
 import { key, normalizeSessionRef, Notebook, type PersistedSessionRef, type Ref, same } from './session.js'
 import type { ConversationsToolRenderersService } from './tool-renderers.js'
 import type { TurnFoldingRule } from './turn-folding-rules.js'
-import { type FoldedTurnSegment, foldFinishedTurnSegments } from './turn-process-folding.js'
+import { buildSessionChannelContext, type FoldedTurnSegment, foldFinishedTurnSegments } from './turn-process-folding.js'
 import { type ResolvedTurnCodexUserItem, resolveTurnCodexStructuredItems } from './codex-structured-comments.js'
 import {
   buildTurnMultiSelectSlots,
@@ -316,8 +316,17 @@ export function prepareStitchedTurnsWithMultiSelect(input: {
       if (multiSelectActive) allTurnSlots.push([{ kind: 'barrier' }])
     }
     const mcpIds = segment.isHead ? headMcpAppItemIds : undefined
+    const sessionChannel = buildSessionChannelContext(segment.chat.turns)
     const turns: PreparedStitchedTurn[] = segment.chat.turns.map(turn => {
-      const folded = foldFinishedTurnSegments(turn.items, turn.state, foldingRules, mcpIds, turn, toolRenderers)
+      const folded = foldFinishedTurnSegments(
+        turn.items,
+        turn.state,
+        foldingRules,
+        mcpIds,
+        turn,
+        toolRenderers,
+        sessionChannel,
+      )
       const codexUserViews = resolveTurnCodexStructuredItems(turn.items)
       const showFooter = turn.state !== 'completed'
       if (multiSelectActive) {

@@ -2,11 +2,14 @@ import type { CordisXTaskContentItem, CordisXTurnProjection } from 'cordisx/cont
 import type { ComponentType, MouseEvent as ReactMouseEvent, ReactElement } from 'cordisx/react'
 import type { ResolvedActivityDisplayState, ResolvedActivityProjection } from './history-activity.js'
 import type { Copy } from './locales.js'
+import { resolveMessageTimestamp } from './message-timestamp.js'
 import { type ParsedToolActivityDisplay, parseToolActivityDisplay } from './tool-activity-format.js'
 import {
   extractToolPresentation,
+  normalizeTimestampIso,
   parseToolOutputJson,
   recognizeBuiltInChannelCliPresentation,
+  type SessionChannelFallbackContext,
   type ToolPresentationPlacement,
   type ToolPresentationV1,
 } from './tool-presentation.js'
@@ -32,6 +35,9 @@ export type ToolRenderContext = {
   readonly presentation?: ToolPresentationV1
   readonly state: ResolvedActivityDisplayState | undefined
   readonly exitCode?: number
+  readonly itemTimestamp?: string
+  readonly stdinText?: string
+  readonly sessionChannel?: SessionChannelFallbackContext
 }
 
 export type ToolRendererMatch<TData = unknown> = {
@@ -100,17 +106,39 @@ function parseArgsJsonSafe(display: ParsedToolActivityDisplay, item: CordisXTask
   }
 }
 
+export type BuildToolRenderContextOptions = {
+  readonly mergedOutputText?: string
+  readonly stdinText?: string
+  readonly stateOverride?: ResolvedActivityDisplayState
+  readonly exitCodeOverride?: number
+  readonly completedAtOverride?: number
+  readonly turn?: CordisXTurnProjection
+  readonly sessionChannel?: SessionChannelFallbackContext
+}
+
 /** Build the normalized `ToolRenderContext` passed to tool renderer matchers & components. */
 export function buildToolRenderContext(
   item: CordisXTaskContentItem,
   itemIndex: number,
   turnState: CordisXTurnProjection['state'],
   projection: ResolvedActivityProjection,
+  options?: BuildToolRenderContextOptions,
 ): ToolRenderContext {
-  const display = parseToolActivityDisplay(item, projection)
+  const baseDisplay = parseToolActivityDisplay(item, projection)
+  const effectiveOutputText = options?.mergedOutputText ?? baseDisplay.outputText
+  const display: ParsedToolActivityDisplay = effectiveOutputText !== baseDisplay.outputText
+    ? { ...baseDisplay, outputText: effectiveOutputText, hasDetails: true }
+    : baseDisplay
   const parsedArgs = parseArgsJsonSafe(display, item)
-  const parsedOutputJson = parseToolOutputJson(display.outputText)
-  const presentation = extractToolPresentation(item, display, parsedOutputJson)
+  const parsedOutputJson = parseToolOutputJson(effectiveOutputText)
+  const rawTsMs = options?.completedAtOverride ?? resolveMessageTimestamp(item, options?.turn)
+  const itemTimestamp = rawTsMs !== undefined ? normalizeTimestampIso(rawTsMs) : undefined
+  const presentation = extractToolPresentation(item, display, parsedOutputJson, {
+    ...(itemTimestamp ? { itemTimestamp } : {}),
+    ...(options?.sessionChannel ? { sessionChannel: options.sessionChannel } : {}),
+  })
+  const effectiveState = options?.stateOverride ?? projection.state
+  const effectiveExitCode = options?.exitCodeOverride ?? projection.exitCode
 
   return {
     item,
@@ -121,11 +149,14 @@ export function buildToolRenderContext(
     ...(projection.name ? { toolName: projection.name } : {}),
     ...(display.commandLine ? { commandLine: display.commandLine } : {}),
     ...(parsedArgs !== undefined ? { parsedArgs } : {}),
-    ...(display.outputText ? { outputText: display.outputText } : {}),
+    ...(effectiveOutputText ? { outputText: effectiveOutputText } : {}),
     ...(parsedOutputJson !== undefined ? { parsedOutputJson } : {}),
     ...(presentation ? { presentation } : {}),
-    state: projection.state,
-    ...(projection.exitCode !== undefined ? { exitCode: projection.exitCode } : {}),
+    state: effectiveState,
+    ...(effectiveExitCode !== undefined ? { exitCode: effectiveExitCode } : {}),
+    ...(itemTimestamp ? { itemTimestamp } : {}),
+    ...(options?.stdinText ? { stdinText: options.stdinText } : {}),
+    ...(options?.sessionChannel ? { sessionChannel: options.sessionChannel } : {}),
   }
 }
 
@@ -151,9 +182,12 @@ const BUILTIN_CHANNEL_CLI_REGISTRATION: ToolRendererRegistration<ToolPresentatio
     const presentation = recognizeBuiltInChannelCliPresentation({
       commandLine: ctx.commandLine,
       argsText: ctx.display.argsText,
+      stdinText: ctx.stdinText,
       parsedOutputJson: ctx.parsedOutputJson,
       state: ctx.state,
       exitCode: ctx.exitCode,
+      itemTimestamp: ctx.itemTimestamp,
+      sessionChannel: ctx.sessionChannel,
     })
     if (!presentation) return null
     return {

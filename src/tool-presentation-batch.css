@@ -1,0 +1,206 @@
+/* Batch outbound message styles (`channel.send-many`): homogeneous chips and heterogeneous target rows. */
+
+.cx-tool-batch-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cx-tool-batch-shared-body {
+  min-width: 0;
+}
+
+.cx-tool-batch-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 55%, transparent);
+}
+
+.cx-tool-batch-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 16rem;
+  padding: 2px 8px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 78%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 3.5%, transparent);
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--cx-text, inherit);
+}
+
+.cx-tool-batch-chip[data-tone="error"] {
+  border-color: color-mix(in srgb, var(--cx-danger, #ef4444) 45%, transparent);
+  background: color-mix(in srgb, var(--cx-danger, #ef4444) 8%, transparent);
+}
+
+.cx-tool-batch-chip-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cx-tool-batch-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-tool-batch-chip-status {
+  font-size: 11px;
+  font-weight: 600;
+  flex-shrink: 0;
+  color: var(--cx-muted, inherit);
+}
+
+.cx-tool-batch-chip-status[data-tone="ok"] {
+  color: var(--cx-success, #10b981);
+}
+
+.cx-tool-batch-chip-status[data-tone="error"] {
+  color: var(--cx-danger, #ef4444);
+}
+
+.cx-tool-batch-chip-status[data-tone="warn"] {
+  color: var(--cx-warning, #f59e0b);
+}
+
+.cx-tool-batch-chip-status[data-tone="live"] {
+  color: var(--cx-primary, #3b82f6);
+}
+
+.cx-tool-batch-more-btn {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  padding: 2px 8px;
+  border: 1px dashed
+    color-mix(in srgb, var(--cx-border, currentColor) 85%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--cx-muted, inherit);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.cx-tool-batch-more-btn:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 6%, transparent));
+  color: var(--cx-text, inherit);
+}
+
+.cx-tool-batch-more-btn:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 2px;
+}
+
+.cx-tool-batch-overflow-note {
+  font-size: 11.5px;
+  color: var(--cx-muted, inherit);
+}
+
+.cx-tool-batch-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cx-tool-batch-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 10px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 72%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, currentColor 2.8%, transparent);
+  min-width: 0;
+}
+
+.cx-tool-batch-row[data-tone="error"] {
+  border-color: color-mix(in srgb, var(--cx-danger, #ef4444) 42%, transparent);
+  background: color-mix(in srgb, var(--cx-danger, #ef4444) 6%, transparent);
+}
+
+.cx-tool-batch-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cx-tool-batch-row-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--cx-text, inherit);
+}
+
+.cx-tool-batch-row-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-tool-batch-row-account {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--cx-muted, inherit);
+  white-space: nowrap;
+}
+
+.cx-tool-batch-row-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--cx-muted, inherit);
+  flex-shrink: 0;
+}
+
+.cx-tool-batch-row-status[data-tone="ok"] {
+  color: var(--cx-success, #10b981);
+}
+
+.cx-tool-batch-row-status[data-tone="error"] {
+  color: var(--cx-danger, #ef4444);
+}
+
+.cx-tool-batch-row-status[data-tone="warn"] {
+  color: var(--cx-warning, #f59e0b);
+}
+
+.cx-tool-batch-row-status[data-tone="live"] {
+  color: var(--cx-primary, #3b82f6);
+}
+
+.cx-tool-batch-row-preview {
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: var(--cx-text, inherit);
+  min-width: 0;
+}
+
+.cx-tool-batch-row-error {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--cx-danger, #ef4444);
+  overflow-wrap: anywhere;
+}
