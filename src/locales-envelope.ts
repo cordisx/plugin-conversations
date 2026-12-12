@@ -5,6 +5,8 @@ export const envelopeStrings = {
   'envelope.channel': ['频道', 'Channel'],
   'envelope.sender': ['发送者', 'Sender'],
   'envelope.delegated': ['委派输入', 'Delegated input'],
+  'envelope.delegated.open.prefix': ['前往委派来源会话：', 'Open delegated source session: '],
+  'envelope.delegated.open.action': ['前往会话', 'Open session'],
   'envelope.chatroom': ['聊天室', 'Chatroom'],
   'envelope.continuation': ['会话续接', 'Continuation'],
   'envelope.notice.progress': ['Host 进度提醒', 'Host progress reminder'],

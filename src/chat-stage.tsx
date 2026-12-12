@@ -6,6 +6,7 @@ import { ChatScrollToBottomButton, useChatScrollToBottom } from './chat-scroll-t
 import { ChatTurnList } from './chat-turn-list.js'
 import type { ResolvedContinuationView, UnifiedTimelineEntry } from './continuation-history.js'
 import type { StitchedContinuationSegment } from './continuation-timeline.js'
+import type { DelegatedSessionLookup } from './delegated-session-target.js'
 import type { HistoricalDraftCandidate } from './edit-as-draft.js'
 import type { Copy } from './locales.js'
 import type { McpAppModelContextUpdateRequest, McpAppUiMessageRequest } from './mcp-app-composer.js'
@@ -58,6 +59,8 @@ export type ChatStageProps = {
   readonly onAddAnnotation: (target: MessageCommentTarget, comment: string) => string | undefined
   readonly onEditAsDraft: (candidate: HistoricalDraftCandidate) => void
   readonly onOpenContinuationPeer?: (peerRef: Ref) => Promise<string | undefined>
+  readonly delegatedSessionLookup?: DelegatedSessionLookup
+  readonly onOpenSession?: (ref: Ref) => Promise<void> | void
   readonly onInspectTurnInTrace: (turnId: string, preferredStepId?: string) => void
   readonly onLocateStepInTrace: (turnId: string, stepId: string) => void
   readonly onMcpAppMessage: (
@@ -110,6 +113,8 @@ export function ChatStage(props: ChatStageProps) {
     onAddAnnotation,
     onEditAsDraft,
     onOpenContinuationPeer,
+    delegatedSessionLookup,
+    onOpenSession,
     onInspectTurnInTrace,
     onLocateStepInTrace,
     onMcpAppMessage,
@@ -211,6 +216,8 @@ export function ChatStage(props: ChatStageProps) {
         onAddAnnotation={onAddAnnotation}
         onEditAsDraft={onEditAsDraft}
         onOpenContinuationPeer={onOpenContinuationPeer}
+        delegatedSessionLookup={delegatedSessionLookup}
+        onOpenSession={onOpenSession}
         onInspectTurnInTrace={onInspectTurnInTrace}
         onLocateStepInTrace={onLocateStepInTrace}
         onMcpAppMessage={onMcpAppMessage}

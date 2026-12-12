@@ -5,6 +5,7 @@ import type { ActivityContextMenuRequest } from './activity-run-group.js'
 import type { ResolvedTurnCodexUserItem } from './codex-structured-comments.js'
 import { CodexStructuredCommentBadges } from './codex-structured-comments-ui.js'
 import { type PreparedStitchedTurn, scopedSegmentItemKey } from './continuation-timeline.js'
+import type { DelegatedSessionLookup } from './delegated-session-target.js'
 import { extractHistoricalDraftCandidate, type HistoricalDraftCandidate } from './edit-as-draft.js'
 import { parseUserAttachmentSummary } from './history-activity.js'
 import type { Copy } from './locales.js'
@@ -114,6 +115,8 @@ export type ChatTurnItemProps = {
   }) => void
   readonly onCommentMessage: (target: MessageCommentTarget) => void
   readonly onEditAsDraft?: (candidate: HistoricalDraftCandidate) => void
+  readonly delegatedSessionLookup?: DelegatedSessionLookup
+  readonly onOpenSession?: (ref: Ref) => Promise<void> | void
   readonly onInspectTurnInTrace?: (turnId: string, preferredStepId?: string) => void
   readonly onMcpAppMessage?: (
     req: McpAppUiMessageRequest,
@@ -156,6 +159,8 @@ export const ChatTurnItem = memo(function ChatTurnItem({
   onQuoteMessage,
   onCommentMessage,
   onEditAsDraft,
+  delegatedSessionLookup,
+  onOpenSession,
   onInspectTurnInTrace,
   onMcpAppMessage,
   onMcpAppModelContext,
@@ -339,6 +344,9 @@ export const ChatTurnItem = memo(function ChatTurnItem({
                 <MessageEnvelopeHeader
                   parsed={envelope}
                   t={t}
+                  currentSessionRef={segmentChat.ref}
+                  delegatedSessionLookup={delegatedSessionLookup}
+                  onOpenSession={onOpenSession}
                   onCopyRedacted={onCopyMessage}
                 />
               )}

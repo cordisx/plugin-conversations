@@ -31,6 +31,7 @@ import { readNativeFastMode } from './reasoning-effort.js'
 import { streamScrollSignature, useLiveSessionTurnWithStream } from './live-session-stream.js'
 import { useChatHistory, useChatPaneMount } from './use-chat-history.js'
 import { ChatStage } from './chat-stage.js'
+import { buildDelegatedSessionLookup } from './delegated-session-target.js'
 import { resolveContinuationService } from './continuation.js'
 import { createMcpAppChatHandlers } from './mcp-app-composer.js'
 import { ComposerAnnotationsBar } from './message-action-bar.js'
@@ -556,6 +557,10 @@ export function ChatPane(
   }, [scrollSig, historyNoticesSig, continuationChain.ancestorSignature, history.hasNewerTurns])
   const showTraceStage = tracePanel.open && !!displayedChat, multiSelect = useMessageMultiSelect(targetSessionKey)
   const scrollSyncKey = `${scrollSig}|${historyNoticesSig}|${continuationChain.ancestorSignature}`
+  const delegatedSessionLookup = useMemo(() => buildDelegatedSessionLookup(catalogSessions, org), [
+    catalogSessions,
+    org,
+  ])
   const resolvedRuntime = displayedChat ? resolveSessionRuntime(runtimeTargets, displayedChat) : undefined
   const sessionDisplayTitle = org?.sessions[targetSessionKey]?.customTitle
     ?? (displayedChat ? resolveSessionDisplayTitle(displayedChat) : undefined)
@@ -675,6 +680,8 @@ export function ChatPane(
               onAddAnnotation={(nextTarget, comment) => messageAnnotations.addAnnotation(comment, nextTarget)}
               onEditAsDraft={editAsDraft.requestEditAsDraft}
               onOpenContinuationPeer={continuationChain.openPeer}
+              delegatedSessionLookup={delegatedSessionLookup}
+              onOpenSession={onOpenLinkedSession}
               onInspectTurnInTrace={tracePanel.inspectTurnInTrace}
               onLocateStepInTrace={tracePanel.locateStepInTrace}
               onMcpAppMessage={mcpAppHandlers.onMcpAppMessage}

@@ -1,7 +1,13 @@
 import { type ReactElement, useEffect, useId, useRef, useState } from 'cordisx/react'
 import { Icon } from 'cordisx/ui'
 import { ComposerPopover } from './host-popover.js'
+import {
+  type DelegatedSessionLookup,
+  type ResolvedDelegatedSessionTarget,
+  resolveDelegatedSessionTarget,
+} from './delegated-session-target.js'
 import type { Copy } from './locales.js'
+import type { Ref } from './session.js'
 import {
   buildEnvelopeDetailSections,
   formatEnvelopeContinuationMode,
@@ -162,17 +168,22 @@ export function MessageEnvelopeDetailPopover({
   parsed,
   t,
   align = 'end',
+  delegatedTarget,
+  onOpenSession,
   onCopyRedacted,
 }: {
   readonly parsed: StructuredEnvelope
   readonly t: Copy
   readonly align?: 'start' | 'end'
+  readonly delegatedTarget?: ResolvedDelegatedSessionTarget
+  readonly onOpenSession?: (ref: Ref) => Promise<void> | void
   readonly onCopyRedacted?: (text: string) => void
 }) {
   const [open, setOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const detailViewLabel = t('envelope.details.view')
+  const canJumpDelegated = Boolean(delegatedTarget && !delegatedTarget.isCurrentSession && onOpenSession)
 
   useEffect(() => () => {
     if (copyTimerRef.current !== undefined) clearTimeout(copyTimerRef.current)
@@ -251,9 +262,43 @@ export function MessageEnvelopeDetailPopover({
                     {section.entries.map((entry, idx) => (
                       <div key={`${section.id}-${idx}-${entry.key}`} className='cx-envelope-kv-row'>
                         <dt className='cx-envelope-kv-key'>{entry.key}</dt>
-                        <dd className={entry.mono ? 'cx-envelope-kv-val cx-envelope-kv-mono' : 'cx-envelope-kv-val'}>
-                          {entry.value}
-                        </dd>
+                        {section.id === 'delegated' && idx === 0 && canJumpDelegated && delegatedTarget
+                          ? (
+                            <dd className='cx-envelope-kv-val'>
+                              <button
+                                type='button'
+                                className='cx-envelope-session-link'
+                                data-envelope-delegated-popover-jump='true'
+                                aria-label={`${t('envelope.delegated.open.prefix')}${
+                                  delegatedTarget.title ?? delegatedTarget.sessionId
+                                }`}
+                                onClick={event => {
+                                  event.stopPropagation()
+                                  setOpen(false)
+                                  void onOpenSession!(delegatedTarget.ref)
+                                }}
+                              >
+                                <span className='cx-envelope-session-link-main'>
+                                  {delegatedTarget.title && (
+                                    <span className='cx-envelope-session-link-title'>{delegatedTarget.title}</span>
+                                  )}
+                                  <span className='cx-envelope-session-link-id cx-envelope-kv-mono'>
+                                    {delegatedTarget.sessionId}
+                                  </span>
+                                </span>
+                                <span className='cx-envelope-session-link-cta' aria-hidden='true'>
+                                  {t('envelope.delegated.open.action')} ↗
+                                </span>
+                              </button>
+                            </dd>
+                          )
+                          : (
+                            <dd
+                              className={entry.mono ? 'cx-envelope-kv-val cx-envelope-kv-mono' : 'cx-envelope-kv-val'}
+                            >
+                              {entry.value}
+                            </dd>
+                          )}
                       </div>
                     ))}
                   </dl>
@@ -303,10 +348,16 @@ function buildSenderTooltip(
 export function MessageEnvelopeHeader({
   parsed,
   t,
+  currentSessionRef,
+  delegatedSessionLookup,
+  onOpenSession,
   onCopyRedacted,
 }: {
   readonly parsed: StructuredEnvelope
   readonly t: Copy
+  readonly currentSessionRef?: Ref
+  readonly delegatedSessionLookup?: DelegatedSessionLookup
+  readonly onOpenSession?: (ref: Ref) => Promise<void> | void
   readonly onCopyRedacted?: (text: string) => void
 }) {
   const { header } = parsed
@@ -315,6 +366,17 @@ export function MessageEnvelopeHeader({
   const originSession = header.source?.originSession
   const chatroom = header.source?.chatroom
   const origin = header.source?.origin
+  const delegatedTarget = header.kind === 'agent-delegated'
+    ? resolveDelegatedSessionTarget({
+      header,
+      sessionLookup: delegatedSessionLookup,
+      currentSessionRef,
+    })
+    : undefined
+  const canJumpDelegated = Boolean(delegatedTarget && !delegatedTarget.isCurrentSession && onOpenSession)
+  const delegatedJumpLabel = delegatedTarget
+    ? `${t('envelope.delegated.open.prefix')}${delegatedTarget.title ?? truncateEnvelopeId(delegatedTarget.sessionId)}`
+    : undefined
 
   const channelLabel = ch?.platform ?? ch?.adapterId
   const senderLabel = sender?.name ?? sender?.id
@@ -396,28 +458,53 @@ export function MessageEnvelopeHeader({
           )}
 
           {header.kind === 'agent-delegated' && (
-            <EnvelopeTooltip
-              label={originSession
-                ? `${t('envelope.delegated')} · ${originSession.label ?? originSession.sessionId}`
-                : t('envelope.delegated')}
-            >
-              {tooltipId => (
-                <span
-                  className='cx-envelope-glyph'
-                  data-envelope-delegated-icon='true'
-                  role='img'
-                  tabIndex={0}
-                  aria-label={originSession
+            canJumpDelegated && delegatedTarget && delegatedJumpLabel
+              ? (
+                <EnvelopeTooltip label={delegatedJumpLabel}>
+                  {tooltipId => (
+                    <button
+                      type='button'
+                      className='cx-envelope-glyph cx-envelope-glyph-action'
+                      data-envelope-delegated-icon='true'
+                      data-envelope-delegated-jump='true'
+                      aria-label={delegatedJumpLabel}
+                      aria-describedby={tooltipId}
+                      onClick={event => {
+                        event.stopPropagation()
+                        void onOpenSession!(delegatedTarget.ref)
+                      }}
+                    >
+                      <Icon name='relationship' className='cx-envelope-icon' aria-hidden='true' />
+                    </button>
+                  )}
+                </EnvelopeTooltip>
+              )
+              : (
+                <EnvelopeTooltip
+                  label={originSession
                     ? `${t('envelope.delegated')} · ${
-                      originSession.label ?? truncateEnvelopeId(originSession.sessionId)
+                      delegatedTarget?.title ?? originSession.label ?? originSession.sessionId
                     }`
                     : t('envelope.delegated')}
-                  aria-describedby={tooltipId}
                 >
-                  <Icon name='relationship' className='cx-envelope-icon' aria-hidden='true' />
-                </span>
-              )}
-            </EnvelopeTooltip>
+                  {tooltipId => (
+                    <span
+                      className='cx-envelope-glyph'
+                      data-envelope-delegated-icon='true'
+                      role='img'
+                      tabIndex={0}
+                      aria-label={originSession
+                        ? `${t('envelope.delegated')} · ${
+                          delegatedTarget?.title ?? originSession.label ?? truncateEnvelopeId(originSession.sessionId)
+                        }`
+                        : t('envelope.delegated')}
+                      aria-describedby={tooltipId}
+                    >
+                      <Icon name='relationship' className='cx-envelope-icon' aria-hidden='true' />
+                    </span>
+                  )}
+                </EnvelopeTooltip>
+              )
           )}
 
           {header.kind === 'chatroom-assignment' && (
@@ -525,7 +612,13 @@ export function MessageEnvelopeHeader({
           )}
         </div>
 
-        <MessageEnvelopeDetailPopover parsed={parsed} t={t} onCopyRedacted={onCopyRedacted} />
+        <MessageEnvelopeDetailPopover
+          parsed={parsed}
+          t={t}
+          delegatedTarget={delegatedTarget}
+          onOpenSession={onOpenSession}
+          onCopyRedacted={onCopyRedacted}
+        />
       </div>
 
       {header.files && header.files.length > 0 && (

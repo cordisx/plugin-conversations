@@ -18,6 +18,7 @@ import {
   syncActiveTimelineEntry,
 } from './continuation-timeline.js'
 import { DisplayRulesDialog } from './display-rules-dialog.js'
+import type { DelegatedSessionLookup } from './delegated-session-target.js'
 import type { HistoricalDraftCandidate } from './edit-as-draft.js'
 import { type CapturedMessageSelection, FloatingSelectionBar } from './floating-selection-bar.js'
 import type { Copy } from './locales.js'
@@ -99,6 +100,8 @@ type Props = {
   readonly onAddAnnotation?: (target: MessageCommentTarget, comment: string) => string | undefined
   readonly onEditAsDraft?: (candidate: HistoricalDraftCandidate) => void
   readonly onOpenContinuationPeer?: (peerRef: Ref) => Promise<string | undefined>
+  readonly delegatedSessionLookup?: DelegatedSessionLookup
+  readonly onOpenSession?: (ref: Ref) => Promise<void> | void
   readonly onInspectTurnInTrace?: (turnId: string, preferredStepId?: string) => void
   readonly onLocateStepInTrace?: (turnId: string, stepId: string) => void
   readonly onMcpAppMessage?: (
@@ -140,6 +143,8 @@ export const ChatTurnList = memo(function ChatTurnList({
   onAddAnnotation,
   onEditAsDraft,
   onOpenContinuationPeer,
+  delegatedSessionLookup,
+  onOpenSession,
   onInspectTurnInTrace,
   onLocateStepInTrace,
   onMcpAppMessage,
@@ -203,6 +208,7 @@ export const ChatTurnList = memo(function ChatTurnList({
     onQuoteMessage,
     onCommentMessage,
     onEditAsDraft,
+    onOpenSession,
     onInspectTurnInTrace,
     onLocateStepInTrace,
     onMcpAppMessage,
@@ -218,6 +224,7 @@ export const ChatTurnList = memo(function ChatTurnList({
     onQuoteMessage,
     onCommentMessage,
     onEditAsDraft,
+    onOpenSession,
     onInspectTurnInTrace,
     onLocateStepInTrace,
     onMcpAppMessage,
@@ -599,6 +606,10 @@ export const ChatTurnList = memo(function ChatTurnList({
     (candidate: HistoricalDraftCandidate) => latestStateRef.current.onEditAsDraft?.(candidate),
     [],
   )
+  const handleOpenSessionStable = useCallback(
+    (ref: Ref) => latestStateRef.current.onOpenSession?.(ref),
+    [],
+  )
   const handleInspectTurnInTraceStable = useCallback(
     (turnId: string, preferredStepId?: string) =>
       latestStateRef.current.onInspectTurnInTrace?.(turnId, preferredStepId),
@@ -760,6 +771,8 @@ export const ChatTurnList = memo(function ChatTurnList({
                           onQuoteMessage={handleQuoteStable}
                           onCommentMessage={handleCommentStable}
                           onEditAsDraft={onEditAsDraft ? handleEditAsDraftStable : undefined}
+                          delegatedSessionLookup={delegatedSessionLookup}
+                          onOpenSession={onOpenSession ? handleOpenSessionStable : undefined}
                           onInspectTurnInTrace={onInspectTurnInTrace ? handleInspectTurnInTraceStable : undefined}
                           onMcpAppMessage={onMcpAppMessage ? handleMcpAppMessageStable : undefined}
                           onMcpAppModelContext={onMcpAppModelContext ? handleMcpAppModelContextStable : undefined}
