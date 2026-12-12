@@ -472,3 +472,29 @@ test('single-point integrations unwrap Channel/Delegated bodies and exclude Host
   assert.equal(dictZh['envelope.details.view'], '查看详情')
   assert.equal(dictEn['envelope.details.view'], 'View details')
 })
+
+test('sender avatarUrl round-trips through @cordisx/message/2 and rejects unsafe values', () => {
+  const avatarDataUrl =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+  const wire = formatMessageEnvelope({
+    header: {
+      kind: 'channel-incoming',
+      source: {
+        channel: { adapterId: 'feishu', platform: '飞书' },
+        sender: { id: 'ou_1', name: '奉自利', avatarUrl: avatarDataUrl },
+      },
+    },
+    body: '你好',
+  })
+  const parsed = parseMessageEnvelope(wire)
+  assert.equal(parsed.version, 2)
+  assert.equal(parsed.header.source?.sender?.avatarUrl, avatarDataUrl)
+  assert.throws(() =>
+    formatMessageEnvelope({
+      header: {
+        kind: 'channel-incoming',
+        source: { sender: { id: 'ou_1', avatarUrl: 'a'.repeat(4097) } },
+      },
+      body: 'hi',
+    }), TypeError)
+})

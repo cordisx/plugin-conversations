@@ -42,6 +42,7 @@ export interface MessageEnvelopeSenderV1 {
   readonly id?: string
   readonly name?: string
   readonly role?: string
+  readonly avatarUrl?: string
   readonly mentionedBot?: boolean
 }
 

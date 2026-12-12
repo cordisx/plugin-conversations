@@ -173,12 +173,14 @@ function validateSource(raw: unknown): MessageEnvelopeSourceV1 | undefined {
     const id = readOptionalString(s, 'id', 256)
     const name = readOptionalString(s, 'name', 256)
     const role = readOptionalString(s, 'role', 120)
+    const avatarUrl = readOptionalString(s, 'avatarUrl', 4096)
     const mentionedBot = readOptionalBool(s, 'mentionedBot')
-    if (!id.ok || !name.ok || !role.ok || !mentionedBot.ok) return undefined
+    if (!id.ok || !name.ok || !role.ok || !avatarUrl.ok || !mentionedBot.ok) return undefined
     sender = {
       ...(id.value ? { id: id.value } : {}),
       ...(name.value ? { name: name.value } : {}),
       ...(role.value ? { role: role.value } : {}),
+      ...(avatarUrl.value ? { avatarUrl: avatarUrl.value } : {}),
       ...(mentionedBot.value !== undefined ? { mentionedBot: mentionedBot.value } : {}),
     }
   }
