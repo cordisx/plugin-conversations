@@ -42,6 +42,7 @@ import {
   composeOutgoingDraftForSend,
   useComposerQuotes,
 } from './use-composer-quotes.js'
+import { ComposerSkillMenu, useSessionComposerSkills } from './composer-skill-menu.js'
 import { useSessionWorkspaceMentions, WorkspaceMentionOverlay } from './workspace-mention-picker.js'
 import { createQueuedSendPreparer } from './chat-send.js'
 import { dispatchComposedChatSend } from './use-chat-send.js'
@@ -306,10 +307,12 @@ export function ChatPane(
     composerQuotes.syncWithDraftText(d.text)
     saveDraftState(d)
   }
+  const mentionComposer = { draft, edit, busy, focusComposer, editorRef, textareaRef }
   const workspaceMentions = useSessionWorkspaceMentions(
     { t, platform, chat, catalogSessions, target, runtimeTargets },
-    { draft, edit, busy, focusComposer, editorRef, textareaRef },
+    mentionComposer,
   )
+  const composerSkills = useSessionComposerSkills(workspaceMentions, mentionComposer)
   const handleCopyMessage = (text: string) =>
     copyChatMessageText({
       text,
@@ -546,7 +549,7 @@ export function ChatPane(
     readSel?: () => { readonly start: number; readonly end: number },
   ) => {
     if (
-      workspaceMentions.handleComposerKeyDown(e, readSel) || composerQuotes.handleBackspaceKeyDown(e, readSel)
+      composerSkills.handleCombinedKeyDown(e, readSel) || composerQuotes.handleBackspaceKeyDown(e, readSel)
       || recall.handleRecallKeyDown(e, readSel)
     ) return
     triggerSubmitShortcut(e, caps.includes('turns.submit') && !submitDisabled, () => void send(run ? 'queue' : 'send'))
@@ -792,6 +795,7 @@ export function ChatPane(
                             {...composerFiles.dropZoneProps}
                           >
                             <WorkspaceMentionOverlay t={t} controller={workspaceMentions} disabled={busy} />
+                            <ComposerSkillMenu t={t} controller={composerSkills} />
                             <ComposerStagedAttachments t={t} controller={composerFiles} busy={busy} />
                             <ChatComposerQuoteSurface
                               t={t}
@@ -842,7 +846,7 @@ export function ChatPane(
                                   onInlineReplacementHover={quotePreview.onInlineReplacementHover}
                                   onInlineReplacementClick={quotePreview.onInlineReplacementClick}
                                   onInlineReplacementRemove={composerQuotes.handleRemoveQuote}
-                                  {...workspaceMentions.editorHandlers}
+                                  {...composerSkills.editorHandlers}
                                   onKeyDown={e =>
                                     handleComposerKeyDown(
                                       e,
@@ -859,7 +863,7 @@ export function ChatPane(
                                   disabled={busy}
                                   value={draft.text}
                                   maxLength={24000}
-                                  {...workspaceMentions.textareaHandlers}
+                                  {...composerSkills.textareaHandlers}
                                   onKeyDown={e => handleComposerKeyDown(e)}
                                 />
                               )}
