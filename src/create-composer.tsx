@@ -741,6 +741,7 @@ export function CreateComposer({
           </div>
 
           <ComposerSubcard
+            t={t}
             containerRef={metaBarRef}
             left={
               <>

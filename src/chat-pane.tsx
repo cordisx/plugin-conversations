@@ -19,6 +19,7 @@ import { QuestionReply } from './question-reply.js'
 import { questionCatalog } from './questions.js'
 import { buildChatTargetSelection, ChatToolbar } from './chat-toolbar.js'
 import { ChatComposerSubcard, ChatPermissionControl } from './composer-subcard.js'
+import { ComposerTopStatusBar } from './composer-top-status-bar.js'
 import { attachUnavailableNoteKey, ComposerFileTray } from './composer-file-tray.js'
 import { ChatHeader } from './chat-header.js'
 import { historyNoticesSignature, useChatHistoryNotices } from './chat-history-error.js'
@@ -788,6 +789,7 @@ export function ChatPane(
                             setReselectNotice(false)}
                         />
                         <div className='cx-composer-stack'>
+                          <ComposerTopStatusBar t={t} session={target} chat={displayedChat} />
                           <div
                             ref={composerBoxRef}
                             className='cx-composer-box'
@@ -815,8 +817,7 @@ export function ChatPane(
                               onOpenChange={messageAnnotations.setPopoverOpen}
                               onClearPendingTarget={() =>
                                 messageAnnotations.setPendingTarget(undefined)}
-                              onAddAnnotation={(comment, nextTarget) =>
-                                messageAnnotations.addAnnotation(comment, nextTarget)}
+                              onAddAnnotation={messageAnnotations.addAnnotation}
                               onUpdateAnnotation={messageAnnotations.updateAnnotation}
                               onDeleteAnnotation={messageAnnotations.deleteAnnotation}
                               onFocusComposer={focusComposer}
@@ -913,9 +914,7 @@ export function ChatPane(
                               busy={busy}
                               showNote={messageAnnotations.popoverOpen || messageAnnotations.annotations.length > 0
                                 || showNote}
-                              onToggleNote={() => {
-                                messageAnnotations.openAddGeneral()
-                              }}
+                              onToggleNote={() => messageAnnotations.openAddGeneral()}
                               canRecallPrevious={recall.canRecallPrevious}
                               onRecallPrevious={() => {
                                 editAsDraft.clearPendingConflict()

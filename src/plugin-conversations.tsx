@@ -1,6 +1,20 @@
 import { conversationRoute } from './conversation-route.js'
 import { messages } from './locales.js'
 import type { ModelProvidersFacade, ModelProviderSummary } from './brand-icons.js'
+import {
+  type ComposerStatusBarItemProps,
+  type ComposerStatusBarItemRegistration,
+  type ComposerStatusBarLocale,
+  type ComposerStatusBarTheme,
+  CONVERSATIONS_COMPOSER_STATUS_BAR_CONTRACT_V1,
+  type ConversationsComposerStatusBarService,
+  createScopedComposerStatusBarService,
+  ensureDefaultComposerStatusBarItems,
+  getDefaultComposerStatusBarRegistry,
+} from './composer-status-bar.js'
+import { BUILTIN_COMPOSER_STATUS_ITEMS } from './composer-status-builtins.js'
+import type { ComposerStatusZone } from './composer-status-layout.js'
+import type { ComposerStatusMetrics, ComposerStatusMetricSource } from './composer-status-metrics.js'
 import { createWebChatHeaderBridge } from './host-workspace.js'
 import {
   CONVERSATIONS_TOOL_RENDERERS_CONTRACT_V1,
@@ -15,7 +29,16 @@ import {
   type ToolRendererRegistration,
 } from './tool-renderers.js'
 export {
+  type ComposerStatusBarItemProps,
+  type ComposerStatusBarItemRegistration,
+  type ComposerStatusBarLocale,
+  type ComposerStatusBarTheme,
+  type ComposerStatusMetrics,
+  type ComposerStatusMetricSource,
+  type ComposerStatusZone,
+  CONVERSATIONS_COMPOSER_STATUS_BAR_CONTRACT_V1,
   CONVERSATIONS_TOOL_RENDERERS_CONTRACT_V1,
+  type ConversationsComposerStatusBarService,
   type ConversationsToolRenderersService,
   type ResolvedToolRendererMatch,
   type ToolRenderContext,
@@ -196,6 +219,9 @@ function pageNavigation(mount: CordisXReactPageProps) {
 export function apply(ctx: Context) {
   const modelProviders = createOptionalModelProviders(ctx)
   const toolRenderers = createScopedToolRendererService(getDefaultToolRendererRegistry())
+  const statusBarBacking = getDefaultComposerStatusBarRegistry()
+  ensureDefaultComposerStatusBarItems(BUILTIN_COMPOSER_STATUS_ITEMS, statusBarBacking)
+  const composerStatusBar = createScopedComposerStatusBarService(statusBarBacking)
   try {
     const reflect = Reflect.get(ctx, 'reflect') as
       | {
@@ -205,11 +231,15 @@ export function apply(ctx: Context) {
       | undefined
     if (reflect && typeof reflect.provide === 'function') {
       reflect.provide('conversationsToolRenderers', toolRenderers)
+      reflect.provide('conversationsComposerStatusBar', composerStatusBar)
       if (typeof reflect.notify === 'function') {
-        reflect.notify(['conversationsToolRenderers'])
+        reflect.notify(['conversationsToolRenderers', 'conversationsComposerStatusBar'])
       }
     }
-    ctx.effect?.(() => () => toolRenderers.dispose())
+    ctx.effect?.(() => () => {
+      toolRenderers.dispose()
+      composerStatusBar.dispose()
+    })
   } catch { /* Minimal test contexts may omit Cordis reflect/lifecycle hooks. */ }
   ctx.i18n.define({
     namespace: name,
