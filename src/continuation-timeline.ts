@@ -298,6 +298,7 @@ export function prepareStitchedTurnsWithMultiSelect(input: {
   readonly foldingRules?: readonly TurnFoldingRule[]
   readonly headMcpAppItemIds?: ReadonlySet<string>
   readonly toolRenderers?: ConversationsToolRenderersService
+  readonly pluginHydrationPending?: boolean
   readonly multiSelectActive: boolean
   readonly selectedIds?: ReadonlySet<string>
 }): {
@@ -305,7 +306,15 @@ export function prepareStitchedTurnsWithMultiSelect(input: {
   readonly multiSelectJoinMap: ReadonlyMap<string, MultiSelectJoinState> | undefined
   readonly hasAnyContent: boolean
 } {
-  const { segments, foldingRules, headMcpAppItemIds, toolRenderers, multiSelectActive, selectedIds } = input
+  const {
+    segments,
+    foldingRules,
+    headMcpAppItemIds,
+    toolRenderers,
+    pluginHydrationPending = false,
+    multiSelectActive,
+    selectedIds,
+  } = input
   const preparedSegments: PreparedStitchedSegment[] = []
   const allTurnSlots: (readonly MultiSelectRenderedSlot[])[] = []
   let hasAnyContent = false
@@ -326,6 +335,7 @@ export function prepareStitchedTurnsWithMultiSelect(input: {
         turn,
         toolRenderers,
         sessionChannel,
+        pluginHydrationPending,
       )
       const codexUserViews = resolveTurnCodexStructuredItems(turn.items)
       const showFooter = turn.state !== 'completed'

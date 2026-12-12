@@ -43,7 +43,8 @@ import {
   resolveTimestampLocale,
 } from './message-timestamp.js'
 import { key, type Ref } from './session.js'
-import { useToolRenderersRegistry } from './tool-presentation-ui.js'
+import { type PluginHydrationTracker, usePluginHydrationPending } from './plugin-renderer-pending.js'
+import { useToolRenderersState } from './tool-presentation-ui.js'
 import type { ConversationsToolRenderersService } from './tool-renderers.js'
 import type { MessageMultiSelectController } from './use-message-multiselect.js'
 import {
@@ -107,6 +108,7 @@ type Props = {
   readonly multiSelect?: MessageMultiSelectController
   readonly orderedSelectableIds?: readonly string[]
   readonly toolRenderers?: ConversationsToolRenderersService
+  readonly pluginHydrationTracker?: PluginHydrationTracker
 }
 
 export const ChatTurnList = memo(function ChatTurnList({
@@ -145,8 +147,13 @@ export const ChatTurnList = memo(function ChatTurnList({
   multiSelect,
   orderedSelectableIds,
   toolRenderers,
+  pluginHydrationTracker,
 }: Props) {
-  const activeToolRenderers = useToolRenderersRegistry(toolRenderers)
+  const { registry: activeToolRenderers, revision: toolRenderersRevision } = useToolRenderersState(toolRenderers)
+  const pluginHydrationPending = usePluginHydrationPending(pluginHydrationTracker)
+  const sawPendingHydrationRef = useRef(false)
+  if (pluginHydrationPending) sawPendingHydrationRef.current = true
+  const pluginHydratedReveal = sawPendingHydrationRef.current && !pluginHydrationPending
   const [selection, setSelection] = useState<CapturedMessageSelection | undefined>(undefined)
   const [contextMenu, setContextMenu] = useState<OpenContextMenuState | undefined>(undefined)
   const [foldingRules, setFoldingRules] = useState<readonly TurnFoldingRule[]>(() => readTurnFoldingRules())
@@ -306,10 +313,20 @@ export const ChatTurnList = memo(function ChatTurnList({
         foldingRules,
         headMcpAppItemIds: mcpAppItemIds,
         toolRenderers: activeToolRenderers,
+        pluginHydrationPending,
         multiSelectActive,
         selectedIds: multiSelect?.selectedIds,
       }),
-    [effectiveSegments, foldingRules, mcpAppItemIds, activeToolRenderers, multiSelectActive, multiSelect?.selectedIds],
+    [
+      effectiveSegments,
+      foldingRules,
+      mcpAppItemIds,
+      activeToolRenderers,
+      toolRenderersRevision,
+      pluginHydrationPending,
+      multiSelectActive,
+      multiSelect?.selectedIds,
+    ],
   )
 
   const turnsLayoutSig = useMemo(
@@ -720,6 +737,8 @@ export const ChatTurnList = memo(function ChatTurnList({
                           highlightedStepId={highlightedStepId && turn.items.some(i => i.id === highlightedStepId)
                             ? highlightedStepId
                             : undefined}
+                          pluginHydrationPending={pluginHydrationPending}
+                          pluginHydratedReveal={pluginHydratedReveal}
                           busy={busy}
                           multiSelectEnabled={multiSelect !== undefined}
                           multiSelectActive={multiSelectActive}

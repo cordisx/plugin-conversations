@@ -18,6 +18,8 @@ import { MessageEnvelopeHeader, MessageEnvelopeNoticeRow } from './message-envel
 import { extractMessageCopyBody, type MessageCommentTarget } from './message-interactions.js'
 import { type LongPressPointerEvent, measureSelectionRange } from './message-selection-helpers.js'
 import { resolveMessageTimestamp } from './message-timestamp.js'
+import { detectPluginTargetedMessageEnvelope } from './plugin-renderer-pending.js'
+import { PluginMessageRendererSkeleton } from './plugin-renderer-skeleton.js'
 import type { Ref } from './session.js'
 import { resolveLastTurnMessageItemId } from './trace-analytics.js'
 import { TurnActivitySegment } from './turn-activity-segment.js'
@@ -78,6 +80,8 @@ export type ChatTurnItemProps = {
   readonly codexUserViews: ReadonlyMap<string, ResolvedTurnCodexUserItem>
   readonly highlighted: boolean
   readonly highlightedStepId?: string
+  readonly pluginHydrationPending?: boolean
+  readonly pluginHydratedReveal?: boolean
   readonly busy: boolean
   readonly multiSelectEnabled: boolean
   readonly multiSelectActive: boolean
@@ -129,6 +133,8 @@ export const ChatTurnItem = memo(function ChatTurnItem({
   codexUserViews,
   highlighted,
   highlightedStepId,
+  pluginHydrationPending = false,
+  pluginHydratedReveal = false,
   busy,
   multiSelectEnabled,
   multiSelectActive,
@@ -179,6 +185,7 @@ export const ChatTurnItem = memo(function ChatTurnItem({
                 turn={turn}
                 isHeadSegment={isHeadSegment}
                 highlightedStepId={highlightedStepId}
+                pluginHydratedReveal={pluginHydratedReveal}
                 mcpApps={mcpApps as Parameters<typeof TurnActivitySegment>[0]['mcpApps']}
                 resolvedMcpApps={resolvedMcpApps}
                 onCopyMessage={onCopyMessage}
@@ -197,6 +204,22 @@ export const ChatTurnItem = memo(function ChatTurnItem({
           if (codexUserView?.suppressed) return null
           const isLastTurnMessage = item.id === lastTurnMessageId
           const envelope = parseMessageEnvelope(item.text ?? '')
+          const pendingMessageSignature = pluginHydrationPending
+            ? detectPluginTargetedMessageEnvelope(item.text ?? '', envelope)
+            : undefined
+          if (pendingMessageSignature) {
+            return (
+              <article
+                className='cx-chat-message'
+                key={scopedItemId}
+                data-role={item.kind}
+                data-item-id={scopedItemId}
+                data-plugin-message-pending='true'
+              >
+                <PluginMessageRendererSkeleton signature={pendingMessageSignature} t={t} />
+              </article>
+            )
+          }
           if (isSystemNoticeEnvelope(envelope) && envelope.version !== 'plain') {
             return (
               <article
