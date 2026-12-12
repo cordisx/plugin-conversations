@@ -42,7 +42,11 @@ const KNOWN_MODEL_BRAND_RULE =
   /^(?:(?:openai|anthropic|google|deepseek|bytedance|doubao|moonshotai|moonshot|minimax|x-ai|xai|z-ai|zai)[/:])?(?:gpt|chatgpt|codex-mini|o[134]|claude|gemini|deepseek|doubao|seed|kimi|minimax|grok|glm)(?:[-_.]|$)/u
 
 const KNOWN_PROVIDER_IDS = new Set([
+  'agy',
+  'agy-local',
+  'agy-native',
   'anthropic',
+  'antigravity',
   'ark',
   'aws-bedrock',
   'azure-foundry',
@@ -63,6 +67,7 @@ const KNOWN_PROVIDER_IDS = new Set([
   'minimax',
   'moonshot',
   'moonshotai',
+  'native:agy',
   'openai',
   'opencode',
   'openrouter',
@@ -76,8 +81,14 @@ const KNOWN_PROVIDER_IDS = new Set([
   'zhipu',
 ])
 
+const GOOGLE_OR_AGY_PROVIDER_IDS = new Set(['agy', 'agy-local', 'agy-native', 'google', 'native:agy'])
+
 export function isOpenAiProvider(providerId: string) {
   return providerId.trim().toLowerCase() === 'openai'
+}
+
+export function isGoogleOrAgyProvider(providerId: string) {
+  return GOOGLE_OR_AGY_PROVIDER_IDS.has(providerId.trim().toLowerCase())
 }
 
 export function isKnownProviderId(providerId: string) {
@@ -123,16 +134,41 @@ function CodexFallbackIcon({ className = 'cx-brand-icon' }: { className?: string
   )
 }
 
+/**
+ * Official Antigravity mark fallback (`@lobehub/icons-static-svg` 1.106.0 `antigravity.svg`, MIT)
+ * for older Hosts without `cordisx/ui` `BrandIcon`.
+ */
 function AntigravityFallbackIcon({ className = 'cx-brand-icon' }: { className?: string }) {
   return (
-    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+    <svg className={className} viewBox='0 0 24 24' fill='currentColor' fillRule='evenodd' aria-hidden='true'>
+      <path d='M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z' />
+    </svg>
+  )
+}
+
+/**
+ * Official Google multicolor mark fallback (`@lobehub/icons-static-svg` 1.106.0 `google-color.svg`, MIT)
+ * for older Hosts without `cordisx/ui` `BrandIcon`.
+ */
+function GoogleBrandIcon({ className = 'cx-brand-icon' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox='0 0 24 24' fill='none' aria-hidden='true'>
       <path
-        d='M8 1.5L9.8 6.2L14.5 8L9.8 9.8L8 14.5L6.2 9.8L1.5 8L6.2 6.2L8 1.5Z'
-        stroke='currentColor'
-        strokeWidth='1.35'
-        strokeLinejoin='round'
+        d='M23 12.245c0-.905-.075-1.565-.236-2.25h-10.54v4.083h6.186c-.124 1.014-.797 2.542-2.294 3.569l-.021.136 3.332 2.53.23.022C21.779 18.417 23 15.593 23 12.245z'
+        fill='#4285F4'
       />
-      <circle cx='8' cy='8' r='1.35' fill='currentColor' />
+      <path
+        d='M12.225 23c3.03 0 5.574-.978 7.433-2.665l-3.542-2.688c-.948.648-2.22 1.1-3.891 1.1a6.745 6.745 0 01-6.386-4.572l-.132.011-3.465 2.628-.045.124C4.043 20.531 7.835 23 12.225 23z'
+        fill='#34A853'
+      />
+      <path
+        d='M5.84 14.175A6.65 6.65 0 015.463 12c0-.758.138-1.491.361-2.175l-.006-.147-3.508-2.67-.115.054A10.831 10.831 0 001 12c0 1.772.436 3.447 1.197 4.938l3.642-2.763z'
+        fill='#FBBC05'
+      />
+      <path
+        d='M12.225 5.253c2.108 0 3.529.892 4.34 1.638l3.167-3.031C17.787 2.088 15.255 1 12.225 1 7.834 1 4.043 3.469 2.197 7.062l3.63 2.763a6.77 6.77 0 016.398-4.572z'
+        fill='#EB4335'
+      />
     </svg>
   )
 }
@@ -169,13 +205,13 @@ export function RuntimeGlyph({ runtimeId, size = 14 }: { runtimeId?: string; siz
     : normalized === 'aiden-local'
     ? 'aiden'
     : normalized
-  if (mappedId === 'agy') return <AntigravityFallbackIcon />
   if (mappedId === 'aiden') return <AidenFallbackIcon />
   const HostBrandIcon = resolveHostBrandIcon()
   if (HostBrandIcon !== undefined && mappedId) {
     return <HostBrandIcon className='cx-brand-icon' kind='runtime' id={mappedId} size={size} />
   }
   if (mappedId === 'codex' || mappedId === 'codex-ssh') return <CodexFallbackIcon />
+  if (mappedId === 'agy') return <AntigravityFallbackIcon />
   if (mappedId === 'claude-code') return <ClaudeFallbackIcon />
   return <Icon name='runtime' className='cx-brand-icon' aria-hidden='true' />
 }
@@ -188,6 +224,7 @@ export function ProviderGlyph(
     return <HostBrandIcon className='cx-brand-icon' kind='provider' id={providerId} icon={icon} size={size} />
   }
   if (isOpenAiProvider(providerId)) return <OpenAIBrandIcon />
+  if (isGoogleOrAgyProvider(providerId)) return <GoogleBrandIcon />
   return <Icon name='host:settings' className='cx-brand-icon' aria-hidden='true' />
 }
 
