@@ -1,14 +1,26 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import './source-imports.mjs'
+
+registerHooks({
+  load(url, context, nextLoad) {
+    if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true }
+    return nextLoad(url, context)
+  },
+})
 
 const {
   COMPOSER_STATUS_LAYOUT_STORAGE_KEY,
+  COMPOSER_STATUS_LAYOUT_V1_STORAGE_KEY,
   DEFAULT_COMPOSER_STATUS_LAYOUT,
   moveStatusItem,
   moveStatusItemRelative,
+  normalizeComposerStatusLayout,
   readPersistedStatusLayout,
   reconcileStatusLayout,
   resetStatusLayout,
@@ -26,6 +38,7 @@ const {
 } = await import('../src/composer-status-bar.ts')
 
 const {
+  appendRateSample,
   deriveComposerStatusMetrics,
   formatDurationCompact,
   formatTokenCountCompact,
@@ -33,84 +46,89 @@ const {
   formatTokenUsageCompact,
 } = await import('../src/composer-status-metrics.ts')
 
+const { computeStatusPopoverPosition } = await import('../src/composer-status-popover.tsx')
+
 const DESCRIPTORS = [
-  { id: 'token-rate', defaultZone: 'left', defaultOrder: 10 },
-  { id: 'turn-duration', defaultZone: 'left', defaultOrder: 20 },
-  { id: 'token-usage', defaultZone: 'right', defaultOrder: 10 },
-  { id: 'turn-activity', defaultZone: 'right', defaultOrder: 20 },
+  { id: 'token-rate', defaultZone: 'top-left', defaultOrder: 10 },
+  { id: 'turn-duration', defaultZone: 'top-left', defaultOrder: 20 },
+  { id: 'token-usage', defaultZone: 'top-right', defaultOrder: 10 },
+  { id: 'turn-activity', defaultZone: 'top-right', defaultOrder: 20 },
+  { id: 'workspace', defaultZone: 'bottom-left', defaultOrder: 10 },
+  { id: 'runtime', defaultZone: 'bottom-right', defaultOrder: 10 },
 ]
 
-test('composer status layout reducer reconciles defaults, reorders within zones, moves cross-zone including empty zone, hides/unhides, resets, and persists', () => {
-  // 1. Default reconciliation
+test('composer status layout reducer supports 4 zones, cross-bar moves, v1->v2 migration, hide/show, reset, and persistence', () => {
+  // 1. Default 4-zone reconciliation
   const initial = reconcileStatusLayout(DESCRIPTORS, DEFAULT_COMPOSER_STATUS_LAYOUT)
+  assert.deepEqual(initial.topLeftIds, ['token-rate', 'turn-duration'])
+  assert.deepEqual(initial.topRightIds, ['token-usage', 'turn-activity'])
+  assert.deepEqual(initial.bottomLeftIds, ['workspace'])
+  assert.deepEqual(initial.bottomRightIds, ['runtime'])
   assert.deepEqual(initial.leftIds, ['token-rate', 'turn-duration'])
   assert.deepEqual(initial.rightIds, ['token-usage', 'turn-activity'])
-  assert.deepEqual(initial.visibleLeftIds, ['token-rate', 'turn-duration'])
-  assert.deepEqual(initial.visibleRightIds, ['token-usage', 'turn-activity'])
 
-  // 2. Reorder within left zone (turn-duration before token-rate)
-  const reorderedLeft = moveStatusItemRelative(DESCRIPTORS, DEFAULT_COMPOSER_STATUS_LAYOUT, 'turn-duration', 'left', {
+  // 2. Cross-bar move: drag workspace from bottom-left up into top-left before token-rate
+  const workspaceToTop = moveStatusItemRelative(DESCRIPTORS, DEFAULT_COMPOSER_STATUS_LAYOUT, 'workspace', 'top-left', {
     targetId: 'token-rate',
     position: 'before',
   })
-  assert.deepEqual(reorderedLeft.leftOrder, ['turn-duration', 'token-rate'])
-  assert.deepEqual(reorderedLeft.rightOrder, ['token-usage', 'turn-activity'])
+  assert.deepEqual(workspaceToTop.topLeftOrder, ['workspace', 'token-rate', 'turn-duration'])
+  assert.deepEqual(workspaceToTop.bottomLeftOrder, [])
+  assert.deepEqual(workspaceToTop.bottomRightOrder, ['runtime'])
 
-  // 3. Reorder within right zone (turn-activity before token-usage)
-  const reorderedRight = moveStatusItemRelative(DESCRIPTORS, reorderedLeft, 'turn-activity', 'right', {
-    targetId: 'token-usage',
-    position: 'before',
-  })
-  assert.deepEqual(reorderedRight.rightOrder, ['turn-activity', 'token-usage'])
-
-  // 4. Cross-zone move left -> right after turn-activity
-  const movedCross = moveStatusItemRelative(DESCRIPTORS, reorderedRight, 'token-rate', 'right', {
-    targetId: 'turn-activity',
+  // 3. Cross-bar move: drag token-rate from top-left down into bottom-right after runtime
+  const rateToBottom = moveStatusItemRelative(DESCRIPTORS, workspaceToTop, 'token-rate', 'bottom-right', {
+    targetId: 'runtime',
     position: 'after',
   })
-  assert.deepEqual(movedCross.leftOrder, ['turn-duration'])
-  assert.deepEqual(movedCross.rightOrder, ['turn-activity', 'token-rate', 'token-usage'])
+  assert.deepEqual(rateToBottom.topLeftOrder, ['workspace', 'turn-duration'])
+  assert.deepEqual(rateToBottom.bottomRightOrder, ['runtime', 'token-rate'])
 
-  // 5. Move last remaining left item to right -> left becomes empty
-  const emptyLeft = moveStatusItem(DESCRIPTORS, movedCross, 'turn-duration', 'right')
-  assert.deepEqual(emptyLeft.leftOrder, [])
-  assert.deepEqual(emptyLeft.rightOrder, ['turn-activity', 'token-rate', 'token-usage', 'turn-duration'])
+  // 4. Drag item into completely empty bottom-left zone
+  const intoEmptyBottomLeft = moveStatusItemRelative(DESCRIPTORS, rateToBottom, 'turn-activity', 'bottom-left')
+  assert.deepEqual(intoEmptyBottomLeft.bottomLeftOrder, ['turn-activity'])
+  assert.deepEqual(intoEmptyBottomLeft.topRightOrder, ['token-usage'])
 
-  // 6. Drag item from right back into completely empty left zone
-  const backIntoEmptyLeft = moveStatusItemRelative(DESCRIPTORS, emptyLeft, 'token-usage', 'left')
-  assert.deepEqual(backIntoEmptyLeft.leftOrder, ['token-usage'])
-  assert.deepEqual(backIntoEmptyLeft.rightOrder, ['turn-activity', 'token-rate', 'turn-duration'])
+  // 5. Backward-compatible 'left' / 'right' zone aliases map to 'top-left' / 'top-right'
+  const legacyLeftMove = moveStatusItem(DESCRIPTORS, intoEmptyBottomLeft, 'runtime', 'left', 0)
+  assert.equal(legacyLeftMove.topLeftOrder[0], 'runtime')
+  assert.deepEqual(legacyLeftMove.bottomRightOrder, ['token-rate'])
 
-  // 7. Dynamic plugin item joins its default zone without clobbering custom order
-  const withPlugin = [...DESCRIPTORS, { id: 'plugin:latency', defaultZone: 'left', defaultOrder: 30 }]
-  const recWithPlugin = reconcileStatusLayout(withPlugin, backIntoEmptyLeft)
-  assert.deepEqual(recWithPlugin.leftIds, ['token-usage', 'plugin:latency'])
-  assert.deepEqual(recWithPlugin.rightIds, ['turn-activity', 'token-rate', 'turn-duration'])
+  // 6. Dynamic plugin item with legacy 'right' or new 'bottom-right' joins cleanly without clobbering custom order
+  const withPlugins = [
+    ...DESCRIPTORS,
+    { id: 'plugin:latency', defaultZone: 'left', defaultOrder: 30 },
+    { id: 'plugin:branch', defaultZone: 'bottom-right', defaultOrder: 20 },
+  ]
+  const recWithPlugins = reconcileStatusLayout(withPlugins, legacyLeftMove)
+  assert.ok(recWithPlugins.topLeftIds.includes('plugin:latency'))
+  assert.deepEqual(recWithPlugins.bottomRightIds, ['token-rate', 'plugin:branch'])
 
-  // 8. Hide & unhide visibility toggles
-  const hiddenOne = toggleStatusItemVisibility(backIntoEmptyLeft, 'token-rate')
+  // 7. Hide & unhide visibility toggles
+  const hiddenOne = toggleStatusItemVisibility(legacyLeftMove, 'token-rate')
   assert.deepEqual(hiddenOne.hiddenIds, ['token-rate'])
   const recHidden = reconcileStatusLayout(DESCRIPTORS, hiddenOne)
-  assert.deepEqual(recHidden.visibleRightIds, ['turn-activity', 'turn-duration'])
+  assert.deepEqual(recHidden.visibleBottomRightIds, [])
 
   const unhidden = toggleStatusItemVisibility(hiddenOne, 'token-rate', true)
   assert.deepEqual(unhidden.hiddenIds, [])
 
-  // 9. Collapse / expand state for both top bar and bottom subcard + persistence
+  // 8. Collapse / expand state for both top bar and bottom subcard + persistence
   const bothCollapsed = setBottomSubcardCollapsed(setTopBarCollapsed(hiddenOne, true), true)
   assert.equal(bothCollapsed.topCollapsed, true)
   assert.equal(bothCollapsed.bottomCollapsed, true)
 
-  // 10. Reset restores empty overrides & expands both bars
+  // 9. Reset restores empty overrides & expands both bars
   const reset = resetStatusLayout()
   assert.deepEqual(reset, DEFAULT_COMPOSER_STATUS_LAYOUT)
   assert.equal(reset.topCollapsed, false)
   assert.equal(reset.bottomCollapsed, false)
   const recReset = reconcileStatusLayout(DESCRIPTORS, reset)
-  assert.deepEqual(recReset.leftIds, ['token-rate', 'turn-duration'])
-  assert.deepEqual(recReset.rightIds, ['token-usage', 'turn-activity'])
+  assert.deepEqual(recReset.topLeftIds, ['token-rate', 'turn-duration'])
+  assert.deepEqual(recReset.bottomLeftIds, ['workspace'])
+  assert.deepEqual(recReset.bottomRightIds, ['runtime'])
 
-  // 11. localStorage persistence round-trip & malformed JSON resilience
+  // 10. Seamless v1 -> v2 localStorage migration preserves user preferences & defaults bottom items
   const store = new Map()
   const mockStorage = {
     getItem: k => store.get(k) ?? null,
@@ -118,12 +136,34 @@ test('composer status layout reducer reconciles defaults, reorders within zones,
       store.set(k, v)
     },
   }
-  writePersistedStatusLayout(bothCollapsed, mockStorage)
+  store.set(
+    COMPOSER_STATUS_LAYOUT_V1_STORAGE_KEY,
+    JSON.stringify({
+      hiddenIds: ['turn-activity'],
+      leftOrder: ['turn-duration', 'token-rate'],
+      rightOrder: ['token-usage'],
+      topCollapsed: true,
+      bottomCollapsed: false,
+    }),
+  )
+  const migrated = readPersistedStatusLayout(mockStorage)
+  assert.equal(migrated.version, 2)
+  assert.deepEqual(migrated.topLeftOrder, ['turn-duration', 'token-rate'])
+  assert.deepEqual(migrated.topRightOrder, ['token-usage'])
+  assert.deepEqual(migrated.hiddenIds, ['turn-activity'])
+  assert.equal(migrated.topCollapsed, true)
   assert.ok(store.has(COMPOSER_STATUS_LAYOUT_STORAGE_KEY))
+  const recMigrated = reconcileStatusLayout(DESCRIPTORS, migrated)
+  assert.deepEqual(recMigrated.bottomLeftIds, ['workspace'])
+  assert.deepEqual(recMigrated.bottomRightIds, ['runtime'])
+
+  // 11. v2 persistence round-trip & malformed JSON resilience
+  writePersistedStatusLayout(bothCollapsed, mockStorage)
   assert.deepEqual(readPersistedStatusLayout(mockStorage), bothCollapsed)
 
   store.set(COMPOSER_STATUS_LAYOUT_STORAGE_KEY, '{not-valid-json')
   assert.deepEqual(readPersistedStatusLayout(mockStorage), DEFAULT_COMPOSER_STATUS_LAYOUT)
+  assert.deepEqual(normalizeComposerStatusLayout(null), DEFAULT_COMPOSER_STATUS_LAYOUT)
 })
 
 test('conversationsComposerStatusBar registry supports plugin registration, sorting, subscriptions, label localization, and scoped disposal', () => {
@@ -353,8 +393,130 @@ test('deriveComposerStatusMetrics computes genuine measured, live streaming, and
   const noTimingMetrics = deriveComposerStatusMetrics(noTimingChat)
   assert.equal(noTimingMetrics.turnDurationMs, undefined)
   assert.equal(noTimingMetrics.outputTokensPerSec, undefined)
+  assert.equal(noTimingMetrics.rolling60sTokensPerSec, undefined)
+  assert.equal(noTimingMetrics.sessionAvgTokensPerSec, undefined)
+  assert.equal(noTimingMetrics.rateSampleHistory, undefined)
   assert.ok((noTimingMetrics.totalTokens ?? 0) > 0)
   assert.equal(noTimingMetrics.turnCount, 1)
+
+  // 7. Rolling 60s token rate ring buffer, session average rate, and step duration breakdown
+  const tNow = Date.parse('2026-12-12T09:00:00.000Z')
+  let samples = []
+  samples = appendRateSample(samples, { timestampMs: tNow - 90_000, rateTokensPerSec: 999 }) // outside 60s window
+  samples = appendRateSample(samples, { timestampMs: tNow - 30_000, rateTokensPerSec: 20 })
+  samples = appendRateSample(samples, { timestampMs: tNow - 15_000, rateTokensPerSec: 30 })
+  samples = appendRateSample(samples, { timestampMs: tNow - 2_000, rateTokensPerSec: 40 })
+  assert.equal(samples.length, 3)
+
+  const richChat = {
+    ref: { providerId: 'codex', remoteSessionId: 'sess-rich' },
+    title: 'Rich metrics chat',
+    state: 'idle',
+    turns: [
+      {
+        id: 'r1',
+        state: 'completed',
+        durationMs: 10_000,
+        completedAt: new Date(tNow - 120_000).toISOString(),
+        usage: { inputTokens: 4000, outputTokens: 200, cachedInputTokens: 1200, contextWindow: 200_000 },
+        items: [
+          { id: 'u1', kind: 'user-message', text: 'Step 1' },
+          { id: 'rs1', kind: 'reasoning', durationMs: 3000, text: 'Thinking' },
+          { id: 'tl1', kind: 'tool', durationMs: 4000, text: 'ls' },
+        ],
+      },
+      {
+        id: 'r2',
+        state: 'completed',
+        durationMs: 10_000,
+        completedAt: new Date(tNow - 20_000).toISOString(),
+        usage: { inputTokens: 8000, outputTokens: 400, cachedInputTokens: 3000, contextWindow: 200_000 },
+        items: [
+          { id: 'u2', kind: 'user-message', text: 'Step 2' },
+          { id: 'rs2', kind: 'reasoning', durationMs: 2500, text: 'Thinking more' },
+          { id: 'tl2', kind: 'tool', durationMs: 3500, text: 'npm test' },
+        ],
+      },
+    ],
+  }
+  const withLiveSamples = deriveComposerStatusMetrics(richChat, { nowMs: tNow, rateSamples: samples })
+  assert.equal(withLiveSamples.rolling60sTokensPerSec, 30) // mean of 20, 30, 40
+  assert.equal(withLiveSamples.sessionAvgTokensPerSec, 30) // (200 + 400) / 20s
+  assert.equal(withLiveSamples.lastTurnOutputTokensPerSec, 40) // 400 / 10s
+  assert.deepEqual(withLiveSamples.rateSampleHistory, [20, 30, 40])
+  assert.equal(withLiveSamples.turnDurationReasoningMs, 2500)
+  assert.equal(withLiveSamples.turnDurationToolMs, 3500)
+  assert.equal(withLiveSamples.sessionTotalDurationMs, 20_000)
+  assert.equal(withLiveSamples.sessionAvgDurationMs, 10_000)
+  assert.equal(withLiveSamples.reasoningStepCount, 2)
+
+  // Without live samples, rolling 60s falls back to turns completed within the last 60s (only r2 = 40 tok/s)
+  const fromRecentTurns = deriveComposerStatusMetrics(richChat, { nowMs: tNow })
+  assert.equal(fromRecentTurns.rolling60sTokensPerSec, 40)
+})
+
+test('built-in widgets omit native title attributes and render rich structured hover detail popovers', async () => {
+  const { BUILTIN_COMPOSER_STATUS_ITEMS } = await import('../src/composer-status-builtins.tsx')
+  const metrics = {
+    turnCount: 3,
+    toolCallCount: 4,
+    reasoningStepCount: 2,
+    isStreaming: false,
+    outputTokensPerSec: 45.2,
+    outputRateSource: 'measured',
+    lastTurnOutputTokensPerSec: 45.2,
+    rolling60sTokensPerSec: 41.5,
+    sessionAvgTokensPerSec: 39.8,
+    rateSampleHistory: [36.2, 41.5, 45.2],
+    turnDurationMs: 14_200,
+    turnDurationSource: 'measured',
+    turnDurationReasoningMs: 4200,
+    turnDurationToolMs: 6100,
+    sessionTotalDurationMs: 34_200,
+    sessionAvgDurationMs: 11_400,
+    inputTokens: 42_000,
+    outputTokens: 1502,
+    cachedInputTokens: 18_400,
+    totalTokens: 43_502,
+    contextWindow: 200_000,
+    contextUsageRatio: 0.21,
+    tokenSource: 'measured',
+    latestTurnOutputTokens: 642,
+    latestTurnDurationMs: 14_200,
+    lastUpdatedAtMs: Date.parse('2026-12-12T08:30:00.000Z'),
+  }
+  const props = { metrics, locale: 'zh-CN', theme: 'dark' }
+
+  for (const item of BUILTIN_COMPOSER_STATUS_ITEMS) {
+    const widgetHtml = renderToStaticMarkup(React.createElement(item.render, props))
+    assert.doesNotMatch(widgetHtml, /\btitle=/u, `${item.id} must not emit native title attribute`)
+    assert.equal(typeof item.renderDetail, 'function', `${item.id} must provide renderDetail`)
+    const detailHtml = renderToStaticMarkup(React.createElement(React.Fragment, null, item.renderDetail(props)))
+    assert.match(detailHtml, /cx-status-detail-card/u)
+  }
+
+  const rateDetailHtml = renderToStaticMarkup(
+    React.createElement(React.Fragment, null, BUILTIN_COMPOSER_STATUS_ITEMS[0].renderDetail(props)),
+  )
+  assert.match(rateDetailHtml, /最近 1 分钟速率/u)
+  assert.match(rateDetailHtml, /本会话平均速率/u)
+  assert.match(rateDetailHtml, /data-status-sparkline="true"/u)
+
+  const usageDetailHtml = renderToStaticMarkup(
+    React.createElement(React.Fragment, null, BUILTIN_COMPOSER_STATUS_ITEMS[2].renderDetail(props)),
+  )
+  assert.match(usageDetailHtml, /role="progressbar"/u)
+  assert.match(usageDetailHtml, /缓存命中/u)
+
+  const pos = computeStatusPopoverPosition({
+    anchorRect: { left: 40, top: 620, right: 120, bottom: 644, width: 80, height: 24 },
+    popoverWidth: 240,
+    popoverHeight: 140,
+    viewportWidth: 1280,
+    viewportHeight: 800,
+  })
+  assert.equal(pos.placement, 'top')
+  assert.ok(pos.left >= 8 && pos.top >= 8 && pos.top + 140 <= 620)
 })
 
 test('built-in status items declare isAvailable predicates so empty metrics omit ugly dashes while staying configurable', async () => {

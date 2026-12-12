@@ -84,6 +84,7 @@ export type ComposerWorkspaceBadgeProps = {
   readonly fallbackSummary?: CordisXSessionSummary
   readonly runtimeTargets?: readonly RuntimeTarget[]
   readonly nativeProjects?: readonly NativeProjectDescriptor[]
+  readonly suppressNativeTitle?: boolean
 }
 
 export function ComposerWorkspaceBadge({
@@ -92,6 +93,7 @@ export function ComposerWorkspaceBadge({
   fallbackSummary,
   runtimeTargets = [],
   nativeProjects = [],
+  suppressNativeTitle = false,
 }: ComposerWorkspaceBadgeProps) {
   const [copied, setCopied] = useState(false)
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -197,7 +199,7 @@ export function ComposerWorkspaceBadge({
         data-disconnected={disconnected ? 'true' : undefined}
         data-copied={copied ? 'true' : undefined}
         aria-label={copied ? `${ariaSummary} (${t('workspace.badge.copied')})` : ariaSummary}
-        title={tooltip}
+        title={suppressNativeTitle ? undefined : tooltip}
         onClick={() => {
           void writeTextToClipboard(copyValue).then(() => {
             setCopied(true)
@@ -221,7 +223,7 @@ export function ComposerWorkspaceBadge({
       data-workspace-kind={workspace.kind}
       data-disconnected={disconnected ? 'true' : undefined}
       aria-label={ariaSummary}
-      title={tooltip}
+      title={suppressNativeTitle ? undefined : tooltip}
     >
       {inner}
     </span>

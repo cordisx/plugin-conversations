@@ -5,10 +5,17 @@ import type {
 } from './composer-status-bar.js'
 import {
   formatDurationCompact,
+  formatLastUpdatedTime,
   formatTokenCountCompact,
   formatTokenRate,
   formatTokenUsageCompact,
 } from './composer-status-metrics.js'
+import {
+  StatusDetailCard,
+  StatusDetailProgressBar,
+  StatusDetailRow,
+  StatusDetailSparkline,
+} from './composer-status-popover.js'
 import { composerStatusStrings } from './locales-composer-status.js'
 
 type ComposerStatusStringKey = keyof typeof composerStatusStrings
@@ -113,29 +120,15 @@ function hasTurnActivity(metrics: ComposerStatusBarItemProps['metrics']): boolea
   return metrics.turnCount > 0 || metrics.isStreaming
 }
 
-function TokenRateWidget({ metrics, locale }: ComposerStatusBarItemProps) {
+function TokenRateWidget({ metrics }: ComposerStatusBarItemProps) {
   if (!hasTokenRate(metrics)) return null
   const value = formatTokenRate(metrics.outputTokensPerSec, metrics.outputRateSource)
   const isLive = metrics.isStreaming
-  const tooltipKey: ComposerStatusStringKey = isLive
-    ? (metrics.outputRateSource === 'estimated' ? 'composer.status.rate.live.estimated' : 'composer.status.rate.live')
-    : metrics.outputRateSource === 'estimated'
-    ? 'composer.status.rate.estimated'
-    : 'composer.status.rate.last'
-  const detailParts = [labelFor(tooltipKey, locale)]
-  if (metrics.latestTurnOutputTokens !== undefined && metrics.latestTurnDurationMs !== undefined) {
-    detailParts.push(
-      `${formatTokenCountCompact(metrics.latestTurnOutputTokens)} tok / ${
-        formatDurationCompact(metrics.latestTurnDurationMs)
-      }`,
-    )
-  }
   return (
     <span
       className='cx-top-status-metric'
       data-live={isLive ? 'true' : undefined}
       data-historical={!isLive ? 'true' : undefined}
-      title={detailParts.join(' · ')}
     >
       <BoltIcon />
       <span className='cx-top-status-value'>{value}</span>
@@ -143,17 +136,62 @@ function TokenRateWidget({ metrics, locale }: ComposerStatusBarItemProps) {
   )
 }
 
-function TurnDurationWidget({ metrics, locale }: ComposerStatusBarItemProps) {
+function renderTokenRateDetail({ metrics, locale }: ComposerStatusBarItemProps) {
+  if (!hasTokenRate(metrics)) return null
+  const isLive = metrics.isStreaming
+  const primaryLabel = labelFor(isLive ? 'composer.status.rate.live' : 'composer.status.rate.last', locale)
+  const primaryValue = formatTokenRate(metrics.outputTokensPerSec, metrics.outputRateSource)
+  const sourceBadge = metrics.outputRateSource === 'estimated'
+    ? labelFor('composer.status.source.estimated', locale)
+    : labelFor('composer.status.source.measured', locale)
+
+  return (
+    <StatusDetailCard
+      title={labelFor('composer.status.item.token.rate', locale)}
+      badge={sourceBadge}
+      badgeTone={isLive ? 'live' : undefined}
+    >
+      <dl className='cx-status-detail-rows'>
+        <StatusDetailRow label={primaryLabel} value={primaryValue} emphasis />
+        {metrics.rolling60sTokensPerSec !== undefined && (
+          <StatusDetailRow
+            label={labelFor('composer.status.rate.rolling60s', locale)}
+            value={formatTokenRate(metrics.rolling60sTokensPerSec, metrics.outputRateSource)}
+          />
+        )}
+        {metrics.sessionAvgTokensPerSec !== undefined && (
+          <StatusDetailRow
+            label={labelFor('composer.status.rate.session.avg', locale)}
+            value={formatTokenRate(metrics.sessionAvgTokensPerSec, metrics.outputRateSource)}
+          />
+        )}
+      </dl>
+      {metrics.rateSampleHistory && metrics.rateSampleHistory.length >= 3 && (
+        <StatusDetailSparkline
+          values={metrics.rateSampleHistory}
+          ariaLabel={labelFor('composer.status.item.token.rate', locale)}
+        />
+      )}
+      {metrics.latestTurnOutputTokens !== undefined && metrics.latestTurnDurationMs !== undefined && (
+        <div className='cx-status-detail-footnote'>
+          {`${formatTokenCountCompact(metrics.latestTurnOutputTokens)} tok / ${
+            formatDurationCompact(metrics.latestTurnDurationMs)
+          }`}
+        </div>
+      )}
+    </StatusDetailCard>
+  )
+}
+
+function TurnDurationWidget({ metrics }: ComposerStatusBarItemProps) {
   if (!hasTurnDuration(metrics)) return null
   const value = formatDurationCompact(metrics.turnDurationMs)
   const isLive = metrics.turnDurationSource === 'live'
-  const tooltipKey: ComposerStatusStringKey = isLive ? 'composer.status.duration.live' : 'composer.status.duration.last'
   return (
     <span
       className='cx-top-status-metric'
       data-live={isLive ? 'true' : undefined}
       data-historical={!isLive ? 'true' : undefined}
-      title={`${labelFor(tooltipKey, locale)} · ${value}`}
     >
       <ClockIcon />
       <span className='cx-top-status-value'>{value}</span>
@@ -161,31 +199,125 @@ function TurnDurationWidget({ metrics, locale }: ComposerStatusBarItemProps) {
   )
 }
 
-function TokenUsageWidget({ metrics, locale }: ComposerStatusBarItemProps) {
+function renderTurnDurationDetail({ metrics, locale }: ComposerStatusBarItemProps) {
+  if (!hasTurnDuration(metrics)) return null
+  const isLive = metrics.turnDurationSource === 'live'
+  const primaryLabel = labelFor(isLive ? 'composer.status.duration.live' : 'composer.status.duration.last', locale)
+  const hasStepSplit = metrics.turnDurationReasoningMs !== undefined || metrics.turnDurationToolMs !== undefined
+  const hasSessionStats = metrics.sessionTotalDurationMs !== undefined || metrics.sessionAvgDurationMs !== undefined
+
+  return (
+    <StatusDetailCard
+      title={labelFor('composer.status.item.turn.duration', locale)}
+      badge={isLive ? labelFor('composer.status.activity.streaming', locale) : undefined}
+      badgeTone={isLive ? 'live' : undefined}
+    >
+      <dl className='cx-status-detail-rows'>
+        <StatusDetailRow
+          label={primaryLabel}
+          value={formatDurationCompact(metrics.turnDurationMs)}
+          emphasis
+        />
+        {metrics.turnDurationReasoningMs !== undefined && (
+          <StatusDetailRow
+            label={labelFor('composer.status.duration.reasoning', locale)}
+            value={formatDurationCompact(metrics.turnDurationReasoningMs)}
+          />
+        )}
+        {metrics.turnDurationToolMs !== undefined && (
+          <StatusDetailRow
+            label={labelFor('composer.status.duration.tools', locale)}
+            value={formatDurationCompact(metrics.turnDurationToolMs)}
+          />
+        )}
+      </dl>
+      {hasSessionStats && (
+        <>
+          {(hasStepSplit || metrics.sessionTotalDurationMs !== undefined) && (
+            <div className='cx-status-detail-divider' />
+          )}
+          <dl className='cx-status-detail-rows'>
+            {metrics.sessionTotalDurationMs !== undefined && (
+              <StatusDetailRow
+                label={labelFor('composer.status.duration.session.total', locale)}
+                value={formatDurationCompact(metrics.sessionTotalDurationMs)}
+              />
+            )}
+            {metrics.sessionAvgDurationMs !== undefined && (
+              <StatusDetailRow
+                label={labelFor('composer.status.duration.session.avg', locale)}
+                value={formatDurationCompact(metrics.sessionAvgDurationMs)}
+              />
+            )}
+          </dl>
+        </>
+      )}
+    </StatusDetailCard>
+  )
+}
+
+function TokenUsageWidget({ metrics }: ComposerStatusBarItemProps) {
   if (!hasTokenUsage(metrics)) return null
   const value = formatTokenUsageCompact(metrics)
-  const tooltipParts: string[] = []
-  if (metrics.contextUsageRatio !== undefined) {
-    tooltipParts.push(labelFor('composer.status.usage.context', locale))
-  } else if (metrics.tokenSource === 'estimated') {
-    tooltipParts.push(labelFor('composer.status.usage.estimated', locale))
-  } else {
-    tooltipParts.push(labelFor('composer.status.usage.total', locale))
-  }
-  if (metrics.inputTokens !== undefined || metrics.outputTokens !== undefined) {
-    const inText = metrics.inputTokens !== undefined ? formatTokenCountCompact(metrics.inputTokens) : '—'
-    const outText = metrics.outputTokens !== undefined ? formatTokenCountCompact(metrics.outputTokens) : '—'
-    tooltipParts.push(locale === 'zh-CN' ? `输入 ${inText} / 输出 ${outText}` : `In ${inText} / Out ${outText}`)
-  }
-  if (metrics.contextWindow !== undefined && metrics.contextUsageRatio !== undefined) {
-    const pct = Math.max(1, Math.round(metrics.contextUsageRatio * 100))
-    tooltipParts.push(`${pct}% / ${formatTokenCountCompact(metrics.contextWindow)}`)
-  }
   return (
-    <span className='cx-top-status-metric' title={tooltipParts.join(' · ')}>
+    <span className='cx-top-status-metric'>
       <TokenLayersIcon />
       <span className='cx-top-status-value'>{value}</span>
     </span>
+  )
+}
+
+function renderTokenUsageDetail({ metrics, locale }: ComposerStatusBarItemProps) {
+  if (!hasTokenUsage(metrics)) return null
+  const sourceBadge = metrics.tokenSource === 'estimated'
+    ? labelFor('composer.status.source.estimated', locale)
+    : labelFor('composer.status.source.measured', locale)
+  const hasContextBar = metrics.contextWindow !== undefined && metrics.contextUsageRatio !== undefined
+  const contextPct = hasContextBar ? Math.max(1, Math.round(metrics.contextUsageRatio! * 100)) : undefined
+  const usedForContext = metrics.contextUsedTokens ?? metrics.inputTokens ?? metrics.totalTokens
+
+  return (
+    <StatusDetailCard
+      title={labelFor('composer.status.item.token.usage', locale)}
+      badge={sourceBadge}
+    >
+      {hasContextBar && contextPct !== undefined && (
+        <StatusDetailProgressBar
+          label={labelFor('composer.status.usage.context', locale)}
+          valueText={`${formatTokenCountCompact(usedForContext)} / ${
+            formatTokenCountCompact(metrics.contextWindow)
+          } · ${contextPct}%`}
+          ratio={metrics.contextUsageRatio!}
+        />
+      )}
+      <dl className='cx-status-detail-rows'>
+        {metrics.inputTokens !== undefined && (
+          <StatusDetailRow
+            label={labelFor('composer.status.usage.input', locale)}
+            value={formatTokenCountCompact(metrics.inputTokens)}
+          />
+        )}
+        {metrics.outputTokens !== undefined && (
+          <StatusDetailRow
+            label={labelFor('composer.status.usage.output', locale)}
+            value={formatTokenCountCompact(metrics.outputTokens)}
+          />
+        )}
+        {metrics.cachedInputTokens !== undefined && metrics.cachedInputTokens > 0 && (
+          <StatusDetailRow
+            label={labelFor('composer.status.usage.cached', locale)}
+            value={formatTokenCountCompact(metrics.cachedInputTokens)}
+          />
+        )}
+        {metrics.totalTokens !== undefined && (
+          <StatusDetailRow
+            label={labelFor('composer.status.usage.total', locale)}
+            value={formatTokenCountCompact(metrics.totalTokens)}
+            emphasis={!hasContextBar}
+          />
+        )}
+      </dl>
+    </StatusDetailCard>
   )
 }
 
@@ -208,7 +340,6 @@ function TurnActivityWidget({ metrics, locale }: ComposerStatusBarItemProps) {
     <span
       className='cx-top-status-metric'
       data-live={metrics.isStreaming ? 'true' : undefined}
-      title={`${labelFor('composer.status.activity.tooltip', locale)} · ${turnText} · ${toolText}`}
     >
       <ActivityPulseIcon />
       <span className='cx-top-status-value'>{summary}</span>
@@ -216,37 +347,77 @@ function TurnActivityWidget({ metrics, locale }: ComposerStatusBarItemProps) {
   )
 }
 
+function renderTurnActivityDetail({ metrics, locale }: ComposerStatusBarItemProps) {
+  if (!hasTurnActivity(metrics)) return null
+  const updatedText = formatLastUpdatedTime(metrics.lastUpdatedAtMs, locale)
+  return (
+    <StatusDetailCard
+      title={labelFor('composer.status.item.turn.activity', locale)}
+      badge={metrics.isStreaming ? labelFor('composer.status.activity.streaming', locale) : undefined}
+      badgeTone={metrics.isStreaming ? 'live' : undefined}
+    >
+      <dl className='cx-status-detail-rows'>
+        <StatusDetailRow
+          label={labelFor('composer.status.activity.turn.count', locale)}
+          value={`${metrics.turnCount}`}
+          emphasis
+        />
+        <StatusDetailRow
+          label={labelFor('composer.status.activity.tool.count', locale)}
+          value={`${metrics.toolCallCount}`}
+        />
+        {metrics.reasoningStepCount > 0 && (
+          <StatusDetailRow
+            label={labelFor('composer.status.activity.reasoning.count', locale)}
+            value={`${metrics.reasoningStepCount}`}
+          />
+        )}
+        {updatedText && (
+          <StatusDetailRow
+            label={labelFor('composer.status.activity.updated', locale)}
+            value={updatedText}
+          />
+        )}
+      </dl>
+    </StatusDetailCard>
+  )
+}
+
 export const BUILTIN_COMPOSER_STATUS_ITEMS: readonly ComposerStatusBarItemRegistration[] = [
   {
     id: 'token-rate',
     label: locale => labelFor('composer.status.item.token.rate', locale),
-    defaultZone: 'left',
+    defaultZone: 'top-left',
     defaultOrder: 10,
     isAvailable: hasTokenRate,
     render: TokenRateWidget,
+    renderDetail: renderTokenRateDetail,
   },
   {
     id: 'turn-duration',
     label: locale => labelFor('composer.status.item.turn.duration', locale),
-    defaultZone: 'left',
+    defaultZone: 'top-left',
     defaultOrder: 20,
     isAvailable: hasTurnDuration,
     render: TurnDurationWidget,
+    renderDetail: renderTurnDurationDetail,
   },
   {
     id: 'token-usage',
     label: locale => labelFor('composer.status.item.token.usage', locale),
-    defaultZone: 'right',
+    defaultZone: 'top-right',
     defaultOrder: 10,
     isAvailable: hasTokenUsage,
     render: TokenUsageWidget,
+    renderDetail: renderTokenUsageDetail,
   },
   {
     id: 'turn-activity',
     label: locale => labelFor('composer.status.item.turn.activity', locale),
-    defaultZone: 'right',
+    defaultZone: 'top-right',
     defaultOrder: 20,
     isAvailable: hasTurnActivity,
     render: TurnActivityWidget,
+    renderDetail: renderTurnActivityDetail,
   },
 ]
