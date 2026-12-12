@@ -1,4 +1,5 @@
 import { type Copy, diagnostic } from './locales.js'
+import { resolveSessionDisplayTitle } from './prefix.js'
 import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'cordisx/react'
 import {
   buildChatExportMeta,
@@ -556,7 +557,8 @@ export function ChatPane(
   const showTraceStage = tracePanel.open && !!displayedChat, multiSelect = useMessageMultiSelect(targetSessionKey)
   const scrollSyncKey = `${scrollSig}|${historyNoticesSig}|${continuationChain.ancestorSignature}`
   const resolvedRuntime = displayedChat ? resolveSessionRuntime(runtimeTargets, displayedChat) : undefined
-  const sessionDisplayTitle = org?.sessions[targetSessionKey]?.customTitle ?? displayedChat?.title
+  const sessionDisplayTitle = org?.sessions[targetSessionKey]?.customTitle
+    ?? (displayedChat ? resolveSessionDisplayTitle(displayedChat) : undefined)
     ?? target.remoteSessionId
   const { selectableMessages, orderedSelectableIds } = continuationChain
   const selectedMessages = useMemo(
