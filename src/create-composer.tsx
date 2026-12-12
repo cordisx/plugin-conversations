@@ -43,6 +43,7 @@ import {
   type RuntimeTarget,
 } from './runtime-targets.js'
 import type { Draft } from './session.js'
+import { ComposerSkillMenu, useComposerSkills } from './composer-skill-menu.js'
 import { useWorkspaceMentions, WorkspaceMentionMenuItem, WorkspaceMentionOverlay } from './workspace-mention-picker.js'
 import type { WorkspaceFileReference } from './workspace-mentions.js'
 import { WorkspacePicker } from './workspace-picker.js'
@@ -420,6 +421,19 @@ export function CreateComposer({
     editorRef,
     textareaRef,
   })
+  const composerSkills = useComposerSkills({
+    workspacePath: mentionCwd,
+    text: draft.text,
+    disabled: busy,
+    suppressed: workspaceMentions.mode !== 'closed',
+    onReplaceText: nextText => {
+      createInlineQuotes.syncWithDraftText(nextText)
+      onDraftChange({ ...draft, text: nextText })
+    },
+    onFocusComposer: focusComposer,
+    editorRef,
+    textareaRef,
+  })
   const hasOutgoingContent = Boolean(
     draft.text.trim() || quotes.length > 0 || workspaceMentions.references.length > 0 || hasFiles || hasPathAttachments,
   )
@@ -429,7 +443,7 @@ export function CreateComposer({
     e: ReactKeyboardEvent<HTMLTextAreaElement>,
     readSel?: () => { readonly start: number; readonly end: number },
   ) => {
-    if (workspaceMentions.handleComposerKeyDown(e, readSel)) return
+    if (workspaceMentions.handleComposerKeyDown(e, readSel) || composerSkills.handleComposerKeyDown(e)) return
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing && !sendDisabled) {
       e.preventDefault()
       onSend()
@@ -461,6 +475,7 @@ export function CreateComposer({
             {...(filesController.dropZoneProps ?? {})}
           >
             <WorkspaceMentionOverlay t={t} controller={workspaceMentions} disabled={busy} />
+            <ComposerSkillMenu t={t} controller={composerSkills} />
             <ComposerStagedAttachments t={t} controller={filesController} busy={busy} />
             <InlineQuotePreviewPopover
               t={t}
@@ -496,8 +511,12 @@ export function CreateComposer({
                     createInlineQuotes.syncWithDraftText(text)
                     onDraftChange({ ...draft, text })
                     workspaceMentions.handleTextChange(text)
+                    composerSkills.handleTextChange(text)
                   }}
-                  onSelectionChange={workspaceMentions.handleSelectionChange}
+                  onSelectionChange={selection => {
+                    workspaceMentions.handleSelectionChange(selection)
+                    composerSkills.handleSelectionChange(selection)
+                  }}
                   onKeyDown={e =>
                     handleComposerKeyDown(
                       e,
@@ -519,8 +538,12 @@ export function CreateComposer({
                     createInlineQuotes.syncWithDraftText(nextText)
                     onDraftChange({ ...draft, text: nextText })
                     workspaceMentions.handleTextareaChange(e)
+                    composerSkills.handleTextareaChange(e)
                   }}
-                  onSelect={workspaceMentions.handleTextareaSelect}
+                  onSelect={e => {
+                    workspaceMentions.handleTextareaSelect(e)
+                    composerSkills.handleTextareaSelect(e)
+                  }}
                   onKeyDown={e => handleComposerKeyDown(e)}
                 />
               )}
