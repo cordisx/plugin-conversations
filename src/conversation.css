@@ -509,7 +509,7 @@
   font-weight: 500;
 }
 .cx-chat-bubble {
-  padding: 0.25rem 0.15rem;
+  padding: 0.25rem 2px;
   line-height: 1.65;
   overflow-wrap: anywhere;
   min-width: 0;
@@ -591,26 +591,6 @@
   border-radius: 999px;
   font-size: 0.75rem;
   opacity: 0.7;
-}
-.cx-turn-footer {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem 0.75rem;
-  padding-top: 0.2rem;
-}
-.cx-turn-state {
-  font-size: 0.72rem;
-  font-weight: 400;
-  opacity: 0.56;
-}
-.cx-turn-state[data-state="in-progress"] {
-  font-weight: 500;
-  opacity: 0.76;
-}
-.cx-turn-state[data-state="failed"],
-.cx-turn-state[data-state="interrupted"] {
-  opacity: 0.62;
 }
 .cx-chat-question {
   display: flex;

@@ -127,6 +127,8 @@ const strings = {
   'state.deleted': ['已删除', 'Deleted'],
   'state.unknown': ['状态未知', 'Unknown'],
   'state.in.progress': ['进行中', 'In progress'],
+  'turn.running.thinking': ['正在思考…', 'Thinking…'],
+  'turn.running.continuing': ['正在继续处理…', 'Continuing…'],
   'state.completed': ['已完成', 'Completed'],
   'state.interrupted': ['已中断', 'Interrupted'],
   'state.failed': ['失败', 'Failed'],
