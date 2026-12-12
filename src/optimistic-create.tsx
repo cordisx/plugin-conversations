@@ -239,6 +239,7 @@ export function OptimisticCreateChatPane({
               </div>
             </div>
             <ComposerSubcard
+              t={t}
               left={
                 <ComposerWorkspaceBadge
                   t={t}

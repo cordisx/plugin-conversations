@@ -10,6 +10,13 @@ import {
   useState,
 } from 'cordisx/react'
 import { RuntimeGlyph, SelectedCheck } from './brand-icons.js'
+import {
+  broadcastComposerStatusLayout,
+  readPersistedStatusLayout,
+  setBottomSubcardCollapsed,
+  subscribeComposerStatusLayout,
+  writePersistedStatusLayout,
+} from './composer-status-layout.js'
 import { ComposerWorkspaceBadge } from './composer-workspace-badge.js'
 import { ExecutionPermissionMenu, readObservedExecutionPolicy } from './execution-permission-menu.js'
 import {
@@ -252,19 +259,98 @@ export function RuntimeIconSwitcher({
   )
 }
 
+function CollapseChevronUpIcon() {
+  return (
+    <svg className='cx-composer-collapse-icon' viewBox='0 0 12 12' fill='none' aria-hidden='true'>
+      <path
+        d='M2.75 7.5L6 4.25L9.25 7.5'
+        stroke='currentColor'
+        strokeWidth='1.4'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}
+
 export function ComposerSubcard({
   left,
   right,
   containerRef,
+  t,
+  collapsible = true,
 }: {
   readonly left?: ReactNode
   readonly right: ReactNode
   readonly containerRef?: RefObject<HTMLDivElement | null>
+  readonly t?: Copy
+  readonly collapsible?: boolean
 }) {
+  const [collapsed, setCollapsed] = useState<boolean>(() => Boolean(readPersistedStatusLayout().bottomCollapsed))
+
+  useEffect(() => {
+    const unsubscribe = subscribeComposerStatusLayout(next => setCollapsed(Boolean(next.bottomCollapsed)))
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key.includes('composer-status-layout')) {
+        setCollapsed(Boolean(readPersistedStatusLayout().bottomCollapsed))
+      }
+    }
+    if (typeof window !== 'undefined') window.addEventListener('storage', onStorage)
+    return () => {
+      unsubscribe()
+      if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage)
+    }
+  }, [])
+
+  const toggleCollapsed = (nextCollapsed: boolean) => {
+    setCollapsed(nextCollapsed)
+    const nextLayout = setBottomSubcardCollapsed(readPersistedStatusLayout(), nextCollapsed)
+    writePersistedStatusLayout(nextLayout)
+    broadcastComposerStatusLayout(nextLayout)
+  }
+
+  const collapseLabel = t ? t('composer.subcard.collapse') : '折叠工作区与运行时栏'
+  const expandLabel = t ? t('composer.subcard.expand') : '展开工作区与运行时栏'
+
+  if (collapsible && collapsed) {
+    return (
+      <div
+        className='cx-composer-collapsed-slot cx-composer-collapsed-slot-bottom'
+        data-composer-subcard-collapsed='true'
+        ref={containerRef}
+      >
+        <button
+          type='button'
+          className='cx-composer-handle-btn'
+          data-composer-bottom-toggle='true'
+          aria-label={expandLabel}
+          aria-expanded={false}
+          title={expandLabel}
+          onClick={() => toggleCollapsed(false)}
+        >
+          <span className='cx-composer-handle-line' aria-hidden='true' />
+        </button>
+      </div>
+    )
+  }
+
   return (
     <div className='cx-composer-subcard' ref={containerRef}>
       <div className='cx-composer-subcard-left'>{left}</div>
       <div className='cx-composer-subcard-right'>{right}</div>
+      {collapsible && (
+        <button
+          type='button'
+          className='cx-composer-collapse-btn cx-composer-collapse-btn-bottom'
+          data-composer-bottom-toggle='true'
+          aria-label={collapseLabel}
+          aria-expanded={true}
+          title={collapseLabel}
+          onClick={() => toggleCollapsed(true)}
+        >
+          <CollapseChevronUpIcon />
+        </button>
+      )}
     </div>
   )
 }
@@ -446,6 +532,7 @@ export function ChatComposerSubcard({
 
   return (
     <ComposerSubcard
+      t={t}
       containerRef={containerRef}
       left={
         <ComposerWorkspaceBadge

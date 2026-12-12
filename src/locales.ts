@@ -1,5 +1,6 @@
 import { attachmentStrings } from './locales-attachments.js'
 import { codexCommentStrings } from './locales-codex-comments.js'
+import { composerStatusStrings } from './locales-composer-status.js'
 import { envelopeStrings } from './locales-envelope.js'
 import { mcpAppStrings } from './locales-mcp-apps.js'
 import { mentionStrings } from './locales-mentions.js'
@@ -17,6 +18,7 @@ import { workspacePickerStrings } from './locales-workspace-picker.js'
 const strings = {
   ...attachmentStrings,
   ...codexCommentStrings,
+  ...composerStatusStrings,
   ...envelopeStrings,
   ...mcpAppStrings,
   ...mentionStrings,
