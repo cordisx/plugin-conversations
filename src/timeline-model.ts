@@ -6,6 +6,7 @@ export type TimelineTickTier = '0' | '1' | '2' | '3' | 'rest'
 export type TimelineDensity = 'comfortable' | 'compact' | 'dense'
 
 export type TimelineEntryPreview = {
+  readonly indexLabel?: string
   readonly title: string
   readonly summary?: string
   readonly status?: string
@@ -96,6 +97,21 @@ export function projectTimelineEntryPreview(entry: UnifiedTimelineEntry, t: Copy
     return projectContinuationPreview(entry.event, t)
   }
 
+  const indexLabel = entry.totalTurns && entry.totalTurns >= entry.index
+    ? `#${entry.index} / ${entry.totalTurns}`
+    : `#${entry.index}`
+
+  if (entry.loaded === false) {
+    const title = entry.snippet || `${t('timeline.turn')} ${indexLabel}`
+    const status = t('timeline.turn.jump.hint')
+    return {
+      indexLabel,
+      title,
+      status,
+      accessibleName: `${t('timeline.turn')} ${indexLabel}: ${title} · ${status}`,
+    }
+  }
+
   const statusParts: string[] = []
   if (entry.snippet && entry.imageCount) statusParts.push(formatImageCount(entry.imageCount, t))
   if (entry.state !== 'completed') statusParts.push(stateLabel(entry.state, t))
@@ -107,10 +123,11 @@ export function projectTimelineEntryPreview(entry: UnifiedTimelineEntry, t: Copy
     const summary = entry.replySnippet || undefined
     const a11yTail = [status, summary].filter(Boolean).join(' · ')
     return {
+      indexLabel,
       title,
       ...(summary ? { summary } : {}),
       ...(status ? { status } : {}),
-      accessibleName: `${t('timeline.turn')} ${entry.index}: ${title}${a11yTail ? ` · ${a11yTail}` : ''}`,
+      accessibleName: `${t('timeline.turn')} ${indexLabel}: ${title}${a11yTail ? ` · ${a11yTail}` : ''}`,
     }
   }
 
@@ -119,10 +136,11 @@ export function projectTimelineEntryPreview(entry: UnifiedTimelineEntry, t: Copy
     const summary = entry.replySnippet || entry.snippet || undefined
     const a11yTail = [summary, status].filter(Boolean).join(' · ')
     return {
+      indexLabel,
       title,
       ...(summary ? { summary } : {}),
       ...(status ? { status } : {}),
-      accessibleName: `${t('timeline.turn')} ${entry.index}: ${title}${a11yTail ? ` · ${a11yTail}` : ''}`,
+      accessibleName: `${t('timeline.turn')} ${indexLabel}: ${title}${a11yTail ? ` · ${a11yTail}` : ''}`,
     }
   }
 
@@ -130,9 +148,10 @@ export function projectTimelineEntryPreview(entry: UnifiedTimelineEntry, t: Copy
   const summary = entry.snippet || undefined
   const a11yTail = [summary, status].filter(Boolean).join(' · ')
   return {
+    indexLabel,
     title,
     ...(summary ? { summary } : {}),
     ...(status ? { status } : {}),
-    accessibleName: `${t('timeline.turn')} ${entry.index}: ${title}${a11yTail ? ` · ${a11yTail}` : ''}`,
+    accessibleName: `${t('timeline.turn')} ${indexLabel}: ${title}${a11yTail ? ` · ${a11yTail}` : ''}`,
   }
 }

@@ -13,7 +13,7 @@ import { key, type Ref } from './session.js'
 import { reconcileHostTurns } from './turn-reconciliation.js'
 
 export const CATALOG_PAGE_LIMIT = 30
-export const CHAT_TURNS_PAGE_LIMIT = 30
+export const CHAT_TURNS_PAGE_LIMIT = 20
 
 const CATALOG_STORAGE_PREFIX = 'cordisx.conversations.swr.catalog.v1:'
 const CHATS_STORAGE_PREFIX = 'cordisx.conversations.swr.chats.v1:'
@@ -25,7 +25,8 @@ const MAX_PERSISTED_RUNTIME_TARGETS = 120
 const MAX_PERSISTED_MODELS = 160
 const MAX_MEMORY_CHATS = 24
 const MAX_PERSISTED_CHATS = 8
-const MAX_PERSISTED_CHAT_TURNS = 30
+const MAX_PERSISTED_CHAT_TURNS = 20
+const MAX_PERSISTED_TIMELINE_INDEX_TURNS = 300
 const MAX_PERSISTED_ITEM_CHARS = 8_000
 const MAX_PERSISTED_CHATS_JSON_CHARS = 240_000
 
@@ -325,10 +326,19 @@ function compactProjectionForStorage(projection: PaginatedSessionProjection): Pa
     ),
   }))
   const trimmedOlder = projection.turns.length > MAX_PERSISTED_CHAT_TURNS
+  const persistedTimelineIndex = projection.timelineIndex
+    ? {
+      totalTurns: projection.timelineIndex.totalTurns,
+      turns: projection.timelineIndex.turns.length > MAX_PERSISTED_TIMELINE_INDEX_TURNS
+        ? projection.timelineIndex.turns.slice(-MAX_PERSISTED_TIMELINE_INDEX_TURNS)
+        : projection.timelineIndex.turns,
+    }
+    : undefined
   return {
     ...projection,
     turns: recentTurns,
     hasOlderTurns: projection.hasOlderTurns || trimmedOlder,
+    ...(persistedTimelineIndex ? { timelineIndex: persistedTimelineIndex } : {}),
   }
 }
 

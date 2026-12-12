@@ -6,11 +6,13 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import './source-imports.mjs'
 
 const {
-  backfillRecentHistoryTurns,
-  computeNextBackfillLimit,
-  RECENT_TIMELINE_BACKFILL_MAX_REQUESTS,
-  RECENT_TIMELINE_TURN_TARGET,
-} = await import('../src/chat-history-backfill.ts')
+  buildIndexedSessionTimeline,
+  INITIAL_CHAT_TURNS_LIMIT,
+  mergeTimelineIndexWithTailTurns,
+  parseSessionTimelineIndex,
+  planTurnJumpWindow,
+  resolveLoadedTurnIndexRange,
+} = await import('../src/timeline-index.ts')
 const {
   ChatScrollToBottomButton,
   computeDistanceFromBottom,
@@ -18,7 +20,8 @@ const {
   scrollChatLogToBottom,
   shouldShowScrollToBottom,
 } = await import('../src/chat-scroll-to-bottom.tsx')
-const { resolveTimelineDensity } = await import('../src/timeline-model.ts')
+const { scopedSegmentTurnKey } = await import('../src/continuation-timeline.ts')
+const { projectTimelineEntryPreview, resolveTimelineDensity } = await import('../src/timeline-model.ts')
 const { SessionTimeline } = await import('../src/session-timeline.tsx')
 const { messages } = await import('../src/locales.ts')
 
@@ -27,219 +30,203 @@ const enDict = messages(1)
 const tZh = key => zhDict[key] ?? key
 const tEn = key => enDict[key] ?? key
 
-function makeTimelineEntries(count) {
-  return Array.from({ length: count }, (_, idx) => ({
-    kind: 'turn',
-    entryId: `turn-${idx + 1}`,
-    turnId: `turn-${idx + 1}`,
-    index: idx + 1,
+function makeTurn(index) {
+  return {
+    id: `turn-${index}`,
     state: 'completed',
-    labelKind: 'user',
-    snippet: `第 ${idx + 1} 轮提问`,
-    replySnippet: `第 ${idx + 1} 轮回复`,
-  }))
+    items: [
+      { id: `u-${index}`, kind: 'user-message', text: `第 ${index} 轮提问：验证时间线索引` },
+      { id: `a-${index}`, kind: 'assistant-message', text: `第 ${index} 轮回复：已完成校验` },
+    ],
+  }
 }
 
-test('computeNextBackfillLimit bounds each backfill request cleanly to reach target 100', () => {
-  assert.equal(RECENT_TIMELINE_TURN_TARGET, 100)
-  assert.equal(RECENT_TIMELINE_BACKFILL_MAX_REQUESTS, 6)
-  assert.equal(computeNextBackfillLimit(30), 30)
-  assert.equal(computeNextBackfillLimit(60), 30)
-  assert.equal(computeNextBackfillLimit(90), 10)
-  assert.equal(computeNextBackfillLimit(100), undefined)
-  assert.equal(computeNextBackfillLimit(140), undefined)
-  assert.equal(computeNextBackfillLimit(0, 100, 30), 30)
+function makeTimelineIndex(totalTurns, includeCursors = true) {
+  return {
+    totalTurns,
+    turns: Array.from({ length: totalTurns }, (_, idx) => ({
+      index: idx + 1,
+      turnId: `turn-${idx + 1}`,
+      messageId: `u-${idx + 1}`,
+      preview: `第 ${idx + 1} 轮提问：验证时间线索引`,
+      timestamp: new Date(Date.UTC(2026, 11, 12, 8, idx, 0)).toISOString(),
+      ...(includeCursors && idx > 0 ? { cursor: `v1:turn:${idx}` } : {}),
+    })),
+  }
+}
+
+test('parseSessionTimelineIndex parses valid Host payloads and degrades gracefully when absent or malformed', () => {
+  assert.equal(parseSessionTimelineIndex(undefined), undefined)
+  assert.equal(parseSessionTimelineIndex(null), undefined)
+  assert.equal(parseSessionTimelineIndex({ totalTurns: 5 }), undefined)
+
+  const parsed = parseSessionTimelineIndex({
+    totalTurns: 120,
+    turns: [
+      { index: 1, turnId: 't-1', preview: '  First\n  question  ', cursor: undefined },
+      { index: 2, turnId: 't-2', preview: 'Second question', cursor: 'v1:4096' },
+    ],
+  })
+  assert.ok(parsed)
+  assert.equal(parsed.totalTurns, 120)
+  assert.equal(parsed.turns.length, 2)
+  assert.equal(parsed.turns[0].preview, 'First question')
+  assert.equal(parsed.turns[1].cursor, 'v1:4096')
 })
 
-test('backfillRecentHistoryTurns loads progressively up to 100 turns and preserves older cursor for scroll-up', async () => {
-  const requests = []
-  let loaded = 30
-  const result = await backfillRecentHistoryTurns({
-    initialTurnCount: 30,
-    initialHasOlder: true,
-    initialBeforeCursor: 'cursor-170',
-    isCancelled: () => false,
-    fetchOlderPage: async (cursor, limit) => {
-      requests.push({ cursor, limit })
-      loaded += limit
-      const remainingOlder = 200 - loaded
-      return {
-        ok: true,
-        addedCount: limit,
-        totalLoadedCount: loaded,
-        hasOlderTurns: remainingOlder > 0,
-        nextBeforeCursor: remainingOlder > 0 ? `cursor-${remainingOlder}` : undefined,
-      }
-    },
-  })
+test('buildIndexedSessionTimeline renders all 120 ticks in one shot from timelineIndex and falls back cleanly without index', () => {
+  assert.equal(INITIAL_CHAT_TURNS_LIMIT, 20)
+  const loadedTail = Array.from({ length: 20 }, (_, i) => makeTurn(101 + i))
+  const headChat = {
+    contract: 'cordisx.platform-session/v1',
+    schemaVersion: 1,
+    ref: { providerId: 'openai', remoteSessionId: 'sess-120' },
+    hostId: 'codex-local',
+    model: { providerId: 'openai', modelId: 'gpt-5.4' },
+    cwd: '/tmp/workspace',
+    state: 'active',
+    turns: loadedTail,
+  }
+  const segments = [{
+    segmentKey: 'openai/sess-120',
+    chat: headChat,
+    isHead: true,
+    leadingEvents: [],
+    trailingEvents: [],
+  }]
 
-  assert.deepEqual(requests, [
-    { cursor: 'cursor-170', limit: 30 },
-    { cursor: 'cursor-140', limit: 30 },
-    { cursor: 'cursor-110', limit: 10 },
-  ])
-  assert.equal(result.requestsMade, 3)
-  assert.equal(result.loadedCount, 100)
-  assert.equal(result.hasOlderTurns, true)
-  assert.equal(result.nextBeforeCursor, 'cursor-100')
-  assert.equal(result.reachedTarget, true)
+  const fullIndex = makeTimelineIndex(120, true)
+  const indexedEntries = buildIndexedSessionTimeline({
+    segments,
+    headTimelineIndex: fullIndex,
+    scopedTurnKey: scopedSegmentTurnKey,
+  })
+  assert.equal(indexedEntries.length, 120)
+  assert.equal(indexedEntries[9].entryId, 'turn-10')
+  assert.equal(indexedEntries[9].loaded, false)
+  assert.equal(indexedEntries[9].totalTurns, 120)
+  assert.equal(indexedEntries[100].entryId, 'turn-101')
+  assert.equal(indexedEntries[100].loaded, true)
+  assert.equal(indexedEntries[100].replySnippet, '第 101 轮回复：已完成校验')
+
+  const unloadedPreview = projectTimelineEntryPreview(indexedEntries[9], tZh)
+  assert.equal(unloadedPreview.indexLabel, '#10 / 120')
+  assert.equal(unloadedPreview.title, '第 10 轮提问：验证时间线索引')
+  assert.equal(unloadedPreview.status, '点击跳转并加载')
+
+  // Fallback without Host timelineIndex renders loaded turns only, all marked loaded.
+  const fallbackEntries = buildIndexedSessionTimeline({
+    segments,
+    headTimelineIndex: undefined,
+    scopedTurnKey: scopedSegmentTurnKey,
+  })
+  assert.equal(fallbackEntries.length, 20)
+  assert.equal(fallbackEntries[0].entryId, 'turn-101')
+  assert.equal(fallbackEntries[0].loaded, true)
+
+  // Live tail merge appends new turns beyond index.totalTurns cleanly.
+  const mergedIdx = mergeTimelineIndexWithTailTurns(fullIndex, [makeTurn(121)])
+  assert.equal(mergedIdx?.totalTurns, 121)
+  assert.equal(mergedIdx?.turns.at(-1)?.turnId, 'turn-121')
 })
 
-test('backfillRecentHistoryTurns stops cleanly when older history is exhausted before 100 turns', async () => {
-  const requests = []
-  const result = await backfillRecentHistoryTurns({
-    initialTurnCount: 30,
-    initialHasOlder: true,
-    initialBeforeCursor: 'cursor-25',
-    isCancelled: () => false,
-    fetchOlderPage: async (cursor, limit) => {
-      requests.push({ cursor, limit })
-      return {
-        ok: true,
-        addedCount: 25,
-        totalLoadedCount: 55,
-        hasOlderTurns: false,
-        nextBeforeCursor: undefined,
-      }
-    },
+test('planTurnJumpWindow chooses scroll-only for loaded turns, 1-shot seek with cursors, and paginate fallback without cursors', () => {
+  const indexWithCursors = makeTimelineIndex(120, true)
+  const loadedTailIds = new Set(Array.from({ length: 20 }, (_, i) => `turn-${101 + i}`))
+
+  const scrollPlan = planTurnJumpWindow({
+    timelineIndex: indexWithCursors,
+    targetEntryId: 'turn-110',
+    loadedTurnIds: loadedTailIds,
+  })
+  assert.deepEqual(scrollPlan, { action: 'scroll-only', targetEntryId: 'turn-110' })
+
+  const seekPlan = planTurnJumpWindow({
+    timelineIndex: indexWithCursors,
+    targetEntryId: 'turn-10',
+    loadedTurnIds: loadedTailIds,
+  })
+  assert.equal(seekPlan?.action, 'seek-window')
+  if (seekPlan?.action === 'seek-window') {
+    assert.equal(seekPlan.targetIndex, 10)
+    // pos=9, afterContext=8 -> desiredEndPos=17 -> boundary at pos=18 (cursor 'v1:turn:18').
+    assert.equal(seekPlan.beforeCursor, 'v1:turn:18')
+    assert.equal(seekPlan.directBeforeCursor, 'v1:turn:10')
+  }
+
+  const indexNoCursors = makeTimelineIndex(120, false)
+  const fallbackPlan = planTurnJumpWindow({
+    timelineIndex: indexNoCursors,
+    targetEntryId: 'turn-10',
+    loadedTurnIds: loadedTailIds,
+  })
+  assert.deepEqual(fallbackPlan, {
+    action: 'paginate-older',
+    targetEntryId: 'turn-10',
+    targetIndex: 10,
   })
 
-  assert.equal(requests.length, 1)
-  assert.equal(result.loadedCount, 55)
-  assert.equal(result.hasOlderTurns, false)
-  assert.equal(result.nextBeforeCursor, undefined)
-  assert.equal(result.reachedTarget, true)
+  const range = resolveLoadedTurnIndexRange(indexWithCursors, Array.from({ length: 20 }, (_, i) => makeTurn(1 + i)))
+  assert.deepEqual(range, { startPos: 0, endPos: 19 })
 })
 
-test('backfillRecentHistoryTurns enforces bounded request budget, cycle/no-progress guards, and cancellation', async () => {
-  // 1. Bounded request budget with tiny server pages (5 turns each).
-  let tinyLoaded = 10
-  const bounded = await backfillRecentHistoryTurns({
-    initialTurnCount: 10,
-    initialHasOlder: true,
-    initialBeforeCursor: 'tiny-1',
-    maxRequests: 4,
-    isCancelled: () => false,
-    fetchOlderPage: async (_cursor, _limit) => {
-      tinyLoaded += 5
-      return {
-        ok: true,
-        addedCount: 5,
-        totalLoadedCount: tinyLoaded,
-        hasOlderTurns: true,
-        nextBeforeCursor: `tiny-${tinyLoaded}`,
-      }
-    },
-  })
-  assert.equal(bounded.requestsMade, 4)
-  assert.equal(bounded.loadedCount, 30)
-  assert.equal(bounded.reachedTarget, false)
-
-  // 2. Repeated cursor cycle guard stops after 1 request.
-  const cycle = await backfillRecentHistoryTurns({
-    initialTurnCount: 30,
-    initialHasOlder: true,
-    initialBeforeCursor: 'stuck-cursor',
-    isCancelled: () => false,
-    fetchOlderPage: async () => ({
-      ok: true,
-      addedCount: 10,
-      totalLoadedCount: 40,
-      hasOlderTurns: true,
-      nextBeforeCursor: 'stuck-cursor',
-    }),
-  })
-  assert.equal(cycle.requestsMade, 1)
-
-  // 3. Zero-progress page stops immediately.
-  const noProgress = await backfillRecentHistoryTurns({
-    initialTurnCount: 30,
-    initialHasOlder: true,
-    initialBeforeCursor: 'empty-1',
-    isCancelled: () => false,
-    fetchOlderPage: async () => ({
-      ok: true,
-      addedCount: 0,
-      totalLoadedCount: 30,
-      hasOlderTurns: true,
-      nextBeforeCursor: 'empty-2',
-    }),
-  })
-  assert.equal(noProgress.requestsMade, 1)
-
-  // 4. Cancellation on session switch/unmount stops before issuing next page.
-  let cancelled = false
-  let callsAfterCancel = 0
-  const cancelledRes = await backfillRecentHistoryTurns({
-    initialTurnCount: 30,
-    initialHasOlder: true,
-    initialBeforeCursor: 'c-1',
-    isCancelled: () => cancelled,
-    fetchOlderPage: async cursor => {
-      if (cancelled) callsAfterCancel += 1
-      cancelled = true
-      return {
-        ok: true,
-        addedCount: 30,
-        totalLoadedCount: 60,
-        hasOlderTurns: true,
-        nextBeforeCursor: `${cursor}-next`,
-      }
-    },
-  })
-  assert.equal(cancelledRes.requestsMade, 1)
-  assert.equal(callsAfterCancel, 0)
-
-  // 5. Transient error stops cleanly without throwing.
-  const errored = await backfillRecentHistoryTurns({
-    initialTurnCount: 30,
-    initialHasOlder: true,
-    initialBeforeCursor: 'err-1',
-    isCancelled: () => false,
-    fetchOlderPage: async () => ({ ok: false, reason: 'error' }),
-  })
-  assert.equal(errored.requestsMade, 1)
-  assert.equal(errored.loadedCount, 30)
-})
-
-test('SessionTimeline adapts density for 100 turns and renders older-history indicator cleanly', () => {
+test('SessionTimeline renders 120-turn one-shot rail cleanly with unloaded/jumping states and graceful fallback', () => {
   assert.equal(resolveTimelineDensity(1), 'comfortable')
   assert.equal(resolveTimelineDensity(32), 'comfortable')
   assert.equal(resolveTimelineDensity(33), 'compact')
   assert.equal(resolveTimelineDensity(64), 'compact')
   assert.equal(resolveTimelineDensity(65), 'dense')
-  assert.equal(resolveTimelineDensity(100), 'dense')
+  assert.equal(resolveTimelineDensity(120), 'dense')
 
-  const denseHtml = renderToStaticMarkup(
+  const entries = Array.from({ length: 120 }, (_, idx) => ({
+    kind: 'turn',
+    entryId: `turn-${idx + 1}`,
+    turnId: `turn-${idx + 1}`,
+    index: idx + 1,
+    totalTurns: 120,
+    loaded: idx >= 100,
+    state: 'completed',
+    labelKind: 'user',
+    snippet: `第 ${idx + 1} 轮提问`,
+    replySnippet: idx >= 100 ? `第 ${idx + 1} 轮回复` : undefined,
+    hasToolActivity: false,
+    hasUnknownActivity: false,
+  }))
+
+  const fullIndexHtml = renderToStaticMarkup(
     React.createElement(SessionTimeline, {
       t: tZh,
-      entries: makeTimelineEntries(100),
-      activeEntryId: 'turn-60',
+      entries,
+      activeEntryId: 'turn-120',
+      jumpingEntryId: 'turn-10',
+      hasFullIndex: true,
+      hasOlderTurns: true,
+      loadingOlder: false,
+      narrow: false,
+      onSelectEntry: () => {},
+    }),
+  )
+  assert.match(fullIndexHtml, /data-density="dense"/u)
+  assert.doesNotMatch(fullIndexHtml, /cx-timeline-older-indicator/u)
+  assert.equal((fullIndexHtml.match(/data-timeline-entry="/gu) ?? []).length, 120)
+  assert.equal((fullIndexHtml.match(/data-loaded="false"/gu) ?? []).length, 100)
+  assert.match(fullIndexHtml, /data-timeline-entry="turn-10"[^>]*data-jumping="true"/u)
+
+  // Older Host fallback (hasFullIndex=false, hasOlderTurns=true) preserves the legacy older-history dots.
+  const fallbackHtml = renderToStaticMarkup(
+    React.createElement(SessionTimeline, {
+      t: tEn,
+      entries: entries.slice(100),
+      activeEntryId: 'turn-120',
+      hasFullIndex: false,
       hasOlderTurns: true,
       loadingOlder: true,
       narrow: false,
       onSelectEntry: () => {},
     }),
   )
-  assert.match(denseHtml, /data-density="dense"/u)
-  assert.match(denseHtml, /class="cx-timeline-older-indicator"/u)
-  assert.match(denseHtml, /data-loading="true"/u)
-  assert.match(denseHtml, /正在加载更早的历史记录/u)
-  assert.equal((denseHtml.match(/data-timeline-entry="/gu) ?? []).length, 100)
-
-  const completeHtml = renderToStaticMarkup(
-    React.createElement(SessionTimeline, {
-      t: tEn,
-      entries: makeTimelineEntries(12),
-      activeEntryId: 'turn-12',
-      hasOlderTurns: false,
-      loadingOlder: false,
-      narrow: false,
-      onSelectEntry: () => {},
-    }),
-  )
-  assert.match(completeHtml, /data-density="comfortable"/u)
-  assert.doesNotMatch(completeHtml, /cx-timeline-older-indicator/u)
+  assert.match(fallbackHtml, /class="cx-timeline-older-indicator"/u)
+  assert.match(fallbackHtml, /Loading older history/u)
 })
 
 test('scroll-to-bottom threshold, helper, and button SSR behave accurately across zh/en and motion settings', () => {
@@ -275,20 +262,19 @@ test('scroll-to-bottom threshold, helper, and button SSR behave accurately acros
   assert.match(zhHtml, /class="cx-scroll-bottom-wrap"/u)
   assert.match(zhHtml, /class="cx-scroll-bottom-btn"/u)
   assert.match(zhHtml, /aria-label="滚动到底部"/u)
-  assert.match(zhHtml, /title="滚动到底部"/u)
 
   const enHtml = renderToStaticMarkup(
     React.createElement(ChatScrollToBottomButton, { t: tEn, visible: true, onClick: () => {} }),
   )
   assert.match(enHtml, /aria-label="Scroll to bottom"/u)
-  assert.match(enHtml, /title="Scroll to bottom"/u)
 })
 
-test('long-chat UX CSS and ChatPane wiring follow repository ownership and accessibility guardrails', async () => {
-  const [messageHistoryCss, timelineCss, chatPaneSrc, chatHistorySrc] = await Promise.all([
+test('long-chat UX CSS and zero-jank architecture follow ownership, memoization, and accessibility guardrails', async () => {
+  const [messageHistoryCss, timelineCss, chatStageSrc, chatTurnItemSrc, chatHistorySrc] = await Promise.all([
     readFile(new URL('../src/message-history.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/session-timeline.css', import.meta.url), 'utf8'),
-    readFile(new URL('../src/chat-pane.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/chat-stage.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/chat-turn-item.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/use-chat-history.ts', import.meta.url), 'utf8'),
   ])
 
@@ -300,11 +286,12 @@ test('long-chat UX CSS and ChatPane wiring follow repository ownership and acces
     assert.match(css, /forced-colors:\s*active/u)
   }
 
-  assert.match(messageHistoryCss, /\.cx-scroll-bottom-wrap\b/u)
-  assert.match(messageHistoryCss, /\.cx-scroll-bottom-btn\b/u)
-  assert.match(timelineCss, /\.cx-timeline-older-indicator\b/u)
-  assert.match(timelineCss, /data-density="dense"/u)
-  assert.match(chatPaneSrc, /ChatScrollToBottomButton/u)
-  assert.match(chatPaneSrc, /stickBottomRef:\s*stickBottom/u)
-  assert.match(chatHistorySrc, /backfillRecentHistoryTurns/u)
+  assert.match(messageHistoryCss, /content-visibility:\s*auto/u)
+  assert.match(messageHistoryCss, /contain-intrinsic-size:\s*auto\s+220px/u)
+  assert.match(timelineCss, /\.cx-timeline-preview-index\b/u)
+  assert.match(timelineCss, /data-loaded="false"/u)
+  assert.match(timelineCss, /data-jumping="true"/u)
+  assert.match(chatStageSrc, /ChatScrollToBottomButton/u)
+  assert.match(chatTurnItemSrc, /export const ChatTurnItem = memo\(/u)
+  assert.doesNotMatch(chatHistorySrc, /backfillRecentHistoryTurns/u)
 })

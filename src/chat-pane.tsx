@@ -29,9 +29,8 @@ import { useExecutionPolicyRecovery } from './use-execution-policy-recovery.js'
 import { readNativeFastMode } from './reasoning-effort.js'
 import { streamScrollSignature, useLiveSessionTurnWithStream } from './live-session-stream.js'
 import { useChatHistory, useChatPaneMount } from './use-chat-history.js'
-import { ChatScrollToBottomButton, useChatScrollToBottom } from './chat-scroll-to-bottom.js'
+import { ChatStage } from './chat-stage.js'
 import { resolveContinuationService } from './continuation.js'
-import { ChatTurnList } from './chat-turn-list.js'
 import { createMcpAppChatHandlers } from './mcp-app-composer.js'
 import { ComposerAnnotationsBar } from './message-action-bar.js'
 import { extractUserMessageHistory, type MessageCommentTarget } from './message-interactions.js'
@@ -47,13 +46,11 @@ import { ComposerSkillMenu, useSessionComposerSkills } from './composer-skill-me
 import { useSessionWorkspaceMentions, WorkspaceMentionOverlay } from './workspace-mention-picker.js'
 import { createQueuedSendPreparer } from './chat-send.js'
 import { dispatchComposedChatSend } from './use-chat-send.js'
-import { SessionTimeline } from './session-timeline.js'
 import { ComposerStagedAttachments } from './staged-attachment-chips.js'
 import { useComposerFiles } from './use-composer-files.js'
 import { sessionDraftFileScope } from './draft-files-client.js'
 import { useComposerRecall } from './use-composer-recall.js'
 import { useContinuationAncestors } from './use-continuation-ancestors.js'
-import { useSessionTimelineNav } from './use-continuation-links.js'
 import { useEditAsDraft } from './use-edit-as-draft.js'
 import { useFileReceiptReconciliation } from './use-file-receipt-reconciliation.js'
 import * as fileHandoffStore from './file-handoff-store.js'
@@ -263,6 +260,7 @@ export function ChatPane(
     hostId: status.hostId,
     chat,
     displayedChat,
+    headTimelineIndex: history.timelineIndex,
     book,
     catalogSessions,
     runtimeTargets,
@@ -273,12 +271,7 @@ export function ChatPane(
     onObserveContinuationLinks,
   })
   const timelineEntries = continuationChain.timelineEntries
-  const timelineNav = useSessionTimelineNav({
-    entries: timelineEntries,
-    logRef,
-    stickBottom,
-    live: () => alive.current,
-  })
+  const jumpToEntryRef = useRef<((entryId: string) => void) | undefined>(undefined)
   const targetSessionKey = key(target)
   const pushUtilityError = (message: string) => void pushToast({ tone: 'error', message })
   const tracePanel = useTracePanel({
@@ -288,7 +281,7 @@ export function ChatPane(
     customTitle: org?.sessions[targetSessionKey]?.customTitle,
     logRef,
     stickBottom,
-    jumpToTurn: timelineNav.jumpToEntry,
+    jumpToTurn: entryId => jumpToEntryRef.current?.(entryId),
     live: () => alive.current,
     onFeedback: setTransientFeedback,
     onError: pushUtilityError,
@@ -418,6 +411,7 @@ export function ChatPane(
         overrideText === undefined
         && (composerFiles.reading || composerFiles.stagedUploading || composerFiles.pasteRejectionBlocked)
       ) return
+      if (history.hasNewerTurns) history.returnToLatestWindow()
       setReselectNotice(false)
       recall.resetRecall()
       editAsDraft.clearAll()
@@ -555,16 +549,12 @@ export function ChatPane(
   }
   const scrollSig = streamScrollSignature(displayedChat), historyNoticesSig = historyNoticesSignature(historyNotices)
   useLayoutEffect(() => {
-    if (stickBottom.current && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight
-  }, [scrollSig, historyNoticesSig, continuationChain.ancestorSignature])
+    if (stickBottom.current && !history.hasNewerTurns && logRef.current) {
+      logRef.current.scrollTop = logRef.current.scrollHeight
+    }
+  }, [scrollSig, historyNoticesSig, continuationChain.ancestorSignature, history.hasNewerTurns])
   const showTraceStage = tracePanel.open && !!displayedChat, multiSelect = useMessageMultiSelect(targetSessionKey)
-  const scrollToBottom = useChatScrollToBottom({
-    logRef,
-    stickBottom,
-    active: !showTraceStage,
-    syncKey: `${scrollSig}|${historyNoticesSig}|${continuationChain.ancestorSignature}`,
-    isScrollRestoreActive: tracePanel.isScrollRestoreActive,
-  })
+  const scrollSyncKey = `${scrollSig}|${historyNoticesSig}|${continuationChain.ancestorSignature}`
   const resolvedRuntime = displayedChat ? resolveSessionRuntime(runtimeTargets, displayedChat) : undefined
   const sessionDisplayTitle = org?.sessions[targetSessionKey]?.customTitle ?? displayedChat?.title
     ?? target.remoteSessionId
@@ -646,63 +636,50 @@ export function ChatPane(
         )
         : (
           <>
-            <div
-              className='cx-chat-stage'
-              data-has-timeline={timelineNav.hasTimeline ? 'true' : undefined}
-              data-timeline-narrow={narrow && timelineNav.hasTimeline ? 'true' : undefined}
-            >
-              <SessionTimeline
-                t={t}
-                entries={timelineEntries}
-                activeEntryId={timelineNav.effectiveActiveEntryId}
-                hasOlderTurns={history.hasOlderTurns}
-                loadingOlder={history.loadingOlder || history.backfilling}
-                narrow={narrow}
-                onSelectEntry={timelineNav.jumpToEntry}
-              />
-              <ChatTurnList
-                t={t}
-                platform={platform}
-                chat={displayedChat}
-                error={error}
-                historyNotices={historyNotices}
-                logRef={logRef}
-                busy={busy}
-                hasOlderTurns={history.hasOlderTurns}
-                loadingOlder={history.loadingOlder}
-                backfilling={history.backfilling}
-                continuationView={continuationChain.view}
-                stitchedSegments={continuationChain.segments}
-                providerIcons={providerIcons}
-                highlightedEntryId={timelineNav.highlightedEntryId}
-                highlightedStepId={tracePanel.highlightedStepId}
-                onLoadOlderTurns={() => {
-                  if (tracePanel.isScrollRestoreActive()) return
-                  stickBottom.current = false
-                  void history.loadOlderTurns()
-                }}
-                onClearOlderLoadFailure={history.clearFailedOlderCursor}
-                onScrollStickChange={tracePanel.handleScrollStickChange}
-                onActiveEntryChange={timelineNav.setActiveEntryId}
-                onCopyMessage={handleCopyMessage}
-                onQuoteMessage={composerQuotes.handleQuoteMessage}
-                onCommentMessage={handleCommentMessage}
-                onAddAnnotation={(nextTarget, comment) => messageAnnotations.addAnnotation(comment, nextTarget)}
-                onEditAsDraft={editAsDraft.requestEditAsDraft}
-                onOpenContinuationPeer={continuationChain.openPeer}
-                onInspectTurnInTrace={tracePanel.inspectTurnInTrace}
-                onLocateStepInTrace={tracePanel.locateStepInTrace}
-                onMcpAppMessage={mcpAppHandlers.onMcpAppMessage}
-                onMcpAppModelContext={mcpAppHandlers.onMcpAppModelContext}
-                multiSelect={multiSelect}
-                orderedSelectableIds={orderedSelectableIds}
-              />
-              <ChatScrollToBottomButton
-                t={t}
-                visible={scrollToBottom.visible}
-                onClick={scrollToBottom.scrollToBottom}
-              />
-            </div>
+            <ChatStage
+              t={t}
+              platform={platform}
+              chat={displayedChat}
+              error={error}
+              historyNotices={historyNotices}
+              logRef={logRef}
+              stickBottom={stickBottom}
+              aliveRef={alive}
+              busy={busy}
+              narrow={narrow}
+              scrollSyncKey={scrollSyncKey}
+              isScrollRestoreActive={tracePanel.isScrollRestoreActive}
+              timelineEntries={timelineEntries}
+              hasFullTimelineIndex={history.hasFullTimelineIndex}
+              hasOlderTurns={history.hasOlderTurns}
+              loadingOlder={history.loadingOlder}
+              hasNewerTurns={history.hasNewerTurns}
+              loadingNewer={history.loadingNewer}
+              jumpingEntryId={history.jumpingEntryId}
+              continuationView={continuationChain.view}
+              stitchedSegments={continuationChain.segments}
+              providerIcons={providerIcons}
+              highlightedStepId={tracePanel.highlightedStepId}
+              jumpToEntryRef={jumpToEntryRef}
+              onLoadEntry={history.jumpToTimelineEntry}
+              onLoadOlderTurns={history.loadOlderTurns}
+              onLoadNewerTurns={history.loadNewerTurns}
+              onReturnToLatest={history.returnToLatestWindow}
+              onClearOlderLoadFailure={history.clearFailedOlderCursor}
+              onScrollStickChange={tracePanel.handleScrollStickChange}
+              onCopyMessage={handleCopyMessage}
+              onQuoteMessage={composerQuotes.handleQuoteMessage}
+              onCommentMessage={handleCommentMessage}
+              onAddAnnotation={(nextTarget, comment) => messageAnnotations.addAnnotation(comment, nextTarget)}
+              onEditAsDraft={editAsDraft.requestEditAsDraft}
+              onOpenContinuationPeer={continuationChain.openPeer}
+              onInspectTurnInTrace={tracePanel.inspectTurnInTrace}
+              onLocateStepInTrace={tracePanel.locateStepInTrace}
+              onMcpAppMessage={mcpAppHandlers.onMcpAppMessage}
+              onMcpAppModelContext={mcpAppHandlers.onMcpAppModelContext}
+              multiSelect={multiSelect}
+              orderedSelectableIds={orderedSelectableIds}
+            />
             {book && (
               <div className='cx-composer-dock' data-multiselect-active={multiSelect.active ? 'true' : undefined}>
                 <div className='cx-composer-inner'>

@@ -804,6 +804,9 @@ test('locales and UI source modules honor public API boundaries, real stylesheet
     readFile(new URL('../src/chat-toolbar.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/create-target-menus.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/message-ui-geometry.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../src/chat-turn-item.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/chat-stage.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/timeline-index.ts', import.meta.url), 'utf8'),
   ])
 
   for (const content of files) {
@@ -856,7 +859,7 @@ test('locales and UI source modules honor public API boundaries, real stylesheet
   assert.match(files[19], /onEditAsDraft=\{editAsDraft\.requestEditAsDraft\}/u)
   assert.match(files[16], /cx-draft-conflict/u)
   assert.match(files[16], /conflictFocusRef/u)
-  assert.match(files[18], /extractHistoricalDraftCandidate/u)
+  assert.match(`${files[18]}\n${files[39]}`, /extractHistoricalDraftCandidate/u)
   assert.match(files[20], /onPaste=\{filesController\.handlePaste\}/u)
   assert.match(files[20], /filesController\.pasteRejectionBlocked/u)
   assert.match(files[2], /<MarkdownViewer\b/u)

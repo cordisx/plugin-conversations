@@ -1,9 +1,11 @@
 import {
   type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
+  memo,
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'cordisx/react'
@@ -20,6 +22,8 @@ type Props = {
   readonly t: Copy
   readonly entries: readonly UnifiedTimelineEntry[]
   readonly activeEntryId?: string
+  readonly jumpingEntryId?: string
+  readonly hasFullIndex?: boolean
   readonly hasOlderTurns?: boolean
   readonly loadingOlder?: boolean
   readonly narrow: boolean
@@ -28,10 +32,12 @@ type Props = {
 
 const HOVER_CLOSE_DELAY_MS = 140
 
-export function SessionTimeline({
+export const SessionTimeline = memo(function SessionTimeline({
   t,
   entries,
   activeEntryId,
+  jumpingEntryId,
+  hasFullIndex = false,
   hasOlderTurns = false,
   loadingOlder = false,
   narrow,
@@ -51,10 +57,14 @@ export function SessionTimeline({
 
   const visible = entries.length > 0
 
+  const previews = useMemo(
+    () => entries.map(entry => projectTimelineEntryPreview(entry, t)),
+    [entries, t],
+  )
   const previewIndex = previewEntryId ? entries.findIndex(entry => entry.entryId === previewEntryId) : -1
   const effectivePreviewIndex = previewIndex >= 0 ? previewIndex : null
   const previewEntry = effectivePreviewIndex !== null ? entries[effectivePreviewIndex] : undefined
-  const previewContent = previewEntry ? projectTimelineEntryPreview(previewEntry, t) : undefined
+  const previewContent = effectivePreviewIndex !== null ? previews[effectivePreviewIndex] : undefined
 
   const cancelScheduledClose = () => {
     if (closeTimerRef.current !== undefined) {
@@ -248,7 +258,7 @@ export function SessionTimeline({
         }}
         onBlur={handleNavBlur}
       >
-        {hasOlderTurns && (
+        {hasOlderTurns && !hasFullIndex && (
           <div
             className='cx-timeline-older-indicator'
             data-loading={loadingOlder ? 'true' : undefined}
@@ -273,8 +283,10 @@ export function SessionTimeline({
           {entries.map((entry, idx) => {
             const isCurrent = entry.entryId === activeEntryId
             const isPreviewed = entry.entryId === previewEntry?.entryId
+            const isJumping = entry.entryId === jumpingEntryId
+            const isUnloaded = entry.kind === 'turn' && entry.loaded === false
             const tier = resolveTimelineTickTier(idx, effectivePreviewIndex)
-            const preview = projectTimelineEntryPreview(entry, t)
+            const preview = previews[idx]!
             return (
               <button
                 key={entry.entryId}
@@ -283,7 +295,10 @@ export function SessionTimeline({
                 tabIndex={entry.entryId === tabStopId ? 0 : -1}
                 data-timeline-entry={entry.entryId}
                 data-timeline-turn={entry.kind === 'turn' ? entry.turnId : undefined}
+                data-timeline-index={entry.kind === 'turn' ? entry.index : undefined}
                 data-kind={entry.kind}
+                data-loaded={isUnloaded ? 'false' : undefined}
+                data-jumping={isJumping ? 'true' : undefined}
                 data-direction={entry.kind === 'continuation' ? entry.event.direction : undefined}
                 data-state={entry.kind === 'turn' ? entry.state : undefined}
                 data-has-images={entry.kind === 'turn' && entry.imageCount ? 'true' : undefined}
@@ -291,6 +306,7 @@ export function SessionTimeline({
                 data-preview={isPreviewed ? 'true' : undefined}
                 data-distance={tier}
                 aria-current={isCurrent ? 'location' : undefined}
+                aria-busy={isJumping || undefined}
                 aria-describedby={isPreviewed ? previewId : undefined}
                 aria-label={preview.accessibleName}
                 onPointerEnter={event => {
@@ -318,6 +334,7 @@ export function SessionTimeline({
           tabIndex={-1}
           className='cx-timeline-preview'
           data-kind={previewEntry.kind}
+          data-loaded={previewEntry.kind === 'turn' && previewEntry.loaded === false ? 'false' : undefined}
           data-positioned={cardTop !== null ? 'true' : undefined}
           style={{ top: `${cardTop ?? 10}px` }}
           aria-label={previewContent.accessibleName}
@@ -329,11 +346,16 @@ export function SessionTimeline({
           }}
           onClick={handlePreviewCardClick}
         >
-          <span className='cx-timeline-preview-title'>{previewContent.title}</span>
+          <span className='cx-timeline-preview-head'>
+            {previewContent.indexLabel && (
+              <span className='cx-timeline-preview-index'>{previewContent.indexLabel}</span>
+            )}
+            <span className='cx-timeline-preview-title'>{previewContent.title}</span>
+          </span>
           {previewContent.summary && <span className='cx-timeline-preview-summary'>{previewContent.summary}</span>}
           {previewContent.status && <span className='cx-timeline-preview-status'>{previewContent.status}</span>}
         </button>
       )}
     </div>
   )
-}
+})

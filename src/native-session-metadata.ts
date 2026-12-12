@@ -8,6 +8,7 @@ import type {
   CordisXTasksListInput,
 } from 'cordisx/contracts'
 import { canonicalRuntimeId, defaultRuntimeLabel } from './runtime-targets.js'
+import { parseSessionTimelineIndex, type SessionTimelineIndex } from './timeline-index.js'
 
 export { canonicalRuntimeId, defaultRuntimeLabel }
 
@@ -55,6 +56,7 @@ export type PaginatedSessionProjection = CordisXSessionProjection & {
   readonly nextBeforeCursor?: string
   readonly totalTurnCount?: number
   readonly historySource?: 'live' | 'raw-transcript'
+  readonly timelineIndex?: SessionTimelineIndex
 }
 
 export type ExtendedTasksListInput = CordisXTasksListInput & {
@@ -220,6 +222,7 @@ export async function readTaskPaginated(
   const historySource = record.historySource === 'live' || record.historySource === 'raw-transcript'
     ? record.historySource
     : undefined
+  const timelineIndex = parseSessionTimelineIndex(record.timelineIndex)
   return {
     ok: true,
     value: {
@@ -228,6 +231,7 @@ export async function readTaskPaginated(
       ...(nextBeforeCursor ? { nextBeforeCursor } : {}),
       ...(totalTurnCount !== undefined ? { totalTurnCount } : {}),
       ...(historySource ? { historySource } : {}),
+      ...(timelineIndex ? { timelineIndex } : {}),
     },
   }
 }
