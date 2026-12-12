@@ -1,0 +1,97 @@
+/* Desktop conversation sidebar smooth collapse/expand wrapper (fallback .cx-workspace layout). */
+
+.cx-workspace-columns {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.cx-workspace {
+  --cx-workspace-sidebar-width: clamp(15.5rem, 26%, 20.5rem);
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.cx-workspace > .cx-chat-list {
+  flex: 0 0 var(--cx-workspace-sidebar-width);
+  border-inline-end: 1px solid color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.cx-workspace-sidebar-shell {
+  display: flex;
+  flex: 0 0 auto;
+  width: var(--cx-workspace-sidebar-width);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  opacity: 1;
+  visibility: visible;
+  border-inline-end: 1px solid color-mix(in srgb, currentColor 8%, transparent);
+  transition:
+    width 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0ms linear 0ms;
+}
+
+.cx-workspace-sidebar-inner {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  width: var(--cx-workspace-sidebar-width);
+  min-width: 15.5rem;
+  min-height: 0;
+  transform: translateX(0);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cx-workspace-sidebar-shell[data-collapsed="true"] {
+  width: 0;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  border-inline-end-color: transparent;
+  transition:
+    width 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0ms linear 220ms;
+}
+
+.cx-workspace-sidebar-shell[data-collapsed="true"]
+  > .cx-workspace-sidebar-inner {
+  transform: translateX(-12px);
+}
+
+@media (max-width: 760px) {
+  .cx-workspace-sidebar-shell {
+    width: 100%;
+    border-inline-end: 0;
+    transition: none;
+  }
+
+  .cx-workspace-sidebar-inner {
+    width: 100%;
+    min-width: 0;
+    transition: none;
+  }
+
+  .cx-conversations[data-view="list"] .cx-workspace > .cx-chat-main {
+    display: none;
+  }
+
+  .cx-conversations[data-view="detail"]
+    .cx-workspace
+    > .cx-workspace-sidebar-shell {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-workspace-sidebar-shell,
+  .cx-workspace-sidebar-inner {
+    transition: none;
+  }
+}

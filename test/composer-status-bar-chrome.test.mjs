@@ -49,9 +49,11 @@ import { ComposerTopStatusBar } from ${p('src/composer-top-status-bar.tsx')}
 import { createComposerStatusBarRegistry } from ${p('src/composer-status-bar.ts')}
 import { BUILTIN_COMPOSER_STATUS_ITEMS } from ${p('src/composer-status-builtins.tsx')}
 import { ComposerSubcard } from ${p('src/composer-subcard.tsx')}
+import { OverviewWorkspaceLayout } from ${p('src/overview-workspace-layout.tsx')}
 import { RuntimeGlyph } from ${p('src/brand-icons.tsx')}
 import { messages } from ${p('src/locales.ts')}
 import ${p('src/conversation.css')}
+import ${p('src/workspace-layout.css')}
 import ${p('src/composer.css')}
 import ${p('src/composer-workspace-badge.css')}
 import ${p('src/composer-top-status-bar.css')}
@@ -158,17 +160,77 @@ window.__unregisterCrashingPlugin = () => {
   crashDisposer = null
 }
 
+const ACP_NO_TIMING_CHAT = {
+  ref: { providerId: 'agy-native', remoteSessionId: 'cx-acp-notime' },
+  title: 'ACP 无耗时元数据会话',
+  model: { providerId: 'agy-native', modelId: 'gemini-4' },
+  state: 'idle',
+  turns: [
+    {
+      id: 't1',
+      state: 'completed',
+      items: [
+        { id: 'u1', kind: 'user-message', text: 'Inspect status bar' },
+        { id: 'a1', kind: 'assistant-message', text: 'Status bar hides empty rate and duration pills without dashes.' },
+      ],
+    },
+  ],
+}
+
+const EMPTY_CHAT = {
+  ref: { providerId: 'codex', remoteSessionId: 'sess-empty' },
+  title: 'Brand new empty chat',
+  state: 'idle',
+  turns: [],
+}
+
 function App() {
   const [draft, setDraft] = useState('')
-  return (
-    <div className='cx-conversations' style={{ height: '100vh', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
+  const [chatMode, setChatMode] = useState('measured')
+  const [listCollapsed, setListCollapsed] = useState(false)
+  window.__setChatMode = mode => setChatMode(mode)
+  const activeChat = chatMode === 'acp-no-timing' ? ACP_NO_TIMING_CHAT : chatMode === 'empty' ? EMPTY_CHAT : DEMO_CHAT
+
+  const middlePane = (
+    <aside className='cx-chat-list' aria-label='会话列表' style={{ padding: '12px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+        <span className='cx-pane-title'>会话列表</span>
+        <button
+          type='button'
+          aria-label='收起会话列表'
+          aria-expanded={!listCollapsed}
+          onClick={() => setListCollapsed(true)}
+        >
+          ←
+        </button>
+      </div>
+      <div className='cx-sidebar-sample-item' style={{ fontSize: '13px', lineHeight: 1.4 }}>
+        顶部状态栏交互与动画验证会话标题文本
+      </div>
+    </aside>
+  )
+
+  const mainPane = (
+    <div className='cx-chat-main' style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+      <div style={{ padding: '10px 16px' }}>
+        {listCollapsed && (
+          <button
+            type='button'
+            aria-label='展开会话列表'
+            aria-expanded={false}
+            onClick={() => setListCollapsed(false)}
+          >
+            →
+          </button>
+        )}
+      </div>
       <div className='cx-composer-dock'>
         <div className='cx-composer-inner'>
           <div className='cx-composer-stack'>
             <ComposerTopStatusBar
               t={t}
-              session={DEMO_CHAT.ref}
-              chat={DEMO_CHAT}
+              session={activeChat.ref}
+              chat={activeChat}
               registry={registry}
             />
             <div className='cx-composer-box'>
@@ -227,6 +289,24 @@ function App() {
         </div>
       </div>
     </div>
+  )
+
+  return (
+    <OverviewWorkspaceLayout
+      t={t}
+      embedded
+      narrow={false}
+      showingDetail
+      listCollapsed={listCollapsed}
+      useHostColumns={false}
+      notices={null}
+      middlePane={middlePane}
+      mainPane={mainPane}
+      onReturnToList={() => {}}
+      onShowDetailMobile={() => {}}
+      onNarrowModeChange={() => {}}
+      onMiddleCollapsedChange={setListCollapsed}
+    />
   )
 }
 
@@ -684,9 +764,12 @@ test('Headless Chrome 2x E2E: top composer status bar symmetry, drag-and-drop re
 
       // 7. Collapse BOTH top status bar and bottom sub-card into centered horizontal handle lines, then expand back!
       const toggleGeometryBefore = await evalJson(`(() => {
+        const dockRect = document.querySelector('.cx-composer-dock').getBoundingClientRect()
         const boxRect = document.querySelector('.cx-composer-box').getBoundingClientRect()
         const topBtn = document.querySelector('[data-composer-top-toggle="true"]')
         const bottomBtn = document.querySelector('[data-composer-bottom-toggle="true"]')
+        const topTrack = document.querySelector('.cx-composer-collapsible-track-top')
+        const bottomTrack = document.querySelector('.cx-composer-collapsible-track-bottom')
         const topBtnRect = topBtn.getBoundingClientRect()
         const bottomBtnRect = bottomBtn.getBoundingClientRect()
         const boxCenterX = boxRect.left + boxRect.width / 2
@@ -694,17 +777,25 @@ test('Headless Chrome 2x E2E: top composer status bar symmetry, drag-and-drop re
           topExpanded: topBtn.getAttribute('aria-expanded'),
           topLabel: topBtn.getAttribute('aria-label'),
           topCenterDelta: Math.abs((topBtnRect.left + topBtnRect.width / 2) - boxCenterX),
+          topBtnNotClipped: topBtnRect.top >= dockRect.top - 0.5 && topBtnRect.top >= 0,
           bottomExpanded: bottomBtn.getAttribute('aria-expanded'),
           bottomLabel: bottomBtn.getAttribute('aria-label'),
           bottomCenterDelta: Math.abs((bottomBtnRect.left + bottomBtnRect.width / 2) - boxCenterX),
+          topTransitionDuration: getComputedStyle(topTrack).transitionDuration,
+          bottomTransitionDuration: getComputedStyle(bottomTrack).transitionDuration,
+          topHeightBefore: topTrack.getBoundingClientRect().height,
+          bottomHeightBefore: bottomTrack.getBoundingClientRect().height,
         }
       })()`)
       assert.equal(toggleGeometryBefore.topExpanded, 'true')
       assert.equal(toggleGeometryBefore.topLabel, '折叠状态栏')
       assert.ok(toggleGeometryBefore.topCenterDelta <= 1.5, 'top collapse button horizontally centered')
+      assert.equal(toggleGeometryBefore.topBtnNotClipped, true, 'top collapse button must not be clipped at top edge')
       assert.equal(toggleGeometryBefore.bottomExpanded, 'true')
       assert.equal(toggleGeometryBefore.bottomLabel, '折叠工作区与运行时栏')
       assert.ok(toggleGeometryBefore.bottomCenterDelta <= 1.5, 'bottom collapse button horizontally centered')
+      assert.notEqual(toggleGeometryBefore.topTransitionDuration, '0s')
+      assert.notEqual(toggleGeometryBefore.bottomTransitionDuration, '0s')
 
       // Hover top status bar to verify floating collapse icon pill reveals cleanly
       const topCenter = await evalJson(`(() => {
@@ -715,16 +806,38 @@ test('Headless Chrome 2x E2E: top composer status bar symmetry, drag-and-drop re
       await waitFrame()
       await saveShot('dark-hover-collapse.png')
 
-      // Collapse top status bar & bottom subcard via their floating icon buttons
-      await evalJson(`document.querySelector('[data-composer-top-toggle="true"]').click()`)
-      await waitFrame()
-      await evalJson(`document.querySelector('[data-composer-bottom-toggle="true"]').click()`)
-      await waitFrame()
+      // Collapse top status bar & bottom subcard and verify smooth CSS transition + settled geometry
+      const midHeights = await evalJson(`(async () => {
+        const topTrack = document.querySelector('.cx-composer-collapsible-track-top')
+        const bottomTrack = document.querySelector('.cx-composer-collapsible-track-bottom')
+        document.querySelector('[data-composer-top-toggle="true"]').click()
+        document.querySelector('[data-composer-bottom-toggle="true"]').click()
+        const samples = []
+        for (let i = 0; i < 6; i++) {
+          await new Promise(r => setTimeout(r, 25))
+          samples.push({
+            topH: topTrack.getBoundingClientRect().height,
+            bottomH: bottomTrack.getBoundingClientRect().height,
+          })
+        }
+        await new Promise(r => setTimeout(r, 150))
+        return samples
+      })()`)
+      assert.ok(
+        midHeights.some(s => s.topH > 0.5 && s.topH < toggleGeometryBefore.topHeightBefore - 1),
+        `expected intermediate animated top height, got ${JSON.stringify(midHeights)}`,
+      )
+      assert.ok(
+        midHeights.some(s => s.bottomH > 0.5 && s.bottomH < toggleGeometryBefore.bottomHeightBefore - 1),
+        `expected intermediate animated bottom height, got ${JSON.stringify(midHeights)}`,
+      )
 
       const collapsedState = await evalJson(`(() => {
         const boxRect = document.querySelector('.cx-composer-box').getBoundingClientRect()
         const topSlot = document.querySelector('[data-composer-top-collapsed="true"]')
         const bottomSlot = document.querySelector('[data-composer-subcard-collapsed="true"]')
+        const topInner = document.querySelector('.cx-composer-collapsible-track-top .cx-composer-collapsible-inner')
+        const bottomInner = document.querySelector('.cx-composer-collapsible-track-bottom .cx-composer-collapsible-inner')
         const topHandle = document.querySelector('[data-composer-top-toggle="true"]')
         const bottomHandle = document.querySelector('[data-composer-bottom-toggle="true"]')
         const topLine = topHandle?.querySelector('.cx-composer-handle-line')?.getBoundingClientRect()
@@ -733,6 +846,8 @@ test('Headless Chrome 2x E2E: top composer status bar symmetry, drag-and-drop re
         return {
           topCollapsed: Boolean(topSlot),
           bottomCollapsed: Boolean(bottomSlot),
+          topInert: Boolean(topInner?.inert),
+          bottomInert: Boolean(bottomInner?.inert),
           topExpanded: topHandle?.getAttribute('aria-expanded'),
           topLabel: topHandle?.getAttribute('aria-label'),
           bottomExpanded: bottomHandle?.getAttribute('aria-expanded'),
@@ -750,6 +865,8 @@ test('Headless Chrome 2x E2E: top composer status bar symmetry, drag-and-drop re
       })()`)
       assert.equal(collapsedState.topCollapsed, true)
       assert.equal(collapsedState.bottomCollapsed, true)
+      assert.equal(collapsedState.topInert, true)
+      assert.equal(collapsedState.bottomInert, true)
       assert.equal(collapsedState.topExpanded, 'false')
       assert.equal(collapsedState.topLabel, '展开状态栏')
       assert.equal(collapsedState.bottomExpanded, 'false')
@@ -775,18 +892,87 @@ test('Headless Chrome 2x E2E: top composer status bar symmetry, drag-and-drop re
 
       // Expand both back open by clicking their centered horizontal handle lines
       await evalJson(`document.querySelector('[data-composer-top-toggle="true"]').click()`)
-      await waitFrame()
       await evalJson(`document.querySelector('[data-composer-bottom-toggle="true"]').click()`)
-      await waitFrame()
+      await evalJson(`new Promise(r => setTimeout(r, 260))`)
       const expandedAgain = await evalJson(`({
-        topBarRestored: Boolean(document.querySelector('.cx-composer-top-status')),
-        bottomSubcardRestored: Boolean(document.querySelector('.cx-composer-subcard')),
+        topBarRestored: document.querySelector('.cx-composer-collapsible-track-top').getBoundingClientRect().height > 20,
+        bottomSubcardRestored: document.querySelector('.cx-composer-collapsible-track-bottom').getBoundingClientRect().height > 20,
         stored: JSON.parse(localStorage.getItem('cordisx.conversations.composer-status-layout/v1') || '{}'),
       })`)
       assert.equal(expandedAgain.topBarRestored, true)
       assert.equal(expandedAgain.bottomSubcardRestored, true)
       assert.equal(expandedAgain.stored.topCollapsed, false)
       assert.equal(expandedAgain.stored.bottomCollapsed, false)
+
+      // 7b. Verify empty metrics omit ugly dashes cleanly (acp-no-timing hides rate/duration; empty hides bar)
+      await evalJson(`window.__unregisterCustomPlugin(); window.__setChatMode('acp-no-timing')`)
+      await waitFrame()
+      const noTimingBar = await evalJson(`({
+        ids: [...document.querySelectorAll('[data-status-item-id]')].map(e => e.dataset.statusItemId),
+        text: document.querySelector('.cx-composer-top-status')?.textContent ?? '',
+      })`)
+      assert.deepEqual(noTimingBar.ids, ['token-usage', 'turn-activity'])
+      assert.doesNotMatch(noTimingBar.text, /—/u)
+      await saveShot('dark-acp-no-dashes.png')
+
+      await evalJson(`window.__setChatMode('empty')`)
+      await waitFrame()
+      const emptyBarPresent = await evalJson(`Boolean(document.querySelector('[data-composer-top-status="true"]'))`)
+      assert.equal(emptyBarPresent, false, 'brand-new empty chat hides empty status bar strip')
+      await evalJson(`window.__setChatMode('measured')`)
+      await waitFrame()
+
+      // 7c. Verify smooth desktop conversation sidebar collapse/expand animation (收起会话列表)
+      const sidebarMotion = await evalJson(`(async () => {
+        const shell = document.querySelector('.cx-workspace-sidebar-shell')
+        const inner = document.querySelector('.cx-workspace-sidebar-inner')
+        const initialWidth = shell.getBoundingClientRect().width
+        const initialInnerWidth = inner.getBoundingClientRect().width
+        const transitionDuration = getComputedStyle(shell).transitionDuration
+        document.querySelector('button[aria-label="收起会话列表"]').click()
+        const samples = []
+        for (let i = 0; i < 6; i++) {
+          await new Promise(r => setTimeout(r, 28))
+          samples.push({
+            shellW: shell.getBoundingClientRect().width,
+            innerW: inner.getBoundingClientRect().width,
+          })
+        }
+        await new Promise(r => setTimeout(r, 150))
+        return {
+          initialWidth,
+          initialInnerWidth,
+          transitionDuration,
+          samples,
+          settledWidth: shell.getBoundingClientRect().width,
+          inert: Boolean(shell.inert),
+          ariaHidden: shell.getAttribute('aria-hidden'),
+        }
+      })()`)
+      assert.notEqual(sidebarMotion.transitionDuration, '0s')
+      assert.ok(sidebarMotion.initialWidth >= 220)
+      assert.ok(
+        sidebarMotion.samples.some(s => s.shellW > 2 && s.shellW < sidebarMotion.initialWidth - 2),
+        `expected intermediate animated sidebar width, got ${JSON.stringify(sidebarMotion.samples)}`,
+      )
+      assert.ok(
+        sidebarMotion.samples.every(s => Math.abs(s.innerW - sidebarMotion.initialInnerWidth) <= 1.5),
+        'sidebar inner width stays stable during slide animation to avoid text re-wrapping',
+      )
+      assert.ok(sidebarMotion.settledWidth <= 1)
+      assert.equal(sidebarMotion.inert, true)
+      assert.equal(sidebarMotion.ariaHidden, 'true')
+      await saveShot('dark-sidebar-collapsed.png')
+
+      // Expand sidebar back
+      await evalJson(`document.querySelector('button[aria-label="展开会话列表"]').click()`)
+      await evalJson(`new Promise(r => setTimeout(r, 280))`)
+      const sidebarRestored = await evalJson(`({
+        width: document.querySelector('.cx-workspace-sidebar-shell').getBoundingClientRect().width,
+        inert: Boolean(document.querySelector('.cx-workspace-sidebar-shell').inert),
+      })`)
+      assert.ok(sidebarRestored.width >= 220)
+      assert.equal(sidebarRestored.inert, false)
 
       // 8. Crashing plugin widget is isolated by ErrorBoundary without breaking composer
       await evalJson(`window.__registerCrashingPlugin()`)

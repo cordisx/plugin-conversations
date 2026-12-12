@@ -1,6 +1,7 @@
-import type { ReactNode } from 'cordisx/react'
+import { type ReactNode, useEffect, useRef } from 'cordisx/react'
 import type { Copy } from './locales.js'
 import type { HostWorkspaceColumnsComponent, HostWorkspaceColumnsProps } from './host-workspace.js'
+import './workspace-layout.css'
 
 type Props = {
   t: Copy
@@ -35,12 +36,20 @@ export function OverviewWorkspaceLayout({
   onNarrowModeChange,
   onMiddleCollapsedChange,
 }: Props) {
+  const sidebarShellRef = useRef<HTMLDivElement>(null)
+  const desktopListCollapsed = !narrow && listCollapsed
+
+  useEffect(() => {
+    const el = sidebarShellRef.current as (HTMLDivElement & { inert: boolean }) | null
+    if (el) el.inert = desktopListCollapsed
+  }, [desktopListCollapsed])
+
   return (
     <div
       className='cx-conversations'
       data-view={showingDetail ? 'detail' : 'list'}
       data-narrow={narrow ? 'true' : undefined}
-      data-list-collapsed={!narrow && listCollapsed ? 'true' : undefined}
+      data-list-collapsed={desktopListCollapsed ? 'true' : undefined}
       data-embedded={embedded ? 'true' : undefined}
     >
       {!useHostColumns ? notices : null}
@@ -70,7 +79,14 @@ export function OverviewWorkspaceLayout({
         )
         : (
           <div className='cx-workspace'>
-            {middlePane}
+            <div
+              ref={sidebarShellRef}
+              className='cx-workspace-sidebar-shell'
+              data-collapsed={desktopListCollapsed ? 'true' : 'false'}
+              aria-hidden={desktopListCollapsed ? true : undefined}
+            >
+              <div className='cx-workspace-sidebar-inner'>{middlePane}</div>
+            </div>
             {mainPane}
           </div>
         )}

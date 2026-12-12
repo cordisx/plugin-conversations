@@ -42,6 +42,18 @@ export type LiveTurnStreamObservation = {
 
 const LIVE_TICK_INTERVAL_MS = 500
 const MIN_RATE_ELAPSED_MS = 250
+const MAX_FALLBACK_TURN_SPAN_MS = 4 * 3_600_000
+
+function normalizeEpochMs(ts: number | undefined): number | undefined {
+  if (ts === undefined || !Number.isFinite(ts) || ts <= 0) return undefined
+  // Normalize Unix epoch seconds (e.g. 1_700_000_000) to milliseconds.
+  if (ts >= 1_000_000_000 && ts < 100_000_000_000) return ts * 1000
+  return ts
+}
+
+function readNormalizedTimestampMs(obj: unknown, keys: readonly string[]): number | undefined {
+  return normalizeEpochMs(readTimestampMs(obj, keys))
+}
 
 function isToolItem(item: CordisXTaskContentItem): boolean {
   if (item.kind === 'tool') return true
@@ -74,11 +86,11 @@ function estimateTurnAllTokens(turn: CordisXTurnProjection): number {
 }
 
 function findTurnStartTimestampMs(turn: CordisXTurnProjection): number | undefined {
-  const direct = readTimestampMs(turn, ['startedAt', 'createdAt', 'timestamp'])
+  const direct = readNormalizedTimestampMs(turn, ['startedAt', 'createdAt', 'timestamp'])
   if (direct !== undefined) return direct
   let earliest: number | undefined
   for (const item of turn.items) {
-    const ts = readTimestampMs(item, ['startedAt', 'createdAt', 'timestamp'])
+    const ts = readNormalizedTimestampMs(item, ['startedAt', 'createdAt', 'timestamp'])
     if (ts !== undefined) {
       earliest = earliest === undefined ? ts : Math.min(earliest, ts)
     }
@@ -94,9 +106,65 @@ function readTurnOutputTokens(turn: CordisXTurnProjection): {
   if (usage?.output !== undefined && usage.output > 0) {
     return { tokens: usage.output, source: 'measured' }
   }
+  let itemMeasuredOutput = 0
+  for (const item of turn.items) {
+    const itemUsage = readNormalizedUsage(item)
+    if (itemUsage?.output !== undefined && itemUsage.output > 0) {
+      itemMeasuredOutput += itemUsage.output
+    }
+  }
+  if (itemMeasuredOutput > 0) {
+    return { tokens: itemMeasuredOutput, source: 'measured' }
+  }
   const estimated = estimateTurnOutputTokens(turn)
   if (estimated > 0) return { tokens: estimated, source: 'estimated' }
   return {}
+}
+
+function collectTurnTimestampSpanMs(turn: CordisXTurnProjection): number | undefined {
+  let minTs: number | undefined
+  let maxTs: number | undefined
+  const record = (ts: number | undefined) => {
+    if (ts === undefined) return
+    minTs = minTs === undefined ? ts : Math.min(minTs, ts)
+    maxTs = maxTs === undefined ? ts : Math.max(maxTs, ts)
+  }
+
+  record(readNormalizedTimestampMs(turn, ['startedAt', 'createdAt', 'timestamp']))
+  record(readNormalizedTimestampMs(turn, ['completedAt', 'finishedAt', 'updatedAt']))
+
+  for (const item of turn.items) {
+    record(readNormalizedTimestampMs(item, ['startedAt', 'createdAt', 'timestamp']))
+    record(readNormalizedTimestampMs(item, ['completedAt', 'finishedAt', 'updatedAt']))
+    const activity = Reflect.get(item, 'activity')
+    if (activity && typeof activity === 'object') {
+      record(readNormalizedTimestampMs(activity, ['startedAt', 'createdAt', 'timestamp']))
+      record(readNormalizedTimestampMs(activity, ['completedAt', 'finishedAt', 'updatedAt']))
+    }
+  }
+
+  if (minTs !== undefined && maxTs !== undefined && maxTs > minTs) {
+    const span = maxTs - minTs
+    if (span <= MAX_FALLBACK_TURN_SPAN_MS) return span
+  }
+  return undefined
+}
+
+function collectItemMeasuredDurationsMs(turn: CordisXTurnProjection): readonly number[] {
+  const durations: number[] = []
+  for (const item of turn.items) {
+    const direct = readMeasuredDurationMs(item)
+    if (direct !== undefined && direct > 0) {
+      durations.push(direct)
+      continue
+    }
+    const activity = Reflect.get(item, 'activity')
+    if (activity && typeof activity === 'object') {
+      const activityDur = readMeasuredDurationMs(activity)
+      if (activityDur !== undefined && activityDur > 0) durations.push(activityDur)
+    }
+  }
+  return durations
 }
 
 function readTurnDurationForMetric(
@@ -116,9 +184,14 @@ function readTurnDurationForMetric(
     }
     return {}
   }
-  const resolved = resolveTurnDuration(turn, turn.items, [])
-  if (resolved.durationMs !== undefined && resolved.source !== 'none') {
+  const itemDurationsMs = collectItemMeasuredDurationsMs(turn)
+  const resolved = resolveTurnDuration(turn, turn.items, itemDurationsMs)
+  if (resolved.durationMs !== undefined && resolved.durationMs > 0 && resolved.source !== 'none') {
     return { durationMs: resolved.durationMs, source: resolved.source }
+  }
+  const spanMs = collectTurnTimestampSpanMs(turn)
+  if (spanMs !== undefined && spanMs > 0) {
+    return { durationMs: spanMs, source: 'estimated' }
   }
   return {}
 }
@@ -225,18 +298,20 @@ export function deriveComposerStatusMetrics(
 
   const activeTurn = active(chat)
   const isStreaming = Boolean(activeTurn)
-  const targetTurn = activeTurn ?? turns[turns.length - 1]
 
-  const durationInfo = targetTurn
-    ? readTurnDurationForMetric(targetTurn, Boolean(activeTurn), nowMs, options?.liveObservation)
-    : {}
-
+  let turnDurationMs: number | undefined
+  let turnDurationSource: ComposerStatusMetricSource | undefined
   let outputTokensPerSec: number | undefined
   let outputRateSource: ComposerStatusMetricSource | undefined
   let latestTurnOutputTokens: number | undefined
-  let latestTurnDurationMs = durationInfo.durationMs
+  let latestTurnDurationMs: number | undefined
 
   if (activeTurn) {
+    const durationInfo = readTurnDurationForMetric(activeTurn, true, nowMs, options?.liveObservation)
+    turnDurationMs = durationInfo.durationMs
+    turnDurationSource = durationInfo.source
+    latestTurnDurationMs = durationInfo.durationMs
+
     const out = readTurnOutputTokens(activeTurn)
     latestTurnOutputTokens = out.tokens
     const obs = options?.liveObservation
@@ -250,19 +325,26 @@ export function deriveComposerStatusMetrics(
       outputRateSource = out.source === 'measured' ? 'live' : 'estimated'
     }
   } else {
-    // Walk backward from the latest turn to find the most recent turn with real output + duration.
+    // Walk backward from the latest completed turn to resolve real historical duration & throughput.
     for (let i = turns.length - 1; i >= 0; i -= 1) {
       const turn = turns[i]!
-      const out = readTurnOutputTokens(turn)
       const dur = readTurnDurationForMetric(turn, false, nowMs)
-      if (out.tokens && out.tokens > 0 && dur.durationMs !== undefined && dur.durationMs >= MIN_RATE_ELAPSED_MS) {
-        outputTokensPerSec = out.tokens / (dur.durationMs / 1000)
-        outputRateSource = out.source === 'measured' && dur.source === 'measured' ? 'measured' : 'estimated'
-        latestTurnOutputTokens = out.tokens
-        latestTurnDurationMs = latestTurnDurationMs ?? dur.durationMs
-        break
+      if (turnDurationMs === undefined && dur.durationMs !== undefined && dur.durationMs > 0) {
+        turnDurationMs = dur.durationMs
+        turnDurationSource = dur.source
       }
+      if (outputTokensPerSec === undefined && dur.durationMs !== undefined && dur.durationMs >= MIN_RATE_ELAPSED_MS) {
+        const out = readTurnOutputTokens(turn)
+        if (out.tokens && out.tokens > 0) {
+          outputTokensPerSec = out.tokens / (dur.durationMs / 1000)
+          outputRateSource = out.source === 'measured' && dur.source === 'measured' ? 'measured' : 'estimated'
+          latestTurnOutputTokens = out.tokens
+          latestTurnDurationMs = dur.durationMs
+        }
+      }
+      if (turnDurationMs !== undefined && outputTokensPerSec !== undefined) break
     }
+    latestTurnDurationMs = latestTurnDurationMs ?? turnDurationMs
   }
 
   const measuredUsage = aggregateMeasuredUsage(chat, turns)
@@ -287,8 +369,8 @@ export function deriveComposerStatusMetrics(
     isStreaming,
     ...(outputTokensPerSec !== undefined ? { outputTokensPerSec } : {}),
     ...(outputRateSource !== undefined ? { outputRateSource } : {}),
-    ...(durationInfo.durationMs !== undefined ? { turnDurationMs: durationInfo.durationMs } : {}),
-    ...(durationInfo.source !== undefined ? { turnDurationSource: durationInfo.source } : {}),
+    ...(turnDurationMs !== undefined ? { turnDurationMs } : {}),
+    ...(turnDurationSource !== undefined ? { turnDurationSource } : {}),
     ...(measuredUsage?.inputTokens !== undefined ? { inputTokens: measuredUsage.inputTokens } : {}),
     ...(measuredUsage?.outputTokens !== undefined ? { outputTokens: measuredUsage.outputTokens } : {}),
     ...(measuredUsage?.cachedInputTokens !== undefined ? { cachedInputTokens: measuredUsage.cachedInputTokens } : {}),
