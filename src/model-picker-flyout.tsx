@@ -1,6 +1,7 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'cordisx/react'
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'cordisx/react'
 
 const FLYOUT_GAP = 6
+const TOOLTIP_GAP = 6
 const VIEWPORT_EDGE = 8
 
 export type SearchableMenuProviderSibling = {
@@ -100,10 +101,21 @@ function useAnchoredSideFlyout(input: {
   readonly menuContainer: HTMLElement | null
   readonly itemCount: number
   readonly ignorePointerSelector?: string
+  readonly alignVertical?: 'top' | 'center'
+  readonly orientation?: 'vertical' | 'horizontal'
   readonly focusOnOpen: boolean
   readonly onClose: (restoreFocus: boolean) => void
 }) {
-  const { anchorEl, menuContainer, itemCount, ignorePointerSelector, focusOnOpen, onClose } = input
+  const {
+    anchorEl,
+    menuContainer,
+    itemCount,
+    ignorePointerSelector,
+    alignVertical = 'top',
+    orientation = 'vertical',
+    focusOnOpen,
+    onClose,
+  } = input
   const flyoutRef = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<FlyoutPosition>({ left: 0, top: 0, side: 'right', ready: false })
   const latestOnClose = useRef(onClose)
@@ -153,7 +165,10 @@ function useAnchoredSideFlyout(input: {
       }
 
       const maxTop = Math.max(VIEWPORT_EDGE, viewportHeight - flyoutRect.height - VIEWPORT_EDGE)
-      const top = Math.min(Math.max(VIEWPORT_EDGE, rowRect.top - 4), maxTop)
+      const desiredTop = alignVertical === 'center'
+        ? rowRect.top + (rowRect.height - flyoutRect.height) / 2
+        : rowRect.top - 4
+      const top = Math.min(Math.max(VIEWPORT_EDGE, desiredTop), maxTop)
 
       setPos({
         left: Math.round(left * 2) / 2,
@@ -170,7 +185,7 @@ function useAnchoredSideFlyout(input: {
       view.removeEventListener('resize', updatePosition)
       doc.removeEventListener('scroll', updatePosition, true)
     }
-  }, [anchorEl, menuContainer, itemCount])
+  }, [anchorEl, menuContainer, itemCount, alignVertical])
 
   useEffect(() => {
     if (!focusOnOpen) return
@@ -216,7 +231,7 @@ function useAnchoredSideFlyout(input: {
   }, [anchorEl, ignorePointerSelector])
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'ArrowLeft') {
+    if (orientation === 'vertical' && event.key === 'ArrowLeft') {
       event.preventDefault()
       event.stopPropagation()
       onClose(true)
@@ -227,9 +242,11 @@ function useAnchoredSideFlyout(input: {
     )
     if (items.length === 0) return
     const index = items.indexOf(document.activeElement as HTMLButtonElement)
-    const next = event.key === 'ArrowDown'
+    const nextKey = orientation === 'horizontal' ? 'ArrowRight' : 'ArrowDown'
+    const prevKey = orientation === 'horizontal' ? 'ArrowLeft' : 'ArrowUp'
+    const next = event.key === nextKey
       ? items[(index + 1 + items.length) % items.length]
-      : event.key === 'ArrowUp'
+      : event.key === prevKey
       ? items[(index - 1 + items.length) % items.length]
       : event.key === 'Home'
       ? items[0]
@@ -244,6 +261,17 @@ function useAnchoredSideFlyout(input: {
   }
 
   return { flyoutRef, pos, handleKeyDown }
+}
+
+type ProviderTooltipState = {
+  readonly sibling: SearchableMenuProviderSibling
+  readonly anchor: HTMLButtonElement
+}
+
+type ProviderTooltipPosition = {
+  readonly left: number
+  readonly top: number
+  readonly placement: 'top' | 'bottom'
 }
 
 export function ModelProviderFlyout({
@@ -266,48 +294,147 @@ export function ModelProviderFlyout({
     menuContainer,
     itemCount: siblings.length,
     ignorePointerSelector: '.cx-model-action-expand',
+    alignVertical: 'center',
+    orientation: 'horizontal',
     focusOnOpen: true,
     onClose,
   })
+  const tooltipId = `cx-provider-tip-${useId().replace(/:/gu, '')}`
+  const tooltipRef = useRef<HTMLDivElement>(null)
+  const [activeTip, setActiveTip] = useState<ProviderTooltipState | null>(null)
+  const [tooltipPos, setTooltipPos] = useState<ProviderTooltipPosition | null>(null)
+
+  const siblingKey = siblings.map(sibling => sibling.id).join('\0')
+
+  useEffect(() => {
+    setActiveTip(null)
+    setTooltipPos(null)
+  }, [anchorRow, siblingKey])
+
+  useLayoutEffect(() => {
+    if (!activeTip || !pos.ready) {
+      setTooltipPos(null)
+      return
+    }
+    const tipEl = tooltipRef.current
+    const anchor = activeTip.anchor
+    if (!tipEl || !anchor.isConnected) {
+      setTooltipPos(null)
+      return
+    }
+    const doc = anchor.ownerDocument
+    const view = doc.defaultView
+    if (!view) return
+
+    const updateTooltip = () => {
+      if (!anchor.isConnected) {
+        setTooltipPos(null)
+        return
+      }
+      const anchorRect = anchor.getBoundingClientRect()
+      const tipRect = tipEl.getBoundingClientRect()
+      const viewportWidth = view.innerWidth || doc.documentElement.clientWidth
+      const viewportHeight = view.innerHeight || doc.documentElement.clientHeight
+
+      const aboveTop = anchorRect.top - tipRect.height - TOOLTIP_GAP
+      const belowTop = anchorRect.bottom + TOOLTIP_GAP
+      const placement: 'top' | 'bottom' = aboveTop >= VIEWPORT_EDGE ? 'top' : 'bottom'
+      const rawTop = placement === 'top'
+        ? aboveTop
+        : Math.min(belowTop, Math.max(VIEWPORT_EDGE, viewportHeight - tipRect.height - VIEWPORT_EDGE))
+      const centeredLeft = anchorRect.left + (anchorRect.width - tipRect.width) / 2
+      const maxLeft = Math.max(VIEWPORT_EDGE, viewportWidth - tipRect.width - VIEWPORT_EDGE)
+      const left = Math.min(Math.max(VIEWPORT_EDGE, centeredLeft), maxLeft)
+
+      setTooltipPos({
+        left: Math.round(left * 2) / 2,
+        top: Math.round(rawTop * 2) / 2,
+        placement,
+      })
+    }
+
+    updateTooltip()
+    view.addEventListener('resize', updateTooltip)
+    doc.addEventListener('scroll', updateTooltip, true)
+    return () => {
+      view.removeEventListener('resize', updateTooltip)
+      doc.removeEventListener('scroll', updateTooltip, true)
+    }
+  }, [activeTip, pos.ready, pos.left, pos.top])
 
   return (
-    <div
-      ref={flyoutRef}
-      className='cx-model-provider-flyout'
-      role='menu'
-      aria-label={ariaLabel}
-      data-flyout-kind='providers'
-      data-flyout-side={pos.side}
-      style={{
-        left: `${pos.left}px`,
-        top: `${pos.top}px`,
-        visibility: pos.ready ? 'visible' : 'hidden',
-      }}
-      onKeyDown={handleKeyDown}
-      onClick={event => event.stopPropagation()}
-      onPointerDown={event => event.stopPropagation()}
-    >
-      {siblings.map(sibling => (
-        <button
-          key={sibling.id}
-          type='button'
-          role='menuitemradio'
-          aria-checked={sibling.current === true}
-          data-selected={sibling.current ? 'true' : undefined}
-          data-provider-id={sibling.serviceId}
-          data-flyout-focusable='true'
-          className='cx-model-provider-flyout-item'
-          title={sibling.meta ? `${sibling.label} · ${sibling.meta}` : sibling.label}
-          onClick={() => onSelectSibling(sibling)}
+    <>
+      <div
+        ref={flyoutRef}
+        className='cx-model-provider-flyout cx-model-provider-strip'
+        role='menu'
+        aria-orientation='horizontal'
+        aria-label={ariaLabel}
+        data-flyout-kind='providers'
+        data-flyout-side={pos.side}
+        style={{
+          left: `${pos.left}px`,
+          top: `${pos.top}px`,
+          visibility: pos.ready ? 'visible' : 'hidden',
+        }}
+        onKeyDown={handleKeyDown}
+        onClick={event => event.stopPropagation()}
+        onPointerDown={event => event.stopPropagation()}
+        onMouseLeave={() => setActiveTip(null)}
+      >
+        {siblings.map(sibling => {
+          const accessibleName = sibling.meta ? `${sibling.label} · ${sibling.meta}` : sibling.label
+          const isTipActive = activeTip?.sibling.id === sibling.id
+          return (
+            <button
+              key={sibling.id}
+              type='button'
+              role='menuitemradio'
+              aria-checked={sibling.current === true}
+              aria-label={accessibleName}
+              aria-describedby={isTipActive && pos.ready ? tooltipId : undefined}
+              data-selected={sibling.current ? 'true' : undefined}
+              data-provider-id={sibling.serviceId}
+              data-flyout-focusable='true'
+              className='cx-model-provider-flyout-item'
+              onMouseEnter={event => setActiveTip({ sibling, anchor: event.currentTarget })}
+              onMouseLeave={event => {
+                const target = event.currentTarget
+                setActiveTip(current => (current?.anchor === target ? null : current))
+              }}
+              onFocus={event => setActiveTip({ sibling, anchor: event.currentTarget })}
+              onBlur={event => {
+                const target = event.currentTarget
+                setActiveTip(current => (current?.anchor === target ? null : current))
+              }}
+              onClick={() => onSelectSibling(sibling)}
+            >
+              <span className='cx-model-provider-flyout-leading' aria-hidden='true'>
+                {sibling.leading}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+
+      {activeTip && pos.ready && (
+        <div
+          ref={tooltipRef}
+          id={tooltipId}
+          role='tooltip'
+          className='cx-model-provider-tooltip'
+          data-provider-id={activeTip.sibling.serviceId}
+          data-placement={tooltipPos?.placement ?? 'top'}
+          data-positioned={tooltipPos ? 'true' : undefined}
+          style={tooltipPos
+            ? { left: `${tooltipPos.left}px`, top: `${tooltipPos.top}px` }
+            : { left: '0px', top: '0px' }}
         >
-          <span className='cx-model-provider-flyout-leading' aria-hidden='true'>
-            {sibling.leading}
-          </span>
-          <span className='cx-model-provider-flyout-label'>{sibling.label}</span>
-          {sibling.meta && <span className='cx-model-provider-flyout-meta'>{sibling.meta}</span>}
-        </button>
-      ))}
-    </div>
+          <span className='cx-model-provider-tooltip-label'>{activeTip.sibling.label}</span>
+          {activeTip.sibling.meta && <span className='cx-model-provider-tooltip-meta'>{activeTip.sibling.meta}</span>}
+        </div>
+      )}
+    </>
   )
 }
 

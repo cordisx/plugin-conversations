@@ -33,41 +33,31 @@ async function buildChromeHarness(workDir) {
 export const Button = ({ children, variant, presentation, ...rest }) => (
   <button type='button' data-variant={variant} data-presentation={presentation} {...rest}>{children}</button>
 )
-export const Icon = ({ name, className, ...rest }) => {
-  if (name === 'search') {
-    return (
-      <svg className={className} viewBox='0 0 16 16' fill='none' {...rest}>
-        <circle cx='7' cy='7' r='4.5' stroke='currentColor' strokeWidth='1.5' />
-        <path d='M10.5 10.5L13.5 13.5' stroke='currentColor' strokeWidth='1.5' strokeLinecap='round' />
-      </svg>
-    )
-  }
-  if (name === 'host:close') {
-    return (
-      <svg className={className} viewBox='0 0 16 16' fill='none' {...rest}>
-        <path d='M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5' stroke='currentColor' strokeWidth='1.5' strokeLinecap='round' />
-      </svg>
-    )
-  }
-  if (name === 'host:review') {
-    return (
-      <svg className={className} data-host-icon-key='control.check' viewBox='0 0 16 16' fill='none' {...rest}>
-        <path d='M3.5 8.5L6.5 11.5L12.5 4.5' stroke='currentColor' strokeWidth='1.7' strokeLinecap='round' strokeLinejoin='round' />
-      </svg>
-    )
-  }
-  if (name === 'host:new') {
-    return (
-      <svg className={className} viewBox='0 0 16 16' fill='none' {...rest}>
-        <path d='M8 3.2V12.8M3.2 8H12.8' stroke='currentColor' strokeWidth='1.6' strokeLinecap='round' />
-      </svg>
-    )
-  }
-  return (
-    <svg className={className} viewBox='0 0 16 16' fill='none' {...rest}>
-      <circle cx='8' cy='8' r='5' stroke='currentColor' strokeWidth='1.4' />
-    </svg>
-  )
+const ICON_BODY = {
+  search: (<><circle cx='7' cy='7' r='4.5' stroke='currentColor' strokeWidth='1.5' /><path d='M10.5 10.5L13.5 13.5' stroke='currentColor' strokeWidth='1.5' strokeLinecap='round' /></>),
+  'host:close': (<path d='M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5' stroke='currentColor' strokeWidth='1.5' strokeLinecap='round' />),
+  'host:review': (<path d='M3.5 8.5L6.5 11.5L12.5 4.5' stroke='currentColor' strokeWidth='1.7' strokeLinecap='round' strokeLinejoin='round' />),
+  'host:new': (<path d='M8 3.2V12.8M3.2 8H12.8' stroke='currentColor' strokeWidth='1.6' strokeLinecap='round' />),
+}
+export const Icon = ({ name, className, ...rest }) => (
+  <svg className={className} data-host-icon-key={name === 'host:review' ? 'control.check' : undefined} viewBox='0 0 16 16' fill='none' {...rest}>
+    {ICON_BODY[name] ?? <circle cx='8' cy='8' r='5' stroke='currentColor' strokeWidth='1.4' />}
+  </svg>
+)
+export const BrandIcon = ({ kind, id, className = 'cx-brand-icon', size = 16 }) => {
+  const key = String(id ?? '').toLowerCase()
+  const body = kind === 'provider'
+    ? key.includes('aiden')
+      ? (<><rect x='2' y='2.5' width='12' height='11' rx='3' stroke='#5aa9e5' strokeWidth='1.4' /><circle cx='6' cy='8' r='1.2' fill='#5aa9e5' /><circle cx='10' cy='8' r='1.2' fill='#5aa9e5' /></>)
+      : key.includes('traex')
+      ? (<><path d='M3 4H13M8 4V12.5' stroke='#34c78a' strokeWidth='1.7' strokeLinecap='round' /><circle cx='12' cy='11.5' r='1.5' fill='#34c78a' /></>)
+      : (<><path d='M8 1.8L10 6L14.2 8L10 10L8 14.2L6 10L1.8 8L6 6L8 1.8Z' stroke='#a87ffb' strokeWidth='1.35' strokeLinejoin='round' /><circle cx='8' cy='8' r='1.4' fill='#a87ffb' /></>)
+    : key.includes('gpt')
+    ? (<><circle cx='8' cy='8' r='5.4' stroke='currentColor' strokeWidth='1.35' /><path d='M8 4.2V11.8M4.7 6.1L11.3 9.9M11.3 6.1L4.7 9.9' stroke='currentColor' strokeWidth='1.15' strokeLinecap='round' /></>)
+    : key.includes('gemini')
+    ? (<path d='M8 2.2C8.7 5.4 10.6 7.3 13.8 8C10.6 8.7 8.7 10.6 8 13.8C7.3 10.6 5.4 8.7 2.2 8C5.4 7.3 7.3 5.4 8 2.2Z' stroke='currentColor' strokeWidth='1.3' strokeLinejoin='round' />)
+    : (<rect x='3' y='3' width='10' height='10' rx='2.5' stroke='currentColor' strokeWidth='1.35' />)
+  return <svg className={className} width={size} height={size} data-brand-kind={kind} data-brand-id={id ?? ''} aria-hidden='true' viewBox='0 0 16 16' fill='none'>{body}</svg>
 }
 `,
     'utf8',
@@ -120,6 +110,7 @@ const AIDEN_MODELS = [
 const TRAEX_MODELS = [
   makeFmModel('fm-traex', TRAEX_PREFIX, 'gpt-6.1-sol'),
   makeFmModel('fm-traex', TRAEX_PREFIX, 'gpt-6.1-terra'),
+  makeFmModel('fm-traex', TRAEX_PREFIX, 'gemini-4-neon'),
 ]
 
 const AGY_GEMINI = {
@@ -418,6 +409,7 @@ async function launchChromeCdp(chromeBin, userDataDir, url) {
 
   await send('Runtime.enable')
   await send('Page.enable')
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true })
   await send('Emulation.setDeviceMetricsOverride', {
     width: 820,
     height: 620,
@@ -548,10 +540,27 @@ test(
           searchInputBorderLeft: inputStyle.borderLeftWidth,
           selectedCheckEl: Boolean(selectedOption?.querySelector('.cx-option-check, .cx-model-option-check, [data-host-icon-key="control.check"]')),
           selectedSvgCount: selectedOption?.querySelectorAll('svg').length ?? 0,
-          expandByModel: Object.fromEntries(rows.map(row => [
-            row.querySelector('.cx-model-option-name')?.textContent,
-            Boolean(row.querySelector('.cx-model-action-expand')),
-          ])),
+          expandByModel: Object.fromEntries(rows.map(row => {
+            const btn = row.querySelector('.cx-model-action-expand')
+            const svg = btn?.querySelector('svg')
+            const style = btn ? getComputedStyle(btn) : null
+            return [
+              row.querySelector('.cx-model-option-name')?.textContent,
+              btn
+                ? {
+                  present: true,
+                  selectedRow: row.getAttribute('data-selected') === 'true',
+                  ariaLabel: btn.getAttribute('aria-label'),
+                  providerId: btn.getAttribute('data-provider-id'),
+                  brandKind: svg?.getAttribute('data-brand-kind'),
+                  brandId: svg?.getAttribute('data-brand-id'),
+                  hasChevronPath: Boolean(btn.querySelector('path[d="M6 4L10 8L6 12"]')),
+                  display: style?.display,
+                  opacity: Number(style?.opacity ?? 0),
+                }
+                : { present: false, selectedRow: row.getAttribute('data-selected') === 'true' },
+            ]
+          })),
         }
       })()`)
 
@@ -585,11 +594,26 @@ test(
       assert.equal(geometry.selectedCheckEl, false, 'selected row must have NO checkmark element on the right')
       assert.equal(geometry.selectedSvgCount, 1, 'selected option button must contain only its leading icon SVG')
 
-      // Expand button appears for multi-provider models and is omitted for single-provider models.
-      assert.equal(geometry.expandByModel['gpt-6.1-sol'], true)
-      assert.equal(geometry.expandByModel['gpt-6.1-terra'], true)
-      assert.equal(geometry.expandByModel['gemini-4-neon'], true)
-      assert.equal(geometry.expandByModel['unique-local-v1'], false)
+      // Provider icon switcher appears visibly on BOTH selected (gpt-6.1-terra) AND unselected (gpt-6.1-sol, gemini-4-neon) multi-provider rows with NO > chevron!
+      for (
+        const [modelName, expectSelected] of [
+          ['gpt-6.1-terra', true],
+          ['gpt-6.1-sol', false],
+          ['gemini-4-neon', false],
+        ]
+      ) {
+        const entry = geometry.expandByModel[modelName]
+        assert.equal(entry.present, true, `${modelName} must show provider icon switcher`)
+        assert.equal(entry.selectedRow, expectSelected, `${modelName} selected state mismatch`)
+        assert.equal(entry.ariaLabel, '切换同名模型服务商')
+        assert.equal(entry.providerId, 'fm-aiden')
+        assert.equal(entry.brandKind, 'provider', `${modelName} trigger must render ProviderGlyph`)
+        assert.equal(entry.brandId, 'fm-aiden')
+        assert.equal(entry.hasChevronPath, false, `${modelName} trigger must NOT render > expand chevron`)
+        assert.notEqual(entry.display, 'none', `${modelName} trigger must be visible without hover`)
+        assert.ok(entry.opacity >= 0.8, `${modelName} provider icon must be clearly visible (opacity=${entry.opacity})`)
+      }
+      assert.equal(geometry.expandByModel['unique-local-v1'].present, false)
 
       // 2. Pin unique-local-v1 -> immediately sorts to top (index 0) and persists!
       const afterPin = await cdp.evalJson(`(async () => {
@@ -697,43 +721,198 @@ test(
       assert.equal(afterUnhide.hasHiddenEntry, false)
       assert.equal(afterUnhide.hasHiddenFlyout, false)
 
-      // 4. Open cross-provider switcher flyout on gpt-6.1-sol -> verify right-side strip, Escape dismissal, and switching!
+      // 4. Open horizontal icon-only cross-provider strip on unselected gemini-4-neon (3 providers: Aiden, TraeX, AGY),
+      //    verify single-row flex layout, zero visible text inside strip, active styling, tooltip on focus/hover,
+      //    and verify selected row (gpt-6.1-terra) also opens the horizontal strip cleanly!
       const flyoutOpen = await cdp.evalJson(`(async () => {
         const list = document.querySelector('.cx-searchable-list')
         list.scrollTop = 0
         await new Promise(r => setTimeout(r, 40))
-        const solRow = [...document.querySelectorAll('.cx-model-option-row')].find(
-          r => r.querySelector('.cx-model-option-name')?.textContent === 'gpt-6.1-sol',
+
+        // First verify the currently SELECTED row (gpt-6.1-terra) opens its horizontal strip cleanly.
+        const selectedRow = [...document.querySelectorAll('.cx-model-option-row')].find(
+          r => r.querySelector('.cx-model-option-name')?.textContent === 'gpt-6.1-terra',
         )
-        solRow.querySelector('.cx-model-action-expand').click()
+        selectedRow.querySelector('.cx-model-action-expand').click()
         await new Promise(r => setTimeout(r, 80))
+        const selectedFlyout = document.querySelector('.cx-model-provider-flyout[data-flyout-kind="providers"]')
+        const selectedStripCount = selectedFlyout?.querySelectorAll('.cx-model-provider-flyout-item').length ?? 0
+
+        // Now open the horizontal strip on UNSELECTED gemini-4-neon (3 providers: fm-aiden, fm-traex, agy-local).
+        const geminiRow = [...document.querySelectorAll('.cx-model-option-row')].find(
+          r => r.querySelector('.cx-model-option-name')?.textContent === 'gemini-4-neon',
+        )
+        geminiRow.querySelector('.cx-model-action-expand').click()
+        await new Promise(r => setTimeout(r, 90))
         const flyout = document.querySelector('.cx-model-provider-flyout[data-flyout-kind="providers"]')
         const menuRect = document.querySelector('.cx-model-menu').getBoundingClientRect()
         const flyoutRect = flyout.getBoundingClientRect()
-        const items = [...flyout.querySelectorAll('.cx-model-provider-flyout-item')].map(btn => ({
-          providerId: btn.getAttribute('data-provider-id'),
-          label: btn.querySelector('.cx-model-provider-flyout-label')?.textContent,
-          selected: btn.getAttribute('data-selected') === 'true',
-        }))
+        const flyoutStyle = getComputedStyle(flyout)
+        const btns = [...flyout.querySelectorAll('.cx-model-provider-flyout-item')]
+        const items = btns.map(btn => {
+          const rect = btn.getBoundingClientRect()
+          const style = getComputedStyle(btn)
+          const svg = btn.querySelector('svg')
+          return {
+            providerId: btn.getAttribute('data-provider-id'),
+            ariaLabel: btn.getAttribute('aria-label'),
+            textContent: btn.textContent.trim(),
+            selected: btn.getAttribute('data-selected') === 'true',
+            ariaChecked: btn.getAttribute('aria-checked'),
+            hasBrandSvg: svg?.getAttribute('data-brand-kind') === 'provider',
+            top: rect.top,
+            centerY: rect.top + rect.height / 2,
+            left: rect.left,
+            width: rect.width,
+            height: rect.height,
+            bgColor: style.backgroundColor,
+          }
+        })
+
+        // Initial focused tooltip (Aiden)
+        const initialTip = document.querySelector('.cx-model-provider-tooltip[role="tooltip"]')
+        const initialTipText = initialTip?.textContent?.trim() ?? ''
+
+        // Move focus horizontally via ArrowRight to TraeX, then focus AGY to verify keyboard tooltip tracking.
+        flyout.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+        await new Promise(r => setTimeout(r, 60))
+        const arrowTip = document.querySelector('.cx-model-provider-tooltip[role="tooltip"]')
+        const arrowTipText = arrowTip?.textContent?.trim() ?? ''
+
+        const agyBtn = flyout.querySelector('.cx-model-provider-flyout-item[data-provider-id="agy-local"]')
+        const agyRect = agyBtn.getBoundingClientRect()
+        agyBtn.focus()
+        await new Promise(r => setTimeout(r, 70))
+        const agyTip = document.querySelector('.cx-model-provider-tooltip[role="tooltip"]')
+        const agyTipRect = agyTip?.getBoundingClientRect()
+        const agyTipStyle = agyTip ? getComputedStyle(agyTip) : null
+        const traexBtn = flyout.querySelector('.cx-model-provider-flyout-item[data-provider-id="fm-traex"]')
+        const traexRect = traexBtn.getBoundingClientRect()
+
         return {
+          selectedRowIsSelected: selectedRow.getAttribute('data-selected') === 'true',
+          selectedStripCount,
+          geminiRowIsSelected: geminiRow.getAttribute('data-selected') === 'true',
           side: flyout.getAttribute('data-flyout-side'),
+          flexDirection: flyoutStyle.flexDirection,
+          flyoutText: flyout.textContent.trim(),
           flyoutLeft: flyoutRect.left,
           menuRight: menuRect.right,
           items,
+          initialTipText,
+          arrowTipText,
+          agyCenter: { x: agyRect.left + agyRect.width / 2, y: agyRect.top + agyRect.height / 2 },
+          traexCenter: { x: traexRect.left + traexRect.width / 2, y: traexRect.top + traexRect.height / 2 },
+          agyTipText: agyTip?.textContent?.trim() ?? '',
+          agyTipVisible: agyTipStyle?.visibility === 'visible',
+          agyTipInViewport: Boolean(
+            agyTipRect
+              && agyTipRect.left >= 0
+              && agyTipRect.right <= window.innerWidth
+              && agyTipRect.top >= 0
+              && agyTipRect.bottom <= window.innerHeight,
+          ),
         }
       })()`)
 
+      // Verify real pointer hover moves the tooltip cleanly to the hovered provider icon!
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x: flyoutOpen.traexCenter.x,
+        y: flyoutOpen.traexCenter.y,
+      })
+      const hoverTip = await cdp.evalJson(`(async () => {
+        await new Promise(r => setTimeout(r, 60))
+        const tip = document.querySelector('.cx-model-provider-tooltip[role="tooltip"]')
+        return {
+          text: tip?.textContent?.trim() ?? '',
+          visible: tip ? getComputedStyle(tip).visibility === 'visible' : false,
+        }
+      })()`)
+      assert.equal(hoverTip.text, 'TraeX（fakemodel）', 'pointer hover must show hovered provider tooltip')
+      assert.equal(hoverTip.visible, true)
+
+      // Move pointer back onto AGY so Retina screenshots show AGY · Antigravity tooltip cleanly.
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x: flyoutOpen.agyCenter.x,
+        y: flyoutOpen.agyCenter.y,
+      })
+      await cdp.evalJson(`new Promise(r => setTimeout(r, 60))`)
+
+      assert.equal(flyoutOpen.selectedRowIsSelected, true)
+      assert.equal(flyoutOpen.selectedStripCount, 2, 'selected row must open its horizontal provider strip')
+      assert.equal(flyoutOpen.geminiRowIsSelected, false, 'gemini-4-neon is unselected when opening its strip')
       assert.equal(flyoutOpen.side, 'right')
-      assert.ok(flyoutOpen.flyoutLeft >= flyoutOpen.menuRight, 'provider flyout must appear to the right of menu')
-      assert.deepEqual(flyoutOpen.items, [
-        { providerId: 'fm-aiden', label: 'Aiden（fakemodel）', selected: true },
-        { providerId: 'fm-traex', label: 'TraeX（fakemodel）', selected: false },
-      ])
+      assert.equal(flyoutOpen.flexDirection, 'row', 'provider flyout must be single-row horizontal flex')
+      assert.equal(flyoutOpen.flyoutText, '', 'provider strip must render icon-only buttons with zero visible text')
+      assert.ok(flyoutOpen.flyoutLeft >= flyoutOpen.menuRight, 'provider strip must appear to the right of menu')
+      assert.equal(flyoutOpen.items.length, 3)
+      assert.deepEqual(
+        flyoutOpen.items.map(item => ({
+          providerId: item.providerId,
+          ariaLabel: item.ariaLabel,
+          textContent: item.textContent,
+          selected: item.selected,
+          hasBrandSvg: item.hasBrandSvg,
+        })),
+        [
+          {
+            providerId: 'fm-aiden',
+            ariaLabel: 'Aiden（fakemodel）',
+            textContent: '',
+            selected: true,
+            hasBrandSvg: true,
+          },
+          {
+            providerId: 'fm-traex',
+            ariaLabel: 'TraeX（fakemodel）',
+            textContent: '',
+            selected: false,
+            hasBrandSvg: true,
+          },
+          {
+            providerId: 'agy-local',
+            ariaLabel: 'AGY · Antigravity',
+            textContent: '',
+            selected: false,
+            hasBrandSvg: true,
+          },
+        ],
+      )
+      // Every provider button in the horizontal strip must share the exact same top & centerY within 1px!
+      const refTop = flyoutOpen.items[0].top
+      const refCenterY = flyoutOpen.items[0].centerY
+      for (let i = 1; i < flyoutOpen.items.length; i += 1) {
+        assert.ok(
+          Math.abs(flyoutOpen.items[i].top - refTop) <= 1,
+          `strip item ${i} top (${flyoutOpen.items[i].top}) must match item 0 top (${refTop})`,
+        )
+        assert.ok(
+          Math.abs(flyoutOpen.items[i].centerY - refCenterY) <= 1,
+          `strip item ${i} centerY (${flyoutOpen.items[i].centerY}) must match item 0 centerY (${refCenterY})`,
+        )
+        assert.ok(
+          flyoutOpen.items[i].left > flyoutOpen.items[i - 1].left,
+          `strip item ${i} must sit strictly to the right of item ${i - 1}`,
+        )
+      }
+      assert.notEqual(
+        flyoutOpen.items[0].bgColor,
+        flyoutOpen.items[1].bgColor,
+        'active provider icon must have distinct highlight background',
+      )
+      assert.equal(flyoutOpen.initialTipText, 'Aiden（fakemodel）')
+      assert.equal(flyoutOpen.arrowTipText, 'TraeX（fakemodel）')
+      assert.ok(flyoutOpen.agyTipText.includes('AGY'), `expected AGY in tooltip, got ${flyoutOpen.agyTipText}`)
+      assert.ok(flyoutOpen.agyTipText.includes('Antigravity'))
+      assert.equal(flyoutOpen.agyTipVisible, true, 'hovered/focused provider tooltip must be visible')
+      assert.equal(flyoutOpen.agyTipInViewport, true, 'provider tooltip must stay inside viewport without clipping')
 
       if (shotDir) {
-        await cdp.screenshot(path.join(shotDir, 'model-picker-provider-flyout-dark.png'))
-        await cdp.evalJson(`window.__SET_THEME__('light'); new Promise(r => setTimeout(r, 60))`)
-        await cdp.screenshot(path.join(shotDir, 'model-picker-provider-flyout-light.png'))
+        await cdp.screenshot(path.join(shotDir, 'model-picker-provider-strip-dark.png'))
+        await cdp.evalJson(`window.__SET_THEME__('light'); new Promise(r => setTimeout(r, 80))`)
+        await cdp.screenshot(path.join(shotDir, 'model-picker-provider-strip-light.png'))
         await cdp.evalJson(`window.__SET_THEME__('dark'); new Promise(r => setTimeout(r, 60))`)
       }
 
@@ -743,13 +922,15 @@ test(
         await new Promise(r => setTimeout(r, 60))
         return {
           hasFlyout: Boolean(document.querySelector('.cx-model-provider-flyout')),
+          hasTooltip: Boolean(document.querySelector('.cx-model-provider-tooltip')),
           hasDialog: Boolean(document.querySelector('[role="dialog"][aria-label="提供方和模型"]')),
         }
       })()`)
-      assert.equal(afterEsc.hasFlyout, false, 'Escape must dismiss provider flyout')
+      assert.equal(afterEsc.hasFlyout, false, 'Escape must dismiss provider strip')
+      assert.equal(afterEsc.hasTooltip, false, 'Escape must also dismiss provider tooltip')
       assert.equal(afterEsc.hasDialog, true, 'first Escape must keep model picker open')
 
-      // Re-open flyout on gpt-6.1-sol and click TraeX（fakemodel） -> switches BOTH provider and model!
+      // Re-open strip on unselected gpt-6.1-sol and click TraeX icon -> switches BOTH provider and model immediately!
       const afterSwitch = await cdp.evalJson(`(async () => {
         const solRow = [...document.querySelectorAll('.cx-model-option-row')].find(
           r => r.querySelector('.cx-model-option-name')?.textContent === 'gpt-6.1-sol',
@@ -765,7 +946,7 @@ test(
         }
       })()`)
 
-      assert.equal(afterSwitch.hasDialog, false, 'selecting provider in flyout must close model picker')
+      assert.equal(afterSwitch.hasDialog, false, 'selecting provider in strip must close model picker')
       assert.equal(afterSwitch.hasFlyout, false)
       assert.equal(afterSwitch.state.selection.providerId, 'fm-traex')
       assert.ok(afterSwitch.state.selection.modelId.includes('/traex/'))

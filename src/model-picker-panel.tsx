@@ -233,7 +233,10 @@ export function ModelMenuListPanel({
       >
         {filteredItems.map(item => {
           const hasSiblings = (item.providerSiblings?.length ?? 0) >= 2
-          const hasActions = Boolean(item.onTogglePin || item.onToggleHide || hasSiblings)
+          const currentProviderSibling = hasSiblings
+            ? (item.providerSiblings?.find(sibling => sibling.current) ?? item.providerSiblings?.[0])
+            : undefined
+          const hasActions = Boolean(item.onTogglePin || item.onToggleHide || (hasSiblings && currentProviderSibling))
           const isFlyoutOpen = activeFlyout?.kind === 'providers' && activeFlyout.itemId === item.id
           return (
             <div
@@ -310,16 +313,19 @@ export function ModelMenuListPanel({
                       <HideGlyph hidden={false} />
                     </button>
                   )}
-                  {hasSiblings && (
+                  {hasSiblings && currentProviderSibling && (
                     <button
                       type='button'
                       className='cx-model-action-btn cx-model-action-expand'
                       data-action='expand'
+                      data-provider-id={currentProviderSibling.serviceId}
                       data-active={isFlyoutOpen ? 'true' : undefined}
                       aria-haspopup='menu'
                       aria-expanded={isFlyoutOpen}
                       aria-label={expandProvidersLabel}
-                      title={expandProvidersLabel}
+                      title={currentProviderSibling.meta
+                        ? `${currentProviderSibling.label} · ${currentProviderSibling.meta} — ${expandProvidersLabel}`
+                        : `${currentProviderSibling.label} — ${expandProvidersLabel}`}
                       onClick={event => {
                         event.stopPropagation()
                         setActiveFlyout(current =>
@@ -329,7 +335,9 @@ export function ModelMenuListPanel({
                         )
                       }}
                     >
-                      <ExpandChevronGlyph />
+                      <span className='cx-model-action-provider-icon' aria-hidden='true'>
+                        {currentProviderSibling.leading}
+                      </span>
                     </button>
                   )}
                 </div>

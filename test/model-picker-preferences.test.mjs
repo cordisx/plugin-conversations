@@ -295,4 +295,23 @@ test('model picker stylesheets adhere to CSS guardrails (zero !important, zero .
   }
   assert.match(actionsCss, /@media \(prefers-reduced-motion: reduce\)/u)
   assert.match(actionsCss, /@media \(pointer: coarse\)/u)
+  assert.match(actionsCss, /\.cx-model-provider-strip\s*\{[^}]*flex-direction:\s*row/u)
+  assert.match(actionsCss, /\.cx-model-provider-tooltip\s*\{[^}]*position:\s*fixed/u)
+})
+
+test('model picker panel & flyout render provider icons directly on rows and horizontal icon-only strip with tooltip', async () => {
+  const [panelSrc, flyoutSrc] = await Promise.all([
+    readFile(new URL('../src/model-picker-panel.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/model-picker-flyout.tsx', import.meta.url), 'utf8'),
+  ])
+  // Row switcher renders currentProviderSibling.leading instead of ExpandChevronGlyph.
+  assert.match(panelSrc, /cx-model-action-provider-icon/u)
+  assert.match(panelSrc, /currentProviderSibling\.leading/u)
+  const expandButtonMatch = /<button\b[\s\S]*?data-action='expand'[\s\S]*?<\/button>/u.exec(panelSrc)
+  assert.ok(expandButtonMatch, 'expected provider switcher button in model-picker-panel.tsx')
+  assert.doesNotMatch(expandButtonMatch[0], /ExpandChevronGlyph/u)
+  // Provider flyout is horizontal icon-only with accessible aria-label & fixed role="tooltip".
+  assert.match(flyoutSrc, /aria-orientation='horizontal'/u)
+  assert.match(flyoutSrc, /className='cx-model-provider-tooltip'/u)
+  assert.match(flyoutSrc, /role='tooltip'/u)
 })
