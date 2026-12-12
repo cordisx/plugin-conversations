@@ -476,7 +476,9 @@ test('Headless Chrome verifies / and $ skill autocomplete menus, keyboard insert
           count: options.length,
           sources: options.map(o => o.dataset.skillSource),
           scopes: options.map(o => o.dataset.skillScope),
-          workspaceBadges: document.querySelectorAll('.cx-skill-scope-pill').length,
+          workspaceBadges: document.querySelectorAll('.cx-skill-scope-pill[data-scope="workspace"]').length,
+          globalBadges: document.querySelectorAll('.cx-skill-scope-pill[data-scope="user"]').length,
+          lastRuntimeId: window.__lastSkillBridgeReq?.runtimeId ?? '',
           highlightedName: document.querySelector('.cx-skill-option[data-highlighted="true"] .cx-skill-option-name')?.textContent ?? '',
         }
       })()`)
@@ -487,6 +489,8 @@ test('Headless Chrome verifies / and $ skill autocomplete menus, keyboard insert
       assert.ok(slashMenu.sources.includes('.claude'))
       assert.ok(slashMenu.sources.includes('.claude-code'))
       assert.equal(slashMenu.workspaceBadges, 2)
+      assert.equal(slashMenu.globalBadges, 3)
+      assert.equal(slashMenu.lastRuntimeId, 'codex')
 
       await saveShot('slash-skill-menu-dark.png')
       await evalJson(`document.documentElement.setAttribute('data-theme', 'light')`)

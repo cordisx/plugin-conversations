@@ -32,12 +32,14 @@ const {
   hasWorkspaceSkillsBridge,
   highlightSkillNameMatch,
   HOST_WORKSPACE_SKILLS_BRIDGE_KEY,
+  inferComposerSkillRuntimeId,
   normalizeWorkspaceSkillEntry,
   readCachedWorkspaceSkills,
   resetWorkspaceSkillsCacheForTests,
   resolveSkillMenuKeyAction,
 } = await import('../src/composer-skills.ts')
 const { ComposerSkillMenu } = await import('../src/composer-skill-menu.tsx')
+const { resolveSessionSkillRuntimeId } = await import('../src/use-composer-skills.ts')
 const { messages } = await import('../src/locales.ts')
 const { skillStrings } = await import('../src/locales-skills.ts')
 
@@ -336,6 +338,156 @@ test('Host bridge __cordisxPlatformWorkspaceSkillsV1 degrades cleanly when missi
   }
 })
 
+test('runtime-aware skill discovery infers aliases, forwards runtimeId, and isolates cache on runtime switching', async () => {
+  assert.equal(inferComposerSkillRuntimeId('codex'), 'codex')
+  assert.equal(inferComposerSkillRuntimeId('openai'), 'codex')
+  assert.equal(inferComposerSkillRuntimeId('codex-ssh'), 'codex')
+  assert.equal(inferComposerSkillRuntimeId('claude'), 'claude-code')
+  assert.equal(inferComposerSkillRuntimeId('claude-code'), 'claude-code')
+  assert.equal(inferComposerSkillRuntimeId('claude_code'), 'claude-code')
+  assert.equal(inferComposerSkillRuntimeId('agy'), 'agy')
+  assert.equal(inferComposerSkillRuntimeId('Antigravity'), 'agy')
+  assert.equal(inferComposerSkillRuntimeId('aiden'), 'aiden')
+  assert.equal(inferComposerSkillRuntimeId('acp-aiden'), 'aiden')
+  assert.equal(inferComposerSkillRuntimeId('dsh'), 'dsh')
+  assert.equal(inferComposerSkillRuntimeId('deepseek-harness'), 'dsh')
+  assert.equal(inferComposerSkillRuntimeId('unknown-provider'), undefined)
+  assert.equal(inferComposerSkillRuntimeId(''), undefined)
+
+  const prev = Reflect.get(globalThis, HOST_WORKSPACE_SKILLS_BRIDGE_KEY)
+  try {
+    resetWorkspaceSkillsCacheForTests()
+    const calls = []
+    Reflect.set(globalThis, HOST_WORKSPACE_SKILLS_BRIDGE_KEY, async req => {
+      calls.push(req)
+      const rt = inferComposerSkillRuntimeId(req.runtimeId) ?? 'all'
+      return {
+        ok: true,
+        skills: [
+          {
+            name: `${rt}-skill`,
+            description: `Skill for ${rt}`,
+            scope: 'workspace',
+            sourceDir: rt === 'agy' ? '.gemini/antigravity' : `.${rt}`,
+            relativePath: `.${rt}/skills/${rt}-skill/SKILL.md`,
+          },
+          {
+            name: 'shared-skill',
+            scope: 'user',
+            sourceDir: '.agents',
+            relativePath: '~/.agents/skills/shared-skill/SKILL.md',
+          },
+        ],
+      }
+    })
+
+    // Fetch for Codex
+    const codexRes = await fetchWorkspaceSkills({ workspacePath: '/repo', runtimeId: 'codex' })
+    assert.equal(codexRes.ok, true)
+    assert.deepEqual(codexRes.skills.map(s => s.name), ['codex-skill', 'shared-skill'])
+    assert.equal(calls.length, 1)
+    assert.deepEqual(calls[0], { workspacePath: '/repo', runtimeId: 'codex', limit: 256 })
+
+    // Switching to Claude Code on the SAME workspacePath misses Codex cache and fetches Claude skills
+    const claudeRes = await fetchWorkspaceSkills({ workspacePath: '/repo', runtimeId: 'claude-code' })
+    assert.equal(claudeRes.ok, true)
+    assert.deepEqual(claudeRes.skills.map(s => s.name), ['claude-code-skill', 'shared-skill'])
+    assert.equal(calls.length, 2)
+    assert.equal(calls[1].runtimeId, 'claude-code')
+
+    // Canonical alias (`claude`) reuses the cached `claude-code` catalog without extra Host roundtrip
+    const claudeAliasCached = readCachedWorkspaceSkills('/repo', 'claude')
+    assert.ok(claudeAliasCached && claudeAliasCached.fresh)
+    const claudeAliasRes = await fetchWorkspaceSkills({ workspacePath: '/repo', runtimeId: 'claude' })
+    assert.equal(claudeAliasRes.ok, true)
+    assert.equal(calls.length, 2)
+
+    // Switching to AGY, Aiden, and DSH each get their own isolated cache bucket
+    for (const rt of ['agy', 'aiden', 'dsh']) {
+      const res = await fetchWorkspaceSkills({ workspacePath: '/repo', runtimeId: rt })
+      assert.equal(res.ok, true)
+      assert.equal(res.skills[0].name, `${rt}-skill`)
+    }
+    assert.equal(calls.length, 5)
+    assert.deepEqual(calls.map(c => c.runtimeId), ['codex', 'claude-code', 'agy', 'aiden', 'dsh'])
+
+    // Switching back to Codex hits cached Codex catalog immediately
+    const codexAgain = await fetchWorkspaceSkills({ workspacePath: '/repo', runtimeId: 'codex' })
+    assert.equal(codexAgain.ok, true)
+    assert.equal(codexAgain.skills[0].name, 'codex-skill')
+    assert.equal(calls.length, 5)
+  } finally {
+    resetWorkspaceSkillsCacheForTests()
+    if (prev === undefined) Reflect.deleteProperty(globalThis, HOST_WORKSPACE_SKILLS_BRIDGE_KEY)
+    else Reflect.set(globalThis, HOST_WORKSPACE_SKILLS_BRIDGE_KEY, prev)
+  }
+})
+
+test('resolveSessionSkillRuntimeId prioritizes pending model selection over active session runtime on switch', () => {
+  const runtimeTargets = [
+    {
+      runtimeId: 'codex',
+      runtimeLabel: 'Codex',
+      model: { hostId: 'host-codex', ref: { providerId: 'openai', modelId: 'gpt-5.4' } },
+    },
+    {
+      runtimeId: 'claude-code',
+      runtimeLabel: 'Claude Code',
+      model: { hostId: 'host-claude', ref: { providerId: 'anthropic', modelId: 'claude-sonnet-4-6' } },
+    },
+    {
+      runtimeId: 'agy',
+      runtimeLabel: 'Antigravity',
+      model: { hostId: 'host-agy', ref: { providerId: 'agy', modelId: 'gemini-3' } },
+    },
+  ]
+  const codexChat = {
+    ref: { providerId: 'openai', remoteSessionId: 's-1' },
+    hostId: 'host-codex',
+    runtimeId: 'codex',
+    model: { providerId: 'openai', modelId: 'gpt-5.4' },
+  }
+
+  // Without pending override, resolves active chat runtime
+  assert.equal(resolveSessionSkillRuntimeId({ chat: codexChat, runtimeTargets }), 'codex')
+
+  // Switching composer target model to Claude Code overrides active Codex session runtime immediately
+  assert.equal(
+    resolveSessionSkillRuntimeId({
+      chat: codexChat,
+      runtimeTargets,
+      selection: { hostId: 'host-claude', providerId: 'anthropic', modelId: 'claude-sonnet-4-6' },
+    }),
+    'claude-code',
+  )
+
+  // Provider inference works even when runtimeTargets have not loaded yet
+  assert.equal(
+    resolveSessionSkillRuntimeId({
+      chat: codexChat,
+      selection: { providerId: 'antigravity', modelId: 'gemini-3' },
+    }),
+    'agy',
+  )
+
+  // Falls back to catalogSessions summary before full chat projection arrives
+  assert.equal(
+    resolveSessionSkillRuntimeId({
+      target: { providerId: 'agy', remoteSessionId: 's-2' },
+      catalogSessions: [
+        {
+          ref: { providerId: 'agy', remoteSessionId: 's-2' },
+          hostId: 'host-agy',
+          runtimeId: 'agy',
+          model: { providerId: 'agy', modelId: 'gemini-3' },
+        },
+      ],
+      runtimeTargets,
+    }),
+    'agy',
+  )
+})
+
 test('ComposerSkillMenu renders / and $ skill popovers with source pills, workspace badge, and bilingual copy', () => {
   const tZh = makeT(0)
   const tEn = makeT(1)
@@ -368,7 +520,8 @@ test('ComposerSkillMenu renders / and $ skill popovers with source pills, worksp
   )
   assert.match(slashHtml, /data-skill-trigger="\/"/)
   assert.match(slashHtml, /cx-skill-option-match">cor<\/span>/)
-  assert.match(slashHtml, /cx-skill-scope-pill">工作区<\/span>/)
+  assert.match(slashHtml, /cx-skill-scope-pill" data-scope="workspace">工作区<\/span>/)
+  assert.match(slashHtml, /cx-skill-scope-pill" data-scope="user">全局<\/span>/)
   assert.match(slashHtml, /cx-skill-source-pill">\.agents<\/span>/)
   assert.match(slashHtml, /cx-skill-source-pill">\.codex<\/span>/)
   assert.match(slashHtml, /cx-skill-source-pill">\.claude<\/span>/)
@@ -382,7 +535,8 @@ test('ComposerSkillMenu renders / and $ skill popovers with source pills, worksp
   )
   assert.match(dollarHtml, /data-skill-trigger="\$"/)
   assert.match(dollarHtml, /cx-skill-option-prefix" aria-hidden="true">\$<\/span>/)
-  assert.match(dollarHtml, /cx-skill-scope-pill">Workspace<\/span>/)
+  assert.match(dollarHtml, /cx-skill-scope-pill" data-scope="workspace">Workspace<\/span>/)
+  assert.match(dollarHtml, /cx-skill-scope-pill" data-scope="user">Global<\/span>/)
 
   // Closed state renders nothing
   const closedHtml = renderToStaticMarkup(
@@ -404,7 +558,9 @@ test('ChatPane and CreateComposer both wire ComposerSkillMenu alongside @ worksp
   ])
   assert.match(chatPaneSrc, /ComposerSkillMenu/)
   assert.match(chatPaneSrc, /useSessionComposerSkills/)
+  assert.match(chatPaneSrc, /selection:\s*activeSelection/)
   assert.match(createComposerSrc, /ComposerSkillMenu/)
   assert.match(createComposerSrc, /useComposerSkills/)
+  assert.match(createComposerSrc, /runtimeId:\s*skillRuntimeId/)
   assert.match(createComposerSrc, /suppressed:\s*workspaceMentions\.mode !== 'closed'/)
 })

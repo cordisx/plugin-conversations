@@ -156,8 +156,14 @@
   );
   font-weight: 600;
 }
+.cx-skill-scope-pill[data-scope="user"] {
+  border-color: color-mix(in srgb, currentColor 14%, transparent);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  color: var(--cx-muted, inherit);
+  font-weight: 500;
+}
 .cx-skill-source-pill {
-  max-width: 9rem;
+  max-width: 9.5rem;
   border: 1px solid color-mix(in srgb, currentColor 13%, transparent);
   background: color-mix(in srgb, currentColor 4.5%, transparent);
   color: var(--cx-muted, inherit);

@@ -44,6 +44,7 @@ import {
 } from './runtime-targets.js'
 import type { Draft } from './session.js'
 import { ComposerSkillMenu, useComposerSkills } from './composer-skill-menu.js'
+import { inferComposerSkillRuntimeId } from './composer-skills.js'
 import { useWorkspaceMentions, WorkspaceMentionMenuItem, WorkspaceMentionOverlay } from './workspace-mention-picker.js'
 import type { WorkspaceFileReference } from './workspace-mentions.js'
 import { WorkspacePicker } from './workspace-picker.js'
@@ -421,8 +422,10 @@ export function CreateComposer({
     editorRef,
     textareaRef,
   })
+  const skillRuntimeId = activeRuntimeId ?? inferComposerSkillRuntimeId(selectedModel?.ref.providerId ?? providerFilter)
   const composerSkills = useComposerSkills({
     workspacePath: mentionCwd,
+    runtimeId: skillRuntimeId,
     text: draft.text,
     disabled: busy,
     suppressed: workspaceMentions.mode !== 'closed',

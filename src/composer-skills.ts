@@ -4,7 +4,7 @@ export const COMPOSER_SKILL_CACHE_TTL_MS = 8_000
 export const COMPOSER_SKILL_DEFAULT_LIMIT = 256
 export const COMPOSER_SKILL_VISIBLE_LIMIT = 40
 const MAX_SKILL_QUERY_CHARS = 128
-const MAX_CACHE_ENTRIES = 16
+const MAX_CACHE_ENTRIES = 32
 
 export type SkillTriggerChar = '/' | '$'
 export type WorkspaceSkillScope = 'workspace' | 'user'
@@ -19,6 +19,7 @@ export interface WorkspaceSkillEntry {
 
 export interface WorkspaceSkillsRequest {
   readonly workspacePath?: string
+  readonly runtimeId?: string
   readonly query?: string
   readonly limit?: number
 }
@@ -65,6 +66,59 @@ function normalizeWorkspaceKey(workspacePath?: string): string {
   const trimmed = workspacePath?.trim() ?? ''
   if (!trimmed) return ''
   return trimmed.replace(/\\/gu, '/').replace(/\/+$/u, '') || '/'
+}
+
+/** Map known runtime or provider aliases to a canonical skill runtime family when recognizable. */
+export function inferComposerSkillRuntimeId(raw?: string): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const clean = raw.trim().toLowerCase()
+  if (!clean) return undefined
+  if (clean === 'codex' || clean === 'openai' || clean.startsWith('codex-') || clean.startsWith('codex_')) {
+    return 'codex'
+  }
+  if (
+    clean === 'claude'
+    || clean === 'claude-code'
+    || clean === 'claude_code'
+    || clean.startsWith('claude-')
+    || clean.startsWith('claude_')
+  ) {
+    return 'claude-code'
+  }
+  if (
+    clean === 'agy'
+    || clean === 'antigravity'
+    || clean.startsWith('agy-')
+    || clean.startsWith('agy_')
+    || clean.startsWith('antigravity-')
+    || clean.startsWith('antigravity_')
+  ) {
+    return 'agy'
+  }
+  if (clean === 'aiden' || clean === 'acp-aiden' || clean.startsWith('aiden-') || clean.startsWith('aiden_')) {
+    return 'aiden'
+  }
+  if (
+    clean === 'dsh'
+    || clean === 'deepseek-harness'
+    || clean === 'deepseek_harness'
+    || clean === 'acp-dsh'
+    || clean.startsWith('dsh-')
+    || clean.startsWith('dsh_')
+  ) {
+    return 'dsh'
+  }
+  return undefined
+}
+
+function normalizeRuntimeKey(runtimeId?: string): string {
+  const trimmed = runtimeId?.trim().toLowerCase() ?? ''
+  if (!trimmed) return ''
+  return inferComposerSkillRuntimeId(trimmed) ?? trimmed
+}
+
+function buildCatalogCacheKey(workspacePath?: string, runtimeId?: string): string {
+  return `${normalizeWorkspaceKey(workspacePath)}\0r:${normalizeRuntimeKey(runtimeId)}`
 }
 
 function readWorkspaceSkillsBridge(): WorkspaceSkillsBridge | undefined {
@@ -306,9 +360,10 @@ function writeCatalogCache(cacheKey: string, skills: readonly WorkspaceSkillEntr
 
 export function readCachedWorkspaceSkills(
   workspacePath?: string,
+  runtimeId?: string,
   now = Date.now(),
 ): { readonly skills: readonly WorkspaceSkillEntry[]; readonly fresh: boolean } | undefined {
-  const key = normalizeWorkspaceKey(workspacePath)
+  const key = buildCatalogCacheKey(workspacePath, runtimeId)
   const hit = catalogCache.get(key)
   if (!hit) return undefined
   return { skills: hit.skills, fresh: now - hit.fetchedAt < COMPOSER_SKILL_CACHE_TTL_MS }
@@ -317,6 +372,7 @@ export function readCachedWorkspaceSkills(
 /** Fetch the skill catalog via Host-closure bridge `window.__cordisxPlatformWorkspaceSkillsV1`. */
 export async function fetchWorkspaceSkills(input: {
   readonly workspacePath?: string
+  readonly runtimeId?: string
   readonly query?: string
   readonly limit?: number
   readonly force?: boolean
@@ -326,13 +382,14 @@ export async function fetchWorkspaceSkills(input: {
   if (!bridge) return { ok: false, reason: 'unsupported' }
 
   const workspacePath = input.workspacePath?.trim() || undefined
+  const runtimeId = input.runtimeId?.trim() || undefined
   const query = input.query?.trim() || undefined
   const limit = input.limit ?? COMPOSER_SKILL_DEFAULT_LIMIT
   const now = input.now ?? Date.now()
-  const cacheKey = normalizeWorkspaceKey(workspacePath)
+  const cacheKey = buildCatalogCacheKey(workspacePath, runtimeId)
 
   if (!query && !input.force) {
-    const cached = readCachedWorkspaceSkills(workspacePath, now)
+    const cached = readCachedWorkspaceSkills(workspacePath, runtimeId, now)
     if (cached?.fresh) return { ok: true, skills: cached.skills }
   }
 
@@ -342,6 +399,7 @@ export async function fetchWorkspaceSkills(input: {
 
   const request: WorkspaceSkillsRequest = {
     ...(workspacePath ? { workspacePath } : {}),
+    ...(runtimeId ? { runtimeId } : {}),
     ...(query ? { query } : {}),
     limit,
   }
