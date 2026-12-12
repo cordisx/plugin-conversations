@@ -8,8 +8,10 @@ import {
   type UseLiveSessionTurnInput,
 } from './live-session-poll.js'
 import {
+  applySessionsChangedEventToList,
   applySessionStatusEventToList,
   applyStreamEventToProjection,
+  type CordisXTaskStreamCatalogChangeReason,
   type CordisXTaskStreamEvent,
   type CordisXTaskStreamSubscribeFn,
   type CordisXTaskStreamSubscribeRequest,
@@ -22,9 +24,12 @@ import { CHAT_TURNS_PAGE_LIMIT } from './session-cache.js'
 import { dispatch, type Draft, nextQueued, type Notebook, observe, type Ref, same } from './session.js'
 
 export {
+  applySessionsChangedEventToList,
   applySessionStatusEventToList,
   applyStreamEventToProjection,
+  type CordisXSessionsChangedStreamEvent,
   type CordisXSessionStatusStreamEvent,
+  type CordisXTaskStreamCatalogChangeReason,
   type CordisXTaskStreamDeltaChannel,
   type CordisXTaskStreamEvent,
   type CordisXTaskStreamItemStatus,
@@ -482,20 +487,28 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
   return { liveChat, streamConnected, streamActive, lastStreamEventAtRef }
 }
 
+export type SidebarCatalogChangeSignal = {
+  readonly reason: CordisXTaskStreamCatalogChangeReason | 'reconnected'
+  readonly providerId?: string
+  readonly sessionId?: string
+}
+
 /**
  * Subscribe once to live sidebar session status transitions (`running` / `idle` / `awaiting-approval` / `error`)
- * via `platform.tasks.subscribe({ kind: 'status' }, onStatus)`.
+ * and catalog changes (`sessions-changed` / `resync` / unknown session discovery)
+ * via `platform.tasks.subscribe({ kind: 'status' }, onEvent)`.
  */
 export function useLiveSidebarStatusStream(input: {
   readonly platform: CordisXPlatform
   readonly liveRef: RefObject<boolean>
   readonly setSessions: Dispatch<SetStateAction<readonly CordisXSessionSummary[]>>
   readonly sessionsRef?: { current: readonly CordisXSessionSummary[] }
+  readonly onCatalogChange?: (signal: SidebarCatalogChangeSignal) => void
 }): { readonly statusStreamConnected: boolean } {
-  const { platform, liveRef, setSessions, sessionsRef } = input
+  const { platform, liveRef, setSessions, sessionsRef, onCatalogChange } = input
   const [statusStreamConnected, setStatusStreamConnected] = useState(false)
-  const settersRef = useRef({ setSessions, sessionsRef })
-  settersRef.current = { setSessions, sessionsRef }
+  const settersRef = useRef({ setSessions, sessionsRef, onCatalogChange })
+  settersRef.current = { setSessions, sessionsRef, onCatalogChange }
 
   useEffect(() => {
     setStatusStreamConnected(false)
@@ -509,8 +522,35 @@ export function useLiveSidebarStatusStream(input: {
         setStatusStreamConnected(false)
         return
       }
+      if (event.kind === 'resync') {
+        setStatusStreamConnected(true)
+        settersRef.current.onCatalogChange?.({ reason: 'reconnected' })
+        return
+      }
+      if (event.kind === 'sessions-changed') {
+        setStatusStreamConnected(true)
+        settersRef.current.setSessions(prev => {
+          const next = applySessionsChangedEventToList(prev, event)
+          if (next !== prev && settersRef.current.sessionsRef) {
+            settersRef.current.sessionsRef.current = next
+          }
+          return next
+        })
+        settersRef.current.onCatalogChange?.({
+          reason: event.reason,
+          providerId: event.providerId,
+          sessionId: event.sessionId,
+        })
+        return
+      }
       if (event.kind !== 'session-status') return
       setStatusStreamConnected(true)
+      const currentList = settersRef.current.sessionsRef?.current
+      const isKnownSession = currentList !== undefined
+        ? currentList.some(
+          s => s.ref.providerId === event.providerId && s.ref.remoteSessionId === event.sessionId,
+        )
+        : true
       settersRef.current.setSessions(prev => {
         const next = applySessionStatusEventToList(prev, event)
         if (next !== prev && settersRef.current.sessionsRef) {
@@ -518,6 +558,13 @@ export function useLiveSidebarStatusStream(input: {
         }
         return next
       })
+      if (!isKnownSession) {
+        settersRef.current.onCatalogChange?.({
+          reason: 'created',
+          providerId: event.providerId,
+          sessionId: event.sessionId,
+        })
+      }
     }
 
     const dispose = attachManagedSubscription({

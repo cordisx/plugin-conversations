@@ -32,7 +32,18 @@ import {
   writeCachedCatalogSnapshot,
 } from './session-cache.js'
 import { key } from './session.js'
-import { useLiveSidebarStatusStream } from './live-session-stream.js'
+import { type SidebarCatalogChangeSignal, useLiveSidebarStatusStream } from './live-session-stream.js'
+
+export const SIDEBAR_SILENT_SYNC_DEBOUNCE_MS = 200
+export const SIDEBAR_FOCUS_REFRESH_COOLDOWN_MS = 3_000
+export const SIDEBAR_DISCONNECTED_FALLBACK_POLL_MS = 15_000
+
+export type SidebarRealtimeSyncOptions = {
+  readonly debounceMs?: number
+  readonly focusCooldownMs?: number
+  readonly disconnectedPollMs?: number
+  readonly now?: () => number
+}
 
 type Params = {
   readonly t: Copy
@@ -47,6 +58,7 @@ type Params = {
   readonly setProviderFilter: Dispatch<SetStateAction<string>>
   readonly mutateOrg: (edit: (state: OrganizationState) => OrganizationState) => void
   readonly setError: Dispatch<SetStateAction<string>>
+  readonly realtimeSync?: SidebarRealtimeSyncOptions
 }
 
 export type RefreshCatalogOptions = {
@@ -70,6 +82,7 @@ export function useOverviewCatalog({
   setProviderFilter,
   mutateOrg,
   setError,
+  realtimeSync,
 }: Params) {
   const initialCache = readCachedCatalogSnapshot(hostId)
   const [models, setModels] = useState<readonly CordisXModelDescriptor[]>(() => initialCache?.models ?? [])
@@ -114,6 +127,28 @@ export function useOverviewCatalog({
     { readonly hostId: string; readonly seq: number; readonly promise: Promise<void> } | undefined
   >(undefined)
   const modelsListSeqRef = useRef(0)
+  const silentSyncTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const silentRefreshInFlightRef = useRef(false)
+  const silentRefreshPendingRef = useRef(false)
+  const lastSilentRefreshAtRef = useRef(0)
+  const pendingRemovedKeysRef = useRef<Set<string>>(new Set())
+  const realtimeSyncRef = useRef({
+    debounceMs: realtimeSync?.debounceMs ?? SIDEBAR_SILENT_SYNC_DEBOUNCE_MS,
+    focusCooldownMs: realtimeSync?.focusCooldownMs ?? SIDEBAR_FOCUS_REFRESH_COOLDOWN_MS,
+    disconnectedPollMs: realtimeSync?.disconnectedPollMs ?? SIDEBAR_DISCONNECTED_FALLBACK_POLL_MS,
+    now: realtimeSync?.now ?? Date.now,
+    caps,
+  })
+  realtimeSyncRef.current = {
+    debounceMs: realtimeSync?.debounceMs ?? SIDEBAR_SILENT_SYNC_DEBOUNCE_MS,
+    focusCooldownMs: realtimeSync?.focusCooldownMs ?? SIDEBAR_FOCUS_REFRESH_COOLDOWN_MS,
+    disconnectedPollMs: realtimeSync?.disconnectedPollMs ?? SIDEBAR_DISCONNECTED_FALLBACK_POLL_MS,
+    now: realtimeSync?.now ?? Date.now,
+    caps,
+  }
+  const scheduleSilentRefreshRef = useRef<
+    (signal: SidebarCatalogChangeSignal | { readonly reason: 'focus' | 'fallback-poll' }) => void
+  >(() => {})
 
   useEffect(() => {
     if (hostIdRef.current === hostId) return
@@ -121,6 +156,12 @@ export function useOverviewCatalog({
     runtimeCatalogSeqRef.current += 1
     runtimeCatalogInFlightRef.current = undefined
     modelsListSeqRef.current += 1
+    if (silentSyncTimerRef.current !== undefined) {
+      clearTimeout(silentSyncTimerRef.current)
+      silentSyncTimerRef.current = undefined
+    }
+    silentRefreshPendingRef.current = false
+    pendingRemovedKeysRef.current.clear()
     const nextCache = readCachedCatalogSnapshot(hostId)
     const nextTargets = nextCache?.runtimeTargets ?? []
     const nextModels = nextCache?.models ?? []
@@ -131,12 +172,14 @@ export function useOverviewCatalog({
     setModels(nextModels)
   }, [hostId])
 
-  useLiveSidebarStatusStream({
+  const liveStatusStream = useLiveSidebarStatusStream({
     platform,
     liveRef,
     setSessions,
     sessionsRef,
+    onCatalogChange: signal => scheduleSilentRefreshRef.current(signal),
   })
+  const statusStreamConnected = liveStatusStream?.statusStreamConnected === true
 
   // Seed default model synchronously on mount if cached models/targets exist.
   useEffect(() => {
@@ -165,6 +208,7 @@ export function useOverviewCatalog({
     append: boolean,
     catalogToken: ReturnType<ArchivedMutationTracker['captureSnapshot']>,
     preserveMainCursor = false,
+    silentMerge?: { readonly removedKeys?: ReadonlySet<string> },
   ) => {
     const store = orgStoreRef.current
     const archivedNow = store?.state.archivedSessions
@@ -178,14 +222,31 @@ export function useOverviewCatalog({
       })
       : activeCatalog
 
+    const hasPaginatedTail = Boolean(
+      silentMerge && (sessionsRef.current.length > CATALOG_PAGE_LIMIT || sectionCursorsRef.current.size > 0),
+    )
+
     const computeMergedSessions = (old: readonly CordisXSessionSummary[]): readonly CordisXSessionSummary[] => {
       const preservedRestored = old.filter(row =>
         !(archivedNow && Object.hasOwn(archivedNow, key(row.ref)))
         && archiveGuardRef.current.isStaleForSession(row.ref, catalogToken)
       )
-      const base = append
-        ? [...new Map([...old, ...freshCatalog].map(s => [key(s.ref), s])).values()]
-        : freshCatalog
+      let base: readonly CordisXSessionSummary[]
+      if (append) {
+        base = [...new Map([...old, ...freshCatalog].map(s => [key(s.ref), s])).values()]
+      } else if (hasPaginatedTail) {
+        const freshByKey = new Map(freshCatalog.map(s => [key(s.ref), s]))
+        const retainedTail = old.filter(row => {
+          const rowKey = key(row.ref)
+          if (freshByKey.has(rowKey)) return false
+          if (silentMerge?.removedKeys?.has(rowKey)) return false
+          if (archivedNow && Object.hasOwn(archivedNow, rowKey)) return false
+          return true
+        })
+        base = [...freshCatalog, ...retainedTail]
+      } else {
+        base = freshCatalog
+      }
       return mergeSessionLists(preservedRestored, base)
     }
 
@@ -195,20 +256,22 @@ export function useOverviewCatalog({
       const next = computeMergedSessions(old)
       return areSessionListsEquivalent(old, next) ? old : next
     })
-    if (!preserveMainCursor) {
+    if (!preserveMainCursor && !hasPaginatedTail) {
       setCursor(nextCursor)
       cursorRef.current = nextCursor
       failedMoreCursorRef.current = undefined
     }
     if (!append) {
-      sectionCursorsRef.current.clear()
-      setExhaustedSections(old => (old.size === 0 ? old : new Set()))
+      if (!silentMerge) {
+        sectionCursorsRef.current.clear()
+        setExhaustedSections(old => (old.size === 0 ? old : new Set()))
+      }
       setUngroupedCount(pageMeta.ungroupedCount)
       setNativeGroups(old => (areJsonValuesEqual(old, pageMeta.nativeGroups) ? old : pageMeta.nativeGroups))
       setNativeProjects(old => (areJsonValuesEqual(old, pageMeta.nativeProjects) ? old : pageMeta.nativeProjects))
       writeCachedCatalogSnapshot(hostId, {
         sessions: nextMergedSessions,
-        nextCursor,
+        nextCursor: hasPaginatedTail ? cursorRef.current : nextCursor,
         ungroupedCount: pageMeta.ungroupedCount,
         nativeGroups: pageMeta.nativeGroups,
         nativeProjects: pageMeta.nativeProjects,
@@ -277,6 +340,119 @@ export function useOverviewCatalog({
     runtimeCatalogInFlightRef.current = { hostId: requestHostId, seq: catalogSeq, promise }
     return promise
   }
+
+  const refreshCatalogSilently = async () => {
+    if (!liveRef.current || !realtimeSyncRef.current.caps.includes('tasks.catalog.read')) return
+    if (silentRefreshInFlightRef.current) {
+      silentRefreshPendingRef.current = true
+      return
+    }
+    silentRefreshInFlightRef.current = true
+    const startHostId = hostIdRef.current
+    const startSeq = refreshSeq.current
+    const removedKeys = pendingRemovedKeysRef.current.size > 0
+      ? new Set(pendingRemovedKeysRef.current)
+      : undefined
+    pendingRemovedKeysRef.current.clear()
+    lastSilentRefreshAtRef.current = realtimeSyncRef.current.now()
+    try {
+      const catalogToken = archiveGuardRef.current.captureSnapshot()
+      const list = await listTasksPaginated(platform, {
+        limit: CATALOG_PAGE_LIMIT,
+        includePinned: true,
+      })
+      if (!liveRef.current || hostIdRef.current !== startHostId || refreshSeq.current !== startSeq) return
+      if (!list.ok) return
+      applyCatalogPage(
+        list.value.sessions,
+        list.value.nextCursor,
+        {
+          nativeGroups: list.value.nativeGroups,
+          nativeProjects: list.value.nativeProjects,
+          ungroupedCount: list.value.ungroupedCount,
+        },
+        false,
+        catalogToken,
+        false,
+        { ...(removedKeys ? { removedKeys } : {}) },
+      )
+    } catch {
+      /* Never flash error toasts or spinners during silent background catalog sync. */
+    } finally {
+      silentRefreshInFlightRef.current = false
+      if (silentRefreshPendingRef.current && liveRef.current && hostIdRef.current === startHostId) {
+        silentRefreshPendingRef.current = false
+        void refreshCatalogSilently()
+      }
+    }
+  }
+
+  scheduleSilentRefreshRef.current = signal => {
+    if (!liveRef.current || !realtimeSyncRef.current.caps.includes('tasks.catalog.read')) return
+    if (
+      (signal.reason === 'archived' || signal.reason === 'deleted')
+      && 'providerId' in signal
+      && signal.providerId
+      && signal.sessionId
+    ) {
+      pendingRemovedKeysRef.current.add(key({ providerId: signal.providerId, remoteSessionId: signal.sessionId }))
+    }
+    if (silentRefreshInFlightRef.current) {
+      silentRefreshPendingRef.current = true
+      return
+    }
+    const debounceMs = Math.max(0, realtimeSyncRef.current.debounceMs)
+    if (debounceMs === 0) {
+      void refreshCatalogSilently()
+      return
+    }
+    if (silentSyncTimerRef.current !== undefined) return
+    silentSyncTimerRef.current = setTimeout(() => {
+      silentSyncTimerRef.current = undefined
+      void refreshCatalogSilently()
+    }, debounceMs)
+  }
+
+  useEffect(() => {
+    const triggerOnFocus = () => {
+      if (!liveRef.current || !realtimeSyncRef.current.caps.includes('tasks.catalog.read')) return
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      const now = realtimeSyncRef.current.now()
+      if (now - lastSilentRefreshAtRef.current < realtimeSyncRef.current.focusCooldownMs) return
+      scheduleSilentRefreshRef.current({ reason: 'focus' })
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', triggerOnFocus)
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('focus', triggerOnFocus)
+    }
+    return () => {
+      if (silentSyncTimerRef.current !== undefined) {
+        clearTimeout(silentSyncTimerRef.current)
+        silentSyncTimerRef.current = undefined
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', triggerOnFocus)
+      }
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('focus', triggerOnFocus)
+      }
+    }
+  }, [platform, hostId])
+
+  useEffect(() => {
+    if (statusStreamConnected || !caps.includes('tasks.catalog.read')) return
+    const pollMs = Math.max(100, realtimeSyncRef.current.disconnectedPollMs)
+    const timer = setInterval(() => {
+      if (!liveRef.current) return
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      scheduleSilentRefreshRef.current({ reason: 'fallback-poll' })
+    }, pollMs)
+    return () => {
+      clearInterval(timer)
+    }
+  }, [statusStreamConnected, platform, hostId, caps.includes('tasks.catalog.read')])
 
   const refresh = async (append = false, options?: RefreshCatalogOptions) => {
     const seq = ++refreshSeq.current

@@ -18,6 +18,7 @@ export type CordisXTaskStreamTurnStatus =
   | 'failed'
   | 'awaiting-approval'
 export type CordisXTaskStreamSessionStatus = 'running' | 'idle' | 'awaiting-approval' | 'error'
+export type CordisXTaskStreamCatalogChangeReason = 'created' | 'updated' | 'archived' | 'deleted' | 'status'
 export type CordisXTaskStreamResyncReason = 'gap' | 'reconnected' | 'snapshot-refresh'
 
 export type CordisXTaskStreamEvent =
@@ -66,6 +67,14 @@ export type CordisXTaskStreamEvent =
     readonly updatedAt: number
   }
   | {
+    readonly kind: 'sessions-changed'
+    readonly sessionId: string
+    readonly providerId: string
+    readonly reason: CordisXTaskStreamCatalogChangeReason
+    readonly updatedAt: number
+    readonly title?: string
+  }
+  | {
     readonly kind: 'resync'
     readonly reason: CordisXTaskStreamResyncReason
     readonly ts?: number
@@ -88,6 +97,7 @@ export type CordisXTaskStreamSubscribeFn = (
 ) => Promise<CordisXTaskStreamSubscribeResult>
 
 export type CordisXSessionStatusStreamEvent = Extract<CordisXTaskStreamEvent, { readonly kind: 'session-status' }>
+export type CordisXSessionsChangedStreamEvent = Extract<CordisXTaskStreamEvent, { readonly kind: 'sessions-changed' }>
 
 export type StreamingTaskContentItem = CordisXTaskContentItem & {
   readonly streaming?: boolean
@@ -330,7 +340,7 @@ export function applyStreamEventToProjection<T extends CordisXSessionProjection>
   chat: T | undefined,
   event: CordisXTaskStreamEvent,
 ): T | undefined {
-  if (event.kind === 'resync' || event.kind === 'session-status') {
+  if (event.kind === 'resync' || event.kind === 'session-status' || event.kind === 'sessions-changed') {
     return chat
   }
 
@@ -574,4 +584,42 @@ export function applySessionStatusEventToList(
   const next = [...sessions]
   next[index] = updated
   return next
+}
+
+/**
+ * Optimistically apply a live `sessions-changed` WebSocket event onto the sidebar session list
+ * (instant title updates or archive/delete removal) before background catalog reconciliation.
+ */
+export function applySessionsChangedEventToList(
+  sessions: readonly CordisXSessionSummary[],
+  event: CordisXSessionsChangedStreamEvent,
+): readonly CordisXSessionSummary[] {
+  const index = sessions.findIndex(
+    s => s.ref.providerId === event.providerId && s.ref.remoteSessionId === event.sessionId,
+  )
+  if (index === -1) return sessions
+  if (event.reason === 'archived' || event.reason === 'deleted') {
+    return sessions.filter((_, i) => i !== index)
+  }
+  if (event.reason === 'updated' && typeof event.title === 'string' && event.title.trim().length > 0) {
+    const current = sessions[index]!
+    const nextTitle = event.title.trim()
+    let nextUpdatedAt = current.updatedAt
+    if (Number.isFinite(event.updatedAt) && event.updatedAt > 0) {
+      const incomingIso = new Date(event.updatedAt).toISOString()
+      const currentMs = current.updatedAt ? Date.parse(current.updatedAt) : Number.NaN
+      if (!Number.isFinite(currentMs) || event.updatedAt >= currentMs) {
+        nextUpdatedAt = incomingIso
+      }
+    }
+    if (current.title === nextTitle && current.updatedAt === nextUpdatedAt) return sessions
+    const next = [...sessions]
+    next[index] = {
+      ...current,
+      title: nextTitle,
+      ...(nextUpdatedAt ? { updatedAt: nextUpdatedAt } : {}),
+    }
+    return next
+  }
+  return sessions
 }
