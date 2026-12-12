@@ -193,8 +193,9 @@ test('createTraceScrollRestoreState handles normal toggle, skip-on-jump, scroll 
 })
 
 test('wiring check: chat-pane and use-trace-panel stay <= 1000 lines and integrate useTraceScrollRestore cleanly', async () => {
-  const [chatPaneSrc, useTraceSrc, restoreSrc] = await Promise.all([
+  const [chatPaneSrc, chatStageSrc, useTraceSrc, restoreSrc] = await Promise.all([
     readFile(new URL('../src/chat-pane.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/chat-stage.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/use-trace-panel.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/use-trace-scroll-restore.ts', import.meta.url), 'utf8'),
   ])
@@ -207,5 +208,5 @@ test('wiring check: chat-pane and use-trace-panel stay <= 1000 lines and integra
   assert.match(useTraceSrc, /scrollRestore\.captureBeforeOpen\(\)/u)
   assert.match(useTraceSrc, /scrollRestore\.skipNextRestore\(\)/u)
   assert.match(chatPaneSrc, /onScrollStickChange=\{tracePanel\.handleScrollStickChange\}/u)
-  assert.match(chatPaneSrc, /if \(tracePanel\.isScrollRestoreActive\(\)\) return/u)
+  assert.match(`${chatPaneSrc}\n${chatStageSrc}`, /if \((?:tracePanel\.)?isScrollRestoreActive\(\)\) return/u)
 })

@@ -80,17 +80,19 @@ test('Requirement 1: inline action bar renders under EVERY user message and ONLY
     { primary: ['copy', 'quote', 'comment'], overflow: ['copy-code', 'edit-draft', 'multi-select'] },
   )
 
-  const [turnListSrc, actionBarSrc, interactionsCss] = await Promise.all([
+  const [turnListSrc, turnItemSrc, actionBarSrc, interactionsCss] = await Promise.all([
     readFile(new URL('../src/chat-turn-list.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/chat-turn-item.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/message-action-bar.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/message-interactions.css', import.meta.url), 'utf8'),
   ])
+  const turnViewSrc = `${turnListSrc}\n${turnItemSrc}`
 
-  assert.match(turnListSrc, /const showInlineBar = shouldShowInlineMessageActionBar\(/u)
-  assert.match(turnListSrc, /showInlineBar && \(\s*<MessageActionBar/u)
+  assert.match(turnViewSrc, /const showInlineBar = shouldShowInlineMessageActionBar\(/u)
+  assert.match(turnViewSrc, /showInlineBar && \(\s*<MessageActionBar/u)
   assert.match(
-    turnListSrc,
-    /onEnterMultiSelect=\{multiSelect\s*\?\s*\(\) => multiSelect\.enter\((?:scopedItemId|item\.id)\)\s*:\s*undefined\}/u,
+    turnViewSrc,
+    /onEnterMultiSelect=\{multiSelect(?:Enabled)?\s*\?\s*\(\) => (?:multiSelect\.enter|onEnterMultiSelect)\((?:scopedItemId|item\.id)\)\s*:\s*undefined\}/u,
   )
   assert.match(actionBarSrc, /data-menu-action='multi-select'/u)
   assert.match(actionBarSrc, /<EditDraftIcon \/>/u)
@@ -350,12 +352,16 @@ test('Requirement 3: composer hides during multi-select, bottom batch bar expose
   assert.match(barCss, /\.cx-conversations\[data-narrow="true"\]/u)
   assert.match(barCss, /@media\s*\(max-width:\s*760px\)/u)
 
-  const turnListSrc = await readFile(new URL('../src/chat-turn-list.tsx', import.meta.url), 'utf8')
-  assert.match(turnListSrc, /data-multiselect-selected=\{canMultiSelectItem && isSelected \? 'true' : undefined\}/u)
-  assert.match(turnListSrc, /data-select-join-top=\{joinState\?\.top \? 'true' : undefined\}/u)
-  assert.match(turnListSrc, /data-select-join-bottom=\{joinState\?\.bottom \? 'true' : undefined\}/u)
-  assert.match(turnListSrc, /className='cx-msg-select-content' data-role=\{item\.kind\}/u)
-  assert.doesNotMatch(turnListSrc, /cx-msg-select-shell/u)
+  const [turnListSrc, turnItemSrc] = await Promise.all([
+    readFile(new URL('../src/chat-turn-list.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/chat-turn-item.tsx', import.meta.url), 'utf8'),
+  ])
+  const turnViewSrc = `${turnListSrc}\n${turnItemSrc}`
+  assert.match(turnViewSrc, /data-multiselect-selected=\{canMultiSelectItem && isSelected \? 'true' : undefined\}/u)
+  assert.match(turnViewSrc, /data-select-join-top=\{joinState\?\.top \? 'true' : undefined\}/u)
+  assert.match(turnViewSrc, /data-select-join-bottom=\{joinState\?\.bottom \? 'true' : undefined\}/u)
+  assert.match(turnViewSrc, /className='cx-msg-select-content' data-role=\{item\.kind\}/u)
+  assert.doesNotMatch(turnViewSrc, /cx-msg-select-shell/u)
 
   // Seamless adjacent join CSS contract (intra-turn + cross-turn bleed, squared corners, invariant checkbox)
   assert.match(barCss, /--cx-ms-join-item-bleed:\s*0\.375rem/u)

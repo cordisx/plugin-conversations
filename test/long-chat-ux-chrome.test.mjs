@@ -89,31 +89,47 @@ const MODELS = [
   },
 ]
 
-const TOTAL_TURNS = 160
-const TARGET_A = { providerId: 'openai', remoteSessionId: 'sess-long-160' }
-const TARGET_B = { providerId: 'openai', remoteSessionId: 'sess-slow-cancel' }
+const TOTAL_TURNS = 120
+const TARGET = { providerId: 'openai', remoteSessionId: 'sess-heavy-120' }
 
 function makeTurn(index) {
-  const start = Date.UTC(2026, 11, 10, 9, 0, 0) + index * 60_000
+  const start = Date.UTC(2026, 11, 12, 9, 0, 0) + index * 60_000
+  const startIso = new Date(start).toISOString()
+  const midIso = new Date(start + 4_000).toISOString()
+  const endIso = new Date(start + 12_000).toISOString()
   return {
     id: 'turn-' + index,
     state: 'completed',
-    createdAt: new Date(start).toISOString(),
-    completedAt: new Date(start + 12_000).toISOString(),
+    startedAt: startIso,
+    completedAt: endIso,
     items: [
       {
         id: 'user-' + index,
         kind: 'user-message',
-        createdAt: new Date(start).toISOString(),
-        text: '第 ' + index + ' 轮提问：排查长对话时间线渐进回填与滚动到底部悬浮按钮的交互细节。',
+        startedAt: startIso,
+        text: '第 ' + index + ' 轮提问：排查长对话轻量索引、一次渲染完整时间线与 60fps 滚动锚点稳定性。',
+      },
+      {
+        id: 'tool-' + index,
+        kind: 'tool',
+        startedAt: midIso,
+        completedAt: endIso,
+        text: 'exec_command: vitest run timeline-index --turn=' + index + '\\n✓ passed (14ms)',
+        activity: {
+          contract: 'cordisx.platform-history-activity/v1',
+          schemaVersion: 1,
+          kind: 'tool',
+          state: 'completed',
+          name: 'exec_command',
+        },
       },
       {
         id: 'assistant-' + index,
         kind: 'assistant-message',
-        createdAt: new Date(start + 6_000).toISOString(),
+        startedAt: endIso,
         text: [
-          '第 ' + index + ' 轮回复：已完成渐进式历史加载与视口锚点稳定性校验。',
-          '首屏先渲染最新一页，随后平滑补齐最近 100 轮时间线刻度，向上滚动时自动按页续载更早历史。',
+          '第 ' + index + ' 轮回复：已通过轻量 timelineIndex 一次渲染 120 轮时间线刻度。',
+          '首屏仅挂载最新 20 轮消息，悬停未加载刻度即可预览真实提问摘要，点击即可单次 O(1) 跳转并加载目标窗口。',
         ].join('\\n'),
       },
     ],
@@ -121,17 +137,23 @@ function makeTurn(index) {
 }
 
 const ALL_TURNS = Array.from({ length: TOTAL_TURNS }, (_, idx) => makeTurn(idx + 1))
+const TIMELINE_INDEX = {
+  totalTurns: TOTAL_TURNS,
+  turns: ALL_TURNS.map((turn, idx) => ({
+    index: idx + 1,
+    turnId: turn.id,
+    messageId: turn.items[0].id,
+    preview: turn.items[0].text.slice(0, 84),
+    timestamp: turn.startedAt,
+    ...(idx > 0 ? { cursor: 'v1:turn:' + idx } : {}),
+  })),
+}
 
 function Harness() {
   const [theme, setTheme] = useState('light')
-  const [mounted, setMounted] = useState(true)
-  const [activeTarget, setActiveTarget] = useState(TARGET_A)
-  const [syncSeq, setSyncSeq] = useState(0)
-  const liveExtraTurnsRef = useRef([])
   const readLogRef = useRef([])
-  const slowResolveRef = useRef(null)
-
   const platformRef = useRef(null)
+
   if (!platformRef.current) {
     platformRef.current = {
       status: () => ({
@@ -141,78 +163,33 @@ function Harness() {
       }),
       tasks: {
         read: async req => {
-          const limit = req?.limit ?? 30
+          const limit = req?.limit ?? 20
           const beforeCursor = req?.beforeCursor
-          const sessId = req?.session?.remoteSessionId ?? TARGET_A.remoteSessionId
-          readLogRef.current.push({ sessId, limit, beforeCursor: beforeCursor ?? null })
+          readLogRef.current.push({ limit, beforeCursor: beforeCursor ?? null })
 
-          if (sessId === TARGET_B.remoteSessionId) {
-            if (!beforeCursor) {
-              return {
-                ok: true,
-                value: {
-                  contract: 'cordisx.platform-session/v1',
-                  schemaVersion: 1,
-                  ref: TARGET_B,
-                  hostId: 'codex-local',
-                  model: { providerId: 'openai', modelId: 'gpt-5.4' },
-                  cwd: '/workspace/cordisx',
-                  title: 'Slow Backfill Cancellation Session',
-                  state: 'active',
-                  createdAt: '2026-12-10T09:00:00.000Z',
-                  updatedAt: '2026-12-10T11:40:00.000Z',
-                  hasOlderTurns: true,
-                  nextBeforeCursor: 'slow-c-1',
-                  totalTurnCount: 120,
-                  turns: ALL_TURNS.slice(90, 120),
-                },
-              }
-            }
-            await new Promise(resolve => {
-              slowResolveRef.current = resolve
-            })
-            return {
-              ok: true,
-              value: {
-                contract: 'cordisx.platform-session/v1',
-                schemaVersion: 1,
-                ref: TARGET_B,
-                hostId: 'codex-local',
-                model: { providerId: 'openai', modelId: 'gpt-5.4' },
-                cwd: '/workspace/cordisx',
-                title: 'Slow Backfill Cancellation Session',
-                state: 'active',
-                createdAt: '2026-12-10T09:00:00.000Z',
-                updatedAt: '2026-12-10T11:40:00.000Z',
-                hasOlderTurns: true,
-                nextBeforeCursor: 'slow-c-2',
-                totalTurnCount: 120,
-                turns: ALL_TURNS.slice(60, 90),
-              },
-            }
-          }
-
-          const allCurrent = [...ALL_TURNS, ...liveExtraTurnsRef.current]
-          const endIdx = beforeCursor ? Math.max(0, Number(beforeCursor.replace('before-', ''))) : allCurrent.length
+          const endIdx = beforeCursor
+            ? Math.max(0, Number(String(beforeCursor).replace('v1:turn:', '')))
+            : ALL_TURNS.length
           const startIdx = Math.max(0, endIdx - limit)
-          const slice = allCurrent.slice(startIdx, endIdx)
+          const slice = ALL_TURNS.slice(startIdx, endIdx)
           const hasOlder = startIdx > 0
           return {
             ok: true,
             value: {
               contract: 'cordisx.platform-session/v1',
               schemaVersion: 1,
-              ref: TARGET_A,
+              ref: TARGET,
               hostId: 'codex-local',
               model: { providerId: 'openai', modelId: 'gpt-5.4' },
               cwd: '/workspace/cordisx',
-              title: 'Long Conversation Timeline & Scroll UX (160 turns)',
+              title: '长对话时间线索引与零卡顿滚动验证 (120 轮)',
               state: 'active',
-              createdAt: '2026-12-10T09:00:00.000Z',
-              updatedAt: '2026-12-10T11:40:00.000Z',
+              createdAt: '2026-12-12T09:00:00.000Z',
+              updatedAt: '2026-12-12T11:00:00.000Z',
               hasOlderTurns: hasOlder,
-              ...(hasOlder ? { nextBeforeCursor: 'before-' + startIdx } : {}),
-              totalTurnCount: allCurrent.length,
+              ...(hasOlder ? { nextBeforeCursor: 'v1:turn:' + startIdx } : {}),
+              totalTurnCount: ALL_TURNS.length,
+              ...(beforeCursor ? {} : { timelineIndex: TIMELINE_INDEX }),
               turns: slice,
             },
           }
@@ -238,43 +215,22 @@ function Harness() {
     }
   }
 
-  window.__LONG_CHAT_TEST__ = {
+  window.__TIMELINE_INDEX_TEST__ = {
     setTheme: next => setTheme(next),
     getReadLog: () => readLogRef.current.slice(),
-    appendTurnAndRefresh: () => {
-      const nextIndex = TOTAL_TURNS + liveExtraTurnsRef.current.length + 1
-      liveExtraTurnsRef.current = [...liveExtraTurnsRef.current, makeTurn(nextIndex)]
-      setSyncSeq(n => n + 1)
-      return nextIndex
-    },
-    switchToSlowSession: () => {
-      readLogRef.current = []
-      setSyncSeq(0)
-      setActiveTarget(TARGET_B)
-      setMounted(true)
-    },
-    unmountChat: () => setMounted(false),
-    releaseSlowPage: () => {
-      slowResolveRef.current?.()
-      slowResolveRef.current = null
-    },
   }
 
   return (
     <div className='cx-conversations' data-embedded='true' data-cordisx-app-theme={theme}>
       <div className='cx-chat-main'>
-        {mounted && (
-          <ChatPane
-            key={activeTarget.providerId + ':' + activeTarget.remoteSessionId}
-            t={t}
-            platform={platformRef.current}
-            documents={docsRef.current}
-            target={activeTarget}
-            models={MODELS}
-            externalSyncSeq={syncSeq}
-            updateSummary={() => {}}
-          />
-        )}
+        <ChatPane
+          t={t}
+          platform={platformRef.current}
+          documents={docsRef.current}
+          target={TARGET}
+          models={MODELS}
+          updateSummary={() => {}}
+        />
       </div>
     </div>
   )
@@ -293,6 +249,7 @@ createRoot(document.getElementById('root')).render(<Harness />)
       alias: {
         'cordisx/react': path.join(PROJECT_ROOT, 'node_modules/react'),
         'cordisx/ui': uiShimPath,
+        'cordisx/contracts': path.join(PROJECT_ROOT, 'src/session.ts'),
         'react-dom/client': path.join(PROJECT_ROOT, 'node_modules/react-dom/client'),
         react: path.join(PROJECT_ROOT, 'node_modules/react'),
       },
@@ -301,32 +258,67 @@ createRoot(document.getElementById('root')).render(<Harness />)
       outDir,
       emptyOutDir: true,
       minify: false,
-      lib: { entry: entryPath, formats: ['es'], fileName: () => 'bundle.js', cssFileName: 'bundle' },
+      lib: { entry: entryPath, formats: ['es'], fileName: () => 'harness.js', cssFileName: 'harness' },
     },
   })
 
-  await writeFile(
-    path.join(outDir, 'index.html'),
-    `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/bundle.css"><style>
-*{box-sizing:border-box}
-html,body,#root{margin:0;padding:0;width:100%;height:100vh;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",system-ui,sans-serif}
-.cx-conversations[data-cordisx-app-theme="light"]{
-  --cx-surface:#ffffff;--cx-surface-raised:#f7f8fa;--cx-hover:rgba(15,23,42,.06);
-  --cx-text:#1b1f24;--cx-muted:#57606a;--cx-border:rgba(15,23,42,.13);
-  --cx-primary:#2667d4;--cx-focus:#2667d4;--cx-shadow:rgba(15,23,42,.14);
-  background:var(--cx-surface);color:var(--cx-text);height:100vh;
-}
-.cx-conversations[data-cordisx-app-theme="dark"]{
-  --cx-surface:#14171c;--cx-surface-raised:#1e232b;--cx-hover:rgba(241,245,249,.08);
-  --cx-text:#eef2f7;--cx-muted:#9aa4b2;--cx-border:rgba(241,245,249,.14);
-  --cx-primary:#5894ff;--cx-focus:#5894ff;--cx-shadow:rgba(0,0,0,.45);
-  background:var(--cx-surface);color:var(--cx-text);height:100vh;
-}
-.cx-markdown-shim{white-space:pre-line;line-height:1.65;font-size:14px}
-button{font:inherit}
-</style></head><body><div id="root"></div><script type="module" src="/bundle.js"></script></body></html>`,
-    'utf8',
-  )
+  const indexHtml = `<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Timeline Index UX E2E</title>
+<link rel="stylesheet" href="./harness.css" />
+<style>
+  * { box-sizing: border-box; }
+  html, body, #root {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  }
+  .cx-conversations {
+    --cx-surface: #ffffff;
+    --cx-surface-raised: #ffffff;
+    --cx-surface-subtle: #f5f5f7;
+    --cx-text: #18181b;
+    --cx-muted: #6b7280;
+    --cx-border: rgba(17, 24, 39, 0.12);
+    --cx-primary: #2563eb;
+    --cx-hover: rgba(17, 24, 39, 0.06);
+    --cx-shadow: rgba(15, 23, 42, 0.14);
+    background: var(--cx-surface);
+    color: var(--cx-text);
+    height: 100%;
+    display: flex;
+  }
+  .cx-conversations[data-cordisx-app-theme="dark"] {
+    --cx-surface: #141518;
+    --cx-surface-raised: #1e2026;
+    --cx-surface-subtle: #191b20;
+    --cx-text: #eceef2;
+    --cx-muted: #9ca3af;
+    --cx-border: rgba(255, 255, 255, 0.12);
+    --cx-primary: #60a5fa;
+    --cx-hover: rgba(255, 255, 255, 0.08);
+    --cx-shadow: rgba(0, 0, 0, 0.45);
+  }
+  .cx-chat-main {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+  }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="module" src="./harness.js"></script>
+</body>
+</html>`
+  await writeFile(path.join(outDir, 'index.html'), indexHtml, 'utf8')
   return outDir
 }
 
@@ -334,18 +326,19 @@ function startStaticServer(rootDir) {
   return new Promise((resolve, reject) => {
     const server = http.createServer(async (req, res) => {
       try {
-        const rel = ((req.url || '/').split('?')[0] === '/' ? 'index.html' : (req.url || '/').split('?')[0]).replace(
-          /^\/+/u,
-          '',
-        )
-        const data = await readFile(path.join(rootDir, rel))
-        const ct = rel.endsWith('.js')
-          ? 'text/javascript; charset=utf-8'
-          : rel.endsWith('.css')
+        const reqPath = (req.url || '/').split('?')[0]
+        const rel = reqPath === '/' ? 'index.html' : reqPath.replace(/^\/+/u, '')
+        const full = path.join(rootDir, rel)
+        const content = await readFile(full)
+        const contentType = full.endsWith('.html')
+          ? 'text/html; charset=utf-8'
+          : full.endsWith('.js')
+          ? 'application/javascript; charset=utf-8'
+          : full.endsWith('.css')
           ? 'text/css; charset=utf-8'
-          : 'text/html; charset=utf-8'
-        res.writeHead(200, { 'content-type': ct })
-        res.end(data)
+          : 'application/octet-stream'
+        res.writeHead(200, { 'Content-Type': contentType })
+        res.end(content)
       } catch {
         res.writeHead(404)
         res.end('Not found')
@@ -502,16 +495,16 @@ async function launchChromeCdp(chromeBin, userDataDir, url) {
     }
   }
 
-  return { evalJson, capturePng, close, exceptions }
+  return { evalJson, capturePng, send, close, exceptions }
 }
 
 const chromeBin = findChromeBinary()
 
 test(
-  'Headless Chrome: long session backfills ~100 recent turns with dense timeline, floating scroll-to-bottom button, anchor-stable top auto-load, and unmount cancellation',
+  'Headless Chrome: 120-turn heavy session renders one-shot full rail, latest 20 turns, unloaded hover/click jump, and zero-jump scroll prepend',
   { skip: !chromeBin },
   async t => {
-    const workDir = await mkdtemp(path.join(tmpdir(), 'cx-long-chat-ux-'))
+    const workDir = await mkdtemp(path.join(tmpdir(), 'cx-timeline-index-ux-'))
     const userDataDir = path.join(workDir, 'chrome-profile')
     const screenshotDir = process.env.CAPTURE_SCREENSHOT_DIR
     let server
@@ -522,248 +515,220 @@ test(
       server = started.server
       cdp = await launchChromeCdp(chromeBin, userDataDir, started.url)
 
-      // 1. Wait for progressive backfill to populate 100 recent turns while staying pinned at exact bottom.
-      const afterBackfill = await cdp.evalJson(`new Promise((resolve, reject) => {
-        const deadline = Date.now() + 10_000
+      // 1. Initial open: observe tick counts across frames -> must render all 120 ticks immediately
+      //    with ZERO tick-count jumps while DOM only mounts the latest 20 turns (1 single RPC!).
+      const initial = await cdp.evalJson(`new Promise((resolve, reject) => {
+        const observedTickCounts = []
+        const deadline = Date.now() + 8000
         const check = () => {
           const log = document.querySelector('.cx-chat-log')
-          const stage = document.querySelector('.cx-chat-stage')
-          const nav = document.querySelector('.cx-timeline-nav')
-          const list = document.querySelector('.cx-timeline-list')
-          const ticks = document.querySelectorAll('button[data-timeline-entry]')
-          const olderDot = document.querySelector('.cx-timeline-older-indicator')
           const turns = document.querySelectorAll('.cx-turn')
-          if (log && stage && nav && list && turns.length === 100 && ticks.length === 100) {
-            const stageRect = stage.getBoundingClientRect()
-            const navRect = nav.getBoundingClientRect()
-            resolve({
-              turnCount: turns.length,
-              tickCount: ticks.length,
-              density: list.getAttribute('data-density'),
-              hasOlderIndicator: Boolean(olderDot),
-              scrollBtnVisibleAtBottom: Boolean(document.querySelector('.cx-scroll-bottom-btn')),
-              distFromBottom: log.scrollHeight - log.clientHeight - log.scrollTop,
-              navFitsStage: navRect.top >= stageRect.top - 1 && navRect.bottom <= stageRect.bottom + 1,
-              firstTurnId: turns[0]?.getAttribute('data-turn-id'),
-              lastTurnId: turns[turns.length - 1]?.getAttribute('data-turn-id'),
-              readLog: window.__LONG_CHAT_TEST__.getReadLog(),
-            })
+          const ticks = document.querySelectorAll('button[data-timeline-entry]')
+          if (ticks.length > 0 && observedTickCounts.at(-1) !== ticks.length) {
+            observedTickCounts.push(ticks.length)
+          }
+          if (log && turns.length === 20 && ticks.length === 120) {
+            setTimeout(() => {
+              const afterSettleTicks = document.querySelectorAll('button[data-timeline-entry]')
+              const afterSettleTurns = document.querySelectorAll('.cx-turn')
+              const unloadedTicks = document.querySelectorAll('button[data-timeline-entry][data-loaded="false"]')
+              const nav = document.querySelector('.cx-timeline-nav')
+              const firstTurn = afterSettleTurns[0]
+              const lastTurn = afterSettleTurns[afterSettleTurns.length - 1]
+              resolve({
+                observedTickCounts,
+                tickCount: afterSettleTicks.length,
+                unloadedTickCount: unloadedTicks.length,
+                turnCount: afterSettleTurns.length,
+                firstTurnId: firstTurn?.getAttribute('data-turn-id'),
+                lastTurnId: lastTurn?.getAttribute('data-turn-id'),
+                density: nav?.getAttribute('data-density'),
+                olderIndicatorPresent: Boolean(document.querySelector('.cx-timeline-older-indicator')),
+                distFromBottom: log.scrollHeight - log.clientHeight - log.scrollTop,
+                readLog: window.__TIMELINE_INDEX_TEST__.getReadLog(),
+                contentVisibility: firstTurn ? getComputedStyle(firstTurn).contentVisibility : null,
+              })
+            }, 250)
             return
           }
-          if (Date.now() > deadline) return reject(new Error('Timed out waiting for 100 backfilled turns'))
-          setTimeout(check, 25)
+          if (Date.now() > deadline) return reject(new Error('Timed out waiting for initial 120-tick / 20-turn paint'))
+          requestAnimationFrame(check)
         }
         check()
       })`)
 
-      assert.equal(afterBackfill.turnCount, 100)
-      assert.equal(afterBackfill.tickCount, 100)
-      assert.equal(afterBackfill.density, 'dense')
-      assert.equal(afterBackfill.hasOlderIndicator, true)
-      assert.equal(afterBackfill.scrollBtnVisibleAtBottom, false, 'scroll-to-bottom button must hide at bottom')
-      assert.ok(
-        afterBackfill.distFromBottom <= 1,
-        `expected bottom anchor preserved after backfill, got ${afterBackfill.distFromBottom}px`,
-      )
-      assert.equal(afterBackfill.navFitsStage, true, '100-tick timeline rail must stay bounded inside chat stage')
-      assert.equal(afterBackfill.firstTurnId, 'turn-61')
-      assert.equal(afterBackfill.lastTurnId, 'turn-160')
-      assert.deepEqual(
-        afterBackfill.readLog.map(r => ({ limit: r.limit, beforeCursor: r.beforeCursor })),
-        [
-          { limit: 30, beforeCursor: null },
-          { limit: 30, beforeCursor: 'before-130' },
-          { limit: 30, beforeCursor: 'before-100' },
-          { limit: 10, beforeCursor: 'before-70' },
-        ],
-      )
+      assert.deepEqual(initial.observedTickCounts, [120], 'timeline tick count must render in one shot with 0 jumps')
+      assert.equal(initial.tickCount, 120)
+      assert.equal(initial.unloadedTickCount, 100)
+      assert.equal(initial.turnCount, 20, 'initial DOM must only mount the latest 20-turn window')
+      assert.equal(initial.firstTurnId, 'turn-101')
+      assert.equal(initial.lastTurnId, 'turn-120')
+      assert.equal(initial.density, 'dense')
+      assert.equal(initial.olderIndicatorPresent, false)
+      assert.equal(initial.readLog.length, 1, 'initial open must issue exactly 1 RPC (zero backfill storm)')
+      assert.ok(initial.distFromBottom <= 2, `expected initial scroll at bottom, got ${initial.distFromBottom}px`)
+      assert.equal(initial.contentVisibility, 'auto')
 
-      // 2. Scroll up mid-conversation -> floating scroll-to-bottom button appears cleanly above composer.
-      const scrolledUp = await cdp.evalJson(`(async () => {
+      // 2. Hover unloaded early tick (turn #10) via real CDP mouse move -> tooltip shows real prompt preview & #10 / 120 with 0 extra RPCs.
+      const tick10Box = await cdp.evalJson(`(() => {
+        const tick10 = document.querySelector('button[data-timeline-entry="turn-10"]')
+        if (!tick10) throw new Error('turn-10 tick missing')
+        tick10.scrollIntoView({ block: 'center' })
+        const r = tick10.getBoundingClientRect()
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      })()`)
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x: tick10Box.x,
+        y: tick10Box.y,
+        pointerType: 'mouse',
+      })
+      const hoverResult = await cdp.evalJson(`(async () => {
         const waitFrames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
-        const log = document.querySelector('.cx-chat-log')
-        const targetTop = Math.max(400, Math.round(log.scrollHeight * 0.45))
-        log.scrollTop = targetTop
-        log.dispatchEvent(new Event('scroll'))
         await waitFrames()
-        await new Promise(r => setTimeout(r, 60))
-
-        const btn = document.querySelector('.cx-scroll-bottom-btn')
-        const stage = document.querySelector('.cx-chat-stage')
-        const dock = document.querySelector('.cx-composer-dock')
-        const btnRect = btn?.getBoundingClientRect()
-        const stageRect = stage?.getBoundingClientRect()
-        const dockRect = dock?.getBoundingClientRect()
-        const activeTick = document.querySelector('button[data-timeline-entry][data-current="true"]')
+        const card = document.querySelector('.cx-timeline-preview')
         return {
-          visible: Boolean(btn),
-          ariaLabel: btn?.getAttribute('aria-label'),
-          title: btn?.getAttribute('title'),
-          distFromBottom: Math.round(log.scrollHeight - log.clientHeight - log.scrollTop),
-          aboveComposer: Boolean(btnRect && dockRect && btnRect.bottom <= dockRect.top),
-          insideStage: Boolean(
-            btnRect && stageRect
-              && btnRect.top >= stageRect.top
-              && btnRect.bottom <= stageRect.bottom
-              && btnRect.left >= stageRect.left
-              && btnRect.right <= stageRect.right,
-          ),
-          activeTickEntry: activeTick?.getAttribute('data-timeline-entry'),
+          hasCard: Boolean(card),
+          indexText: card?.querySelector('.cx-timeline-preview-index')?.textContent ?? '',
+          titleText: card?.querySelector('.cx-timeline-preview-title')?.textContent ?? '',
+          statusText: card?.querySelector('.cx-timeline-preview-status')?.textContent ?? '',
+          readCountAfterHover: window.__TIMELINE_INDEX_TEST__.getReadLog().length,
         }
       })()`)
 
-      assert.equal(scrolledUp.visible, true)
-      assert.equal(scrolledUp.ariaLabel, '滚动到底部')
-      assert.equal(scrolledUp.title, '滚动到底部')
-      assert.ok(scrolledUp.distFromBottom > 120)
-      assert.equal(scrolledUp.aboveComposer, true, 'scroll-to-bottom button must sit cleanly above composer')
-      assert.equal(scrolledUp.insideStage, true, 'scroll-to-bottom button must remain within chat stage')
-      assert.ok(scrolledUp.activeTickEntry && scrolledUp.activeTickEntry !== 'turn-160')
+      assert.equal(hoverResult.hasCard, true)
+      assert.equal(hoverResult.indexText, '#10 / 120')
+      assert.match(hoverResult.titleText, /第 10 轮提问/u)
+      assert.match(hoverResult.statusText, /点击跳转并加载/u)
+      assert.equal(hoverResult.readCountAfterHover, 1, 'hovering an unloaded tick must NOT trigger any RPC')
 
-      // Capture Light & Dark screenshots when requested.
       if (screenshotDir) {
         await mkdir(screenshotDir, { recursive: true })
-        await cdp.capturePng(path.join(screenshotDir, 'long-chat-ux-light.png'))
-        await cdp.evalJson(`(async () => {
-          window.__LONG_CHAT_TEST__.setTheme('dark')
-          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
-        })()`)
-        await cdp.capturePng(path.join(screenshotDir, 'long-chat-ux-dark.png'))
-        await cdp.evalJson(`(async () => {
-          window.__LONG_CHAT_TEST__.setTheme('light')
-          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
-        })()`)
+        await cdp.capturePng(path.join(screenshotDir, 'light-hover-unloaded-turn10.png'))
+        await cdp.evalJson(`new Promise(r => {
+          window.__TIMELINE_INDEX_TEST__.setTheme('dark')
+          requestAnimationFrame(() => requestAnimationFrame(r))
+        })`)
+        await cdp.capturePng(path.join(screenshotDir, 'dark-hover-unloaded-turn10.png'))
+        await cdp.evalJson(`new Promise(r => {
+          window.__TIMELINE_INDEX_TEST__.setTheme('light')
+          requestAnimationFrame(() => requestAnimationFrame(r))
+        })`)
       }
 
-      // 3. Click floating scroll-to-bottom button -> returns to bottom, hides button, and re-enables bottom-sticking.
-      const afterClickBottom = await cdp.evalJson(`(async () => {
-        const waitFrames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
-        const btn = document.querySelector('.cx-scroll-bottom-btn')
-        btn.click()
-        await waitFrames()
-        await new Promise(r => setTimeout(r, 40))
-        const log = document.querySelector('.cx-chat-log')
-        const distAfterClick = log.scrollHeight - log.clientHeight - log.scrollTop
-        const btnAfterClick = Boolean(document.querySelector('.cx-scroll-bottom-btn'))
-
-        // Append a new live turn and verify bottom sticking remains active.
-        window.__LONG_CHAT_TEST__.appendTurnAndRefresh()
-        await new Promise(r => setTimeout(r, 80))
-        await waitFrames()
-        const distAfterAppend = log.scrollHeight - log.clientHeight - log.scrollTop
-        return {
-          distAfterClick,
-          btnAfterClick,
-          distAfterAppend,
-          turnCount: document.querySelectorAll('.cx-turn').length,
-        }
-      })()`)
-
-      assert.ok(
-        afterClickBottom.distAfterClick <= 1,
-        `expected bottom after click, got ${afterClickBottom.distAfterClick}px`,
-      )
-      assert.equal(afterClickBottom.btnAfterClick, false, 'scroll-to-bottom button must hide at bottom')
-      assert.ok(
-        afterClickBottom.distAfterAppend <= 1,
-        `expected stickBottom active after click, got ${afterClickBottom.distAfterAppend}px`,
-      )
-      assert.equal(afterClickBottom.turnCount, 101)
-
-      // 4. Scroll near top -> automatically loads older page (101 -> 131) while keeping exact scroll-anchor stability.
-      const afterScrollTopLoad = await cdp.evalJson(`(async () => {
-        const waitFrames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
-        const log = document.querySelector('.cx-chat-log')
-        const anchorTurn = log.querySelector('[data-turn-id="turn-61"]')
-        log.scrollTop = 48
-        log.dispatchEvent(new Event('scroll'))
-        const anchorOffsetBefore = anchorTurn.getBoundingClientRect().top - log.getBoundingClientRect().top
-
-        const deadline = Date.now() + 8000
+      // 3. Click unloaded early tick (turn #10) -> 1-shot seek RPC loads window & scrolls directly to turn #10.
+      const jumpResult = await cdp.evalJson(`(async () => {
+        const tick10 = document.querySelector('button[data-timeline-entry="turn-10"]')
+        tick10.click()
+        const deadline = Date.now() + 6000
         while (Date.now() < deadline) {
-          if (document.querySelectorAll('.cx-turn').length >= 131) break
-          await new Promise(r => setTimeout(r, 25))
-        }
-        await waitFrames()
-        const anchorOffsetAfter = anchorTurn.getBoundingClientRect().top - log.getBoundingClientRect().top
-        return {
-          turnCount: document.querySelectorAll('.cx-turn').length,
-          firstTurnId: document.querySelector('.cx-turn')?.getAttribute('data-turn-id'),
-          scrollTopAfter: log.scrollTop,
-          anchorDriftPx: Math.abs(anchorOffsetAfter - anchorOffsetBefore),
-          hasOlderIndicator: Boolean(document.querySelector('.cx-timeline-older-indicator')),
-        }
-      })()`)
-
-      assert.equal(afterScrollTopLoad.turnCount, 131)
-      assert.equal(afterScrollTopLoad.firstTurnId, 'turn-31')
-      assert.ok(afterScrollTopLoad.scrollTopAfter > 1000, 'scrollTop must shift down by prepended height')
-      assert.ok(
-        afterScrollTopLoad.anchorDriftPx <= 2,
-        `expected anchor turn to stay stable without jump, got drift=${afterScrollTopLoad.anchorDriftPx}px`,
-      )
-      assert.equal(afterScrollTopLoad.hasOlderIndicator, true)
-
-      // 5. Scroll to top once more to exhaust older history (131 -> 161) -> older indicator hides cleanly.
-      const afterExhaustion = await cdp.evalJson(`(async () => {
-        const waitFrames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
-        const log = document.querySelector('.cx-chat-log')
-        log.scrollTop = 20
-        log.dispatchEvent(new Event('scroll'))
-        const deadline = Date.now() + 8000
-        while (Date.now() < deadline) {
-          if (document.querySelectorAll('.cx-turn').length >= 161) break
-          await new Promise(r => setTimeout(r, 25))
-        }
-        await waitFrames()
-        return {
-          turnCount: document.querySelectorAll('.cx-turn').length,
-          firstTurnId: document.querySelector('.cx-turn')?.getAttribute('data-turn-id'),
-          hasOlderIndicator: Boolean(document.querySelector('.cx-timeline-older-indicator')),
-        }
-      })()`)
-
-      assert.equal(afterExhaustion.turnCount, 161)
-      assert.equal(afterExhaustion.firstTurnId, 'turn-1')
-      assert.equal(afterExhaustion.hasOlderIndicator, false, 'older indicator must hide once all history is loaded')
-
-      // 6. Unmount while backfill is in-flight cancels cleanly with zero subsequent requests or exceptions.
-      const cancelResult = await cdp.evalJson(`(async () => {
-        window.__LONG_CHAT_TEST__.switchToSlowSession()
-        const deadline = Date.now() + 5000
-        while (Date.now() < deadline) {
-          const reads = window.__LONG_CHAT_TEST__.getReadLog()
-          if (reads.length >= 2) break
+          const el = document.querySelector('.cx-turn[data-turn-id="turn-10"]')
+          if (el) {
+            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+            const log = document.querySelector('.cx-chat-log')
+            const logRect = log.getBoundingClientRect()
+            const turnRect = el.getBoundingClientRect()
+            return {
+              found: true,
+              highlighted: el.getAttribute('data-highlighted') === 'true',
+              relTop: Math.round(turnRect.top - logRect.top),
+              inViewport: turnRect.top >= logRect.top - 40 && turnRect.top <= logRect.bottom - 40,
+              mountedTurns: document.querySelectorAll('.cx-turn').length,
+              tickCount: document.querySelectorAll('button[data-timeline-entry]').length,
+              scrollBottomBtnVisible: Boolean(document.querySelector('.cx-scroll-bottom-btn')),
+              readLog: window.__TIMELINE_INDEX_TEST__.getReadLog(),
+            }
+          }
           await new Promise(r => setTimeout(r, 20))
         }
-        const beforeUnmountCount = window.__LONG_CHAT_TEST__.getReadLog().length
-        window.__LONG_CHAT_TEST__.unmountChat()
-        const unmountDeadline = Date.now() + 5000
-        while (Date.now() < unmountDeadline && document.querySelector('.cx-chat-pane')) {
-          await new Promise(r => setTimeout(r, 15))
+        return { found: false }
+      })()`)
+
+      assert.equal(jumpResult.found, true, 'clicking unloaded turn-10 must load & mount it')
+      assert.equal(jumpResult.highlighted, true, 'jumped turn-10 must be highlighted')
+      assert.equal(jumpResult.inViewport, true, `expected turn-10 visible in viewport, relTop=${jumpResult.relTop}px`)
+      assert.equal(jumpResult.tickCount, 120, 'timeline tick count must remain stable at 120 after jump')
+      assert.equal(jumpResult.scrollBottomBtnVisible, true, 'scroll-to-bottom button must appear on detached window')
+      assert.equal(jumpResult.readLog.length, 2, 'jumping to unloaded turn #10 must take exactly 1 seek RPC')
+
+      if (screenshotDir) {
+        await cdp.capturePng(path.join(screenshotDir, 'light-jumped-turn10.png'))
+        await cdp.evalJson(`new Promise(r => {
+          window.__TIMELINE_INDEX_TEST__.setTheme('dark')
+          requestAnimationFrame(() => requestAnimationFrame(r))
+        })`)
+        await cdp.capturePng(path.join(screenshotDir, 'dark-jumped-turn10.png'))
+        await cdp.evalJson(`new Promise(r => {
+          window.__TIMELINE_INDEX_TEST__.setTheme('light')
+          requestAnimationFrame(() => requestAnimationFrame(r))
+        })`)
+      }
+
+      // 4. Click scroll-to-bottom -> returns to latest window, then scroll up to trigger progressive prepend
+      //    and verify rock-solid scroll anchor preservation (zero jump!).
+      const prependResult = await cdp.evalJson(`(async () => {
+        const waitFrames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+        document.querySelector('.cx-scroll-bottom-btn').click()
+        const backDeadline = Date.now() + 5000
+        while (Date.now() < backDeadline) {
+          if (document.querySelector('.cx-turn[data-turn-id="turn-120"]')) break
+          await new Promise(r => setTimeout(r, 20))
         }
-        await new Promise(r => setTimeout(r, 30))
-        window.__LONG_CHAT_TEST__.releaseSlowPage()
-        await new Promise(r => setTimeout(r, 100))
+        await waitFrames()
+
+        const log = document.querySelector('.cx-chat-log')
+        const anchorTurn = document.querySelector('.cx-turn[data-turn-id="turn-102"]')
+        if (!anchorTurn) throw new Error('turn-102 missing in latest window')
+
+        // First scroll near the top (outside the 280px prefetch zone) so layout settles cleanly,
+        // then step up into the prefetch zone just like a real user scrolling upward.
+        log.scrollTop = 360
+        await waitFrames()
+        const scrollHeightBefore = log.scrollHeight
+        const turnCountBefore = document.querySelectorAll('.cx-turn').length
+        log.scrollTop = 140
+        const anchorTopBefore = anchorTurn.getBoundingClientRect().top - log.getBoundingClientRect().top
+        log.dispatchEvent(new Event('scroll'))
+
+        const prependDeadline = Date.now() + 6000
+        while (Date.now() < prependDeadline) {
+          if (document.querySelectorAll('.cx-turn').length >= 40) break
+          await new Promise(r => setTimeout(r, 25))
+        }
+        await waitFrames()
+
+        const anchorAfter = document.querySelector('.cx-turn[data-turn-id="turn-102"]')
+        const anchorTopAfter = anchorAfter.getBoundingClientRect().top - log.getBoundingClientRect().top
         return {
-          beforeUnmountCount,
-          afterUnmountCount: window.__LONG_CHAT_TEST__.getReadLog().length,
+          turnCountBefore,
+          turnCountAfterPrepend: document.querySelectorAll('.cx-turn').length,
+          tickCountAfterPrepend: document.querySelectorAll('button[data-timeline-entry]').length,
+          scrollHeightGrew: log.scrollHeight > scrollHeightBefore + 200,
+          anchorTopBefore: Math.round(anchorTopBefore),
+          anchorTopAfter: Math.round(anchorTopAfter),
+          anchorDriftPx: Math.abs(anchorTopAfter - anchorTopBefore),
+          scrollTopAfter: Math.round(log.scrollTop),
         }
       })()`)
 
-      assert.equal(cancelResult.beforeUnmountCount, 2)
-      assert.equal(cancelResult.afterUnmountCount, 2, 'unmount must cancel subsequent backfill pages')
-      assert.deepEqual(cdp.exceptions, [])
+      assert.equal(prependResult.turnCountAfterPrepend, 40)
+      assert.equal(prependResult.tickCountAfterPrepend, 120, 'prepend must not change timeline tick count')
+      assert.equal(prependResult.scrollHeightGrew, true)
+      assert.ok(
+        prependResult.anchorDriftPx <= 2,
+        `expected <=2px anchor drift on prepend, got ${prependResult.anchorDriftPx}px (before=${prependResult.anchorTopBefore}, after=${prependResult.anchorTopAfter})`,
+      )
 
+      assert.equal(cdp.exceptions.length, 0, `Unexpected browser exceptions: ${JSON.stringify(cdp.exceptions)}`)
       t.diagnostic(
-        `Long-chat Chrome metrics: backfilled=${afterBackfill.turnCount} turns (dist=${afterBackfill.distFromBottom}px), `
-          + `scrollBtnVisible=${scrolledUp.visible} (dist=${scrolledUp.distFromBottom}px), `
-          + `anchorDrift=${afterScrollTopLoad.anchorDriftPx.toFixed(1)}px`,
+        `120-turn Chrome E2E: ticks=${initial.tickCount} (jumps=0), initialTurns=${initial.turnCount} (rpcs=${initial.readLog.length}), `
+          + `jumpTurn10 relTop=${jumpResult.relTop}px (rpcs=${jumpResult.readLog.length}), `
+          + `prependDrift=${prependResult.anchorDriftPx.toFixed(1)}px`,
       )
     } finally {
       if (cdp) await cdp.close()
-      if (server) await new Promise(resolve => server.close(() => resolve()))
-      await rm(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 }).catch(() => undefined)
+      if (server) await new Promise(resolve => server.close(resolve))
+      await rm(workDir, { recursive: true, force: true })
     }
   },
 )

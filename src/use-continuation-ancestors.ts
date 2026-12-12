@@ -10,12 +10,13 @@ import {
 import type { ResolvedContinuationView, UnifiedTimelineEntry } from './continuation-history.js'
 import {
   buildStitchedContinuationSegments,
-  buildStitchedSessionTimeline,
   collectSelectableStitchedMessages,
   type LoadedAncestorHop,
   loadLinkedContinuationAncestors,
+  scopedSegmentTurnKey,
   type StitchedContinuationSegment,
 } from './continuation-timeline.js'
+import { buildIndexedSessionTimeline, type SessionTimelineIndex } from './timeline-index.js'
 import type { SelectableChatMessage } from './message-batch-export.js'
 import type { Copy } from './locales.js'
 import type { RuntimeTarget } from './runtime-targets.js'
@@ -29,6 +30,7 @@ export function useContinuationAncestors(input: {
   readonly hostId: string
   readonly chat: CordisXSessionProjection | undefined
   readonly displayedChat: CordisXSessionProjection | undefined
+  readonly headTimelineIndex?: SessionTimelineIndex
   readonly book: Notebook | undefined
   readonly catalogSessions: readonly CordisXSessionSummary[]
   readonly runtimeTargets: readonly RuntimeTarget[]
@@ -53,6 +55,7 @@ export function useContinuationAncestors(input: {
     hostId,
     chat,
     displayedChat,
+    headTimelineIndex,
     book,
     catalogSessions,
     runtimeTargets,
@@ -191,8 +194,13 @@ export function useContinuationAncestors(input: {
   )
 
   const timelineEntries = useMemo(
-    () => buildStitchedSessionTimeline(segments),
-    [segments],
+    () =>
+      buildIndexedSessionTimeline({
+        segments,
+        headTimelineIndex,
+        scopedTurnKey: scopedSegmentTurnKey,
+      }),
+    [segments, headTimelineIndex],
   )
 
   const selectableMessages = useMemo(

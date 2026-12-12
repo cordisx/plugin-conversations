@@ -1,17 +1,12 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { CordisXPlatform, CordisXSessionProjection, CordisXTurnProjection } from 'cordisx/contracts'
-import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'cordisx/react'
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'cordisx/react'
 import {
   type ArchivedMutationTracker,
   createProjectedReadGate,
   type ProjectedReadGate,
   type ReconcileSnapshotToken,
 } from './archived-sessions.js'
-import {
-  type BackfillPageOutcome,
-  backfillRecentHistoryTurns,
-  RECENT_TIMELINE_TURN_TARGET,
-} from './chat-history-backfill.js'
 import { reconcilePendingContinuationOnMount } from './chat-composer-controls.js'
 import { type Copy, diagnostic } from './locales.js'
 import { type PaginatedSessionProjection, readTaskPaginated } from './native-session-metadata.js'
@@ -23,6 +18,63 @@ import {
   writeCachedSessionProjection,
 } from './session-cache.js'
 import { type Draft, key, Notebook, observe, type Ref, same } from './session.js'
+import {
+  INITIAL_CHAT_TURNS_LIMIT,
+  mergeTimelineIndexWithTailTurns,
+  planTurnJumpWindow,
+  resolveLoadedTurnIndexRange,
+  type SessionTimelineIndex,
+} from './timeline-index.js'
+
+const MAX_FALLBACK_JUMP_PAGES = 8
+
+type ScrollRestoreAnchor = {
+  readonly prevHeight: number
+  readonly prevTop: number
+  readonly anchorTurnId?: string
+  readonly anchorOffsetTop?: number
+}
+
+function captureTopVisibleTurnAnchor(logEl: HTMLDivElement | null): ScrollRestoreAnchor | undefined {
+  if (!logEl) return undefined
+  const logRect = logEl.getBoundingClientRect()
+  const turnNodes = Array.from(logEl.querySelectorAll<HTMLElement>('.cx-turn[data-turn-id]'))
+  let anchorTurnId: string | undefined
+  let anchorOffsetTop: number | undefined
+  for (const el of turnNodes) {
+    const rect = el.getBoundingClientRect()
+    if (rect.bottom >= logRect.top - 4) {
+      anchorTurnId = el.dataset.turnId
+      anchorOffsetTop = rect.top - logRect.top
+      break
+    }
+  }
+  return {
+    prevHeight: logEl.scrollHeight,
+    prevTop: logEl.scrollTop,
+    ...(anchorTurnId !== undefined && anchorOffsetTop !== undefined ? { anchorTurnId, anchorOffsetTop } : {}),
+  }
+}
+
+function restoreScrollAnchor(logEl: HTMLDivElement, restore: ScrollRestoreAnchor): void {
+  if (restore.anchorTurnId !== undefined && restore.anchorOffsetTop !== undefined) {
+    const turnNodes = Array.from(logEl.querySelectorAll<HTMLElement>('.cx-turn[data-turn-id]'))
+    for (const el of turnNodes) {
+      if (el.dataset.turnId === restore.anchorTurnId) {
+        const nextOffsetTop = el.getBoundingClientRect().top - logEl.getBoundingClientRect().top
+        const adjust = nextOffsetTop - restore.anchorOffsetTop
+        if (Math.abs(adjust) > 0.5) {
+          logEl.scrollTop = Math.max(0, logEl.scrollTop + adjust)
+        }
+        return
+      }
+    }
+  }
+  const delta = logEl.scrollHeight - restore.prevHeight
+  if (delta !== 0) {
+    logEl.scrollTop = Math.max(0, restore.prevTop + delta)
+  }
+}
 
 type Params = {
   readonly t: Copy
@@ -54,16 +106,24 @@ export function useChatHistory({
   const sessionKey = key(target)
   const initialCached = readCachedSessionProjection(hostId, target)
   const [chat, showChat] = useState<PaginatedSessionProjection | undefined>(() => initialCached)
+  const [timelineIndex, setTimelineIndex] = useState<SessionTimelineIndex | undefined>(
+    () => initialCached?.timelineIndex,
+  )
   const [hasOlderTurns, setHasOlderTurns] = useState<boolean>(() => initialCached?.hasOlderTurns === true)
-  const [beforeCursor, setBeforeCursor] = useState<string | undefined>(() => initialCached?.nextBeforeCursor)
-  const [totalTurnCount, setTotalTurnCount] = useState<number | undefined>(() => initialCached?.totalTurnCount)
+  const [hasNewerTurns, setHasNewerTurns] = useState(false)
+  const [totalTurnCount, setTotalTurnCount] = useState<number | undefined>(
+    () => initialCached?.timelineIndex?.totalTurns ?? initialCached?.totalTurnCount,
+  )
   const [loadingOlder, setLoadingOlder] = useState(false)
-  const [backfilling, setBackfilling] = useState(false)
+  const [loadingNewer, setLoadingNewer] = useState(false)
+  const [jumpingEntryId, setJumpingEntryId] = useState<string | undefined>(undefined)
 
   const archiveGuardRef = useRef(archiveGuard)
   archiveGuardRef.current = archiveGuard
   const readGateRef = useRef<ProjectedReadGate>(createProjectedReadGate(() => archiveGuardRef.current))
   const chatRef = useRef<PaginatedSessionProjection | undefined>(initialCached)
+  const latestWindowRef = useRef<PaginatedSessionProjection | undefined>(initialCached)
+  const timelineIndexRef = useRef<SessionTimelineIndex | undefined>(initialCached?.timelineIndex)
   const prependedTurnsRef = useRef<readonly CordisXTurnProjection[]>(
     initialCached && initialCached.turns.length > CHAT_TURNS_PAGE_LIMIT
       ? initialCached.turns.slice(0, -CHAT_TURNS_PAGE_LIMIT)
@@ -71,18 +131,16 @@ export function useChatHistory({
   )
   const beforeCursorRef = useRef<string | undefined>(initialCached?.nextBeforeCursor)
   const hasOlderRef = useRef<boolean>(initialCached?.hasOlderTurns === true)
+  const hasNewerRef = useRef<boolean>(false)
+  const loadedEndPosRef = useRef<number | undefined>(undefined)
   const loadingOlderRef = useRef(false)
-  const backfillingRef = useRef(false)
-  const backfillGenerationRef = useRef(0)
-  const backfillStartedForKeyRef = useRef<string | undefined>(undefined)
+  const loadingNewerRef = useRef(false)
+  const jumpGenerationRef = useRef(0)
   const failedBeforeCursorRef = useRef<string | undefined>(undefined)
-  const pendingScrollRestoreRef = useRef<{ readonly prevHeight: number; readonly prevTop: number } | undefined>(
-    undefined,
-  )
+  const pendingScrollRestoreRef = useRef<ScrollRestoreAnchor | undefined>(undefined)
 
   useLayoutEffect(() => () => {
-    backfillGenerationRef.current += 1
-    backfillingRef.current = false
+    jumpGenerationRef.current += 1
   }, [sessionKey])
 
   useLayoutEffect(() => {
@@ -95,11 +153,31 @@ export function useChatHistory({
       el.scrollTop = el.scrollHeight
       return
     }
-    const delta = el.scrollHeight - restore.prevHeight
-    if (delta !== 0) {
-      el.scrollTop = Math.max(0, restore.prevTop + delta)
+    restoreScrollAnchor(el, restore)
+    if (typeof requestAnimationFrame !== 'function' || !restore.anchorTurnId) return
+    let cancelled = false
+    const onUserScroll = () => {
+      cancelled = true
     }
-  }, [chat?.turns.length, loadingOlder])
+    el.addEventListener('wheel', onUserScroll, { passive: true, once: true })
+    el.addEventListener('pointerdown', onUserScroll, { passive: true, once: true })
+    el.addEventListener('touchstart', onUserScroll, { passive: true, once: true })
+    const raf1 = requestAnimationFrame(() => {
+      if (!cancelled && logRef.current === el && !stickBottomRef?.current) {
+        restoreScrollAnchor(el, restore)
+      }
+      el.removeEventListener('wheel', onUserScroll)
+      el.removeEventListener('pointerdown', onUserScroll)
+      el.removeEventListener('touchstart', onUserScroll)
+    })
+    return () => {
+      cancelled = true
+      cancelAnimationFrame(raf1)
+      el.removeEventListener('wheel', onUserScroll)
+      el.removeEventListener('pointerdown', onUserScroll)
+      el.removeEventListener('touchstart', onUserScroll)
+    }
+  }, [chat?.turns.length, chat?.turns[0]?.id, loadingOlder])
 
   const mergeWithPrepended = (incoming: CordisXSessionProjection): PaginatedSessionProjection => {
     const record = incoming as unknown as Partial<PaginatedSessionProjection>
@@ -124,13 +202,19 @@ export function useChatHistory({
     const effectiveHasOlder = prependedTurnsRef.current.length > 0
       ? hasOlderRef.current
       : (record.hasOlderTurns === true || Boolean(record.nextBeforeCursor))
+    const mergedIndex = mergeTimelineIndexWithTailTurns(
+      record.timelineIndex ?? timelineIndexRef.current,
+      incoming.turns,
+    )
+    const resolvedTotal = mergedIndex?.totalTurns ?? record.totalTurnCount
     return {
       ...incoming,
       turns: mergedTurns,
       hasOlderTurns: effectiveHasOlder,
       ...(effectiveBeforeCursor ? { nextBeforeCursor: effectiveBeforeCursor } : {}),
-      ...(typeof record.totalTurnCount === 'number' ? { totalTurnCount: record.totalTurnCount } : {}),
+      ...(resolvedTotal !== undefined ? { totalTurnCount: resolvedTotal } : {}),
       ...(record.historySource ? { historySource: record.historySource } : {}),
+      ...(mergedIndex ? { timelineIndex: mergedIndex } : {}),
     }
   }
 
@@ -139,6 +223,38 @@ export function useChatHistory({
     ticket: ReturnType<ProjectedReadGate['beginRead']>,
   ): boolean =>
     readGateRef.current.accept(projected, ticket, (accepted, token) => {
+      const record = accepted as unknown as Partial<PaginatedSessionProjection>
+      const mergedIndex = mergeTimelineIndexWithTailTurns(
+        record.timelineIndex ?? timelineIndexRef.current,
+        accepted.turns,
+      )
+      if (mergedIndex) {
+        timelineIndexRef.current = mergedIndex
+        setTimelineIndex(mergedIndex)
+      }
+      const latestProjection: PaginatedSessionProjection = {
+        ...accepted,
+        hasOlderTurns: record.hasOlderTurns === true || Boolean(record.nextBeforeCursor),
+        ...(record.nextBeforeCursor ? { nextBeforeCursor: record.nextBeforeCursor } : {}),
+        ...(mergedIndex?.totalTurns !== undefined
+          ? { totalTurnCount: mergedIndex.totalTurns }
+          : typeof record.totalTurnCount === 'number'
+          ? { totalTurnCount: record.totalTurnCount }
+          : {}),
+        ...(record.historySource ? { historySource: record.historySource } : {}),
+        ...(mergedIndex ? { timelineIndex: mergedIndex } : {}),
+      }
+      latestWindowRef.current = latestProjection
+      writeCachedSessionProjection(hostId, latestProjection)
+      updateSummary(latestProjection, token)
+
+      // If the user is browsing a detached historical jump window, keep their viewport stable
+      // while refreshing metadata & latest tail cache in the background.
+      if (hasNewerRef.current) {
+        if (latestProjection.totalTurnCount !== undefined) setTotalTurnCount(latestProjection.totalTurnCount)
+        return
+      }
+
       const merged = mergeWithPrepended(accepted)
       chatRef.current = merged
       beforeCursorRef.current = merged.nextBeforeCursor
@@ -146,168 +262,130 @@ export function useChatHistory({
       onObserveAccepted(merged)
       showChat(merged)
       setHasOlderTurns(merged.hasOlderTurns)
-      setBeforeCursor(merged.nextBeforeCursor)
       if (merged.totalTurnCount !== undefined) setTotalTurnCount(merged.totalTurnCount)
       writeCachedSessionProjection(hostId, merged)
-      updateSummary(merged, token)
     })
 
   const fetchOlderPage = async (input: {
     readonly cursor: string
     readonly limit: number
-    readonly mode: 'scroll' | 'backfill'
-    readonly generation?: number
-  }): Promise<BackfillPageOutcome> => {
-    if (loadingOlderRef.current) return { ok: false, reason: 'busy' }
-    const isBackfill = input.mode === 'backfill'
-    const isStaleBackfill = () => isBackfill && input.generation !== backfillGenerationRef.current
-    if (!aliveRef.current || isStaleBackfill()) return { ok: false, reason: 'cancelled' }
-    if (!hasOlderRef.current || beforeCursorRef.current !== input.cursor) {
-      return { ok: false, reason: 'stale-cursor' }
+    readonly silent?: boolean
+  }): Promise<{
+    readonly ok: boolean
+    readonly addedCount: number
+    readonly hasOlderTurns: boolean
+    readonly nextBeforeCursor?: string
+  }> => {
+    if (loadingOlderRef.current || !aliveRef.current) {
+      return { ok: false, addedCount: 0, hasOlderTurns: hasOlderRef.current, nextBeforeCursor: beforeCursorRef.current }
     }
-    if (!isBackfill && failedBeforeCursorRef.current === input.cursor) {
-      return { ok: false, reason: 'error' }
+    if (!hasOlderRef.current || beforeCursorRef.current !== input.cursor) {
+      return { ok: false, addedCount: 0, hasOlderTurns: hasOlderRef.current, nextBeforeCursor: beforeCursorRef.current }
+    }
+    if (!input.silent && failedBeforeCursorRef.current === input.cursor) {
+      return { ok: false, addedCount: 0, hasOlderTurns: hasOlderRef.current, nextBeforeCursor: beforeCursorRef.current }
     }
 
     loadingOlderRef.current = true
-    if (!isBackfill) setLoadingOlder(true)
+    if (!input.silent) setLoadingOlder(true)
     try {
       const r = await readTaskPaginated(platform, {
         session: target,
         limit: input.limit,
         beforeCursor: input.cursor,
       })
-      if (!aliveRef.current || isStaleBackfill()) return { ok: false, reason: 'cancelled' }
-      if (beforeCursorRef.current !== input.cursor) return { ok: false, reason: 'stale-cursor' }
+      if (!aliveRef.current || beforeCursorRef.current !== input.cursor) {
+        return {
+          ok: false,
+          addedCount: 0,
+          hasOlderTurns: hasOlderRef.current,
+          nextBeforeCursor: beforeCursorRef.current,
+        }
+      }
       if (!r.ok) {
-        if (!isBackfill) {
+        if (!input.silent) {
           failedBeforeCursorRef.current = input.cursor
           showError(diagnostic(Error(r.error.code), t))
         }
-        return { ok: false, reason: 'error' }
+        return {
+          ok: false,
+          addedCount: 0,
+          hasOlderTurns: hasOlderRef.current,
+          nextBeforeCursor: beforeCursorRef.current,
+        }
       }
       if (!same(target, r.value.ref)) {
-        if (!isBackfill) {
+        if (!input.silent) {
           failedBeforeCursorRef.current = input.cursor
           showError(t('wrong.ref'))
         }
-        return { ok: false, reason: 'error' }
+        return {
+          ok: false,
+          addedCount: 0,
+          hasOlderTurns: hasOlderRef.current,
+          nextBeforeCursor: beforeCursorRef.current,
+        }
       }
 
       failedBeforeCursorRef.current = undefined
-      prependedTurnsRef.current = mergePaginatedTurns(r.value.turns, prependedTurnsRef.current)
+      if (!hasNewerRef.current) {
+        prependedTurnsRef.current = mergePaginatedTurns(r.value.turns, prependedTurnsRef.current)
+      }
       const prevBase = chatRef.current
       const prevCount = prevBase?.turns.length ?? 0
       const prevPendingQuestions = prevBase ? Reflect.get(prevBase, 'pendingQuestions') : undefined
-      const previewMergedTurns = prevBase
+      const mergedTurns = prevBase
         ? mergePaginatedTurns(
           r.value.turns,
           prevBase.turns,
           Array.isArray(prevPendingQuestions) ? prevPendingQuestions : undefined,
         )
         : r.value.turns
-      const addedCount = Math.max(0, previewMergedTurns.length - prevCount)
+      const addedCount = Math.max(0, mergedTurns.length - prevCount)
       const nextCursor = r.value.nextBeforeCursor
       const cursorAdvanced = Boolean(nextCursor) && nextCursor !== input.cursor
       const nextHasOlder = r.value.hasOlderTurns && cursorAdvanced && r.value.turns.length > 0 && addedCount > 0
       beforeCursorRef.current = nextHasOlder ? nextCursor : undefined
       hasOlderRef.current = nextHasOlder
       const nextCursorSnapshot = beforeCursorRef.current
-      const syncUpdated: PaginatedSessionProjection = {
-        ...(prevBase ?? r.value),
-        turns: previewMergedTurns,
-        hasOlderTurns: nextHasOlder,
-        ...(nextCursorSnapshot ? { nextBeforeCursor: nextCursorSnapshot } : {}),
-        ...(r.value.totalTurnCount !== undefined ? { totalTurnCount: r.value.totalTurnCount } : {}),
-      }
-      chatRef.current = syncUpdated
 
       if (addedCount > 0) {
-        const liveEl = logRef.current
-        pendingScrollRestoreRef.current = pendingScrollRestoreRef.current
-          ?? (liveEl ? { prevHeight: liveEl.scrollHeight, prevTop: liveEl.scrollTop } : undefined)
+        pendingScrollRestoreRef.current = captureTopVisibleTurnAnchor(logRef.current)
       }
 
-      setBeforeCursor(nextCursorSnapshot)
+      const activeTimelineIndex = timelineIndexRef.current
+      const updated: PaginatedSessionProjection = {
+        ...(prevBase ?? r.value),
+        turns: mergedTurns,
+        hasOlderTurns: nextHasOlder,
+        ...(nextCursorSnapshot ? { nextBeforeCursor: nextCursorSnapshot } : {}),
+        ...(activeTimelineIndex
+          ? { timelineIndex: activeTimelineIndex, totalTurnCount: activeTimelineIndex.totalTurns }
+          : r.value.totalTurnCount !== undefined
+          ? { totalTurnCount: r.value.totalTurnCount }
+          : {}),
+      }
+      chatRef.current = updated
       setHasOlderTurns(nextHasOlder)
-      if (r.value.totalTurnCount !== undefined) setTotalTurnCount(r.value.totalTurnCount)
-      showChat(current => {
-        const base = current ?? r.value
-        const pendingQuestions = Reflect.get(base, 'pendingQuestions')
-        const mergedTurns = mergePaginatedTurns(
-          r.value.turns,
-          base.turns,
-          Array.isArray(pendingQuestions) ? pendingQuestions : undefined,
-        )
-        const updated: PaginatedSessionProjection = {
-          ...base,
-          turns: mergedTurns,
-          hasOlderTurns: nextHasOlder,
-          ...(nextCursorSnapshot ? { nextBeforeCursor: nextCursorSnapshot } : {}),
-          ...(r.value.totalTurnCount !== undefined ? { totalTurnCount: r.value.totalTurnCount } : {}),
-        }
-        chatRef.current = updated
-        writeCachedSessionProjection(hostId, updated)
-        return updated
-      })
+      if (updated.totalTurnCount !== undefined) setTotalTurnCount(updated.totalTurnCount)
+      showChat(updated)
+      if (!hasNewerRef.current) writeCachedSessionProjection(hostId, updated)
 
       return {
         ok: true,
         addedCount,
-        totalLoadedCount: previewMergedTurns.length,
         hasOlderTurns: nextHasOlder,
-        ...(beforeCursorRef.current ? { nextBeforeCursor: beforeCursorRef.current } : {}),
+        ...(nextCursorSnapshot ? { nextBeforeCursor: nextCursorSnapshot } : {}),
       }
     } catch (err) {
-      if (!isBackfill) {
+      if (!input.silent) {
         failedBeforeCursorRef.current = input.cursor
         if (aliveRef.current) showError(diagnostic(err, t))
       }
-      return { ok: false, reason: 'error' }
+      return { ok: false, addedCount: 0, hasOlderTurns: hasOlderRef.current, nextBeforeCursor: beforeCursorRef.current }
     } finally {
       loadingOlderRef.current = false
-      if (!isBackfill && aliveRef.current) setLoadingOlder(false)
-    }
-  }
-
-  const startRecentBackfill = async () => {
-    const initialCount = chatRef.current?.turns.length ?? 0
-    if (
-      !aliveRef.current
-      || backfillingRef.current
-      || !hasOlderRef.current
-      || !beforeCursorRef.current
-      || initialCount >= RECENT_TIMELINE_TURN_TARGET
-    ) {
-      return
-    }
-    const generation = ++backfillGenerationRef.current
-    backfillingRef.current = true
-    setBackfilling(true)
-    try {
-      await backfillRecentHistoryTurns({
-        initialTurnCount: initialCount,
-        initialHasOlder: hasOlderRef.current,
-        initialBeforeCursor: beforeCursorRef.current,
-        targetTurnCount: RECENT_TIMELINE_TURN_TARGET,
-        pageLimit: CHAT_TURNS_PAGE_LIMIT,
-        isCancelled: () => !aliveRef.current || backfillGenerationRef.current !== generation,
-        fetchOlderPage: (cursor, limit) =>
-          fetchOlderPage({
-            cursor,
-            limit,
-            mode: 'backfill',
-            generation,
-          }),
-      })
-    } finally {
-      if (backfillGenerationRef.current === generation) {
-        backfillingRef.current = false
-        if (aliveRef.current) {
-          setBackfilling(false)
-          setLoadingOlder(false)
-        }
-      }
+      if (!input.silent && aliveRef.current) setLoadingOlder(false)
     }
   }
 
@@ -315,27 +393,20 @@ export function useChatHistory({
     const ticket = readGateRef.current.beginRead()
     const r = await readTaskPaginated(platform, {
       session: target,
-      limit: CHAT_TURNS_PAGE_LIMIT,
+      limit: INITIAL_CHAT_TURNS_LIMIT,
     })
     if (!r.ok) throw Error(r.error.code)
     if (!same(target, r.value.ref)) throw Error('wrong.ref')
     if (aliveRef.current) {
-      const accepted = acceptRead(r.value, ticket)
-      if (accepted && backfillStartedForKeyRef.current !== sessionKey) {
-        backfillStartedForKeyRef.current = sessionKey
-        void startRecentBackfill()
-      }
+      acceptRead(r.value, ticket)
     }
     return r.value
   }
 
-  const loadOlderTurns = async () => {
-    if (loadingOlderRef.current) {
-      if (backfillingRef.current && aliveRef.current) setLoadingOlder(true)
-      return
-    }
+  const loadOlderTurns = useCallback(async () => {
     if (
-      pendingScrollRestoreRef.current
+      loadingOlderRef.current
+      || pendingScrollRestoreRef.current
       || !hasOlderRef.current
       || !beforeCursorRef.current
       || failedBeforeCursorRef.current === beforeCursorRef.current
@@ -345,20 +416,224 @@ export function useChatHistory({
     await fetchOlderPage({
       cursor: beforeCursorRef.current,
       limit: CHAT_TURNS_PAGE_LIMIT,
-      mode: 'scroll',
     })
-  }
+  }, [platform, target, hostId, t])
+
+  const loadNewerTurns = useCallback(async () => {
+    const index = timelineIndexRef.current
+    const currentEndPos = loadedEndPosRef.current
+    if (
+      loadingNewerRef.current
+      || !aliveRef.current
+      || !hasNewerRef.current
+      || !index
+      || currentEndPos === undefined
+    ) {
+      return
+    }
+    const total = index.turns.length
+    const nextEndPos = Math.min(total - 1, currentEndPos + CHAT_TURNS_PAGE_LIMIT)
+    const reachesTail = nextEndPos >= total - 1
+    const boundaryCursor = !reachesTail ? index.turns[nextEndPos + 1]?.cursor : undefined
+    if (!reachesTail && !boundaryCursor) return
+
+    loadingNewerRef.current = true
+    setLoadingNewer(true)
+    try {
+      const r = await readTaskPaginated(platform, {
+        session: target,
+        limit: CHAT_TURNS_PAGE_LIMIT,
+        ...(boundaryCursor ? { beforeCursor: boundaryCursor } : {}),
+      })
+      if (!aliveRef.current || !r.ok || !same(target, r.value.ref)) return
+
+      const base = chatRef.current ?? r.value
+      const mergedTurns = mergePaginatedTurns(base.turns, r.value.turns)
+      const range = resolveLoadedTurnIndexRange(index, mergedTurns)
+      const nowAtTail = reachesTail || (range !== undefined && range.endPos >= total - 1)
+      hasNewerRef.current = !nowAtTail
+      loadedEndPosRef.current = nowAtTail ? undefined : (range?.endPos ?? nextEndPos)
+      if (nowAtTail) {
+        prependedTurnsRef.current = mergedTurns.length > CHAT_TURNS_PAGE_LIMIT
+          ? mergedTurns.slice(0, -CHAT_TURNS_PAGE_LIMIT)
+          : []
+      }
+      const updated: PaginatedSessionProjection = {
+        ...base,
+        turns: mergedTurns,
+        hasOlderTurns: hasOlderRef.current,
+        ...(beforeCursorRef.current ? { nextBeforeCursor: beforeCursorRef.current } : {}),
+        timelineIndex: index,
+        totalTurnCount: index.totalTurns,
+      }
+      chatRef.current = updated
+      setHasNewerTurns(!nowAtTail)
+      showChat(updated)
+    } catch {
+      // Fail silently on downward prefetch; user can retry scrolling or jump to bottom.
+    } finally {
+      loadingNewerRef.current = false
+      if (aliveRef.current) setLoadingNewer(false)
+    }
+  }, [platform, target])
+
+  const returnToLatestWindow = useCallback(() => {
+    jumpGenerationRef.current += 1
+    setJumpingEntryId(undefined)
+    if (!hasNewerRef.current) return
+    hasNewerRef.current = false
+    loadedEndPosRef.current = undefined
+    setHasNewerTurns(false)
+    prependedTurnsRef.current = []
+    if (stickBottomRef) stickBottomRef.current = true
+    const latest = latestWindowRef.current
+    if (latest) {
+      chatRef.current = latest
+      beforeCursorRef.current = latest.nextBeforeCursor
+      hasOlderRef.current = latest.hasOlderTurns
+      setHasOlderTurns(latest.hasOlderTurns)
+      showChat(latest)
+    }
+    void read().catch(() => undefined)
+  }, [stickBottomRef])
+
+  const jumpToTimelineEntry = useCallback(async (entryId: string): Promise<'scrolled' | 'loaded' | 'not-found'> => {
+    const loadedIds = new Set((chatRef.current?.turns ?? []).map(turn => turn.id))
+    const index = timelineIndexRef.current
+    const plan = planTurnJumpWindow({
+      timelineIndex: index,
+      targetEntryId: entryId,
+      loadedTurnIds: loadedIds,
+    })
+    if (!plan) return loadedIds.has(entryId) ? 'scrolled' : 'not-found'
+    if (plan.action === 'scroll-only') return 'scrolled'
+
+    const gen = ++jumpGenerationRef.current
+    setJumpingEntryId(entryId)
+    if (stickBottomRef) stickBottomRef.current = false
+    failedBeforeCursorRef.current = undefined
+
+    try {
+      if (plan.action === 'seek-window') {
+        let res = await readTaskPaginated(platform, {
+          session: target,
+          limit: plan.limit,
+          ...(plan.beforeCursor ? { beforeCursor: plan.beforeCursor } : {}),
+        })
+        if (!aliveRef.current || jumpGenerationRef.current !== gen) return 'not-found'
+        if (!res.ok || !same(target, res.value.ref)) {
+          if (!res.ok) showError(diagnostic(Error(res.error.code), t))
+          return 'not-found'
+        }
+
+        // If huge turns triggered the RPC byte cap before reaching the target turn, issue one
+        // direct seek anchored right after the target turn so it is guaranteed to be included.
+        if (
+          !res.value.turns.some(turn => turn.id === entryId)
+          && plan.directBeforeCursor
+          && plan.directBeforeCursor !== plan.beforeCursor
+        ) {
+          const directRes = await readTaskPaginated(platform, {
+            session: target,
+            limit: 12,
+            beforeCursor: plan.directBeforeCursor,
+          })
+          if (!aliveRef.current || jumpGenerationRef.current !== gen) return 'not-found'
+          if (directRes.ok && same(target, directRes.value.ref)) {
+            res = directRes
+          }
+        }
+
+        const fetchedTurns = res.value.turns
+        const activeIndex = index ?? res.value.timelineIndex
+        const latest = latestWindowRef.current
+        const latestFirstId = latest?.turns[0]?.id
+        const overlapsLatest = Boolean(latestFirstId && fetchedTurns.some(turn => turn.id === latestFirstId))
+        const range = resolveLoadedTurnIndexRange(activeIndex, fetchedTurns)
+        const total = activeIndex?.turns.length ?? 0
+        const touchesLatest = !plan.beforeCursor
+          || overlapsLatest
+          || (range !== undefined && total > 0 && range.endPos >= total - 1)
+
+        const finalTurns = touchesLatest && latest
+          ? mergePaginatedTurns(fetchedTurns, latest.turns)
+          : fetchedTurns
+        const detached = !touchesLatest
+        hasNewerRef.current = detached
+        loadedEndPosRef.current = detached ? range?.endPos : undefined
+        hasOlderRef.current = res.value.hasOlderTurns
+        beforeCursorRef.current = res.value.hasOlderTurns ? res.value.nextBeforeCursor : undefined
+        prependedTurnsRef.current = detached
+          ? []
+          : finalTurns.length > CHAT_TURNS_PAGE_LIMIT
+          ? finalTurns.slice(0, -CHAT_TURNS_PAGE_LIMIT)
+          : []
+
+        const updated: PaginatedSessionProjection = {
+          ...(latest ?? res.value),
+          turns: finalTurns,
+          hasOlderTurns: hasOlderRef.current,
+          ...(beforeCursorRef.current ? { nextBeforeCursor: beforeCursorRef.current } : {}),
+          ...(activeIndex ? { timelineIndex: activeIndex, totalTurnCount: activeIndex.totalTurns } : {}),
+        }
+        chatRef.current = updated
+        setHasOlderTurns(hasOlderRef.current)
+        setHasNewerTurns(detached)
+        if (updated.totalTurnCount !== undefined) setTotalTurnCount(updated.totalTurnCount)
+        showChat(updated)
+        return finalTurns.some(turn => turn.id === entryId) ? 'loaded' : 'not-found'
+      }
+
+      // Fallback when Host index entries omit seek cursors: bounded older-page fetch.
+      let pages = 0
+      while (
+        aliveRef.current
+        && jumpGenerationRef.current === gen
+        && hasOlderRef.current
+        && beforeCursorRef.current
+        && pages < MAX_FALLBACK_JUMP_PAGES
+      ) {
+        pages += 1
+        const outcome = await fetchOlderPage({
+          cursor: beforeCursorRef.current,
+          limit: CHAT_TURNS_PAGE_LIMIT,
+          silent: true,
+        })
+        if (!outcome.ok || outcome.addedCount <= 0) break
+        if (chatRef.current?.turns.some(turn => turn.id === entryId)) {
+          return 'loaded'
+        }
+      }
+      return chatRef.current?.turns.some(turn => turn.id === entryId) ? 'loaded' : 'not-found'
+    } catch (err) {
+      if (aliveRef.current && jumpGenerationRef.current === gen) {
+        showError(diagnostic(err, t))
+      }
+      return 'not-found'
+    } finally {
+      if (aliveRef.current && jumpGenerationRef.current === gen) {
+        setJumpingEntryId(undefined)
+      }
+    }
+  }, [platform, target, stickBottomRef, t])
 
   return {
     chat,
+    timelineIndex,
+    hasFullTimelineIndex: Boolean(timelineIndex && timelineIndex.turns.length > 0),
     hasOlderTurns,
+    hasNewerTurns,
     totalTurnCount,
     loadingOlder,
-    backfilling,
+    loadingNewer,
+    jumpingEntryId,
     beginReadTicket: () => readGateRef.current.beginRead(),
     acceptRead,
     read,
     loadOlderTurns,
+    loadNewerTurns,
+    jumpToTimelineEntry,
+    returnToLatestWindow,
     clearFailedOlderCursor: () => {
       failedBeforeCursorRef.current = undefined
     },

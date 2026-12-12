@@ -1,5 +1,14 @@
 import type { CordisXPlatform, CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/contracts'
-import { type RefObject, useEffect, useMemo, useRef, useState } from 'cordisx/react'
+import {
+  type RefObject,
+  startTransition,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'cordisx/react'
 import {
   navigateToLinkedContinuationPeer,
   type ResolvedContinuationView,
@@ -55,18 +64,27 @@ export function useContinuationLinks(input: {
   return { view, openPeer }
 }
 
-/** Manages active timeline entry tracking and focus-preserving jump/highlight. */
+/** Manages active timeline entry tracking and focus-preserving jump/highlight (including unloaded turns). */
 export function useSessionTimelineNav(input: {
   readonly entries: readonly UnifiedTimelineEntry[]
+  readonly loadedSignature?: string
   readonly logRef: RefObject<HTMLDivElement | null>
   readonly stickBottom: { current: boolean }
   readonly live: () => boolean
+  readonly onLoadEntry?: (entryId: string) => Promise<'scrolled' | 'loaded' | 'not-found'>
 }) {
-  const { entries, logRef, stickBottom, live } = input
+  const { entries, loadedSignature = '', logRef, stickBottom, live, onLoadEntry } = input
   const [activeEntryId, setActiveEntryId] = useState<string | undefined>(undefined)
   const [highlightedEntryId, setHighlightedEntryId] = useState<string | undefined>(undefined)
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const jumpLockUntilRef = useRef(0)
+  const pendingJumpRef = useRef<string | undefined>(undefined)
+  const entriesRef = useRef(entries)
+  entriesRef.current = entries
+  const onLoadEntryRef = useRef(onLoadEntry)
+  onLoadEntryRef.current = onLoadEntry
+  const liveRef = useRef(live)
+  liveRef.current = live
 
   useEffect(() => () => {
     if (highlightTimerRef.current !== undefined) clearTimeout(highlightTimerRef.current)
@@ -93,18 +111,21 @@ export function useSessionTimelineNav(input: {
     ? activeEntryId
     : entries.at(-1)?.entryId
 
-  const setActiveEntryIdFromScroll = (nextId: string | undefined) => {
+  const setActiveEntryIdFromScroll = useCallback((nextId: string | undefined) => {
     if (Date.now() < jumpLockUntilRef.current) return
-    setActiveEntryId(nextId)
-  }
+    startTransition(() => {
+      setActiveEntryId(prev => (prev === nextId ? prev : nextId))
+    })
+  }, [])
 
-  const jumpToEntry = (entryId: string) => {
-    if (!logRef.current) return
+  const scrollAndHighlightElement = useCallback((entryId: string, instant: boolean): boolean => {
+    const container = logRef.current
+    if (!container) return false
     const targetEl = Array.from(
-      logRef.current.querySelectorAll<HTMLElement>('[data-turn-id], [data-continuation-id]'),
+      container.querySelectorAll<HTMLElement>('[data-turn-id], [data-continuation-id]'),
     ).find(el => el.dataset.turnId === entryId || el.dataset.continuationId === entryId)
-    if (!targetEl) return
-    const isLast = entries.at(-1)?.entryId === entryId
+    if (!targetEl) return false
+    const isLast = entriesRef.current.at(-1)?.entryId === entryId
     stickBottom.current = isLast
     jumpLockUntilRef.current = Date.now() + 700
     setActiveEntryId(entryId)
@@ -112,13 +133,52 @@ export function useSessionTimelineNav(input: {
     if (highlightTimerRef.current !== undefined) clearTimeout(highlightTimerRef.current)
     highlightTimerRef.current = setTimeout(() => {
       highlightTimerRef.current = undefined
-      if (live()) setHighlightedEntryId(undefined)
+      if (liveRef.current()) setHighlightedEntryId(undefined)
     }, 1800)
-    const reduceMotion = typeof window !== 'undefined'
-      && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    const reduceMotion = instant
+      || (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
     targetEl.scrollIntoView({ block: isLast ? 'end' : 'start', behavior: reduceMotion ? 'auto' : 'smooth' })
+    if (instant && typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        if (targetEl.isConnected) {
+          targetEl.scrollIntoView({ block: isLast ? 'end' : 'start', behavior: 'auto' })
+        }
+      })
+    }
     targetEl.focus({ preventScroll: true })
-  }
+    return true
+  }, [logRef, stickBottom])
+
+  useLayoutEffect(() => {
+    const pendingId = pendingJumpRef.current
+    if (!pendingId) return
+    if (scrollAndHighlightElement(pendingId, true)) {
+      pendingJumpRef.current = undefined
+    }
+  }, [loadedSignature, entries.length, scrollAndHighlightElement])
+
+  const jumpToEntry = useCallback((entryId: string) => {
+    if (scrollAndHighlightElement(entryId, false)) {
+      pendingJumpRef.current = undefined
+      return
+    }
+    const loader = onLoadEntryRef.current
+    if (!loader) return
+    stickBottom.current = false
+    jumpLockUntilRef.current = Date.now() + 1500
+    setActiveEntryId(entryId)
+    pendingJumpRef.current = entryId
+    void loader(entryId).then(outcome => {
+      if (!liveRef.current()) return
+      if (outcome === 'not-found') {
+        if (pendingJumpRef.current === entryId) pendingJumpRef.current = undefined
+        return
+      }
+      if (pendingJumpRef.current === entryId && scrollAndHighlightElement(entryId, outcome === 'loaded')) {
+        pendingJumpRef.current = undefined
+      }
+    })
+  }, [scrollAndHighlightElement, stickBottom])
 
   return {
     hasTimeline,

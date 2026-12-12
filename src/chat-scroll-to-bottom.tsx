@@ -48,12 +48,18 @@ export function useChatScrollToBottom(input: {
   readonly logRef: RefObject<HTMLDivElement | null>
   readonly stickBottom: { current: boolean }
   readonly active: boolean
+  readonly hasNewerTurns?: boolean
+  readonly onReturnToLatest?: () => void
   readonly syncKey: string
   readonly isScrollRestoreActive: () => boolean
 }) {
-  const { logRef, stickBottom, active, syncKey, isScrollRestoreActive } = input
+  const { logRef, stickBottom, active, hasNewerTurns = false, onReturnToLatest, syncKey, isScrollRestoreActive } = input
   const [visible, setVisible] = useState(false)
   const scrollingToBottomRef = useRef(false)
+  const hasNewerRef = useRef(hasNewerTurns)
+  hasNewerRef.current = hasNewerTurns
+  const onReturnToLatestRef = useRef(onReturnToLatest)
+  onReturnToLatestRef.current = onReturnToLatest
   const lockTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   const clearScrollLock = () => {
@@ -78,7 +84,7 @@ export function useChatScrollToBottom(input: {
       setVisible(false)
       return
     }
-    const next = distance > SCROLL_TO_BOTTOM_THRESHOLD_PX
+    const next = hasNewerRef.current || distance > SCROLL_TO_BOTTOM_THRESHOLD_PX
     setVisible(prev => (prev === next ? prev : next))
   }
 
@@ -153,7 +159,7 @@ export function useChatScrollToBottom(input: {
       }
     }
     return undefined
-  }, [active, syncKey])
+  }, [active, syncKey, hasNewerTurns])
 
   const scrollToBottom = () => {
     const el = logRef.current
@@ -161,6 +167,10 @@ export function useChatScrollToBottom(input: {
     stickBottom.current = true
     setVisible(false)
     clearScrollLock()
+    if (hasNewerRef.current && onReturnToLatestRef.current) {
+      onReturnToLatestRef.current()
+      return
+    }
     const reduceMotion = typeof window !== 'undefined'
       && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     if (!reduceMotion && typeof el.scrollTo === 'function') {

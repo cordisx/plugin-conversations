@@ -41,6 +41,10 @@ export type ResolvedSelectionAnchor = {
 export type SessionTimelineEntry = {
   readonly turnId: string
   readonly index: number
+  readonly totalTurns?: number
+  readonly loaded?: boolean
+  readonly timestamp?: string
+  readonly cursor?: string
   readonly state: CordisXTurnProjection['state']
   readonly labelKind: 'user' | 'assistant' | 'tool' | 'compaction' | 'error' | 'unknown'
   readonly snippet: string

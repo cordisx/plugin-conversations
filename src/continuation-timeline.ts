@@ -367,7 +367,7 @@ export function prepareStitchedTurnsWithMultiSelect(input: {
   return { preparedSegments, multiSelectJoinMap, hasAnyContent }
 }
 
-/** Sync active timeline entry from scroll container across stitched turns and continuation dividers. */
+/** Sync active timeline entry from scroll container via O(log N) binary search across turns and dividers. */
 export function syncActiveTimelineEntry(
   container: HTMLDivElement,
   onActiveEntryChange?: (entryId: string | undefined) => void,
@@ -386,13 +386,21 @@ export function syncActiveTimelineEntry(
     return
   }
   const containerTop = container.getBoundingClientRect().top
-  let bestId = items[0]?.dataset.turnId ?? items[0]?.dataset.continuationId
-  for (const el of items) {
-    const top = el.getBoundingClientRect().top - containerTop
-    if (top <= 72) bestId = el.dataset.turnId ?? el.dataset.continuationId
-    else break
+  let lo = 0
+  let hi = items.length - 1
+  let bestIdx = 0
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1
+    const top = items[mid]!.getBoundingClientRect().top - containerTop
+    if (top <= 72) {
+      bestIdx = mid
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
   }
-  onActiveEntryChange(bestId)
+  const bestEl = items[bestIdx]
+  onActiveEntryChange(bestEl?.dataset.turnId ?? bestEl?.dataset.continuationId)
 }
 
 function findIncomingLinkedParent(input: {

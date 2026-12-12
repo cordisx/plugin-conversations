@@ -377,7 +377,7 @@ test('client SWR cache hydrates catalog and session projections in 0ms and merge
 
   try {
     assert.equal(CATALOG_PAGE_LIMIT, 30)
-    assert.equal(CHAT_TURNS_PAGE_LIMIT, 30)
+    assert.equal(CHAT_TURNS_PAGE_LIMIT, 20)
 
     const pinnedSession = makeSession('openai', 'pin-a', { pinned: true, title: 'Pinned Chat' })
     const recentSession = makeSession('agy-local', 'rec-b', { runtime: 'agy', title: 'Recent AGY Chat' })

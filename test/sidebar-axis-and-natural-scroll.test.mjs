@@ -13,14 +13,14 @@ test('natural scroll pagination removes manual load buttons and counters while p
   assert.doesNotMatch(turnListSrc, /history\.load\.older|cx-load-older-turns|cx-load-older-count/u)
   assert.match(turnListSrc, /cx-older-turns-sentinel/u)
   assert.match(turnListSrc, /IntersectionObserver/u)
-  assert.match(turnListSrc, /el\.scrollTop <= 120/u)
+  assert.match(turnListSrc, /el\.scrollTop <= (?:120|240)/u)
 
-  // Synchronous layout bottom stick on initial mount + synchronous scroll-anchor delta restoration on prepend.
+  // Synchronous layout bottom stick on initial mount + synchronous scroll-anchor restoration on prepend.
   assert.match(
     chatPaneSrc,
-    /useLayoutEffect\(\(\) => \{\s*if \(stickBottom\.current && logRef\.current\) logRef\.current\.scrollTop = logRef\.current\.scrollHeight/u,
+    /useLayoutEffect\(\(\) => \{\s*if \(stickBottom\.current(?: && !history\.hasNewerTurns)? && logRef\.current\)/u,
   )
-  assert.match(chatHistorySrc, /const delta = el\.scrollHeight - restore\.prevHeight/u)
+  assert.match(chatHistorySrc, /const delta = logEl\.scrollHeight - restore\.prevHeight/u)
   assert.match(chatHistorySrc, /failedBeforeCursorRef/u)
 
   // Sidebar session list avoids runaway auto-pagination on open and uses explicit on-demand Expand More rows.

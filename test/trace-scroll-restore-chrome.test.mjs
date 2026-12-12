@@ -481,7 +481,7 @@ test(
       server = started.server
       cdp = await launchChromeCdp(chromeBin, userDataDir, started.url)
 
-      // Wait for ChatPane to finish initial read + progressive backfill (100 turns) pinned at bottom with older sentinel active.
+      // Wait for ChatPane to finish initial read (latest window, zero eager backfill) pinned at bottom with older sentinel active.
       const initial = await cdp.evalJson(`new Promise((resolve, reject) => {
         const deadline = Date.now() + 8000
         const check = () => {
@@ -489,7 +489,7 @@ test(
           const traceBtn = document.querySelector('button[aria-label="Trace 分析"]')
           const turns = document.querySelectorAll('.cx-turn')
           const sentinel = document.querySelector('.cx-older-turns-sentinel')
-          if (log && traceBtn && sentinel && turns.length >= 100 && log.scrollHeight > log.clientHeight + 800) {
+          if (log && traceBtn && sentinel && turns.length >= 16 && log.scrollHeight > log.clientHeight + 800) {
             resolve({
               scrollTop: log.scrollTop,
               scrollHeight: log.scrollHeight,
@@ -507,7 +507,7 @@ test(
       })`)
 
       assert.ok(initial.distFromBottom <= 1, `expected initial scroll at bottom, got ${initial.distFromBottom}px`)
-      assert.equal(initial.olderRequests, 1)
+      assert.equal(initial.olderRequests, 0)
 
       // 1. At-bottom case: open Trace -> close via Trace button -> still at exact bottom & no spurious older-turn load.
       const afterBottomToggle = await cdp.evalJson(`(async () => {

@@ -281,13 +281,15 @@ test('right-click context menu passes both turnId and itemId when inspecting a t
 })
 
 test('source wiring: MessageActionBar, ChatTurnList, useTracePanel, and TraceWaterfall integrate turn shortcut cleanly', async () => {
-  const [actionBarSrc, turnListSrc, useTraceSrc, panelSrc, waterfallSrc] = await Promise.all([
+  const [actionBarSrc, turnListSrc, turnItemSrc, useTraceSrc, panelSrc, waterfallSrc] = await Promise.all([
     readFile(new URL('../src/message-action-bar.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/chat-turn-list.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/chat-turn-item.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/use-trace-panel.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/trace-analytics-panel.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/trace-waterfall.tsx', import.meta.url), 'utf8'),
   ])
+  const turnViewSrc = `${turnListSrc}\n${turnItemSrc}`
 
   // Inline More (...) menu renders localized Trace turn shortcut gated by onViewInTrace
   assert.match(actionBarSrc, /readonly onViewInTrace\?: \(\) => void/u)
@@ -295,10 +297,10 @@ test('source wiring: MessageActionBar, ChatTurnList, useTracePanel, and TraceWat
   assert.match(actionBarSrc, /<TraceAnalyticsIcon \/>/u)
   assert.match(actionBarSrc, /t\('message\.view\.in\.trace'\)/u)
 
-  // ChatTurnList gates onViewInTrace on head segment + onInspectTurnInTrace for both user & assistant messages
+  // ChatTurnList/ChatTurnItem gates onViewInTrace on head segment + onInspectTurnInTrace for both user & assistant messages
   assert.match(
-    turnListSrc,
-    /onViewInTrace=\{seg\.isHead && onInspectTurnInTrace[\s\S]*?onInspectTurnInTrace\(turn\.id, item\.id\)/u,
+    turnViewSrc,
+    /onViewInTrace=\{(?:seg\.isHead|isHeadSegment) && onInspectTurnInTrace[\s\S]*?onInspectTurnInTrace\(turn\.id, item\.id\)/u,
   )
 
   // useTracePanel opens timeline tab with a monotonic turnFocusRequest & consumes once applied
