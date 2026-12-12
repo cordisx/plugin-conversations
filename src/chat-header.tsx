@@ -250,6 +250,7 @@ export function ChatHeader({
               <Button
                 variant='ghost'
                 presentation='icon'
+                className='cx-header-quick-btn cx-back-btn'
                 aria-label={t('back.sessions')}
                 title={t('back.sessions')}
                 onClick={onBack}
