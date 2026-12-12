@@ -25,7 +25,7 @@ import { DisplayRulesDialog } from './display-rules-dialog.js'
 import { extractHistoricalDraftCandidate, type HistoricalDraftCandidate } from './edit-as-draft.js'
 import { type CapturedMessageSelection, FloatingSelectionBar } from './floating-selection-bar.js'
 import { parseUserAttachmentSummary } from './history-activity.js'
-import { type Copy, stateLabel } from './locales.js'
+import type { Copy } from './locales.js'
 import {
   type McpAppModelContextUpdateRequest,
   type McpAppUiMessageRequest,
@@ -37,6 +37,7 @@ import { buildWholeMessageAnnotationTarget } from './message-annotations.js'
 import { type ContextMenuAction, MessageContextMenu } from './message-context-menu.js'
 import { MessageContent } from './message-content.js'
 import { TurnActivitySegment } from './turn-activity-segment.js'
+import { TurnRunningIndicator } from './turn-running-indicator.js'
 import {
   extractMessageCopyBody,
   type MessageCommentTarget,
@@ -541,7 +542,8 @@ export function ChatTurnList({
                         onOpenPeer={onOpenContinuationPeer}
                       />
                     ))}
-                    {segTurns.map(({ turn, scopedTurnId, showFooter, segments, codexUserViews }) => {
+                    {segTurns.map(prepared => {
+                      const { turn, scopedTurnId, showFooter, segments, codexUserViews } = prepared
                       const lastRunIndex = segments.findLastIndex(segment => segment.kind === 'activity-run')
                       const lastTurnMessageId = resolveLastTurnMessageItemId(turn.items)
                       return (
@@ -904,11 +906,7 @@ export function ChatTurnList({
                               )
                             })}
                           </div>
-                          {showFooter && (
-                            <div className='cx-turn-footer'>
-                              <span className='cx-turn-state' data-state={turn.state}>{stateLabel(turn.state, t)}</span>
-                            </div>
-                          )}
+                          {showFooter && <TurnRunningIndicator prepared={prepared} t={t} />}
                         </section>
                       )
                     })}
