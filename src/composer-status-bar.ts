@@ -22,6 +22,8 @@ export type ComposerStatusBarItemRegistration = {
   readonly label: string | ((locale: ComposerStatusBarLocale) => string)
   readonly defaultZone: ComposerStatusZone
   readonly defaultOrder?: number
+  /** Optional predicate to omit items with no data from the bar while keeping them configurable in the menu. */
+  readonly isAvailable?: (metrics: ComposerStatusMetrics) => boolean
   readonly render: ComponentType<ComposerStatusBarItemProps>
 }
 

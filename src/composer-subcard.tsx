@@ -287,6 +287,10 @@ export function ComposerSubcard({
   readonly collapsible?: boolean
 }) {
   const [collapsed, setCollapsed] = useState<boolean>(() => Boolean(readPersistedStatusLayout().bottomCollapsed))
+  const [animating, setAnimating] = useState(false)
+  const collapsibleInnerRef = useRef<HTMLDivElement>(null)
+  const isCollapsed = collapsible && collapsed
+  const prevCollapsedRef = useRef(isCollapsed)
 
   useEffect(() => {
     const unsubscribe = subscribeComposerStatusLayout(next => setCollapsed(Boolean(next.bottomCollapsed)))
@@ -302,6 +306,19 @@ export function ComposerSubcard({
     }
   }, [])
 
+  useEffect(() => {
+    const el = collapsibleInnerRef.current as (HTMLDivElement & { inert: boolean }) | null
+    if (el) el.inert = isCollapsed
+  }, [isCollapsed])
+
+  useEffect(() => {
+    if (prevCollapsedRef.current === isCollapsed) return
+    prevCollapsedRef.current = isCollapsed
+    setAnimating(true)
+    const timer = setTimeout(() => setAnimating(false), 240)
+    return () => clearTimeout(timer)
+  }, [isCollapsed])
+
   const toggleCollapsed = (nextCollapsed: boolean) => {
     setCollapsed(nextCollapsed)
     const nextLayout = setBottomSubcardCollapsed(readPersistedStatusLayout(), nextCollapsed)
@@ -312,45 +329,73 @@ export function ComposerSubcard({
   const collapseLabel = t ? t('composer.subcard.collapse') : '折叠工作区与运行时栏'
   const expandLabel = t ? t('composer.subcard.expand') : '展开工作区与运行时栏'
 
-  if (collapsible && collapsed) {
+  if (!collapsible) {
     return (
+      <div className='cx-composer-subcard' ref={containerRef}>
+        <div className='cx-composer-subcard-left'>{left}</div>
+        <div className='cx-composer-subcard-right'>{right}</div>
+      </div>
+    )
+  }
+
+  return (
+    <div
+      className='cx-composer-subcard-shell'
+      data-composer-subcard-collapsed={isCollapsed ? 'true' : undefined}
+      ref={containerRef}
+    >
+      <div
+        className='cx-composer-collapsible-track cx-composer-collapsible-track-bottom'
+        data-collapsed={isCollapsed ? 'true' : 'false'}
+        data-animating={animating ? 'true' : undefined}
+        onTransitionEnd={event => {
+          if (event.target === event.currentTarget && event.propertyName === 'grid-template-rows') {
+            setAnimating(false)
+          }
+        }}
+      >
+        <div
+          ref={collapsibleInnerRef}
+          className='cx-composer-collapsible-inner cx-composer-collapsible-inner-subcard'
+          aria-hidden={isCollapsed || undefined}
+        >
+          <div className='cx-composer-subcard'>
+            <div className='cx-composer-subcard-left'>{left}</div>
+            <div className='cx-composer-subcard-right'>{right}</div>
+          </div>
+        </div>
+      </div>
+      <button
+        type='button'
+        className='cx-composer-collapse-btn cx-composer-collapse-btn-bottom'
+        data-composer-bottom-toggle={!isCollapsed ? 'true' : undefined}
+        aria-label={collapseLabel}
+        aria-expanded={!isCollapsed}
+        aria-hidden={isCollapsed || undefined}
+        tabIndex={isCollapsed ? -1 : 0}
+        title={collapseLabel}
+        onClick={() => toggleCollapsed(true)}
+      >
+        <CollapseChevronUpIcon />
+      </button>
       <div
         className='cx-composer-collapsed-slot cx-composer-collapsed-slot-bottom'
-        data-composer-subcard-collapsed='true'
-        ref={containerRef}
+        data-visible={isCollapsed ? 'true' : 'false'}
+        aria-hidden={!isCollapsed || undefined}
       >
         <button
           type='button'
           className='cx-composer-handle-btn'
-          data-composer-bottom-toggle='true'
+          data-composer-bottom-toggle={isCollapsed ? 'true' : undefined}
           aria-label={expandLabel}
-          aria-expanded={false}
+          aria-expanded={!isCollapsed}
+          tabIndex={isCollapsed ? 0 : -1}
           title={expandLabel}
           onClick={() => toggleCollapsed(false)}
         >
           <span className='cx-composer-handle-line' aria-hidden='true' />
         </button>
       </div>
-    )
-  }
-
-  return (
-    <div className='cx-composer-subcard' ref={containerRef}>
-      <div className='cx-composer-subcard-left'>{left}</div>
-      <div className='cx-composer-subcard-right'>{right}</div>
-      {collapsible && (
-        <button
-          type='button'
-          className='cx-composer-collapse-btn cx-composer-collapse-btn-bottom'
-          data-composer-bottom-toggle='true'
-          aria-label={collapseLabel}
-          aria-expanded={true}
-          title={collapseLabel}
-          onClick={() => toggleCollapsed(true)}
-        >
-          <CollapseChevronUpIcon />
-        </button>
-      )}
     </div>
   )
 }

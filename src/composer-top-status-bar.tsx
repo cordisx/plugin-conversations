@@ -667,9 +667,32 @@ export function ComposerTopStatusBar({
     })
   }, [])
 
-  const allHidden = reconciled.visibleLeftIds.length === 0 && reconciled.visibleRightIds.length === 0
+  const collapsibleInnerRef = useRef<HTMLDivElement>(null)
   const topCollapsed = Boolean(layout.topCollapsed)
+
+  useEffect(() => {
+    const el = collapsibleInnerRef.current as (HTMLDivElement & { inert: boolean }) | null
+    if (el) el.inert = topCollapsed
+  }, [topCollapsed])
+
+  const allHidden = reconciled.visibleLeftIds.length === 0 && reconciled.visibleRightIds.length === 0
+
+  const isItemAvailable = (id: string): boolean => {
+    const item = itemsById.get(id)
+    if (!item) return false
+    if (typeof item.isAvailable !== 'function') return true
+    try {
+      return item.isAvailable(metrics)
+    } catch {
+      return true
+    }
+  }
+  const renderableLeftIds = reconciled.visibleLeftIds.filter(isItemAvailable)
+  const renderableRightIds = reconciled.visibleRightIds.filter(isItemAvailable)
+  const hasAnyRenderableItem = renderableLeftIds.length > 0 || renderableRightIds.length > 0
+
   if (registeredItems.length === 0) return null
+  if (!allHidden && !hasAnyRenderableItem) return null
 
   const renderZone = (zone: ComposerStatusZone, ids: readonly string[]) => {
     const isZoneDropActive = dropIndicator?.zone === zone && !dropIndicator.targetId
@@ -729,81 +752,94 @@ export function ComposerTopStatusBar({
 
   return (
     <>
-      {topCollapsed
-        ? (
+      <div
+        className='cx-composer-top-status-shell'
+        data-composer-top-status='true'
+        data-composer-top-collapsed={topCollapsed ? 'true' : undefined}
+        onContextMenu={handleBarContextMenu}
+      >
+        <div
+          className='cx-composer-collapsible-track cx-composer-collapsible-track-top'
+          data-collapsed={topCollapsed ? 'true' : 'false'}
+        >
           <div
-            className='cx-composer-collapsed-slot cx-composer-collapsed-slot-top'
-            data-composer-top-status='true'
-            data-composer-top-collapsed='true'
-            onContextMenu={handleBarContextMenu}
+            ref={collapsibleInnerRef}
+            className='cx-composer-collapsible-inner'
+            aria-hidden={topCollapsed || undefined}
           >
-            <button
-              type='button'
-              className='cx-composer-handle-btn'
-              data-composer-top-toggle='true'
-              aria-label={t('composer.status.expand')}
-              aria-expanded={false}
-              title={t('composer.status.expand')}
-              onClick={() => updateLayout(cur => setTopBarCollapsed(cur, false))}
-            >
-              <span className='cx-composer-handle-line' aria-hidden='true' />
-            </button>
-          </div>
-        )
-        : (
-          <div
-            className='cx-composer-top-status'
-            role='region'
-            aria-label={t('composer.status.bar.label')}
-            data-composer-top-status='true'
-            data-all-hidden={allHidden ? 'true' : undefined}
-            onContextMenu={handleBarContextMenu}
-            onDragLeave={event => {
-              if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
-              setDropIndicator(null)
-            }}
-          >
-            {allHidden
-              ? (
-                <button
-                  type='button'
-                  className='cx-top-status-restore-btn'
-                  data-status-restore-trigger='true'
-                  onClick={event => {
-                    const rect = event.currentTarget.getBoundingClientRect()
-                    setContextMenu({
-                      x: rect.left,
-                      y: rect.top - 4,
-                      returnFocusEl: event.currentTarget,
-                    })
-                  }}
-                >
-                  <SlidersIcon />
-                  <span>{t('composer.status.all.hidden')}</span>
-                </button>
-              )
-              : (
-                <>
-                  {renderZone('left', reconciled.visibleLeftIds)}
-                  {renderZone('right', reconciled.visibleRightIds)}
-                </>
-              )}
-            <button
-              type='button'
-              className='cx-composer-collapse-btn cx-composer-collapse-btn-top'
-              data-composer-top-toggle='true'
-              aria-label={t('composer.status.collapse')}
-              aria-expanded={true}
-              title={t('composer.status.collapse')}
-              onClick={() => {
-                setContextMenu(null)
-                updateLayout(cur => setTopBarCollapsed(cur, true))
+            <div
+              className='cx-composer-top-status'
+              role='region'
+              aria-label={t('composer.status.bar.label')}
+              data-all-hidden={allHidden ? 'true' : undefined}
+              onDragLeave={event => {
+                if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
+                setDropIndicator(null)
               }}
             >
-              <CollapseChevronDownIcon />
-            </button>
+              {allHidden
+                ? (
+                  <button
+                    type='button'
+                    className='cx-top-status-restore-btn'
+                    data-status-restore-trigger='true'
+                    onClick={event => {
+                      const rect = event.currentTarget.getBoundingClientRect()
+                      setContextMenu({
+                        x: rect.left,
+                        y: rect.top - 4,
+                        returnFocusEl: event.currentTarget,
+                      })
+                    }}
+                  >
+                    <SlidersIcon />
+                    <span>{t('composer.status.all.hidden')}</span>
+                  </button>
+                )
+                : (
+                  <>
+                    {renderZone('left', renderableLeftIds)}
+                    {renderZone('right', renderableRightIds)}
+                  </>
+                )}
+            </div>
           </div>
-        )}
+        </div>
+        <button
+          type='button'
+          className='cx-composer-collapse-btn cx-composer-collapse-btn-top'
+          data-composer-top-toggle={!topCollapsed ? 'true' : undefined}
+          aria-label={t('composer.status.collapse')}
+          aria-expanded={!topCollapsed}
+          aria-hidden={topCollapsed || undefined}
+          tabIndex={topCollapsed ? -1 : 0}
+          title={t('composer.status.collapse')}
+          onClick={() => {
+            setContextMenu(null)
+            updateLayout(cur => setTopBarCollapsed(cur, true))
+          }}
+        >
+          <CollapseChevronDownIcon />
+        </button>
+        <div
+          className='cx-composer-collapsed-slot cx-composer-collapsed-slot-top'
+          data-visible={topCollapsed ? 'true' : 'false'}
+          aria-hidden={!topCollapsed || undefined}
+        >
+          <button
+            type='button'
+            className='cx-composer-handle-btn'
+            data-composer-top-toggle={topCollapsed ? 'true' : undefined}
+            aria-label={t('composer.status.expand')}
+            aria-expanded={!topCollapsed}
+            tabIndex={topCollapsed ? 0 : -1}
+            title={t('composer.status.expand')}
+            onClick={() => updateLayout(cur => setTopBarCollapsed(cur, false))}
+          >
+            <span className='cx-composer-handle-line' aria-hidden='true' />
+          </button>
+        </div>
+      </div>
       {contextMenu && (
         <ComposerStatusContextMenu
           menu={contextMenu}

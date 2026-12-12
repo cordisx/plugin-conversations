@@ -266,6 +266,152 @@ test('deriveComposerStatusMetrics computes genuine measured, live streaming, and
   assert.equal(live.outputRateSource, 'live')
   assert.equal(live.outputTokensPerSec, 50)
   assert.equal(formatTokenRate(live.outputTokensPerSec, live.outputRateSource), '50.0 tok/s')
+
+  // 4. Idle historical fallback from item timestamps (e.g. agy-native / ACP sessions without explicit durationMs or usage)
+  const acpTimestampChat = {
+    ref: { providerId: 'agy-native', remoteSessionId: 'cx-acp-123' },
+    title: 'ACP timestamp fallback',
+    model: { providerId: 'agy-native', modelId: 'gemini-4' },
+    state: 'idle',
+    turns: [
+      {
+        id: 't-acp-1',
+        state: 'completed',
+        items: [
+          {
+            id: 'u1',
+            kind: 'user-message',
+            timestamp: '2026-12-12T08:00:00.000Z',
+            text: 'Summarize the architecture',
+          },
+          {
+            id: 'a1',
+            kind: 'assistant-message',
+            timestamp: '2026-12-12T08:00:05.000Z',
+            text: 'The architecture separates the Host control plane from plugin UI surfaces cleanly.',
+          },
+        ],
+      },
+      {
+        // Trailing turn with no timing metadata -> should fall back to t-acp-1 for historical duration & rate
+        id: 't-acp-2',
+        state: 'completed',
+        items: [{ id: 'u2', kind: 'user-message', text: 'Thanks' }],
+      },
+    ],
+  }
+  const acpMetrics = deriveComposerStatusMetrics(acpTimestampChat)
+  assert.equal(acpMetrics.isStreaming, false)
+  assert.equal(acpMetrics.turnDurationMs, 5000)
+  assert.equal(acpMetrics.turnDurationSource, 'estimated')
+  assert.equal(acpMetrics.outputRateSource, 'estimated')
+  assert.ok((acpMetrics.outputTokensPerSec ?? 0) > 0)
+  assert.match(formatTokenRate(acpMetrics.outputTokensPerSec, acpMetrics.outputRateSource), /^~[\d.]+ tok\/s$/u)
+
+  // 5. Idle turn with turn.createdAt + item.timestamp (Unix seconds) -> normalized to ms
+  const unixSecChat = {
+    ref: { providerId: 'agy-native', remoteSessionId: 'cx-acp-sec' },
+    title: 'Unix seconds fallback',
+    state: 'idle',
+    turns: [
+      {
+        id: 't-sec',
+        state: 'completed',
+        createdAt: 1_765_526_400,
+        items: [
+          { id: 'u1', kind: 'user-message', text: 'Hi' },
+          {
+            id: 'a1',
+            kind: 'assistant-message',
+            timestamp: 1_765_526_404,
+            text: 'Hello there, this is a completed reply with enough text to estimate tokens.',
+          },
+        ],
+      },
+    ],
+  }
+  const secMetrics = deriveComposerStatusMetrics(unixSecChat)
+  assert.equal(secMetrics.turnDurationMs, 4000)
+  assert.ok((secMetrics.outputTokensPerSec ?? 0) > 0)
+
+  // 6. Session with genuinely no timing metadata omits rate & duration (never fabricates)
+  const noTimingChat = {
+    ref: { providerId: 'agy-native', remoteSessionId: 'cx-acp-notime' },
+    title: 'No timing metadata',
+    state: 'idle',
+    turns: [
+      {
+        id: 't-notime',
+        state: 'completed',
+        items: [
+          { id: 'u1', kind: 'user-message', text: 'Hello' },
+          { id: 'a1', kind: 'assistant-message', text: 'World response text here.' },
+        ],
+      },
+    ],
+  }
+  const noTimingMetrics = deriveComposerStatusMetrics(noTimingChat)
+  assert.equal(noTimingMetrics.turnDurationMs, undefined)
+  assert.equal(noTimingMetrics.outputTokensPerSec, undefined)
+  assert.ok((noTimingMetrics.totalTokens ?? 0) > 0)
+  assert.equal(noTimingMetrics.turnCount, 1)
+})
+
+test('built-in status items declare isAvailable predicates so empty metrics omit ugly dashes while staying configurable', async () => {
+  const { BUILTIN_COMPOSER_STATUS_ITEMS } = await import('../src/composer-status-builtins.tsx')
+  const byId = new Map(BUILTIN_COMPOSER_STATUS_ITEMS.map(item => [item.id, item]))
+  const emptyMetrics = deriveComposerStatusMetrics(undefined)
+  assert.equal(byId.get('token-rate').isAvailable(emptyMetrics), false)
+  assert.equal(byId.get('turn-duration').isAvailable(emptyMetrics), false)
+  assert.equal(byId.get('token-usage').isAvailable(emptyMetrics), false)
+  assert.equal(byId.get('turn-activity').isAvailable(emptyMetrics), false)
+
+  const partialMetrics = {
+    turnCount: 1,
+    toolCallCount: 0,
+    isStreaming: false,
+    totalTokens: 281,
+    tokenSource: 'estimated',
+  }
+  assert.equal(byId.get('token-rate').isAvailable(partialMetrics), false)
+  assert.equal(byId.get('turn-duration').isAvailable(partialMetrics), false)
+  assert.equal(byId.get('token-usage').isAvailable(partialMetrics), true)
+  assert.equal(byId.get('turn-activity').isAvailable(partialMetrics), true)
+
+  const fullMetrics = {
+    ...partialMetrics,
+    outputTokensPerSec: 32.4,
+    outputRateSource: 'estimated',
+    turnDurationMs: 4200,
+    turnDurationSource: 'estimated',
+  }
+  assert.equal(byId.get('token-rate').isAvailable(fullMetrics), true)
+  assert.equal(byId.get('turn-duration').isAvailable(fullMetrics), true)
+})
+
+test('top/bottom composer bars and fallback desktop sidebar declare smooth CSS transitions, inert focus safety, and reduced-motion rules', async () => {
+  const [topBarCss, workspaceCss, topBarTsx, subcardTsx, layoutTsx] = await Promise.all([
+    readFile(new URL('../src/composer-top-status-bar.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/workspace-layout.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/composer-top-status-bar.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/composer-subcard.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/overview-workspace-layout.tsx', import.meta.url), 'utf8'),
+  ])
+
+  // Smooth grid-template-rows 1fr <-> 0fr transition for top & bottom bars
+  assert.match(topBarCss, /grid-template-rows:\s*1fr;/u)
+  assert.match(topBarCss, /grid-template-rows:\s*0fr;/u)
+  assert.match(topBarCss, /grid-template-rows\s+200ms\s+cubic-bezier\(0\.22,\s*1,\s*0\.36,\s*1\)/u)
+  assert.match(topBarCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)/u)
+  assert.match(topBarTsx, /el\.inert\s*=\s*topCollapsed/u)
+  assert.match(subcardTsx, /el\.inert\s*=\s*isCollapsed/u)
+
+  // Smooth desktop sidebar collapse animation + fixed inner width + inert + reduced motion
+  assert.match(workspaceCss, /width\s+220ms\s+cubic-bezier\(0\.22,\s*1,\s*0\.36,\s*1\)/u)
+  assert.match(workspaceCss, /min-width:\s*15\.5rem;/u)
+  assert.match(workspaceCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)/u)
+  assert.doesNotMatch(workspaceCss, /!important/u)
+  assert.match(layoutTsx, /el\.inert\s*=\s*desktopListCollapsed/u)
 })
 
 test('plugin-conversations provides conversationsComposerStatusBar on Cordis Context and CSS mirrors bottom subcard geometry', async () => {

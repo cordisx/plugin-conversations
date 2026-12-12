@@ -1,3 +1,5 @@
+@import "./workspace-layout.css";
+
 .cx-conversations {
   display: flex;
   flex-direction: column;
@@ -36,18 +38,6 @@
   background: color-mix(in srgb, currentColor 2%, transparent);
   flex-shrink: 0;
 }
-.cx-workspace-columns {
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-}
-.cx-workspace {
-  display: grid;
-  grid-template-columns: clamp(15.5rem, 26%, 20.5rem) minmax(0, 1fr);
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-}
 .cx-chat-list,
 .cx-chat-main,
 .cx-create-pane,
@@ -73,15 +63,6 @@
   );
   flex: 1;
   background: color-mix(in srgb, currentColor 1.8%, transparent);
-}
-.cx-workspace > .cx-chat-list {
-  border-inline-end: 1px solid color-mix(in srgb, currentColor 8%, transparent);
-}
-.cx-conversations[data-list-collapsed="true"] .cx-workspace {
-  grid-template-columns: minmax(0, 1fr);
-}
-.cx-conversations[data-list-collapsed="true"] .cx-workspace > .cx-chat-list {
-  display: none;
 }
 .cx-chat-main,
 .cx-create-pane,
@@ -748,18 +729,6 @@
     height: 100%;
     border: 0;
     border-radius: 0;
-  }
-  .cx-workspace {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .cx-conversations[data-view="list"] .cx-workspace > .cx-chat-main {
-    display: none;
-  }
-  .cx-conversations[data-view="detail"] .cx-workspace > .cx-chat-list {
-    display: none;
-  }
-  .cx-workspace > .cx-chat-list {
-    border-inline-end: 0;
   }
   .cx-back-wrap {
     display: inline-flex;

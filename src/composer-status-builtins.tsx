@@ -89,12 +89,36 @@ function ActivityPulseIcon() {
   )
 }
 
+function hasTokenRate(metrics: ComposerStatusBarItemProps['metrics']): boolean {
+  return (
+    metrics.outputTokensPerSec !== undefined
+    && Number.isFinite(metrics.outputTokensPerSec)
+    && metrics.outputTokensPerSec > 0
+  )
+}
+
+function hasTurnDuration(metrics: ComposerStatusBarItemProps['metrics']): boolean {
+  return (
+    metrics.turnDurationMs !== undefined
+    && Number.isFinite(metrics.turnDurationMs)
+    && metrics.turnDurationMs >= 0
+  )
+}
+
+function hasTokenUsage(metrics: ComposerStatusBarItemProps['metrics']): boolean {
+  return metrics.totalTokens !== undefined || metrics.inputTokens !== undefined
+}
+
+function hasTurnActivity(metrics: ComposerStatusBarItemProps['metrics']): boolean {
+  return metrics.turnCount > 0 || metrics.isStreaming
+}
+
 function TokenRateWidget({ metrics, locale }: ComposerStatusBarItemProps) {
+  if (!hasTokenRate(metrics)) return null
   const value = formatTokenRate(metrics.outputTokensPerSec, metrics.outputRateSource)
-  const tooltipKey: ComposerStatusStringKey = metrics.outputTokensPerSec === undefined
-    ? 'composer.status.rate.empty'
-    : metrics.outputRateSource === 'live'
-    ? 'composer.status.rate.live'
+  const isLive = metrics.isStreaming
+  const tooltipKey: ComposerStatusStringKey = isLive
+    ? (metrics.outputRateSource === 'estimated' ? 'composer.status.rate.live.estimated' : 'composer.status.rate.live')
     : metrics.outputRateSource === 'estimated'
     ? 'composer.status.rate.estimated'
     : 'composer.status.rate.last'
@@ -109,27 +133,27 @@ function TokenRateWidget({ metrics, locale }: ComposerStatusBarItemProps) {
   return (
     <span
       className='cx-top-status-metric'
-      data-live={metrics.isStreaming && metrics.outputTokensPerSec !== undefined ? 'true' : undefined}
+      data-live={isLive ? 'true' : undefined}
+      data-historical={!isLive ? 'true' : undefined}
       title={detailParts.join(' · ')}
     >
-      {metrics.isStreaming ? <span className='cx-top-status-live-dot' aria-hidden='true' /> : <BoltIcon />}
+      <BoltIcon />
       <span className='cx-top-status-value'>{value}</span>
     </span>
   )
 }
 
 function TurnDurationWidget({ metrics, locale }: ComposerStatusBarItemProps) {
+  if (!hasTurnDuration(metrics)) return null
   const value = formatDurationCompact(metrics.turnDurationMs)
-  const tooltipKey: ComposerStatusStringKey = metrics.turnDurationMs === undefined
-    ? 'composer.status.duration.empty'
-    : metrics.turnDurationSource === 'live'
-    ? 'composer.status.duration.live'
-    : 'composer.status.duration.last'
+  const isLive = metrics.turnDurationSource === 'live'
+  const tooltipKey: ComposerStatusStringKey = isLive ? 'composer.status.duration.live' : 'composer.status.duration.last'
   return (
     <span
       className='cx-top-status-metric'
-      data-live={metrics.turnDurationSource === 'live' ? 'true' : undefined}
-      title={`${labelFor(tooltipKey, locale)}${metrics.turnDurationMs !== undefined ? ` · ${value}` : ''}`}
+      data-live={isLive ? 'true' : undefined}
+      data-historical={!isLive ? 'true' : undefined}
+      title={`${labelFor(tooltipKey, locale)} · ${value}`}
     >
       <ClockIcon />
       <span className='cx-top-status-value'>{value}</span>
@@ -138,11 +162,10 @@ function TurnDurationWidget({ metrics, locale }: ComposerStatusBarItemProps) {
 }
 
 function TokenUsageWidget({ metrics, locale }: ComposerStatusBarItemProps) {
+  if (!hasTokenUsage(metrics)) return null
   const value = formatTokenUsageCompact(metrics)
   const tooltipParts: string[] = []
-  if (metrics.totalTokens === undefined && metrics.inputTokens === undefined) {
-    tooltipParts.push(labelFor('composer.status.usage.empty', locale))
-  } else if (metrics.contextUsageRatio !== undefined) {
+  if (metrics.contextUsageRatio !== undefined) {
     tooltipParts.push(labelFor('composer.status.usage.context', locale))
   } else if (metrics.tokenSource === 'estimated') {
     tooltipParts.push(labelFor('composer.status.usage.estimated', locale))
@@ -167,13 +190,14 @@ function TokenUsageWidget({ metrics, locale }: ComposerStatusBarItemProps) {
 }
 
 function TurnActivityWidget({ metrics, locale }: ComposerStatusBarItemProps) {
+  if (!hasTurnActivity(metrics)) return null
   const turnUnit = metrics.turnCount === 1
     ? labelFor('composer.status.activity.turn.one', locale)
     : labelFor('composer.status.activity.turns', locale)
   const toolUnit = metrics.toolCallCount === 1
     ? labelFor('composer.status.activity.tool.one', locale)
     : labelFor('composer.status.activity.tools', locale)
-  const turnText = locale === 'zh-CN' ? `${metrics.turnCount} ${turnUnit}` : `${metrics.turnCount} ${turnUnit}`
+  const turnText = `${metrics.turnCount} ${turnUnit}`
   const toolText = `${metrics.toolCallCount} ${toolUnit}`
   const summary = metrics.isStreaming
     ? `${labelFor('composer.status.activity.streaming', locale)} · ${turnText}`
@@ -198,6 +222,7 @@ export const BUILTIN_COMPOSER_STATUS_ITEMS: readonly ComposerStatusBarItemRegist
     label: locale => labelFor('composer.status.item.token.rate', locale),
     defaultZone: 'left',
     defaultOrder: 10,
+    isAvailable: hasTokenRate,
     render: TokenRateWidget,
   },
   {
@@ -205,6 +230,7 @@ export const BUILTIN_COMPOSER_STATUS_ITEMS: readonly ComposerStatusBarItemRegist
     label: locale => labelFor('composer.status.item.turn.duration', locale),
     defaultZone: 'left',
     defaultOrder: 20,
+    isAvailable: hasTurnDuration,
     render: TurnDurationWidget,
   },
   {
@@ -212,6 +238,7 @@ export const BUILTIN_COMPOSER_STATUS_ITEMS: readonly ComposerStatusBarItemRegist
     label: locale => labelFor('composer.status.item.token.usage', locale),
     defaultZone: 'right',
     defaultOrder: 10,
+    isAvailable: hasTokenUsage,
     render: TokenUsageWidget,
   },
   {
@@ -219,6 +246,7 @@ export const BUILTIN_COMPOSER_STATUS_ITEMS: readonly ComposerStatusBarItemRegist
     label: locale => labelFor('composer.status.item.turn.activity', locale),
     defaultZone: 'right',
     defaultOrder: 20,
+    isAvailable: hasTurnActivity,
     render: TurnActivityWidget,
   },
 ]
