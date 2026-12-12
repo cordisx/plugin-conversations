@@ -150,6 +150,9 @@ test('Item 1: ChatHeader and OptimisticCreateChatPane omit redundant status pill
   assert.doesNotMatch(runningHeaderHtml, /进行中/u)
   assert.match(runningHeaderHtml, /data-status-tone="running"/u)
   assert.match(runningHeaderHtml, /aria-label="运行时: Codex · 运行中"/u)
+  const headerIconTag = runningHeaderHtml.match(/<span[^>]*class="cx-row-runtime-icon[^"]*"[^>]*>/u)
+  assert.ok(headerIconTag, 'expected header runtime status icon trigger')
+  assert.doesNotMatch(headerIconTag[0], /\btitle=/u, 'header runtime status icon must not set native title')
 
   const archivedProjection = { ...COMPLETED_PROJECTION, state: 'archived' }
   const archivedHeaderHtml = renderToStaticMarkup(
@@ -331,6 +334,17 @@ test('Item 2: live projection status overrides stale list summaries and flows in
   assert.match(listHtml, /data-status-tone="running"/u)
   assert.match(listHtml, /aria-label="运行时: Codex · 运行中"/u)
   assert.doesNotMatch(listHtml, /空闲就绪/u)
+  const sidebarRowBtnTag = listHtml.match(/<button[^>]*class="cx-conversation-row"[^>]*>/u)
+  assert.ok(sidebarRowBtnTag, 'expected sidebar conversation row button')
+  assert.doesNotMatch(
+    sidebarRowBtnTag[0],
+    /\btitle=/u,
+    'sidebar conversation row button must not set native title that inherits onto status icon',
+  )
+  const sidebarIconTag = listHtml.match(/<span[^>]*class="cx-row-runtime-icon[^"]*"[^>]*>/u)
+  assert.ok(sidebarIconTag, 'expected sidebar runtime status icon trigger')
+  assert.doesNotMatch(sidebarIconTag[0], /\btitle=/u, 'sidebar runtime status icon must not set native title')
+  assert.match(listHtml, /<span class="cx-row-title-wrap" title="[^"]*优化插件侧边栏状态同步/u)
 
   // Header indicator and sidebar indicator produce identical tone & ariaLabel.
   const headerInd = buildSessionStatusIndicator({
@@ -399,5 +413,7 @@ test('Item 3: computeStatusTooltipPosition clamps within viewport edges and SSR 
   )
   assert.match(iconHtml, /cx-row-runtime-icon/u)
   assert.match(iconHtml, /cx-row-status-dot/u)
+  assert.match(iconHtml, /aria-label="运行时: Codex · 运行中"/u)
+  assert.doesNotMatch(iconHtml, /\btitle=/u, 'SessionRuntimeStatusIcon must not set native title')
   assert.doesNotMatch(iconHtml, /cx-status-hover-tooltip/u)
 })

@@ -756,6 +756,8 @@ test(
           return {
             providerId: btn.getAttribute('data-provider-id'),
             ariaLabel: btn.getAttribute('aria-label'),
+            title: btn.getAttribute('title'),
+            ancestorTitle: btn.closest('[title]')?.getAttribute('title') ?? null,
             textContent: btn.textContent.trim(),
             selected: btn.getAttribute('data-selected') === 'true',
             ariaChecked: btn.getAttribute('aria-checked'),
@@ -848,6 +850,14 @@ test(
       assert.equal(flyoutOpen.flyoutText, '', 'provider strip must render icon-only buttons with zero visible text')
       assert.ok(flyoutOpen.flyoutLeft >= flyoutOpen.menuRight, 'provider strip must appear to the right of menu')
       assert.equal(flyoutOpen.items.length, 3)
+      for (const item of flyoutOpen.items) {
+        assert.equal(item.title, null, `provider flyout button ${item.providerId} must not set native title`)
+        assert.equal(
+          item.ancestorTitle,
+          null,
+          `provider flyout button ${item.providerId} must not inherit native title`,
+        )
+      }
       assert.deepEqual(
         flyoutOpen.items.map(item => ({
           providerId: item.providerId,

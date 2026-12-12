@@ -394,7 +394,6 @@ export function TraceWaterfall({
                 const sizeLabel = `~${formatCompactNumber(entry.estTokens)} tok`
                 const byteLabel = formatByteSize(entry.byteSize)
                 const timeLabel = entryTimeText(entry)
-                const offsetLabel = entryOffsetText(entry)
                 const barPos = projectBarToRange(entry, range)
                 return (
                   <button
@@ -443,9 +442,6 @@ export function TraceWaterfall({
 
                     <span
                       className='cx-wf-col cx-wf-col-bar'
-                      title={`${entry.name} · ${
-                        t('trace.waterfall.inspector.offset')
-                      } ${offsetLabel} · ${timeLabel} · ${sizeLabel} (${byteLabel})`}
                       onMouseEnter={event => showHoverTip(entry, event.currentTarget)}
                       onMouseLeave={() => setHoverTip(null)}
                     >
