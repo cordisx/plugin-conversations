@@ -98,6 +98,38 @@
   outline-offset: 1px;
 }
 
+/* Interactive icon-only ghost button variant (e.g. delegated source session jump) */
+.cx-envelope-glyph-action {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.cx-envelope-glyph-action:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+  color: var(--cx-text, inherit);
+}
+
+.cx-envelope-glyph-action:hover .cx-envelope-icon {
+  color: var(--cx-text, inherit);
+}
+
+.cx-envelope-glyph-action:active {
+  background: var(
+    --cx-pressed,
+    color-mix(in srgb, currentColor 14%, transparent)
+  );
+  color: var(--cx-text, inherit);
+}
+
+.cx-envelope-glyph-action:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 2px;
+}
+
 /* Minimal fallback label only when a channel has no brand icon */
 .cx-envelope-text-fallback {
   display: inline-flex;
@@ -515,6 +547,70 @@
   font-size: 11px;
 }
 
+/* Clickable delegated source-session jump button inside detail popover */
+.cx-envelope-session-link {
+  display: inline-flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  margin: -3px -6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cx-accent, var(--cx-text, inherit));
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.cx-envelope-session-link:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+}
+
+.cx-envelope-session-link:active {
+  background: var(
+    --cx-pressed,
+    color-mix(in srgb, currentColor 14%, transparent)
+  );
+}
+
+.cx-envelope-session-link:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 1px;
+}
+
+.cx-envelope-session-link-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.cx-envelope-session-link-title {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--cx-text, inherit);
+  overflow-wrap: anywhere;
+}
+
+.cx-envelope-session-link-id {
+  color: var(--cx-muted, inherit);
+  overflow-wrap: anywhere;
+}
+
+.cx-envelope-session-link-cta {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--cx-accent, var(--cx-muted, inherit));
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding-top: 1px;
+}
+
 .cx-envelope-raw-disclosure {
   padding-top: 8px;
   border-top: 1px solid
@@ -599,6 +695,7 @@
   .cx-envelope-detail-trigger,
   .cx-envelope-glyph,
   .cx-envelope-mention-mark,
+  .cx-envelope-session-link,
   .cx-envelope-tooltip {
     transition: none;
   }
