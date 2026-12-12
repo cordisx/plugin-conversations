@@ -40,4 +40,6 @@ export const toolPresentationStrings = {
   'tool.presentation.pty.continuation': ['后续回执输出', 'Follow-up receipt output'],
   'tool.presentation.meta': ['回执与详情', 'Metadata'],
   'tool.presentation.fallback.title': ['工具结果', 'Tool result'],
+  'plugin.renderer.loading.view': ['正在加载消息视图…', 'Loading view…'],
+  'plugin.renderer.loading.message': ['正在加载插件消息…', 'Loading message…'],
 } as const

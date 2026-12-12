@@ -16,6 +16,7 @@ import { BUILTIN_COMPOSER_STATUS_ITEMS } from './composer-status-builtins.js'
 import type { ComposerStatusZone } from './composer-status-layout.js'
 import type { ComposerStatusMetrics, ComposerStatusMetricSource } from './composer-status-metrics.js'
 import { createWebChatHeaderBridge } from './host-workspace.js'
+import { getDefaultPluginHydrationTracker } from './plugin-renderer-pending.js'
 import {
   CONVERSATIONS_TOOL_RENDERERS_CONTRACT_V1,
   type ConversationsToolRenderersService,
@@ -219,6 +220,7 @@ function pageNavigation(mount: CordisXReactPageProps) {
 export function apply(ctx: Context) {
   const modelProviders = createOptionalModelProviders(ctx)
   const toolRenderers = createScopedToolRendererService(getDefaultToolRendererRegistry())
+  const stopHydrationWindow = getDefaultPluginHydrationTracker().beginHydrationWindow(toolRenderers)
   const statusBarBacking = getDefaultComposerStatusBarRegistry()
   ensureDefaultComposerStatusBarItems(BUILTIN_COMPOSER_STATUS_ITEMS, statusBarBacking)
   const composerStatusBar = createScopedComposerStatusBarService(statusBarBacking)
@@ -237,6 +239,7 @@ export function apply(ctx: Context) {
       }
     }
     ctx.effect?.(() => () => {
+      stopHydrationWindow()
       toolRenderers.dispose()
       composerStatusBar.dispose()
     })

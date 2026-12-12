@@ -8,6 +8,7 @@ import {
 } from './history-activity.js'
 import { hasEnvelopeProvenance, parseMessageEnvelope } from './message-envelope.js'
 import { resolveMessageTimestamp } from './message-timestamp.js'
+import { type PluginToolSignature, shouldShowPendingToolSkeleton } from './plugin-renderer-pending.js'
 import { type ParsedToolActivityDisplay, parseToolActivityDisplay } from './tool-activity-format.js'
 import type { SessionChannelConversationHint, SessionChannelFallbackContext } from './tool-presentation.js'
 import {
@@ -50,6 +51,14 @@ export type FoldedTurnSegment =
     readonly projection: ResolvedActivityProjection
     readonly renderContext: ToolRenderContext
     readonly resolved: ResolvedToolRendererMatch
+    readonly absorbedContinuations?: readonly AbsorbedPtyContinuation[]
+  }
+  | {
+    readonly kind: 'plugin-pending'
+    readonly item: CordisXTaskContentItem
+    readonly itemIndex: number
+    readonly projection: ResolvedActivityProjection
+    readonly signature: PluginToolSignature
     readonly absorbedContinuations?: readonly AbsorbedPtyContinuation[]
   }
   | {
@@ -290,6 +299,7 @@ export function foldFinishedTurnSegments(
   turn?: CordisXTurnProjection,
   toolRenderers?: ConversationsToolRenderersService,
   sessionChannel?: SessionChannelFallbackContext,
+  pluginHydrationPending = false,
 ): readonly FoldedTurnSegment[] {
   const isFinished = turnState !== 'in-progress'
   const activeToolRenderers = toolRenderers ?? getDefaultToolRendererRegistry()
@@ -373,6 +383,35 @@ export function foldFinishedTurnSegments(
         ...(effectiveSessionChannel ? { sessionChannel: effectiveSessionChannel } : {}),
       })
       const resolved = activeToolRenderers.resolve(renderContext)
+      const pendingSignature = shouldShowPendingToolSkeleton({
+        ctx: renderContext,
+        resolved,
+        registry: activeToolRenderers,
+        hydrationPending: pluginHydrationPending,
+      })
+      if (
+        pendingSignature
+        && (pendingSignature.placement === 'promoted-message' || pendingSignature.placement === 'inline-card')
+      ) {
+        const absorbedContinuations = ptyPlan && ptyPlan.pureWaitContinuations.length > 0
+          ? ptyPlan.pureWaitContinuations
+          : undefined
+        if (absorbedContinuations) {
+          for (const cont of absorbedContinuations) {
+            absorbedIndices.add(cont.itemIndex)
+          }
+        }
+        flushRun()
+        segments.push({
+          kind: 'plugin-pending',
+          item,
+          itemIndex,
+          projection,
+          signature: pendingSignature,
+          ...(absorbedContinuations ? { absorbedContinuations } : {}),
+        })
+        continue
+      }
       if (resolved) {
         if (resolved.match.placement === 'promoted-message' || resolved.match.placement === 'inline-card') {
           const absorbedContinuations = ptyPlan && ptyPlan.pureWaitContinuations.length > 0

@@ -19,6 +19,16 @@ export const CONVERSATIONS_TOOL_RENDERERS_CONTRACT_V1 = 'cordisx.conversations.t
 export const BUILTIN_DECLARATIVE_RENDERER_PRIORITY = -10
 export const BUILTIN_CHANNEL_CLI_RENDERER_PRIORITY = -20
 
+/** True when a tool-renderer registration ID belongs to Conversations' own built-in fallback layer. */
+export function isBuiltInToolRendererId(id: string): boolean {
+  return id.startsWith('builtin:')
+}
+
+/** True when at least one external (sibling plugin) renderer is currently registered. */
+export function hasExternalToolRenderers(registry: ConversationsToolRenderersService): boolean {
+  return registry.list().some(entry => !isBuiltInToolRendererId(entry.id))
+}
+
 export type ToolRendererPlacement = ToolPresentationPlacement
 
 export type ToolRenderContext = {

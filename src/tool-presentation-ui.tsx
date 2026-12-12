@@ -88,13 +88,16 @@ export function ToolChannelBrandIcon({
   )
 }
 
-/** Subscribe reactively to the active `conversationsToolRenderers` registry. */
-export function useToolRenderersRegistry(
+/** Subscribe reactively to the active `conversationsToolRenderers` registry and return its monotonic revision. */
+export function useToolRenderersState(
   override?: ConversationsToolRenderersService,
-): ConversationsToolRenderersService {
+): {
+  readonly registry: ConversationsToolRenderersService
+  readonly revision: number
+} {
   const registry = override ?? getDefaultToolRendererRegistry()
   const revisionRef = useMemo(() => ({ value: 0 }), [registry])
-  useSyncExternalStore(
+  const revision = useSyncExternalStore(
     listener =>
       registry.subscribe(() => {
         revisionRef.value += 1
@@ -103,7 +106,14 @@ export function useToolRenderersRegistry(
     () => revisionRef.value,
     () => revisionRef.value,
   )
-  return registry
+  return { registry, revision }
+}
+
+/** Subscribe reactively to the active `conversationsToolRenderers` registry. */
+export function useToolRenderersRegistry(
+  override?: ConversationsToolRenderersService,
+): ConversationsToolRenderersService {
+  return useToolRenderersState(override).registry
 }
 
 export function ToolPresentationIcon({
