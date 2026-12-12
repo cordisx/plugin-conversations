@@ -1,5 +1,5 @@
+import { isSystemNoticeEnvelope, parseMessageEnvelope } from './message-envelope.js'
 import { type InlineSpan, parseMarkdownBlocksForCard } from './message-share-layout.js'
-import { parseMessage } from './prefix.js'
 
 export type SelectableChatMessage = {
   readonly id: string
@@ -59,7 +59,6 @@ export type SelectedMessagesJsonExport = {
   }[]
 }
 
-const DELEGATED_PREFIX = '[CordisX delegated input'
 const DELEGATED_BADGE_LABEL = '委派输入'
 const DEFAULT_SESSION_TITLE = '未命名对话'
 const DEFAULT_FILENAME_SLUG = 'cordisx-chat'
@@ -95,75 +94,25 @@ function sliceWellFormedUtf16(value: string, maxUnits: number): string {
 }
 
 /**
- * Scan a leading `[CordisX delegated input {...}]` (or `[CordisX delegated input]`) envelope
- * using a balanced-brace JSON scanner so nested objects or `]` inside strings are handled safely.
- */
-function stripDelegatedPrefix(input: string): { readonly stripped: boolean; readonly body: string } {
-  const trimmedStart = input.trimStart()
-  if (!trimmedStart.toLowerCase().startsWith(DELEGATED_PREFIX.toLowerCase())) {
-    return { stripped: false, body: input }
-  }
-
-  let cursor = DELEGATED_PREFIX.length
-  while (cursor < trimmedStart.length && /\s/u.test(trimmedStart[cursor]!)) cursor += 1
-
-  if (cursor < trimmedStart.length && trimmedStart[cursor] === '{') {
-    let depth = 0
-    let inString = false
-    let escaped = false
-    let closedBrace = false
-
-    for (; cursor < trimmedStart.length; cursor += 1) {
-      const ch = trimmedStart[cursor]!
-      if (inString) {
-        if (escaped) escaped = false
-        else if (ch === '\\') escaped = true
-        else if (ch === '"') inString = false
-        continue
-      }
-      if (ch === '"') {
-        inString = true
-      } else if (ch === '{') {
-        depth += 1
-      } else if (ch === '}') {
-        depth -= 1
-        if (depth === 0) {
-          cursor += 1
-          closedBrace = true
-          break
-        }
-      }
-    }
-
-    if (!closedBrace) return { stripped: false, body: input }
-    while (cursor < trimmedStart.length && /\s/u.test(trimmedStart[cursor]!)) cursor += 1
-  }
-
-  if (cursor >= trimmedStart.length || trimmedStart[cursor] !== ']') {
-    return { stripped: false, body: input }
-  }
-
-  const remainder = trimmedStart.slice(cursor + 1).replace(/^[ \t]*\n{0,2}/u, '')
-  return { stripped: true, body: remainder }
-}
-
-/**
- * Clean noisy internal `[CordisX delegated input {...}]` envelopes (and valid `@cordisx/message/`
- * origin wrappers) while preserving code blocks and marking delegated messages cleanly.
+ * Clean structured CordisX message envelopes (`@cordisx/message/2`, `@cordisx/message/1`, and legacy
+ * delegated/channel/chatroom wrappers) while preserving code blocks and marking delegated messages cleanly.
  */
 export function cleanDelegatedMessageText(rawText: string, isDelegated?: boolean): CleanedMessageText {
   const normalized = (rawText ?? '').replace(/\r\n/gu, '\n')
-  const unwrappedOrigin = normalized.startsWith('@cordisx/message/')
-    ? (() => {
-      const parsed = parseMessage(normalized)
-      return parsed.metadata ? parsed.body.replace(/\r\n/gu, '\n') : normalized
-    })()
-    : normalized
-
-  const delegated = stripDelegatedPrefix(unwrappedOrigin)
-  const finalDelegated = Boolean(isDelegated || delegated.stripped)
+  const parsed = parseMessageEnvelope(normalized)
+  if (parsed.version === 'plain') {
+    const finalDelegated = Boolean(isDelegated)
+    return {
+      text: normalized,
+      isDelegated: finalDelegated,
+      ...(finalDelegated ? { delegatedBadge: DELEGATED_BADGE_LABEL } : {}),
+    }
+  }
+  const envelopeDelegated = parsed.header.kind === 'agent-delegated'
+  const finalDelegated = Boolean(isDelegated || envelopeDelegated)
+  const text = isSystemNoticeEnvelope(parsed) ? '' : parsed.body.replace(/\r\n/gu, '\n')
   return {
-    text: delegated.body,
+    text,
     isDelegated: finalDelegated,
     ...(finalDelegated ? { delegatedBadge: DELEGATED_BADGE_LABEL } : {}),
   }

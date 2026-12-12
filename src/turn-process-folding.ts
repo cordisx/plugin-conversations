@@ -2,7 +2,7 @@ import type { CordisXTaskContentItem, CordisXTurnProjection } from 'cordisx/cont
 import { resolveActivityRunDurationMs } from './activity-run-duration.js'
 import type { ActivityRunEntry } from './activity-run-group.js'
 import { resolveActivityProjection, type ResolvedActivityProjection } from './history-activity.js'
-import { parseMessage } from './prefix.js'
+import { hasEnvelopeProvenance, parseMessageEnvelope } from './message-envelope.js'
 import { isToolUnfoldedByRules, type TurnFoldingRule } from './turn-folding-rules.js'
 
 export type FoldedTurnSegment =
@@ -44,8 +44,8 @@ function hasAppendedMessageMetadata(item: CordisXTaskContentItem): boolean {
   const rec = item as unknown as Record<string, unknown>
   if (rec.appended === true || rec.steered === true || rec.isAppended === true) return true
   if (typeof rec.associatedInputId === 'string' && rec.associatedInputId.trim().length > 0) return true
-  const parsed = parseMessage(item.text ?? '')
-  if (parsed.metadata && (parsed.metadata.source || parsed.metadata.sender || parsed.metadata.chat)) {
+  const parsed = parseMessageEnvelope(item.text ?? '')
+  if (hasEnvelopeProvenance(parsed)) {
     return true
   }
   return false
