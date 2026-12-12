@@ -466,4 +466,9 @@ test('single-point integrations unwrap Channel/Delegated bodies and exclude Host
   assert.equal(parsedDm.version, 'legacy')
   const sections = buildEnvelopeDetailSections(parsedDm.header, tZh)
   assert.deepEqual(sections.map(s => s.id), ['channel', 'sender', 'files', 'context'])
+
+  // Minimal icon-only detail trigger tooltip copy exists in both locales
+  const dictEn = messages(1)
+  assert.equal(dictZh['envelope.details.view'], '查看详情')
+  assert.equal(dictEn['envelope.details.view'], 'View details')
 })
