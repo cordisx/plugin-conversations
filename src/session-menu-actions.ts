@@ -8,7 +8,7 @@ import type {
   CordisXTaskControlOutcome,
 } from 'cordisx/contracts'
 import { formatEnvelopeMarkdownMetaLines, isSystemNoticeEnvelope, parseMessageEnvelope } from './message-envelope.js'
-import { displayTitle } from './prefix.js'
+import { resolveSessionDisplayTitle } from './prefix.js'
 import { same } from './session.js'
 
 export const RENAME_CONTROL_ACTION_V1 = 'rename-v1' as const
@@ -126,7 +126,7 @@ export function formatSessionAsMarkdown(
   chat: Pick<CordisXSessionProjection, 'ref' | 'title' | 'turns'>,
   customTitle?: string,
 ): string {
-  const nativeTitle = displayTitle(chat.title, chat.ref.remoteSessionId)
+  const nativeTitle = resolveSessionDisplayTitle(chat)
   const heading = customTitle?.trim() || nativeTitle
   const sections: string[] = [`# ${heading}`]
   if (customTitle?.trim() && customTitle.trim() !== nativeTitle) {

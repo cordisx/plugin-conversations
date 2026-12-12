@@ -6,7 +6,7 @@ import { DeleteSessionDialog } from './delete-session-dialog.js'
 import { ComposerPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
 import { normalizeCustomTitle, normalizeTag, type UserGroup } from './organization.js'
-import { displayTitle } from './prefix.js'
+import { resolveSessionDisplayTitle } from './prefix.js'
 import {
   createActionCooldownGate,
   formatSessionAsMarkdown,
@@ -78,7 +78,7 @@ export function SessionHeaderMenu({
   const newGroupInputRef = useRef<HTMLInputElement>(null)
   const cooldownRef = useRef(createActionCooldownGate())
 
-  const nativeTitle = displayTitle(chat.title, chat.ref.remoteSessionId)
+  const nativeTitle = resolveSessionDisplayTitle(chat)
   const effectiveTitle = customTitle || nativeTitle
 
   const closeMenu = (restoreFocus: boolean) => {

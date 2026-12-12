@@ -12,7 +12,7 @@ import { resolveSessionArchiveSupport } from './local-archive.js'
 import { type Copy, diagnostic } from './locales.js'
 import { TraceAnalyticsIcon } from './message-action-icons.js'
 import { collectAllTags, isSessionPinned, type OrganizationState } from './organization.js'
-import { displayTitle } from './prefix.js'
+import { resolveSessionDisplayTitle } from './prefix.js'
 import { SessionHeaderMenu } from './session-header-menu.js'
 import { SessionRuntimeStatusIcon } from './session-status-icon.js'
 import {
@@ -104,7 +104,7 @@ export function ChatHeader({
   const targetKey = key(target)
   const targetOrg = org?.sessions[targetKey]
   const customTitle = targetOrg?.customTitle
-  const titleText = customTitle || (chat ? displayTitle(chat.title, chat.ref.remoteSessionId) : '')
+  const titleText = customTitle || (chat ? resolveSessionDisplayTitle(chat) : '')
   const isPinned = chat && org ? isSessionPinned(org, chat) : false
 
   useEffect(() => () => {

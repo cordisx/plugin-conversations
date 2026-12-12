@@ -7,7 +7,7 @@ import {
   type ResolvedActivityProjection,
 } from './history-activity.js'
 import { extractMessageCopyBody } from './message-interactions.js'
-import { displayTitle } from './prefix.js'
+import { resolveSessionDisplayTitle } from './prefix.js'
 import {
   buildTraceRankingsAndTelemetry,
   computeCacheHitRate,
@@ -316,7 +316,7 @@ export function analyzeSessionTrace(
   chat: CordisXSessionProjection,
   customTitle?: string,
 ): SessionTraceAnalytics {
-  const title = customTitle?.trim() || displayTitle(chat.title, chat.ref.remoteSessionId)
+  const title = customTitle?.trim() || resolveSessionDisplayTitle(chat)
   const totalTurnCount = readFiniteNumber(chat, ['totalTurnCount'])
 
   let userMessageCount = 0
