@@ -12,7 +12,14 @@ export type FloatingSelectionLayout = {
   readonly side: 'top' | 'bottom'
 }
 
-export type MessageActionKind = 'copy' | 'quote' | 'comment' | 'copy-code' | 'edit-draft' | 'multi-select'
+export type MessageActionKind =
+  | 'copy'
+  | 'quote'
+  | 'comment'
+  | 'copy-code'
+  | 'edit-draft'
+  | 'multi-select'
+  | 'view-in-trace'
 
 /**
  * Partition message actions into at most 3 primary hover icons and overflow menu items
@@ -22,14 +29,16 @@ export function partitionMessageActions(input: {
   readonly hasCodeBlocks: boolean
   readonly canEditAsDraft: boolean
   readonly canMultiSelect?: boolean
+  readonly canViewInTrace?: boolean
 }): {
   readonly primary: readonly ('copy' | 'quote' | 'comment')[]
-  readonly overflow: readonly ('copy-code' | 'edit-draft' | 'multi-select')[]
+  readonly overflow: readonly ('copy-code' | 'edit-draft' | 'multi-select' | 'view-in-trace')[]
 } {
-  const overflow: ('copy-code' | 'edit-draft' | 'multi-select')[] = []
+  const overflow: ('copy-code' | 'edit-draft' | 'multi-select' | 'view-in-trace')[] = []
   if (input.hasCodeBlocks) overflow.push('copy-code')
   if (input.canEditAsDraft) overflow.push('edit-draft')
   if (input.canMultiSelect) overflow.push('multi-select')
+  if (input.canViewInTrace) overflow.push('view-in-trace')
   return {
     primary: ['copy', 'quote', 'comment'],
     overflow,

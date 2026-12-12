@@ -115,7 +115,7 @@ type Props = {
   readonly onAddAnnotation?: (target: MessageCommentTarget, comment: string) => string | undefined
   readonly onEditAsDraft?: (candidate: HistoricalDraftCandidate) => void
   readonly onOpenContinuationPeer?: (peerRef: Ref) => Promise<string | undefined>
-  readonly onInspectTurnInTrace?: (turnId: string) => void
+  readonly onInspectTurnInTrace?: (turnId: string, preferredStepId?: string) => void
   readonly onLocateStepInTrace?: (turnId: string, stepId: string) => void
   readonly onMcpAppMessage?: (
     req: McpAppUiMessageRequest,
@@ -698,6 +698,21 @@ export function ChatTurnList({
                                 isStreaming,
                               })
 
+                              const attachmentSummaryBadge = imageCountLabel && imageSummaryA11y
+                                ? (
+                                  <div
+                                    className='cx-user-attachment-summary'
+                                    role='note'
+                                    tabIndex={0}
+                                    aria-label={imageSummaryA11y}
+                                    title={imageSummaryA11y}
+                                  >
+                                    <Icon name='file' className='cx-attachment-summary-icon' aria-hidden='true' />
+                                    <span>{imageCountLabel}</span>
+                                  </div>
+                                )
+                                : null
+
                               const messageInnerNodes = (
                                 <>
                                   {envelope.version !== 'plain' && (
@@ -707,40 +722,16 @@ export function ChatTurnList({
                                       onCopyRedacted={onCopyMessage}
                                     />
                                   )}
-                                  {!hasTextBody && imageCountLabel && imageSummaryA11y
+                                  {!hasTextBody && attachmentSummaryBadge
                                     ? (
                                       <div className='cx-chat-bubble cx-chat-bubble-images-only'>
-                                        <div
-                                          className='cx-user-attachment-summary'
-                                          role='note'
-                                          tabIndex={0}
-                                          aria-label={imageSummaryA11y}
-                                          title={imageSummaryA11y}
-                                        >
-                                          <Icon name='file' className='cx-attachment-summary-icon' aria-hidden='true' />
-                                          <span>{imageCountLabel}</span>
-                                        </div>
+                                        {attachmentSummaryBadge}
                                       </div>
                                     )
                                     : (
                                       <>
-                                        {imageCountLabel && imageSummaryA11y && codexStructured
-                                          && codexImagePreviews.length === 0 && (
-                                          <div
-                                            className='cx-user-attachment-summary'
-                                            role='note'
-                                            tabIndex={0}
-                                            aria-label={imageSummaryA11y}
-                                            title={imageSummaryA11y}
-                                          >
-                                            <Icon
-                                              name='file'
-                                              className='cx-attachment-summary-icon'
-                                              aria-hidden='true'
-                                            />
-                                            <span>{imageCountLabel}</span>
-                                          </div>
-                                        )}
+                                        {attachmentSummaryBadge && codexStructured && codexImagePreviews.length === 0
+                                          && attachmentSummaryBadge}
                                         {codexStructured && (
                                           <CodexStructuredCommentBadges
                                             parsed={codexStructured}
@@ -778,22 +769,7 @@ export function ChatTurnList({
                                             </div>
                                           )
                                         })()}
-                                        {imageCountLabel && imageSummaryA11y && !codexStructured && (
-                                          <div
-                                            className='cx-user-attachment-summary'
-                                            role='note'
-                                            tabIndex={0}
-                                            aria-label={imageSummaryA11y}
-                                            title={imageSummaryA11y}
-                                          >
-                                            <Icon
-                                              name='file'
-                                              className='cx-attachment-summary-icon'
-                                              aria-hidden='true'
-                                            />
-                                            <span>{imageCountLabel}</span>
-                                          </div>
-                                        )}
+                                        {attachmentSummaryBadge && !codexStructured && attachmentSummaryBadge}
                                       </>
                                     )}
                                   {showInlineBar && (
@@ -830,6 +806,9 @@ export function ChatTurnList({
                                         : undefined}
                                       onEnterMultiSelect={multiSelect
                                         ? () => multiSelect.enter(scopedItemId)
+                                        : undefined}
+                                      onViewInTrace={seg.isHead && onInspectTurnInTrace
+                                        ? () => onInspectTurnInTrace(turn.id, item.id)
                                         : undefined}
                                     />
                                   )}

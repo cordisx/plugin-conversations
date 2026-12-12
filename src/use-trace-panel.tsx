@@ -4,6 +4,7 @@ import { type Copy, diagnostic } from './locales.js'
 import { writeTextToClipboard } from './session-menu-actions.js'
 import { analyzeSessionTrace } from './trace-analytics.js'
 import { TraceAnalyticsPanel, type TracePanelTab } from './trace-analytics-panel.js'
+import type { TraceTurnFocusRequest } from './trace-turn-focus.js'
 import { buildTraceWaterfall } from './trace-waterfall-model.js'
 import { useTraceScrollRestore } from './use-trace-scroll-restore.js'
 
@@ -27,8 +28,10 @@ export function useTracePanel(input: {
   const [activeTab, setActiveTab] = useState<TracePanelTab>('overview')
   const [selectedTurnId, setSelectedTurnId] = useState<string | undefined>(undefined)
   const [selectedStepId, setSelectedStepId] = useState<string | undefined>(undefined)
+  const [turnFocusRequest, setTurnFocusRequest] = useState<TraceTurnFocusRequest | undefined>(undefined)
   const [selectedToolFilter, setSelectedToolFilter] = useState<string | undefined>(undefined)
   const [highlightedStepId, setHighlightedStepId] = useState<string | undefined>(undefined)
+  const focusSeqRef = useRef(0)
   const stepHighlightTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const scrollRestore = useTraceScrollRestore({
     sessionKey,
@@ -45,6 +48,7 @@ export function useTracePanel(input: {
   useEffect(() => {
     setSelectedTurnId(undefined)
     setSelectedStepId(undefined)
+    setTurnFocusRequest(undefined)
     setSelectedToolFilter(undefined)
     setHighlightedStepId(undefined)
   }, [chat?.ref.providerId, chat?.ref.remoteSessionId])
@@ -83,11 +87,22 @@ export function useTracePanel(input: {
     else openPanel()
   }
 
-  const inspectTurnInTrace = (turnId: string) => {
+  const inspectTurnInTrace = (turnId: string, preferredStepId?: string) => {
     openPanel()
-    setActiveTab('overview')
+    setActiveTab('timeline')
     setSelectedTurnId(turnId)
     setSelectedStepId(undefined)
+    setSelectedToolFilter(undefined)
+    focusSeqRef.current += 1
+    setTurnFocusRequest({
+      seq: focusSeqRef.current,
+      turnId,
+      ...(preferredStepId ? { preferredStepId } : {}),
+    })
+  }
+
+  const consumeTurnFocus = (seq: number) => {
+    setTurnFocusRequest(current => (current?.seq === seq ? undefined : current))
   }
 
   const locateStepInTrace = (turnId: string, stepId: string) => {
@@ -95,6 +110,7 @@ export function useTracePanel(input: {
     setActiveTab('timeline')
     setSelectedTurnId(turnId)
     setSelectedStepId(stepId)
+    setTurnFocusRequest(undefined)
     setSelectedToolFilter(undefined)
   }
 
@@ -187,7 +203,9 @@ export function useTracePanel(input: {
           activeTab={activeTab}
           selectedTurnId={selectedTurnId}
           selectedStepId={selectedStepId}
+          turnFocusRequest={turnFocusRequest}
           selectedToolFilter={selectedToolFilter}
+          onConsumeTurnFocus={consumeTurnFocus}
           onTabChange={setActiveTab}
           onToolFilterChange={setSelectedToolFilter}
           onSelectTurn={selectTurnInChat}

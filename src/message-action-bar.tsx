@@ -13,6 +13,7 @@ import {
   MoreDotsIcon,
   MultiSelectIcon,
   QuoteIcon,
+  TraceAnalyticsIcon,
 } from './message-action-icons.js'
 import { sliceWellFormedUtf16 } from './message-annotations.js'
 import { extractFencedCodeBlocks, type MessageCommentTarget } from './message-interactions.js'
@@ -36,6 +37,7 @@ type Props = {
   readonly onComment: (excerpt: string) => void
   readonly onEditAsDraft?: () => void
   readonly onEnterMultiSelect?: () => void
+  readonly onViewInTrace?: () => void
 }
 
 export function MessageActionBar({
@@ -52,6 +54,7 @@ export function MessageActionBar({
   onComment,
   onEditAsDraft,
   onEnterMultiSelect,
+  onViewInTrace,
 }: Props) {
   const [moreOpen, setMoreOpen] = useState(false)
   const [timestampDetailOpen, setTimestampDetailOpen] = useState(false)
@@ -79,8 +82,12 @@ export function MessageActionBar({
     hasCodeBlocks: codeBlocks.length > 0,
     canEditAsDraft: onEditAsDraft !== undefined,
     canMultiSelect: onEnterMultiSelect !== undefined,
+    canViewInTrace: onViewInTrace !== undefined,
   })
-  const hasMoreMenuItems = codeBlocks.length > 0 || onEnterMultiSelect !== undefined || overflow.length > 0
+  const hasMoreMenuItems = codeBlocks.length > 0
+    || onEnterMultiSelect !== undefined
+    || onViewInTrace !== undefined
+    || overflow.length > 0
 
   const closeMore = (restoreFocus: boolean) => {
     setMoreOpen(false)
@@ -207,6 +214,7 @@ export function MessageActionBar({
                     type='button'
                     role='menuitem'
                     className='cx-context-menu-item'
+                    data-menu-action='copy-code'
                     onClick={() => {
                       closeMore(true)
                       onCopy(codeBlocks.join('\n\n'))
@@ -217,6 +225,28 @@ export function MessageActionBar({
                     </span>
                     <span className='cx-context-menu-label'>{t('message.copy.code')}</span>
                   </button>
+                )}
+                {onViewInTrace && (
+                  <>
+                    {(onEnterMultiSelect || codeBlocks.length > 0) && (
+                      <div className='cx-context-menu-divider' role='separator' />
+                    )}
+                    <button
+                      type='button'
+                      role='menuitem'
+                      className='cx-context-menu-item'
+                      data-menu-action='view-in-trace'
+                      onClick={() => {
+                        closeMore(false)
+                        onViewInTrace()
+                      }}
+                    >
+                      <span className='cx-context-menu-icon' aria-hidden='true'>
+                        <TraceAnalyticsIcon />
+                      </span>
+                      <span className='cx-context-menu-label'>{t('message.view.in.trace')}</span>
+                    </button>
+                  </>
                 )}
               </div>
             }

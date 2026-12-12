@@ -6,6 +6,7 @@ import { formatCompactNumber, formatDurationMs } from './trace-analytics.js'
 import type { OverviewTurnSummary } from './trace-overview-model.js'
 import { TraceOverview } from './trace-overview.js'
 import { TraceTimingBreakdown } from './trace-timing-breakdown-ui.js'
+import { resolveTraceTurnFocusPlan, type TraceTurnFocusRequest } from './trace-turn-focus.js'
 import {
   buildTraceTimelineScale,
   computeScaledRulerTicks,
@@ -37,8 +38,10 @@ type Props = {
   readonly sessionId?: string
   readonly totalSpanMs?: number
   readonly selectedStepId?: string
+  readonly turnFocusRequest?: TraceTurnFocusRequest
   readonly selectedToolFilter?: string
   readonly narrow: boolean
+  readonly onConsumeTurnFocus?: (seq: number) => void
   readonly onToolFilterChange: (toolName: string | undefined) => void
   readonly onSelectTurn: (turnId: string) => void
   readonly onLocateStepInChat: (turnId: string, stepId: string) => void
@@ -110,8 +113,10 @@ export function TraceWaterfall({
   sessionId,
   totalSpanMs,
   selectedStepId,
+  turnFocusRequest,
   selectedToolFilter,
   narrow,
+  onConsumeTurnFocus,
   onToolFilterChange,
   onSelectTurn,
   onLocateStepInChat,
@@ -135,6 +140,7 @@ export function TraceWaterfall({
   >(null)
   const rowsRef = useRef<HTMLDivElement>(null)
   const jumpTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const appliedTurnFocusSeqRef = useRef<number | undefined>(undefined)
 
   useEffect(() => () => {
     if (jumpTimerRef.current !== undefined) clearTimeout(jumpTimerRef.current)
@@ -197,6 +203,40 @@ export function TraceWaterfall({
       el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
     })
   }, [selectedStepId, activeWaterfall.entries])
+
+  useEffect(() => {
+    if (!turnFocusRequest) return
+    if (appliedTurnFocusSeqRef.current === turnFocusRequest.seq) return
+    const plan = resolveTraceTurnFocusPlan({
+      entries: activeWaterfall.entries,
+      hasRealTiming: activeWaterfall.hasRealTiming,
+      collapsedGaps: scale.collapsedGaps,
+      request: turnFocusRequest,
+    })
+    appliedTurnFocusSeqRef.current = turnFocusRequest.seq
+    onConsumeTurnFocus?.(turnFocusRequest.seq)
+    if (!plan) return
+    setTypeFilter('all')
+    setQuery('')
+    setRange(plan.framedRange ?? FULL_WATERFALL_RANGE)
+    setSelectedId(plan.targetEntryId)
+    setInspectorTab('payload')
+    setJumpHighlightId(plan.targetEntryId)
+    if (jumpTimerRef.current !== undefined) clearTimeout(jumpTimerRef.current)
+    jumpTimerRef.current = setTimeout(() => setJumpHighlightId(undefined), 1400)
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const container = rowsRef.current
+        if (!container) return
+        const el = Array.from(container.querySelectorAll<HTMLElement>('[data-wf-id]'))
+          .find(node => node.dataset.wfId === plan.targetEntryId)
+        if (!el) return
+        const reduceMotion = typeof window !== 'undefined'
+          && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+        el.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' })
+      })
+    })
+  }, [turnFocusRequest, activeWaterfall, scale.collapsedGaps, onConsumeTurnFocus])
 
   const filteredEntries = useMemo(
     () =>
@@ -403,6 +443,8 @@ export function TraceWaterfall({
                     className='cx-wf-row'
                     data-wf-id={entry.id}
                     data-wf-step-id={entry.stepId}
+                    data-wf-turn-id={entry.turnId}
+                    data-wf-turn-number={entry.turnNumber}
                     data-wf-category={entry.category}
                     data-selected={isSelected ? 'true' : undefined}
                     data-jump-highlight={jumpHighlightId === entry.id ? 'true' : undefined}
@@ -470,7 +512,12 @@ export function TraceWaterfall({
         </div>
 
         {selectedEntry && (
-          <aside className='cx-wf-inspector' data-wf-inspector='true' aria-label={selectedEntry.name}>
+          <aside
+            className='cx-wf-inspector'
+            data-wf-inspector='true'
+            data-wf-inspector-turn-id={selectedEntry.turnId}
+            aria-label={selectedEntry.name}
+          >
             <div className='cx-wf-inspector-head'>
               <div className='cx-wf-inspector-title'>
                 <span className='cx-wf-type-dot' data-tone={categoryTone(selectedEntry)} aria-hidden='true' />
