@@ -3,6 +3,13 @@ import { resolveActivityRunDurationMs } from './activity-run-duration.js'
 import type { ActivityRunEntry } from './activity-run-group.js'
 import { resolveActivityProjection, type ResolvedActivityProjection } from './history-activity.js'
 import { hasEnvelopeProvenance, parseMessageEnvelope } from './message-envelope.js'
+import {
+  buildToolRenderContext,
+  type ConversationsToolRenderersService,
+  getDefaultToolRendererRegistry,
+  type ResolvedToolRendererMatch,
+  type ToolRenderContext,
+} from './tool-renderers.js'
 import { isToolUnfoldedByRules, type TurnFoldingRule } from './turn-folding-rules.js'
 
 export type FoldedTurnSegment =
@@ -13,6 +20,22 @@ export type FoldedTurnSegment =
     readonly item: CordisXTaskContentItem
     readonly itemIndex: number
     readonly projection: ResolvedActivityProjection
+  }
+  | {
+    readonly kind: 'promoted-message'
+    readonly item: CordisXTaskContentItem
+    readonly itemIndex: number
+    readonly projection: ResolvedActivityProjection
+    readonly renderContext: ToolRenderContext
+    readonly resolved: ResolvedToolRendererMatch
+  }
+  | {
+    readonly kind: 'inline-card'
+    readonly item: CordisXTaskContentItem
+    readonly itemIndex: number
+    readonly projection: ResolvedActivityProjection
+    readonly renderContext: ToolRenderContext
+    readonly resolved: ResolvedToolRendererMatch
   }
   | {
     readonly kind: 'notable-tool'
@@ -66,8 +89,10 @@ export function foldFinishedTurnSegments(
   foldingRules?: readonly TurnFoldingRule[],
   mcpAppItemIds?: ReadonlySet<string>,
   turn?: CordisXTurnProjection,
+  toolRenderers?: ConversationsToolRenderersService,
 ): readonly FoldedTurnSegment[] {
   const isFinished = turnState !== 'in-progress'
+  const activeToolRenderers = toolRenderers ?? getDefaultToolRendererRegistry()
   const lastActivityIndex = items.findLastIndex(
     i => i.kind !== 'user-message' && i.kind !== 'assistant-message',
   )
@@ -131,6 +156,26 @@ export function foldFinishedTurnSegments(
       flushRun()
       segments.push({ kind: 'mcp-app', item, itemIndex, projection })
       continue
+    }
+    if (projection.kind === 'tool') {
+      const renderContext = buildToolRenderContext(item, itemIndex, turnState, projection)
+      const resolved = activeToolRenderers.resolve(renderContext)
+      if (resolved) {
+        if (resolved.match.placement === 'promoted-message') {
+          flushRun()
+          segments.push({ kind: 'promoted-message', item, itemIndex, projection, renderContext, resolved })
+          continue
+        }
+        if (resolved.match.placement === 'inline-card') {
+          flushRun()
+          segments.push({ kind: 'inline-card', item, itemIndex, projection, renderContext, resolved })
+          continue
+        }
+        if (resolved.match.placement === 'step-summary') {
+          runBuffer.push({ item, itemIndex, projection, stepSummary: { renderContext, resolved } })
+          continue
+        }
+      }
     }
     if (isFinished && isUnfoldedNotableToolCall(item, projection, foldingRules)) {
       flushRun()

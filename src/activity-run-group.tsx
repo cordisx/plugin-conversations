@@ -1,5 +1,5 @@
 import type { CordisXTaskContentItem, CordisXTurnProjection } from 'cordisx/contracts'
-import { type MouseEvent as ReactMouseEvent, useEffect, useRef, useState } from 'cordisx/react'
+import { type MouseEvent as ReactMouseEvent, type ReactNode, useEffect, useRef, useState } from 'cordisx/react'
 import { formatActivityRunDuration, resolveActivityRunDurationMs } from './activity-run-duration.js'
 import {
   resolveActivityProjection,
@@ -9,13 +9,26 @@ import {
 import { type Copy, stateLabel } from './locales.js'
 import { ToolActivityBody } from './tool-activity-body.js'
 import { parseToolActivityDisplay } from './tool-activity-format.js'
+import type { ResolvedToolRendererMatch, ToolRenderContext } from './tool-renderers.js'
 import './activity-run.css'
+
+export type ActivityRunStepSummary = {
+  readonly renderContext: ToolRenderContext
+  readonly resolved: ResolvedToolRendererMatch
+}
 
 export type ActivityRunEntry = {
   readonly item: CordisXTaskContentItem
   readonly itemIndex: number
   readonly projection: ResolvedActivityProjection
   readonly commentary?: boolean
+  readonly stepSummary?: ActivityRunStepSummary
+}
+
+export type ActivityRunStepSummaryRenderer = {
+  readonly resolveLabel: (entry: ActivityRunEntry) => { readonly title: string; readonly preview?: string } | undefined
+  readonly renderIcon: (entry: ActivityRunEntry) => ReactNode
+  readonly renderBody: (entry: ActivityRunEntry, fallback: ReactNode) => ReactNode
 }
 
 export type ActivityContextMenuRequest = {
@@ -168,6 +181,22 @@ export function summarizeActivityRun(
     if (latest.projection.kind === 'compaction') {
       return withTiming(t('activity.compaction'), false)
     }
+    if (latest.stepSummary) {
+      const customTitle = latest.stepSummary.resolved.match.title
+      const customSummary = latest.stepSummary.resolved.match.summary
+      const toolName = customTitle ?? latest.projection.name
+      const isCompleted = latest.projection.state === 'completed' || turnState === 'completed'
+      const base = customTitle
+        ? customTitle
+        : toolName
+        ? (isCompleted ? `${t('activity.run.ran')} ${toolName}` : `${t('tool.event')} · ${toolName}`)
+        : t('tool.event')
+      const argSuffix = customSummary && customSummary !== base ? ` · ${customSummary}` : ''
+      const issueSuffix = latest.projection.state === 'failed' || latest.projection.state === 'declined'
+        ? ` · ${formatActivityStatus(latest.projection.state, t)}`
+        : ''
+      return withTiming(`${base}${argSuffix}${issueSuffix}`, false)
+    }
     const toolName = latest.projection.name
     const isCompleted = latest.projection.state === 'completed' || turnState === 'completed'
     const toolDisplay = parseToolActivityDisplay(latest.item, latest.projection, 56)
@@ -280,27 +309,34 @@ function ActivityStepRow({
   entry,
   highlighted,
   t,
+  stepSummaryRenderer,
   onContextMenuRequest,
 }: {
   readonly entry: ActivityRunEntry
   readonly highlighted: boolean
   readonly t: Copy
+  readonly stepSummaryRenderer?: ActivityRunStepSummaryRenderer
   readonly onContextMenuRequest?: (request: ActivityContextMenuRequest) => void
 }) {
   const { item, projection } = entry
   const { kind, state: displayStatus, name, exitCode } = projection
   const isTool = !entry.commentary && kind === 'tool'
   const toolDisplay = isTool ? parseToolActivityDisplay(item, projection, 88) : undefined
-  const preview = isTool ? toolDisplay?.summaryPreview : stripMarkdownPreview(item.text, 80)
-  const title = entry.commentary
-    ? t('assistant')
-    : kind === 'tool'
-    ? (name ?? t('tool.event'))
-    : kind === 'reasoning'
-    ? t('reasoning.event')
-    : t('activity.compaction')
-  const showPreview = Boolean(preview && preview !== name)
-  const hasExpandableBody = isTool ? Boolean(toolDisplay?.hasDetails) : Boolean(item.text)
+  const customStepMeta = entry.stepSummary ? stepSummaryRenderer?.resolveLabel(entry) : undefined
+  const preview = customStepMeta?.preview
+    ?? (isTool ? toolDisplay?.summaryPreview : stripMarkdownPreview(item.text, 80))
+  const title = customStepMeta?.title
+    ?? (entry.commentary
+      ? t('assistant')
+      : kind === 'tool'
+      ? (name ?? t('tool.event'))
+      : kind === 'reasoning'
+      ? t('reasoning.event')
+      : t('activity.compaction'))
+  const showPreview = Boolean(preview && preview !== title && preview !== name)
+  const hasExpandableBody = Boolean(entry.stepSummary)
+    || (isTool ? Boolean(toolDisplay?.hasDetails) : Boolean(item.text))
+  const customStepIcon = entry.stepSummary ? stepSummaryRenderer?.renderIcon(entry) : undefined
   const exitText = exitCode !== undefined ? `${t('activity.exit.code')} ${exitCode}` : undefined
   const showStatusBadge = displayStatus === 'failed' || displayStatus === 'declined' || displayStatus === 'in-progress'
   const statusText = displayStatus ? formatActivityStatus(displayStatus, t) : undefined
@@ -340,7 +376,7 @@ function ActivityStepRow({
         aria-label={accessibleName}
         onContextMenu={event => openStepMenu(event, false)}
       >
-        <StepIcon kind={kind} />
+        {customStepIcon ?? <StepIcon kind={kind} />}
         <span className='cx-activity-step-title'>{title}</span>
         {exitText && <span className='cx-activity-exit'>{exitText}</span>}
         {showStatusBadge && statusText && (
@@ -367,11 +403,11 @@ function ActivityStepRow({
         aria-label={accessibleName}
         onContextMenu={event => openStepMenu(event, true)}
       >
-        <StepIcon kind={kind} />
+        {customStepIcon ?? <StepIcon kind={kind} />}
         <span className='cx-activity-step-title'>{title}</span>
         {showPreview && (
           <span
-            className={isTool
+            className={isTool && !entry.stepSummary
               ? 'cx-activity-step-preview cx-activity-step-preview-code'
               : 'cx-activity-step-preview'}
           >
@@ -387,13 +423,19 @@ function ActivityStepRow({
           </span>
         )}
       </summary>
-      {isTool && toolDisplay
-        ? <ToolActivityBody display={toolDisplay} t={t} variant='step' />
-        : (
-          <pre className='cx-chat-original cx-activity-step-body' data-kind={kind}>
-            {item.text}
-          </pre>
-        )}
+      {(() => {
+        const defaultBody = isTool && toolDisplay
+          ? <ToolActivityBody display={toolDisplay} t={t} variant='step' />
+          : (
+            <pre className='cx-chat-original cx-activity-step-body' data-kind={kind}>
+              {item.text}
+            </pre>
+          )
+        if (entry.stepSummary && stepSummaryRenderer) {
+          return stepSummaryRenderer.renderBody(entry, defaultBody)
+        }
+        return defaultBody
+      })()}
     </details>
   )
 }
@@ -405,6 +447,7 @@ export function ActivityRunGroup({
   durationMs,
   highlightedStepId,
   t,
+  stepSummaryRenderer,
   onContextMenuRequest,
 }: {
   readonly entries: readonly ActivityRunEntry[]
@@ -413,6 +456,7 @@ export function ActivityRunGroup({
   readonly durationMs?: number
   readonly highlightedStepId?: string
   readonly t: Copy
+  readonly stepSummaryRenderer?: ActivityRunStepSummaryRenderer
   readonly onContextMenuRequest?: (request: ActivityContextMenuRequest) => void
 }) {
   const [expanded, setExpanded] = useState(false)
@@ -443,7 +487,8 @@ export function ActivityRunGroup({
   const singleToolDisplay = singleIsTool && singleEntry
     ? parseToolActivityDisplay(singleEntry.item, singleEntry.projection)
     : undefined
-  const singleHasBody = singleIsTool ? Boolean(singleToolDisplay?.hasDetails) : Boolean(singleEntry?.item.text)
+  const singleHasBody = Boolean(singleEntry?.stepSummary)
+    || (singleIsTool ? Boolean(singleToolDisplay?.hasDetails) : Boolean(singleEntry?.item.text))
   const isExpandable = entries.length > 1 || singleHasBody
 
   const toggle = () => {
@@ -514,13 +559,19 @@ export function ActivityRunGroup({
           aria-label={t('activity.run.steps.label')}
           onContextMenu={openRunMenu}
         >
-          {singleIsTool && singleToolDisplay
-            ? <ToolActivityBody display={singleToolDisplay} t={t} variant='standalone' />
-            : (
-              <pre className='cx-chat-original cx-activity-step-body' data-kind={singleEntry.projection.kind}>
-                {singleEntry.item.text}
-              </pre>
-            )}
+          {(() => {
+            const defaultBody = singleIsTool && singleToolDisplay
+              ? <ToolActivityBody display={singleToolDisplay} t={t} variant='standalone' />
+              : (
+                <pre className='cx-chat-original cx-activity-step-body' data-kind={singleEntry.projection.kind}>
+                  {singleEntry.item.text}
+                </pre>
+              )
+            if (singleEntry.stepSummary && stepSummaryRenderer) {
+              return stepSummaryRenderer.renderBody(singleEntry, defaultBody)
+            }
+            return defaultBody
+          })()}
         </div>
       )}
 
@@ -532,6 +583,7 @@ export function ActivityRunGroup({
               entry={entry}
               highlighted={highlightedStepId === entry.item.id}
               t={t}
+              stepSummaryRenderer={stepSummaryRenderer}
               onContextMenuRequest={onContextMenuRequest}
             />
           ))}

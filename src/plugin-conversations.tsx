@@ -2,6 +2,38 @@ import { conversationRoute } from './conversation-route.js'
 import { messages } from './locales.js'
 import type { ModelProvidersFacade, ModelProviderSummary } from './brand-icons.js'
 import { createWebChatHeaderBridge } from './host-workspace.js'
+import {
+  CONVERSATIONS_TOOL_RENDERERS_CONTRACT_V1,
+  type ConversationsToolRenderersService,
+  createScopedToolRendererService,
+  getDefaultToolRendererRegistry,
+  type ResolvedToolRendererMatch,
+  type ToolRenderContext,
+  type ToolRendererMatch,
+  type ToolRendererPlacement,
+  type ToolRendererProps,
+  type ToolRendererRegistration,
+} from './tool-renderers.js'
+export {
+  CONVERSATIONS_TOOL_RENDERERS_CONTRACT_V1,
+  type ConversationsToolRenderersService,
+  type ResolvedToolRendererMatch,
+  type ToolRenderContext,
+  type ToolRendererMatch,
+  type ToolRendererPlacement,
+  type ToolRendererProps,
+  type ToolRendererRegistration,
+}
+export {
+  TOOL_PRESENTATION_CONTRACT_V1,
+  TOOL_PRESENTATION_SENTINEL_V1,
+  type ToolPresentationBlock,
+  type ToolPresentationChannel,
+  type ToolPresentationPlacement,
+  type ToolPresentationStatus,
+  type ToolPresentationTarget,
+  type ToolPresentationV1,
+} from './tool-presentation.js'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineReactPage as defineHostReactPage, lazy, Suspense } from 'cordisx/react'
 import {
@@ -163,6 +195,22 @@ function pageNavigation(mount: CordisXReactPageProps) {
 
 export function apply(ctx: Context) {
   const modelProviders = createOptionalModelProviders(ctx)
+  const toolRenderers = createScopedToolRendererService(getDefaultToolRendererRegistry())
+  try {
+    const reflect = Reflect.get(ctx, 'reflect') as
+      | {
+        readonly provide?: (name: string, value: unknown) => unknown
+        readonly notify?: (names: string[]) => unknown
+      }
+      | undefined
+    if (reflect && typeof reflect.provide === 'function') {
+      reflect.provide('conversationsToolRenderers', toolRenderers)
+      if (typeof reflect.notify === 'function') {
+        reflect.notify(['conversationsToolRenderers'])
+      }
+    }
+    ctx.effect?.(() => () => toolRenderers.dispose())
+  } catch { /* Minimal test contexts may omit Cordis reflect/lifecycle hooks. */ }
   ctx.i18n.define({
     namespace: name,
     locale: 'en',

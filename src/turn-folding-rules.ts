@@ -42,7 +42,7 @@ export const DEFAULT_TURN_FOLDING_RULES: readonly TurnFoldingRule[] = [
     field: 'command',
     match: 'regex',
     pattern:
-      '\\b(?:lark-cli\\s+im\\s+(?:\\+?messages[-_\\s]+)?(?:send|reply)|larkmate\\s+(?:send|reply)|cordisx\\s+channel\\s+(?:send|reply)|feishu(?:[-_]?cli)?\\s+(?:im\\s+)?(?:send|reply))\\b',
+      '\\b(?:(?:lark-cli\\s+im\\s+(?:\\+?messages[-_\\s]+)?|larkmate\\s+|feishu(?:[-_]?cli)?\\s+(?:im\\s+)?)(?:send|reply)|(?:cordisx|cli\\.[cm]?js)[\'"]?\\s+channel\\s+(?:send(?:-many)?|ask|reply))\\b',
   },
   {
     id: 'builtin-cross-task-tool',
@@ -71,7 +71,10 @@ const DEFAULT_RULE_BY_ID = new Map(DEFAULT_TURN_FOLDING_RULES.map(rule => [rule.
 /** Legacy v1 built-in patterns that were overly broad (e.g. matching bare `飞书` or non-send Lark doc reads). */
 const LEGACY_BUILTIN_PATTERNS: Readonly<Record<string, readonly string[]>> = {
   'builtin-feishu-lark-tool': ['\\b(?:feishu|lark|im[_.-]?message|send[_.-]?im)\\b|channel[._:/ -]*send|飞书'],
-  'builtin-feishu-lark-cmd': ['lark-cli\\s+im\\s+\\+messages-send|feishu.*send|飞书'],
+  'builtin-feishu-lark-cmd': [
+    'lark-cli\\s+im\\s+\\+messages-send|feishu.*send|飞书',
+    '\\b(?:lark-cli\\s+im\\s+(?:\\+?messages[-_\\s]+)?(?:send|reply)|larkmate\\s+(?:send|reply)|cordisx\\s+channel\\s+(?:send|reply)|feishu(?:[-_]?cli)?\\s+(?:im\\s+)?(?:send|reply))\\b',
+  ],
   'builtin-cross-task-tool': [
     '\\b(?:send[_.-]?message|spawn[_.-]?agent|handoff|post[_.-]?message)\\b|(?:task|chats|agent)[._:/ -]*(?:send|message)',
   ],
