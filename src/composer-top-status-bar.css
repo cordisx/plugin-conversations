@@ -1,10 +1,26 @@
-/* Top composer status bar mirroring bottom .cx-composer-subcard geometry and theme tokens. */
+/* Top composer status bar & unified 4-zone dock mirroring .cx-composer-subcard geometry and theme tokens. */
 
 .cx-composer-top-status-shell,
 .cx-composer-subcard-shell {
   position: relative;
   width: 100%;
   overflow: visible;
+}
+
+.cx-composer-top-status-shell {
+  padding-top: 9px;
+}
+
+.cx-composer-top-status-shell[data-composer-top-collapsed="true"] {
+  padding-top: 0;
+}
+
+.cx-composer-subcard-shell {
+  padding-bottom: 9px;
+}
+
+.cx-composer-subcard-shell[data-composer-subcard-collapsed="true"] {
+  padding-bottom: 0;
 }
 
 .cx-composer-collapsible-track {
@@ -124,6 +140,10 @@
   justify-content: flex-end;
 }
 
+.cx-composer-subcard .cx-top-status-zone {
+  min-height: var(--cx-composer-control-size, 28px);
+}
+
 .cx-top-status-zone[data-drop-active="true"] {
   border-color: color-mix(
     in srgb,
@@ -146,7 +166,7 @@
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
-  height: 24px;
+  min-height: 24px;
   max-width: 100%;
   padding: 0 7px;
   border: 1px solid transparent;
@@ -157,13 +177,28 @@
   transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 
-.cx-top-status-zone-left > .cx-top-status-item:first-child {
+.cx-top-status-item[data-status-item-interactive="true"] {
+  padding: 0;
+  border-radius: 8px;
+}
+
+.cx-top-status-item[data-status-item-interactive="true"]:hover {
+  background: transparent;
+}
+
+.cx-top-status-zone-left
+  > .cx-top-status-item:not([data-status-item-interactive="true"]):first-child {
   padding-inline-start: var(--cx-composer-subcard-trigger-pad-start, 6px);
 }
 
 .cx-top-status-item:hover {
   background: var(--cx-hover, color-mix(in srgb, currentColor 7%, transparent));
   color: var(--cx-text, inherit);
+}
+
+.cx-top-status-item:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 1px;
 }
 
 .cx-top-status-item:active {
@@ -299,7 +334,7 @@
   opacity: 0.9;
 }
 
-/* Right-click context menu for top composer status bar */
+/* Unified right-click context menu for top & bottom composer bars */
 
 .cx-top-status-menu {
   position: fixed;
@@ -308,7 +343,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 12.5rem;
+  min-width: 13rem;
   max-width: min(18rem, calc(100vw - 16px));
   max-height: calc(100vh - 16px);
   overflow-y: auto;
@@ -433,11 +468,11 @@
 }
 
 .cx-composer-collapse-btn-top {
-  top: -7px;
+  top: 1px;
 }
 
 .cx-composer-collapse-btn-bottom {
-  bottom: -7px;
+  bottom: 1px;
 }
 
 .cx-composer-top-status-shell:not([data-composer-top-collapsed="true"]):hover
@@ -588,5 +623,9 @@
 
   .cx-top-status-item {
     padding: 0 5px;
+  }
+
+  .cx-top-status-item[data-status-item-interactive="true"] {
+    padding: 0;
   }
 }

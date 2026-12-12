@@ -6,10 +6,8 @@ import http from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { build as viteBuild } from 'vite'
+import { buildComposerTopBarHarness } from './helpers/composer-status-bar-harness.mjs'
 
-const PROJECT_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CHROME_CANDIDATES = [
   process.env.CHROME_BIN,
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -20,370 +18,6 @@ const CHROME_CANDIDATES = [
 ].filter(Boolean)
 
 const findChromeBinary = () => CHROME_CANDIDATES.find(candidate => existsSync(candidate))
-
-async function buildComposerTopBarHarness(workDir) {
-  const entryPath = path.join(workDir, 'harness.tsx')
-  const outDir = path.join(workDir, 'dist')
-  const p = rel => JSON.stringify(path.join(PROJECT_ROOT, rel))
-
-  const uiShimPath = path.join(workDir, 'cordisx-ui-shim.tsx')
-  await writeFile(
-    uiShimPath,
-    `import React from 'react'
-export const Button = ({ children, ...rest }) => <button type='button' {...rest}>{children}</button>
-export const Icon = ({ name, className, ...rest }) => (
-  <span className={['cxr-ui-icon', className].filter(Boolean).join(' ')} data-icon-name={name} {...rest}>
-    <svg viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-      <rect x='2.5' y='3' width='11' height='10' rx='2' stroke='currentColor' strokeWidth='1.3' />
-    </svg>
-  </span>
-)
-`,
-    'utf8',
-  )
-
-  const harnessSource = `
-import React, { useState } from 'react'
-import { createRoot } from 'react-dom/client'
-import { ComposerTopStatusBar } from ${p('src/composer-top-status-bar.tsx')}
-import { createComposerStatusBarRegistry } from ${p('src/composer-status-bar.ts')}
-import { BUILTIN_COMPOSER_STATUS_ITEMS } from ${p('src/composer-status-builtins.tsx')}
-import { ComposerSubcard } from ${p('src/composer-subcard.tsx')}
-import { OverviewWorkspaceLayout } from ${p('src/overview-workspace-layout.tsx')}
-import { RuntimeGlyph } from ${p('src/brand-icons.tsx')}
-import { messages } from ${p('src/locales.ts')}
-import ${p('src/conversation.css')}
-import ${p('src/workspace-layout.css')}
-import ${p('src/composer.css')}
-import ${p('src/composer-workspace-badge.css')}
-import ${p('src/composer-top-status-bar.css')}
-
-const dict = messages(0)
-const t = key => dict[key] ?? key
-
-const registry = createComposerStatusBarRegistry({ initialItems: BUILTIN_COMPOSER_STATUS_ITEMS })
-
-const DEMO_CHAT = {
-  ref: { providerId: 'codex', remoteSessionId: 'sess-topbar-e2e' },
-  title: '顶部状态栏交互与对称性验证',
-  model: { providerId: 'codex', modelId: 'gpt-5.4' },
-  cwd: '/Volumes/SSD002-Dev/projects/cordisxmono',
-  state: 'active',
-  turns: [
-    {
-      id: 'turn-1',
-      state: 'completed',
-      durationMs: 8400,
-      usage: { inputTokens: 6200, outputTokens: 320, contextWindow: 200000 },
-      items: [
-        { id: 'u1', kind: 'user-message', text: 'Inspect composer layout geometry' },
-        { id: 'tl1', kind: 'tool', text: 'grep -n cx-composer-subcard src/composer.css' },
-        { id: 'a1', kind: 'assistant-message', text: 'Found exact geometry tokens on .cx-composer-stack.' },
-      ],
-    },
-    {
-      id: 'turn-2',
-      state: 'completed',
-      durationMs: 11600,
-      usage: { inputTokens: 11800, outputTokens: 540, contextWindow: 200000 },
-      items: [
-        { id: 'u2', kind: 'user-message', text: 'Implement top composer status bar' },
-        { id: 'tl2', kind: 'tool', text: 'npm run typecheck' },
-        { id: 'a2', kind: 'assistant-message', text: 'Implemented customizable top status bar with DnD and context menu.' },
-      ],
-    },
-    {
-      id: 'turn-3',
-      state: 'completed',
-      durationMs: 14200,
-      usage: { inputTokens: 24000, outputTokens: 642, contextWindow: 200000 },
-      items: [
-        { id: 'u3', kind: 'user-message', text: 'Verify dark and light theme parity' },
-        { id: 'a3', kind: 'assistant-message', text: 'Verified 2x Retina screenshots in both themes.' },
-      ],
-    },
-  ],
-}
-
-function CustomCachePluginWidget({ metrics, theme, locale }) {
-  return (
-    <span
-      className='cx-top-status-metric'
-      data-custom-plugin-widget='cache'
-      data-widget-theme={theme}
-      data-widget-locale={locale}
-    >
-      <svg className='cx-top-status-icon' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-        <circle cx='8' cy='8' r='5.25' stroke='currentColor' strokeWidth='1.35' />
-        <path d='M5.5 8.1L7.3 9.9L10.75 6.25' stroke='currentColor' strokeWidth='1.35' strokeLinecap='round' strokeLinejoin='round' />
-      </svg>
-      <span className='cx-top-status-value'>
-        Cache 88% · {metrics.turnCount}T
-      </span>
-    </span>
-  )
-}
-
-function CrashingPluginWidget() {
-  throw new Error('simulated plugin status bar widget crash')
-}
-
-let customDisposer = null
-let crashDisposer = null
-
-window.__registerCustomPlugin = () => {
-  if (customDisposer) return
-  customDisposer = registry.register({
-    id: 'plugin:cache-hit',
-    label: locale => (locale === 'zh-CN' ? '缓存命中率' : 'Cache hit'),
-    defaultZone: 'right',
-    defaultOrder: 30,
-    render: CustomCachePluginWidget,
-  })
-}
-window.__unregisterCustomPlugin = () => {
-  customDisposer?.()
-  customDisposer = null
-}
-window.__registerCrashingPlugin = () => {
-  if (crashDisposer) return
-  crashDisposer = registry.register({
-    id: 'plugin:broken-widget',
-    label: 'Broken Widget',
-    defaultZone: 'left',
-    defaultOrder: 40,
-    render: CrashingPluginWidget,
-  })
-}
-window.__unregisterCrashingPlugin = () => {
-  crashDisposer?.()
-  crashDisposer = null
-}
-
-const ACP_NO_TIMING_CHAT = {
-  ref: { providerId: 'agy-native', remoteSessionId: 'cx-acp-notime' },
-  title: 'ACP 无耗时元数据会话',
-  model: { providerId: 'agy-native', modelId: 'gemini-4' },
-  state: 'idle',
-  turns: [
-    {
-      id: 't1',
-      state: 'completed',
-      items: [
-        { id: 'u1', kind: 'user-message', text: 'Inspect status bar' },
-        { id: 'a1', kind: 'assistant-message', text: 'Status bar hides empty rate and duration pills without dashes.' },
-      ],
-    },
-  ],
-}
-
-const EMPTY_CHAT = {
-  ref: { providerId: 'codex', remoteSessionId: 'sess-empty' },
-  title: 'Brand new empty chat',
-  state: 'idle',
-  turns: [],
-}
-
-function App() {
-  const [draft, setDraft] = useState('')
-  const [chatMode, setChatMode] = useState('measured')
-  const [listCollapsed, setListCollapsed] = useState(false)
-  window.__setChatMode = mode => setChatMode(mode)
-  const activeChat = chatMode === 'acp-no-timing' ? ACP_NO_TIMING_CHAT : chatMode === 'empty' ? EMPTY_CHAT : DEMO_CHAT
-
-  const middlePane = (
-    <aside className='cx-chat-list' aria-label='会话列表' style={{ padding: '12px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
-        <span className='cx-pane-title'>会话列表</span>
-        <button
-          type='button'
-          aria-label='收起会话列表'
-          aria-expanded={!listCollapsed}
-          onClick={() => setListCollapsed(true)}
-        >
-          ←
-        </button>
-      </div>
-      <div className='cx-sidebar-sample-item' style={{ fontSize: '13px', lineHeight: 1.4 }}>
-        顶部状态栏交互与动画验证会话标题文本
-      </div>
-    </aside>
-  )
-
-  const mainPane = (
-    <div className='cx-chat-main' style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-      <div style={{ padding: '10px 16px' }}>
-        {listCollapsed && (
-          <button
-            type='button'
-            aria-label='展开会话列表'
-            aria-expanded={false}
-            onClick={() => setListCollapsed(false)}
-          >
-            →
-          </button>
-        )}
-      </div>
-      <div className='cx-composer-dock'>
-        <div className='cx-composer-inner'>
-          <div className='cx-composer-stack'>
-            <ComposerTopStatusBar
-              t={t}
-              session={activeChat.ref}
-              chat={activeChat}
-              registry={registry}
-            />
-            <div className='cx-composer-box'>
-              <textarea
-                className='cx-composer-textarea'
-                aria-label='Message'
-                placeholder='输入消息，Enter 发送，Shift + Enter 换行...'
-                value={draft}
-                onChange={e => setDraft(e.target.value)}
-              />
-              <div className='cx-composer-bar'>
-                <div className='cx-composer-left'>
-                  <button type='button' className='cx-composer-plus' aria-label='Add'>+</button>
-                  <button type='button' className='cx-model-trigger'>gpt-5.4</button>
-                </div>
-                <div className='cx-composer-actions'>
-                  <div className='cx-composer-primary-group'>
-                    <button
-                      type='button'
-                      className='cx-composer-send'
-                      aria-label='Send'
-                      style={{
-                        border: 0,
-                        background: 'var(--cx-primary)',
-                        color: '#fff',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                    >
-                      ↑
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <ComposerSubcard
-              t={t}
-              left={
-                <span className='cx-workspace-badge'>
-                  <span className='cx-workspace-badge-icon'>
-                    <svg width='14' height='14' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-                      <path d='M2.25 4.25A1.25 1.25 0 0 1 3.5 3h3l1.35 1.5h4.65a1.25 1.25 0 0 1 1.25 1.25v6a1.25 1.25 0 0 1-1.25 1.25h-9A1.25 1.25 0 0 1 2.25 11.75v-7.5Z' stroke='currentColor' strokeWidth='1.3' />
-                    </svg>
-                  </span>
-                  <span className='cx-workspace-badge-label'>cordisxmono</span>
-                </span>
-              }
-              right={
-                <button type='button' className='cx-subcard-runtime-btn' aria-label='Runtime: Codex'>
-                  <RuntimeGlyph runtimeId='codex' size={16} />
-                </button>
-              }
-            />
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-
-  return (
-    <OverviewWorkspaceLayout
-      t={t}
-      embedded
-      narrow={false}
-      showingDetail
-      listCollapsed={listCollapsed}
-      useHostColumns={false}
-      notices={null}
-      middlePane={middlePane}
-      mainPane={mainPane}
-      onReturnToList={() => {}}
-      onShowDetailMobile={() => {}}
-      onNarrowModeChange={() => {}}
-      onMiddleCollapsedChange={setListCollapsed}
-    />
-  )
-}
-
-createRoot(document.getElementById('root')).render(<App />)
-window.__composerTopBarReady = true
-`
-  await writeFile(entryPath, harnessSource, 'utf8')
-
-  await viteBuild({
-    root: workDir,
-    configFile: false,
-    logLevel: 'silent',
-    define: { 'process.env.NODE_ENV': '"production"' },
-    resolve: {
-      alias: {
-        'cordisx/react': 'react',
-        'cordisx/ui': uiShimPath,
-        react: path.join(PROJECT_ROOT, 'node_modules/react'),
-        'react-dom': path.join(PROJECT_ROOT, 'node_modules/react-dom'),
-      },
-    },
-    build: {
-      outDir,
-      emptyOutDir: true,
-      minify: false,
-      cssCodeSplit: false,
-      lib: {
-        entry: entryPath,
-        formats: ['es'],
-        fileName: () => 'bundle.js',
-        cssFileName: 'style',
-      },
-    },
-  })
-
-  await writeFile(
-    path.join(outDir, 'index.html'),
-    `<!doctype html><html data-theme="dark"><head><meta charset="utf-8"><link rel="stylesheet" href="/style.css"><style>
-      html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
-      :root[data-theme="dark"] {
-        color-scheme: dark;
-        --cx-surface: #111318;
-        --cx-surface-raised: #1a1e26;
-        --cx-border: rgba(255, 255, 255, 0.12);
-        --cx-shadow: rgba(0, 0, 0, 0.45);
-        --cx-text: #f3f4f6;
-        --cx-muted: #9ca3af;
-        --cx-hover: rgba(255, 255, 255, 0.08);
-        --cx-focus: #60a5fa;
-        --cx-primary: #3b82f6;
-        --cx-warning: #fbbf24;
-        background: #111318;
-        color: #f3f4f6;
-      }
-      :root[data-theme="light"] {
-        color-scheme: light;
-        --cx-surface: #ffffff;
-        --cx-surface-raised: #f8fafc;
-        --cx-border: rgba(15, 23, 42, 0.12);
-        --cx-shadow: rgba(15, 23, 42, 0.16);
-        --cx-text: #0f172a;
-        --cx-muted: #64748b;
-        --cx-hover: rgba(15, 23, 42, 0.06);
-        --cx-focus: #2563eb;
-        --cx-primary: #2563eb;
-        --cx-warning: #d97706;
-        background: #ffffff;
-        color: #0f172a;
-      }
-      body { background: var(--cx-surface); color: var(--cx-text); }
-      .cx-composer-plus { border: 0; background: transparent; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 16px; }
-    </style></head><body><div id="root"></div><script type="module" src="/bundle.js"></script></body></html>`,
-    'utf8',
-  )
-
-  return outDir
-}
 
 test('Headless Chrome 2x E2E: top composer status bar symmetry, drag-and-drop reorder & cross-zone moves, right-click hide/restore menu, plugin widget & ErrorBoundary in dark & light', async t => {
   const chromePath = findChromeBinary()
@@ -561,13 +195,17 @@ test('Headless Chrome 2x E2E: top composer status bar symmetry, drag-and-drop re
         const topRect = topBar.getBoundingClientRect()
         const boxRect = box.getBoundingClientRect()
         const subRect = subcard.getBoundingClientRect()
-        const leftIds = [...document.querySelectorAll('[data-status-zone="left"] [data-status-item-id]')].map(e => e.dataset.statusItemId)
-        const rightIds = [...document.querySelectorAll('[data-status-zone="right"] [data-status-item-id]')].map(e => e.dataset.statusItemId)
+        const leftIds = [...document.querySelectorAll('[data-status-zone="top-left"] [data-status-item-id]')].map(e => e.dataset.statusItemId)
+        const rightIds = [...document.querySelectorAll('[data-status-zone="top-right"] [data-status-item-id]')].map(e => e.dataset.statusItemId)
+        const bottomLeftIds = [...document.querySelectorAll('[data-status-zone="bottom-left"] [data-status-item-id]')].map(e => e.dataset.statusItemId)
+        const bottomRightIds = [...document.querySelectorAll('[data-status-zone="bottom-right"] [data-status-item-id]')].map(e => e.dataset.statusItemId)
         const topStyle = getComputedStyle(topBar)
         const subStyle = getComputedStyle(subcard)
         return {
           leftIds,
           rightIds,
+          bottomLeftIds,
+          bottomRightIds,
           topLeft: topRect.left,
           topRight: topRect.right,
           topWidth: topRect.width,
@@ -589,6 +227,8 @@ test('Headless Chrome 2x E2E: top composer status bar symmetry, drag-and-drop re
 
       assert.deepEqual(geom.leftIds, ['token-rate', 'turn-duration'])
       assert.deepEqual(geom.rightIds, ['token-usage', 'turn-activity'])
+      assert.deepEqual(geom.bottomLeftIds, ['workspace'])
+      assert.deepEqual(geom.bottomRightIds, ['runtime'])
       assert.ok(Math.abs(geom.topLeft - geom.subLeft) <= 0.5, 'top bar left edge aligns with bottom subcard')
       assert.ok(Math.abs(geom.topRight - geom.subRight) <= 0.5, 'top bar right edge aligns with bottom subcard')
       assert.ok(Math.abs(geom.topWidth - geom.subWidth) <= 0.5, 'top bar width matches bottom subcard')
@@ -647,7 +287,8 @@ test('Headless Chrome 2x E2E: top composer status bar symmetry, drag-and-drop re
           zIndex: Number(style.zIndex),
           inViewport: rect.left >= 0 && rect.top >= 0 && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight,
           hideText: menu.querySelector('[data-status-menu-action="hide-target"]')?.textContent?.trim() ?? '',
-          moveText: menu.querySelector('[data-status-menu-action="move-right"]')?.textContent?.trim() ?? '',
+          moveText: menu.querySelector('[data-status-menu-action="move-top-right"]')?.textContent?.trim() ?? '',
+          moveBottomRightText: menu.querySelector('[data-status-menu-action="move-bottom-right"]')?.textContent?.trim() ?? '',
           toggleIds: [...menu.querySelectorAll('[data-status-menu-toggle]')].map(e => ({
             id: e.dataset.statusMenuToggle,
             checked: e.getAttribute('aria-checked'),
@@ -660,9 +301,10 @@ test('Headless Chrome 2x E2E: top composer status bar symmetry, drag-and-drop re
       assert.ok(menuInfo.zIndex > 1000)
       assert.equal(menuInfo.inViewport, true)
       assert.match(menuInfo.hideText, /隐藏「Token 输出速率」/u)
-      assert.equal(menuInfo.moveText, '移到右侧')
+      assert.equal(menuInfo.moveText, '移到上方右侧')
+      assert.equal(menuInfo.moveBottomRightText, '移到下方右侧')
       assert.equal(menuInfo.hasReset, true)
-      assert.equal(menuInfo.toggleIds.length, 5)
+      assert.equal(menuInfo.toggleIds.length, 7)
       assert.ok(menuInfo.toggleIds.every(item => item.checked === 'true'))
 
       await saveShot('dark-context-menu.png')
@@ -678,7 +320,7 @@ test('Headless Chrome 2x E2E: top composer status bar symmetry, drag-and-drop re
       const afterHide = await evalJson(`({
         menuStillOpen: Boolean(document.querySelector('[data-composer-status-menu="true"]')),
         tokenRateVisible: Boolean(document.querySelector('[data-status-item-id="token-rate"]')),
-        stored: JSON.parse(localStorage.getItem('cordisx.conversations.composer-status-layout/v1') || '{}'),
+        stored: JSON.parse(localStorage.getItem('cordisx.conversations.composer-status-layout/v2') || '{}'),
       })`)
       assert.equal(afterHide.menuStillOpen, false)
       assert.equal(afterHide.tokenRateVisible, false)
@@ -695,21 +337,96 @@ test('Headless Chrome 2x E2E: top composer status bar symmetry, drag-and-drop re
       await waitFrame()
       assert.equal(await evalJson(`Boolean(document.querySelector('[data-composer-status-menu="true"]'))`), false)
 
-      // 3. Drag-and-drop reorder within LEFT zone: move turn-duration before token-rate
-      await dragItem('turn-duration', '[data-status-item-id="token-rate"]', 'left')
-      const afterLeftReorder = await evalJson(
-        `[...document.querySelectorAll('[data-status-zone="left"] [data-status-item-id]')].map(e => e.dataset.statusItemId)`,
-      )
-      assert.deepEqual(afterLeftReorder, ['turn-duration', 'token-rate'])
+      // 3. Rich structured hover detail popovers (token-rate & token-usage, dark & light, zero native title)
+      const hoverAndCheckPopover = async (itemId) => {
+        const pt = await evalJson(`(() => {
+          const el = document.querySelector('[data-status-item-id="${itemId}"]')
+          const r = el.getBoundingClientRect()
+          return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }
+        })()`)
+        await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y })
+        await evalJson(`new Promise(resolve => {
+          const start = Date.now()
+          const tick = () => {
+            const pop = document.querySelector('[data-composer-status-popover="true"][data-popover-item-id="${itemId}"]')
+            const style = pop ? getComputedStyle(pop) : null
+            if ((style && style.visibility === 'visible' && Number(style.opacity) >= 0.95) || Date.now() - start > 1500) {
+              return resolve(true)
+            }
+            setTimeout(tick, 30)
+          }
+          tick()
+        })`)
+        await waitFrame()
+        return evalJson(`(() => {
+          const item = document.querySelector('[data-status-item-id="${itemId}"]')
+          const pop = document.querySelector('[data-composer-status-popover="true"][data-popover-item-id="${itemId}"]')
+          const rect = pop?.getBoundingClientRect()
+          const style = pop ? getComputedStyle(pop) : null
+          const hasNativeTitle = Boolean(item?.hasAttribute('title') || item?.querySelector('[title]'))
+          return {
+            exists: Boolean(pop),
+            visible: style?.visibility === 'visible' && Number(style?.opacity ?? 0) > 0.5,
+            zIndex: Number(style?.zIndex ?? 0),
+            inViewport: Boolean(rect && rect.left >= 0 && rect.top >= 0 && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight),
+            hasNativeTitle,
+            text: pop?.innerText ?? '',
+            hasSparkline: Boolean(pop?.querySelector('[data-status-sparkline="true"]')),
+            hasProgressBar: Boolean(pop?.querySelector('[role="progressbar"]')),
+          }
+        })()`)
+      }
 
-      // 4. Drag-and-drop CROSS-ZONE: move token-rate from LEFT to RIGHT (before token-usage)
-      await dragItem('token-rate', '[data-status-item-id="token-usage"]', 'left')
-      const afterCrossDrag = await evalJson(`({
-        left: [...document.querySelectorAll('[data-status-zone="left"] [data-status-item-id]')].map(e => e.dataset.statusItemId),
-        right: [...document.querySelectorAll('[data-status-zone="right"] [data-status-item-id]')].map(e => e.dataset.statusItemId),
+      const ratePop = await hoverAndCheckPopover('token-rate')
+      assert.equal(ratePop.exists, true, 'token-rate hover popover must open')
+      assert.equal(ratePop.visible, true)
+      assert.ok(ratePop.zIndex > 1000)
+      assert.equal(ratePop.inViewport, true, 'token-rate popover must be unclipped inside viewport')
+      assert.equal(ratePop.hasNativeTitle, false, 'token-rate must not have duplicate native title')
+      assert.match(ratePop.text, /最近 1 分钟速率/u)
+      assert.match(ratePop.text, /本会话平均速率/u)
+      assert.equal(ratePop.hasSparkline, true, 'token-rate popover renders sparkline for 3+ samples')
+      await saveShot('dark-popover-rate.png')
+      await evalJson(`document.documentElement.dataset.theme = 'light'`)
+      await waitFrame()
+      await saveShot('light-popover-rate.png')
+      await evalJson(`document.documentElement.dataset.theme = 'dark'`)
+      await waitFrame()
+
+      const usagePop = await hoverAndCheckPopover('token-usage')
+      assert.equal(usagePop.exists, true, 'token-usage hover popover must open')
+      assert.equal(usagePop.visible, true)
+      assert.equal(usagePop.inViewport, true)
+      assert.equal(usagePop.hasNativeTitle, false, 'token-usage must not have duplicate native title')
+      assert.equal(usagePop.hasProgressBar, true, 'token-usage popover renders context progress bar')
+      assert.match(usagePop.text, /缓存命中/u)
+      await saveShot('dark-popover-usage.png')
+      await evalJson(`document.documentElement.dataset.theme = 'light'`)
+      await waitFrame()
+      await saveShot('light-popover-usage.png')
+      await evalJson(`document.documentElement.dataset.theme = 'dark'`)
+      await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 10, y: 10 })
+      await evalJson(`new Promise(r => setTimeout(r, 180))`)
+      await waitFrame()
+
+      // 4. Unified 4-zone cross-bar DnD:
+      //    - Drag workspace from bottom-left UP into top-left (before token-rate)
+      //    - Drag token-rate from top-left DOWN into bottom-right (after runtime)
+      //    - Verify clicking workspace still works cleanly!
+      await evalJson(`document.querySelector('[data-workspace-click-target="true"]').click()`)
+      assert.equal(await evalJson(`window.__workspaceClicks`), 1, 'workspace click works before drag')
+
+      await dragItem('workspace', '[data-status-item-id="token-rate"]', 'left')
+      await dragItem('token-rate', '[data-status-item-id="runtime"]', 'right')
+      const afterCrossBar = await evalJson(`({
+        topLeft: [...document.querySelectorAll('[data-status-zone="top-left"] [data-status-item-id]')].map(e => e.dataset.statusItemId),
+        topRight: [...document.querySelectorAll('[data-status-zone="top-right"] [data-status-item-id]')].map(e => e.dataset.statusItemId),
+        bottomLeft: [...document.querySelectorAll('[data-status-zone="bottom-left"] [data-status-item-id]')].map(e => e.dataset.statusItemId),
+        bottomRight: [...document.querySelectorAll('[data-status-zone="bottom-right"] [data-status-item-id]')].map(e => e.dataset.statusItemId),
       })`)
-      assert.deepEqual(afterCrossDrag.left, ['turn-duration'])
-      assert.deepEqual(afterCrossDrag.right, ['token-rate', 'token-usage', 'turn-activity', 'plugin:cache-hit'])
+      assert.deepEqual(afterCrossBar.topLeft, ['workspace', 'turn-duration'])
+      assert.deepEqual(afterCrossBar.bottomLeft, [])
+      assert.deepEqual(afterCrossBar.bottomRight, ['runtime', 'token-rate'])
 
       await saveShot('dark-after-drag.png')
       await evalJson(`document.documentElement.dataset.theme = 'light'`)
@@ -718,49 +435,50 @@ test('Headless Chrome 2x E2E: top composer status bar symmetry, drag-and-drop re
       await evalJson(`document.documentElement.dataset.theme = 'dark'`)
       await waitFrame()
 
-      // 5. Move remaining left item to right so LEFT zone becomes completely empty, then drag an item back into empty LEFT zone
-      await dragItem('turn-duration', '[data-status-zone="right"]', 'center')
-      const emptyLeftZone = await evalJson(`({
-        left: [...document.querySelectorAll('[data-status-zone="left"] [data-status-item-id]')].map(e => e.dataset.statusItemId),
-        isEmptyAttr: document.querySelector('[data-status-zone="left"]')?.dataset.zoneEmpty ?? '',
-      })`)
-      assert.deepEqual(emptyLeftZone.left, [])
-      assert.equal(emptyLeftZone.isEmptyAttr, 'true')
-
-      await dragItem('token-rate', '[data-status-zone="left"]', 'center')
-      const restoredLeftZone = await evalJson(
-        `[...document.querySelectorAll('[data-status-zone="left"] [data-status-item-id]')].map(e => e.dataset.statusItemId)`,
-      )
-      assert.deepEqual(restoredLeftZone, ['token-rate'])
-
-      // 6. Hide ALL items -> verify sleek restore affordance appears & restores cleanly
-      await openContextMenuOn('.cx-composer-top-status')
-      await evalJson(`(() => {
-        for (const btn of document.querySelectorAll('[data-status-menu-toggle]')) {
-          if (btn.getAttribute('aria-checked') === 'true') btn.click()
+      // Verify cross-bar layout persists across full page reload!
+      await cdp('Page.reload', {})
+      await evalJson(`new Promise((resolve, reject) => {
+        const start = Date.now()
+        const tick = () => {
+          if (window.__composerTopBarReady && document.querySelector('[data-composer-top-status="true"]')) return resolve(true)
+          if (Date.now() - start > 10000) return reject(new Error('harness not ready after reload'))
+          setTimeout(tick, 30)
         }
-      })()`)
-      await waitFrame()
-      await evalJson(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
-      await waitFrame()
-      const allHiddenState = await evalJson(`({
-        allHiddenAttr: document.querySelector('.cx-composer-top-status')?.dataset.allHidden ?? '',
-        hasRestoreBtn: Boolean(document.querySelector('[data-status-restore-trigger="true"]')),
+        tick()
       })`)
-      assert.equal(allHiddenState.allHiddenAttr, 'true')
-      assert.equal(allHiddenState.hasRestoreBtn, true)
-
-      // Click restore trigger -> click Reset Default Layout
-      await evalJson(`document.querySelector('[data-status-restore-trigger="true"]').click()`)
       await waitFrame()
+      await evalJson(`window.__registerCustomPlugin()`)
+      await waitFrame()
+      const afterReload = await evalJson(`({
+        topLeft: [...document.querySelectorAll('[data-status-zone="top-left"] [data-status-item-id]')].map(e => e.dataset.statusItemId),
+        bottomLeft: [...document.querySelectorAll('[data-status-zone="bottom-left"] [data-status-item-id]')].map(e => e.dataset.statusItemId),
+        bottomRight: [...document.querySelectorAll('[data-status-zone="bottom-right"] [data-status-item-id]')].map(e => e.dataset.statusItemId),
+      })`)
+      assert.deepEqual(afterReload.topLeft, ['workspace', 'turn-duration'])
+      assert.deepEqual(afterReload.bottomLeft, [])
+      assert.deepEqual(afterReload.bottomRight, ['runtime', 'token-rate'])
+
+      // 5. Drag an item back into completely empty bottom-left zone
+      await dragItem('turn-duration', '[data-status-zone="bottom-left"]', 'center')
+      const restoredBottomLeft = await evalJson(
+        `[...document.querySelectorAll('[data-status-zone="bottom-left"] [data-status-item-id]')].map(e => e.dataset.statusItemId)`,
+      )
+      assert.deepEqual(restoredBottomLeft, ['turn-duration'])
+
+      // 6. Reset layout via context menu -> verify all 4 zones restored to defaults
+      await openContextMenuOn('.cx-composer-top-status')
       await evalJson(`document.querySelector('[data-status-menu-action="reset"]').click()`)
       await waitFrame()
       const afterReset = await evalJson(`({
-        left: [...document.querySelectorAll('[data-status-zone="left"] [data-status-item-id]')].map(e => e.dataset.statusItemId),
-        right: [...document.querySelectorAll('[data-status-zone="right"] [data-status-item-id]')].map(e => e.dataset.statusItemId),
+        left: [...document.querySelectorAll('[data-status-zone="top-left"] [data-status-item-id]')].map(e => e.dataset.statusItemId),
+        right: [...document.querySelectorAll('[data-status-zone="top-right"] [data-status-item-id]')].map(e => e.dataset.statusItemId),
+        bottomLeft: [...document.querySelectorAll('[data-status-zone="bottom-left"] [data-status-item-id]')].map(e => e.dataset.statusItemId),
+        bottomRight: [...document.querySelectorAll('[data-status-zone="bottom-right"] [data-status-item-id]')].map(e => e.dataset.statusItemId),
       })`)
       assert.deepEqual(afterReset.left, ['token-rate', 'turn-duration'])
       assert.deepEqual(afterReset.right, ['token-usage', 'turn-activity', 'plugin:cache-hit'])
+      assert.deepEqual(afterReset.bottomLeft, ['workspace'])
+      assert.deepEqual(afterReset.bottomRight, ['runtime'])
 
       // 7. Collapse BOTH top status bar and bottom sub-card into centered horizontal handle lines, then expand back!
       const toggleGeometryBefore = await evalJson(`(() => {
@@ -781,6 +499,7 @@ test('Headless Chrome 2x E2E: top composer status bar symmetry, drag-and-drop re
           bottomExpanded: bottomBtn.getAttribute('aria-expanded'),
           bottomLabel: bottomBtn.getAttribute('aria-label'),
           bottomCenterDelta: Math.abs((bottomBtnRect.left + bottomBtnRect.width / 2) - boxCenterX),
+          bottomBtnNotClipped: bottomBtnRect.bottom <= dockRect.bottom + 0.5 && bottomBtnRect.bottom <= window.innerHeight,
           topTransitionDuration: getComputedStyle(topTrack).transitionDuration,
           bottomTransitionDuration: getComputedStyle(bottomTrack).transitionDuration,
           topHeightBefore: topTrack.getBoundingClientRect().height,
@@ -794,6 +513,11 @@ test('Headless Chrome 2x E2E: top composer status bar symmetry, drag-and-drop re
       assert.equal(toggleGeometryBefore.bottomExpanded, 'true')
       assert.equal(toggleGeometryBefore.bottomLabel, '折叠工作区与运行时栏')
       assert.ok(toggleGeometryBefore.bottomCenterDelta <= 1.5, 'bottom collapse button horizontally centered')
+      assert.equal(
+        toggleGeometryBefore.bottomBtnNotClipped,
+        true,
+        'bottom collapse button must not be clipped at bottom edge',
+      )
       assert.notEqual(toggleGeometryBefore.topTransitionDuration, '0s')
       assert.notEqual(toggleGeometryBefore.bottomTransitionDuration, '0s')
 
@@ -860,7 +584,7 @@ test('Headless Chrome 2x E2E: top composer status bar symmetry, drag-and-drop re
           bottomLineHeight: bottomLine?.height ?? 0,
           bottomLineBelowBox: (bottomLine?.top ?? 0) >= boxRect.bottom - 2,
           bottomLineCenterDelta: bottomLine ? Math.abs((bottomLine.left + bottomLine.width / 2) - boxCenterX) : 999,
-          stored: JSON.parse(localStorage.getItem('cordisx.conversations.composer-status-layout/v1') || '{}'),
+          stored: JSON.parse(localStorage.getItem('cordisx.conversations.composer-status-layout/v2') || '{}'),
         }
       })()`)
       assert.equal(collapsedState.topCollapsed, true)
@@ -897,18 +621,18 @@ test('Headless Chrome 2x E2E: top composer status bar symmetry, drag-and-drop re
       const expandedAgain = await evalJson(`({
         topBarRestored: document.querySelector('.cx-composer-collapsible-track-top').getBoundingClientRect().height > 20,
         bottomSubcardRestored: document.querySelector('.cx-composer-collapsible-track-bottom').getBoundingClientRect().height > 20,
-        stored: JSON.parse(localStorage.getItem('cordisx.conversations.composer-status-layout/v1') || '{}'),
+        stored: JSON.parse(localStorage.getItem('cordisx.conversations.composer-status-layout/v2') || '{}'),
       })`)
       assert.equal(expandedAgain.topBarRestored, true)
       assert.equal(expandedAgain.bottomSubcardRestored, true)
       assert.equal(expandedAgain.stored.topCollapsed, false)
       assert.equal(expandedAgain.stored.bottomCollapsed, false)
 
-      // 7b. Verify empty metrics omit ugly dashes cleanly (acp-no-timing hides rate/duration; empty hides bar)
+      // 7b. Verify empty metrics omit ugly dashes cleanly (acp-no-timing hides rate/duration; empty hides top bar)
       await evalJson(`window.__unregisterCustomPlugin(); window.__setChatMode('acp-no-timing')`)
       await waitFrame()
       const noTimingBar = await evalJson(`({
-        ids: [...document.querySelectorAll('[data-status-item-id]')].map(e => e.dataset.statusItemId),
+        ids: [...document.querySelectorAll('.cx-composer-top-status [data-status-item-id]')].map(e => e.dataset.statusItemId),
         text: document.querySelector('.cx-composer-top-status')?.textContent ?? '',
       })`)
       assert.deepEqual(noTimingBar.ids, ['token-usage', 'turn-activity'])

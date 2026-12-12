@@ -6,7 +6,13 @@ import { ComposerAttachMenuIcon, ComposerNoteMenuIcon } from './chat-toolbar.js'
 import { attachUnavailableNoteKey, ComposerFileTray } from './composer-file-tray.js'
 import { ComposerMarkdownEditor } from './composer-markdown-editor.js'
 import { InlineQuotePreviewPopover, useCreateInlineQuotes } from './composer-quote-chips.js'
-import { ComposerSubcard, RuntimeIconSwitcher } from './composer-subcard.js'
+import { type ComposerDockLocalItem, ComposerStatusDock } from './composer-status-dock.js'
+import {
+  ComposerSubcard,
+  renderRuntimeDetailCard,
+  renderWorkspaceDetailCard,
+  RuntimeIconSwitcher,
+} from './composer-subcard.js'
 import type { QuoteChip } from './quote-attachment.js'
 import { ComposerStagedAttachments } from './staged-attachment-chips.js'
 import type { ComposerFilesController } from './use-composer-files.js'
@@ -743,82 +749,124 @@ export function CreateComposer({
             </div>
           </div>
 
-          <ComposerSubcard
+          <ComposerStatusDock
             t={t}
-            containerRef={metaBarRef}
-            left={
-              <>
-                <WorkspacePicker
-                  t={t}
-                  open={openMenu === 'workspace'}
-                  busy={busy}
-                  cwd={cwd}
-                  workspace={workspace}
-                  matchedTarget={matchedTarget}
-                  canUseLocalWorkspace={canUseLocalWorkspace}
-                  cloudOptions={cloudOptions}
-                  localDirectoryOptions={localDirectoryOptions}
-                  pairedSshOptions={pairedSshOptions}
-                  customPathDraft={customPathDraft}
-                  onCustomPathDraftChange={setCustomPathDraft}
-                  workspaceBtnRef={workspaceBtnRef}
-                  customPathInputRef={customPathInputRef}
-                  onOpenWorkspacePicker={openWorkspacePicker}
-                  onClose={closeMenu}
-                  onClearWorkspace={clearWorkspace}
-                  onSelectCloudOption={selectCloudOption}
-                  onSelectLocalDirectory={selectLocalDirectory}
-                  onSelectPairedSshOption={selectPairedSshOption}
-                />
-                {hasMcp && (
-                  <details className='cx-disclosure cx-mcp-disclosure'>
-                    <summary className='cx-disclosure-summary'>{t('mcp.services')}</summary>
-                    <div className='cx-disclosure-panel'>
-                      <label className='cx-chat-label'>
-                        <span className='cx-label-text'>{t('mcp.services')}</span>
-                        <select
-                          className='cx-chat-input cx-select'
-                          aria-label={t('mcp.services')}
-                          value={choices.mcp}
-                          onChange={e => setChoices({ ...choices, mcp: e.currentTarget.value as Choices['mcp'] })}
-                        >
-                          <option value='default'>{t('provider.default')}</option>
-                          {features.includes('review-mcp/v1') && <option value='review'>{t('review.mcp')}</option>}
-                          <option value='all'>{t('disable.configured')}</option>
-                          <option value='named'>{t('disable.named')}</option>
-                        </select>
-                      </label>
-                      {choices.mcp === 'named' && (
-                        <label className='cx-chat-label'>
-                          <span className='cx-label-text'>{t('server.names')}</span>
-                          <input
-                            className='cx-chat-input'
-                            maxLength={4159}
-                            value={choices.names}
-                            onChange={e => setChoices({ ...choices, names: e.currentTarget.value })}
-                          />
-                        </label>
-                      )}
-                    </div>
-                  </details>
-                )}
-              </>
-            }
-            right={
-              <RuntimeIconSwitcher
-                t={t}
-                hasRuntimeCatalog={hasRuntimeCatalog}
-                runtimes={runtimes}
-                activeRuntimeId={activeRuntimeId}
-                activeRuntimeLabel={matchedTarget?.runtimeLabel ?? defaultTarget?.runtimeLabel}
-                open={openMenu === 'runtime'}
-                onOpenChange={next => setOpenMenu(next ? 'runtime' : null)}
-                onSelectRuntime={selectRuntime}
-                triggerRef={runtimeBtnRef}
-                disabled={busy}
-              />
-            }
-          />
+            hasTopBar={false}
+            localItems={[
+              {
+                id: 'workspace',
+                label: () => t('composer.status.item.workspace'),
+                defaultZone: 'bottom-left',
+                defaultOrder: 10,
+                interactive: true,
+                render: () => (
+                  <>
+                    <WorkspacePicker
+                      t={t}
+                      open={openMenu === 'workspace'}
+                      busy={busy}
+                      cwd={cwd}
+                      workspace={workspace}
+                      matchedTarget={matchedTarget}
+                      canUseLocalWorkspace={canUseLocalWorkspace}
+                      cloudOptions={cloudOptions}
+                      localDirectoryOptions={localDirectoryOptions}
+                      pairedSshOptions={pairedSshOptions}
+                      customPathDraft={customPathDraft}
+                      onCustomPathDraftChange={setCustomPathDraft}
+                      workspaceBtnRef={workspaceBtnRef}
+                      customPathInputRef={customPathInputRef}
+                      onOpenWorkspacePicker={openWorkspacePicker}
+                      onClose={closeMenu}
+                      onClearWorkspace={clearWorkspace}
+                      onSelectCloudOption={selectCloudOption}
+                      onSelectLocalDirectory={selectLocalDirectory}
+                      onSelectPairedSshOption={selectPairedSshOption}
+                    />
+                    {hasMcp && (
+                      <details className='cx-disclosure cx-mcp-disclosure'>
+                        <summary className='cx-disclosure-summary'>{t('mcp.services')}</summary>
+                        <div className='cx-disclosure-panel'>
+                          <label className='cx-chat-label'>
+                            <span className='cx-label-text'>{t('mcp.services')}</span>
+                            <select
+                              className='cx-chat-input cx-select'
+                              aria-label={t('mcp.services')}
+                              value={choices.mcp}
+                              onChange={e => setChoices({ ...choices, mcp: e.currentTarget.value as Choices['mcp'] })}
+                            >
+                              <option value='default'>{t('provider.default')}</option>
+                              {features.includes('review-mcp/v1') && <option value='review'>{t('review.mcp')}</option>}
+                              <option value='all'>{t('disable.configured')}</option>
+                              <option value='named'>{t('disable.named')}</option>
+                            </select>
+                          </label>
+                          {choices.mcp === 'named' && (
+                            <label className='cx-chat-label'>
+                              <span className='cx-label-text'>{t('server.names')}</span>
+                              <input
+                                className='cx-chat-input'
+                                maxLength={4159}
+                                value={choices.names}
+                                onChange={e => setChoices({ ...choices, names: e.currentTarget.value })}
+                              />
+                            </label>
+                          )}
+                        </div>
+                      </details>
+                    )}
+                  </>
+                ),
+                renderDetail: () =>
+                  renderWorkspaceDetailCard({
+                    t,
+                    explicitKind: isCloudSelected
+                      ? 'cloud'
+                      : workspace.kind === 'ssh' || workspace.kind === 'disconnected-remote'
+                          || workspace.kind === 'invalid-remote'
+                      ? 'remote'
+                      : cwd.trim()
+                      ? 'local'
+                      : 'none',
+                    explicitPath: cwd.trim() || undefined,
+                    explicitDisconnected: workspace.kind === 'disconnected-remote',
+                  }),
+              },
+              {
+                id: 'runtime',
+                label: () => t('composer.status.item.runtime'),
+                defaultZone: 'bottom-right',
+                defaultOrder: 10,
+                interactive: true,
+                render: () => (
+                  <RuntimeIconSwitcher
+                    t={t}
+                    hasRuntimeCatalog={hasRuntimeCatalog}
+                    runtimes={runtimes}
+                    activeRuntimeId={activeRuntimeId}
+                    activeRuntimeLabel={matchedTarget?.runtimeLabel ?? defaultTarget?.runtimeLabel}
+                    open={openMenu === 'runtime'}
+                    onOpenChange={next => setOpenMenu(next ? 'runtime' : null)}
+                    onSelectRuntime={selectRuntime}
+                    triggerRef={runtimeBtnRef}
+                    disabled={busy}
+                    suppressHoverTooltip
+                  />
+                ),
+                renderDetail: () =>
+                  renderRuntimeDetailCard({
+                    t,
+                    runtimeId: activeRuntimeId,
+                    runtimeLabel: matchedTarget?.runtimeLabel ?? defaultTarget?.runtimeLabel,
+                    providerLabel: matchedTarget?.serviceLabel ?? selectedModel?.ref.providerId,
+                    modelId: selectedModel?.ref.modelId,
+                    hasRuntimeCatalog,
+                  }),
+              },
+            ] satisfies readonly ComposerDockLocalItem[]}
+          >
+            <ComposerSubcard t={t} containerRef={metaBarRef} />
+          </ComposerStatusDock>
         </div>
         {!cwdValid && (
           <p className='cx-cwd-hint' role='status'>

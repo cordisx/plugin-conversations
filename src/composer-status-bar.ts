@@ -1,6 +1,6 @@
 import type { CordisXSessionProjection } from 'cordisx/contracts'
-import type { ComponentType } from 'cordisx/react'
-import type { ComposerStatusZone } from './composer-status-layout.js'
+import type { ComponentType, ReactNode } from 'cordisx/react'
+import { type ComposerStatusZone, type ComposerStatusZoneInput, normalizeStatusZone } from './composer-status-layout.js'
 import type { ComposerStatusMetrics } from './composer-status-metrics.js'
 import type { Ref } from './session.js'
 
@@ -20,12 +20,16 @@ export type ComposerStatusBarItemProps = {
 export type ComposerStatusBarItemRegistration = {
   readonly id: string
   readonly label: string | ((locale: ComposerStatusBarLocale) => string)
-  readonly defaultZone: ComposerStatusZone
+  readonly defaultZone: ComposerStatusZoneInput
   readonly defaultOrder?: number
   /** Optional predicate to omit items with no data from the bar while keeping them configurable in the menu. */
   readonly isAvailable?: (metrics: ComposerStatusMetrics) => boolean
   readonly render: ComponentType<ComposerStatusBarItemProps>
+  /** Optional rich structured hover detail card rendered in a portaled popover. */
+  readonly renderDetail?: (ctx: ComposerStatusBarItemProps) => ReactNode
 }
+
+export type ComposerStatusBarItem = ComposerStatusBarItemRegistration
 
 export type ConversationsComposerStatusBarService = {
   readonly contract: typeof CONVERSATIONS_COMPOSER_STATUS_BAR_CONTRACT_V1
@@ -42,7 +46,7 @@ type InternalRegistration = {
   readonly id: string
   readonly defaultOrder: number
   readonly sequence: number
-  readonly item: ComposerStatusBarItemRegistration
+  readonly item: ComposerStatusBarItemRegistration & { readonly defaultZone: ComposerStatusZone }
 }
 
 export function resolveStatusBarItemLabel(
@@ -59,7 +63,7 @@ export function resolveStatusBarItemLabel(
   return typeof item.label === 'string' && item.label.trim() ? item.label.trim() : item.id
 }
 
-/** Create an extensible registry of top composer status bar indicators. */
+/** Create an extensible registry of composer status bar indicators across top & bottom bars. */
 export function createComposerStatusBarRegistry(options?: {
   readonly initialItems?: readonly ComposerStatusBarItemRegistration[]
 }): ConversationsComposerStatusBarService {
@@ -92,13 +96,15 @@ export function createComposerStatusBarRegistry(options?: {
   const register = (item: ComposerStatusBarItemRegistration): () => void => {
     const id = typeof item?.id === 'string' ? item.id.trim() : ''
     if (!id || typeof item?.render !== 'function') return () => {}
-    if (item.defaultZone !== 'left' && item.defaultZone !== 'right') return () => {}
+    const normalizedZone = normalizeStatusZone(item.defaultZone)
+    if (!normalizedZone) return () => {}
     const defaultOrder = typeof item.defaultOrder === 'number' && Number.isFinite(item.defaultOrder)
       ? item.defaultOrder
       : 100
-    const normalized: ComposerStatusBarItemRegistration = {
+    const normalized: ComposerStatusBarItemRegistration & { readonly defaultZone: ComposerStatusZone } = {
       ...item,
       id,
+      defaultZone: normalizedZone,
       defaultOrder,
     }
     const record: InternalRegistration = {

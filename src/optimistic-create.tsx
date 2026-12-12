@@ -8,7 +8,8 @@ import {
   RuntimeGlyph,
   SendArrow,
 } from './brand-icons.js'
-import { ComposerSubcard } from './composer-subcard.js'
+import { ComposerStatusDock } from './composer-status-dock.js'
+import { ComposerSubcard, renderRuntimeDetailCard, renderWorkspaceDetailCard } from './composer-subcard.js'
 import { ComposerWorkspaceBadge } from './composer-workspace-badge.js'
 import type { Copy } from './locales.js'
 import { MessageContent } from './message-content.js'
@@ -238,31 +239,65 @@ export function OptimisticCreateChatPane({
                 </div>
               </div>
             </div>
-            <ComposerSubcard
+            <ComposerStatusDock
               t={t}
-              left={
-                <ComposerWorkspaceBadge
-                  t={t}
-                  session={summary}
-                  runtimeTargets={runtimeTargets}
-                />
-              }
-              right={
-                <span className='cx-subcard-runtime-wrap'>
-                  <button
-                    type='button'
-                    className='cx-subcard-runtime-btn'
-                    data-icon-only='true'
-                    disabled
-                    aria-disabled='true'
-                    aria-label={runtimeAccessibleLabel}
-                    title={runtimeAccessibleLabel}
-                  >
-                    <RuntimeGlyph runtimeId={runtime?.runtimeId} size={16} />
-                  </button>
-                </span>
-              }
-            />
+              hasTopBar={false}
+              localItems={[
+                {
+                  id: 'workspace',
+                  label: () => t('composer.status.item.workspace'),
+                  defaultZone: 'bottom-left',
+                  defaultOrder: 10,
+                  interactive: true,
+                  render: () => (
+                    <ComposerWorkspaceBadge
+                      t={t}
+                      session={summary}
+                      runtimeTargets={runtimeTargets}
+                      suppressNativeTitle
+                    />
+                  ),
+                  renderDetail: () =>
+                    renderWorkspaceDetailCard({
+                      t,
+                      session: summary,
+                      runtimeTargets,
+                    }),
+                },
+                {
+                  id: 'runtime',
+                  label: () => t('composer.status.item.runtime'),
+                  defaultZone: 'bottom-right',
+                  defaultOrder: 10,
+                  interactive: true,
+                  render: () => (
+                    <span className='cx-subcard-runtime-wrap'>
+                      <button
+                        type='button'
+                        className='cx-subcard-runtime-btn'
+                        data-icon-only='true'
+                        disabled
+                        aria-disabled='true'
+                        aria-label={runtimeAccessibleLabel}
+                      >
+                        <RuntimeGlyph runtimeId={runtime?.runtimeId} size={16} />
+                      </button>
+                    </span>
+                  ),
+                  renderDetail: () =>
+                    renderRuntimeDetailCard({
+                      t,
+                      runtimeId: runtime?.runtimeId,
+                      runtimeLabel: runtime?.runtimeLabel,
+                      providerLabel: serviceLabel,
+                      modelId: optimistic.model.ref.modelId,
+                      hasRuntimeCatalog: Boolean(runtime),
+                    }),
+                },
+              ]}
+            >
+              <ComposerSubcard t={t} />
+            </ComposerStatusDock>
           </div>
         </div>
       </div>
