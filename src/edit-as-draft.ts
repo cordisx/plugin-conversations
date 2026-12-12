@@ -1,5 +1,6 @@
 import type { CordisXSessionProjection, CordisXTaskContentItem, CordisXTurnProjection } from 'cordisx/contracts'
 import { parseUserAttachmentSummary } from './history-activity.js'
+import { isSystemNoticeEnvelope, parseMessageEnvelope } from './message-envelope.js'
 import { extractMessageCopyBody, type MessageCommentTarget } from './message-interactions.js'
 import { type Draft, normalizeSessionRef, type Notebook, type PersistedSessionRef, type Ref, same } from './session.js'
 
@@ -80,6 +81,9 @@ export function extractHistoricalDraftCandidate(input: {
   if (!chat) return undefined
   if (item.kind !== 'user-message' && item.kind !== 'assistant-message') return undefined
   if (turn.state === 'in-progress' && item.kind === 'assistant-message') return undefined
+  if (item.kind === 'user-message' && isSystemNoticeEnvelope(parseMessageEnvelope(item.text ?? ''))) {
+    return undefined
+  }
 
   const { body, literal, originSummary } = extractMessageCopyBody(item.text)
   if (body.trim().length === 0) return undefined

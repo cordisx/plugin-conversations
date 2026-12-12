@@ -1,10 +1,9 @@
 import type { CordisXSessionProjection, CordisXTurnProjection } from 'cordisx/contracts'
 import { parseCodexStructuredUserMessage } from './codex-structured-comments.js'
 import { parseHistoryActivity, parseUserAttachmentSummary } from './history-activity.js'
-import { caption, type Field, parseMessage } from './prefix.js'
+import { formatEnvelopeOriginSummary, isSystemNoticeEnvelope, parseMessageEnvelope } from './message-envelope.js'
 import type { Ref } from './session.js'
 
-const ORIGIN_FIELDS: Field[] = ['source', 'sender', 'chat']
 const MAX_QUOTE_CHARS = 4_000
 const MAX_DRAFT_CHARS = 24_000
 const MAX_NOTE_CHARS = 4_000
@@ -56,14 +55,25 @@ export function extractMessageCopyBody(rawText: string | undefined): {
   readonly literal: boolean
   readonly originSummary?: string
 } {
-  const parsed = parseMessage(rawText ?? '')
-  const metadata = parsed.metadata
-  const literal = !metadata && parsed.raw.startsWith('@cordisx/message/')
-  const body = (literal ? parsed.raw : parsed.body).replace(/\r\n/gu, '\n')
-  const originSummary = metadata ? caption(metadata, ORIGIN_FIELDS) || undefined : undefined
+  const parsed = parseMessageEnvelope(rawText ?? '')
+  if (parsed.version === 'plain') {
+    const literal = parsed.malformed === true
+    return {
+      body: parsed.raw.replace(/\r\n/gu, '\n'),
+      literal,
+    }
+  }
+  const originSummary = formatEnvelopeOriginSummary(parsed)
+  if (isSystemNoticeEnvelope(parsed)) {
+    return {
+      body: '',
+      literal: false,
+      ...(originSummary ? { originSummary } : {}),
+    }
+  }
   return {
-    body,
-    literal,
+    body: parsed.body.replace(/\r\n/gu, '\n'),
+    literal: false,
     ...(originSummary ? { originSummary } : {}),
   }
 }
@@ -384,7 +394,9 @@ export function buildSessionTimeline(chat: CordisXSessionProjection | undefined)
   chat.turns.forEach((turn, idx) => {
     const userItem = turn.items.find(
       item =>
-        item.kind === 'user-message' && (Boolean(item.text?.trim()) || parseUserAttachmentSummary(item) !== undefined),
+        item.kind === 'user-message'
+        && !isSystemNoticeEnvelope(parseMessageEnvelope(item.text ?? ''))
+        && (Boolean(extractMessageCopyBody(item.text).body.trim()) || parseUserAttachmentSummary(item) !== undefined),
     )
     const assistantItem = turn.items.findLast(
       item => item.kind === 'assistant-message' && Boolean(extractMessageCopyBody(item.text).body.trim()),

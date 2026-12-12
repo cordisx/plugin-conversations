@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'cordisx/react'
 import { type ResolvedTurnCodexUserItem, resolveTurnCodexStructuredItems } from './codex-structured-comments.js'
 import { extractMessageCopyBody } from './message-interactions.js'
 import type { SelectableChatMessage } from './message-batch-export.js'
+import { parseMessageEnvelope } from './message-envelope.js'
 import { type FoldedTurnSegment, foldFinishedTurnSegments } from './turn-process-folding.js'
 import type { TurnFoldingRule } from './turn-folding-rules.js'
 
@@ -245,7 +246,10 @@ export function collectSelectableChatMessages(
       const text = codexUserView?.parsed?.requestText?.trim() || body.trim()
       if (!text) continue
       const rawText = item.text ?? ''
-      const isDelegated = item.kind === 'user-message' && rawText.trimStart().startsWith('[CordisX delegated input')
+      const envelope = parseMessageEnvelope(rawText)
+      const isDelegated = item.kind === 'user-message'
+        && envelope.version !== 'plain'
+        && envelope.header.kind === 'agent-delegated'
       const itemRecord = item as unknown as Record<string, unknown>
       const timestamp = typeof itemRecord.completedAt === 'string'
         ? itemRecord.completedAt

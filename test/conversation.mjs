@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { caption, displayTitle, parseMessage, serializeMessage } from '../src/prefix.ts'
-import {
+import './source-imports.mjs'
+
+const { caption, displayTitle, parseMessage, serializeMessage } = await import('../src/prefix.ts')
+const {
   dispatch,
   handoff,
   key,
@@ -11,7 +13,7 @@ import {
   outgoing,
   releaseReviewedReceipt,
   removeQueued,
-} from '../src/session.ts'
+} = await import('../src/session.ts')
 
 const ref = { providerId: 'p', remoteSessionId: 'same' }
 const draft = text => ({ text, note: '' })

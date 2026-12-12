@@ -54,7 +54,8 @@ import {
   resolveMessageTimestamp,
   resolveTimestampLocale,
 } from './message-timestamp.js'
-import { caption, type Field, parseMessage } from './prefix.js'
+import { isSystemNoticeEnvelope, parseMessageEnvelope } from './message-envelope.js'
+import { MessageEnvelopeHeader, MessageEnvelopeNoticeRow } from './message-envelope-ui.js'
 import { key, type Ref } from './session.js'
 import { resolveLastTurnMessageItemId } from './trace-analytics.js'
 import {
@@ -70,8 +71,6 @@ import {
   type TurnFoldingRule,
   writeTurnFoldingRules,
 } from './turn-folding-rules.js'
-
-const originFields: Field[] = ['source', 'sender', 'chat']
 
 type OpenContextMenuState = {
   readonly anchor: { readonly x: number; readonly y: number }
@@ -577,14 +576,31 @@ export function ChatTurnList({
                                 : undefined
                               if (codexUserView?.suppressed) return null
                               const isLastTurnMessage = item.id === lastTurnMessageId
-                              const p = parseMessage(item.text ?? '')
-                              const metadata = p.metadata
-                              const shown = metadata ? originFields.filter(f => metadata[f]) : []
+                              const envelope = parseMessageEnvelope(item.text ?? '')
+                              if (isSystemNoticeEnvelope(envelope) && envelope.version !== 'plain') {
+                                return (
+                                  <article
+                                    className='cx-chat-message'
+                                    key={scopedItemId}
+                                    data-role={item.kind}
+                                    data-item-id={scopedItemId}
+                                    data-envelope-notice='true'
+                                    data-envelope-kind={envelope.header.kind}
+                                  >
+                                    <MessageEnvelopeNoticeRow
+                                      parsed={envelope}
+                                      t={t}
+                                      onCopyRedacted={onCopyMessage}
+                                    />
+                                  </article>
+                                )
+                              }
                               const { body, literal, originSummary } = extractMessageCopyBody(item.text)
                               const codexStructured = codexUserView?.parsed
                               const codexImagePreviews = codexUserView?.imagePreviews ?? []
-                              const displayBody = codexStructured ? codexStructured.requestText : p.body
-                              const markdownBody = literal ? p.raw : (p.body || body)
+                              const envelopeBody = envelope.version === 'plain' ? envelope.raw : envelope.body
+                              const displayBody = codexStructured ? codexStructured.requestText : envelopeBody
+                              const markdownBody = literal ? envelope.raw : (envelopeBody || body)
                               const hasTextBody = body.trim().length > 0
                               const hasDisplayBody = displayBody.trim().length > 0
                               const attachmentSummary = parseUserAttachmentSummary(item)
@@ -677,25 +693,12 @@ export function ChatTurnList({
 
                               const messageInnerNodes = (
                                 <>
-                                  {metadata && shown.length > 0 && (
-                                    <div className='cx-message-meta'>
-                                      <div className='cx-chat-source' title={t('message.origin.provenance.only')}>
-                                        {shown.map(f => (
-                                          <span key={f} className='cx-origin-field'>
-                                            <span className='cx-origin-key'>
-                                              {t(
-                                                f === 'source'
-                                                  ? 'origin.source'
-                                                  : f === 'sender'
-                                                  ? 'origin.sender'
-                                                  : 'origin.chat',
-                                              )}
-                                            </span>{' '}
-                                            <bdi className='cx-origin-val'>{caption(metadata, [f])}</bdi>
-                                          </span>
-                                        ))}
-                                      </div>
-                                    </div>
+                                  {envelope.version !== 'plain' && (
+                                    <MessageEnvelopeHeader
+                                      parsed={envelope}
+                                      t={t}
+                                      onCopyRedacted={onCopyMessage}
+                                    />
                                   )}
                                   {!hasTextBody && imageCountLabel && imageSummaryA11y
                                     ? (
@@ -822,12 +825,6 @@ export function ChatTurnList({
                                         ? () => multiSelect.enter(scopedItemId)
                                         : undefined}
                                     />
-                                  )}
-                                  {p.metadata && (
-                                    <details className='cx-inline-disclosure'>
-                                      <summary className='cx-inline-summary'>{t('original')}</summary>
-                                      <pre className='cx-chat-original cx-original-box'>{p.raw}</pre>
-                                    </details>
                                   )}
                                 </>
                               )

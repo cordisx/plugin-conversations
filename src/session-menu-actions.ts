@@ -7,14 +7,14 @@ import type {
   CordisXTaskControlInput,
   CordisXTaskControlOutcome,
 } from 'cordisx/contracts'
-import { caption, displayTitle, type Field, parseMessage } from './prefix.js'
+import { formatEnvelopeMarkdownMetaLines, isSystemNoticeEnvelope, parseMessageEnvelope } from './message-envelope.js'
+import { displayTitle } from './prefix.js'
 import { same } from './session.js'
 
 export const RENAME_CONTROL_ACTION_V1 = 'rename-v1' as const
 export const DEFAULT_ACTION_COOLDOWN_MS = 650
 
 const MAX_NATIVE_TITLE_LENGTH = 120
-const ORIGIN_FIELDS: readonly Field[] = ['source', 'sender', 'chat']
 
 export type SessionWithSupportedActions = Pick<CordisXSessionSummary, 'ref' | 'state'> & {
   readonly supportedControlActions?: readonly string[]
@@ -136,18 +136,10 @@ export function formatSessionAsMarkdown(
     for (const item of turn.items) {
       if (item.kind !== 'user-message' && item.kind !== 'assistant-message') continue
       const rawText = item.text ?? ''
-      const parsed = parseMessage(rawText)
-      const metadata = parsed.metadata
-      const metadataLines: string[] = []
-      if (metadata) {
-        for (const field of ORIGIN_FIELDS) {
-          if (!metadata[field]) continue
-          const label = field === 'source' ? 'Source' : field === 'sender' ? 'Sender' : 'Chat'
-          metadataLines.push(`> ${label}: ${caption(metadata, [field])}`)
-        }
-      }
-      const isMalformedLiteral = !metadata && parsed.raw.startsWith('@cordisx/message/')
-      const bodyRaw = (isMalformedLiteral ? parsed.raw : parsed.body).replace(/\r\n/gu, '\n')
+      const parsed = parseMessageEnvelope(rawText)
+      if (isSystemNoticeEnvelope(parsed)) continue
+      const metadataLines = formatEnvelopeMarkdownMetaLines(parsed)
+      const bodyRaw = (parsed.version === 'plain' ? parsed.raw : parsed.body).replace(/\r\n/gu, '\n')
       const hasBody = bodyRaw.trim().length > 0
       if (!hasBody && metadataLines.length === 0) continue
 

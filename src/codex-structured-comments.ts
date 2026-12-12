@@ -1,6 +1,6 @@
 import type { CordisXTaskContentItem } from 'cordisx/contracts'
 import { parseUserAttachmentSummary } from './history-activity.js'
-import { parseMessage } from './prefix.js'
+import { isSystemNoticeEnvelope, parseMessageEnvelope } from './message-envelope.js'
 
 export type CodexParsedComment = {
   readonly id: string
@@ -743,9 +743,13 @@ export function resolveTurnCodexStructuredItems(
       continue
     }
 
-    const originParsed = parseMessage(item.text ?? '')
-    const literal = !originParsed.metadata && originParsed.raw.startsWith('@cordisx/message/')
-    const body = (literal ? originParsed.raw : originParsed.body).replace(/\r\n/gu, '\n')
+    const envelope = parseMessageEnvelope(item.text ?? '')
+    if (isSystemNoticeEnvelope(envelope)) {
+      activeStructuredId = undefined
+      continue
+    }
+    const literal = envelope.version === 'plain' && envelope.malformed === true
+    const body = (envelope.version === 'plain' ? envelope.raw : envelope.body).replace(/\r\n/gu, '\n')
     const itemImageCount = parseUserAttachmentSummary(item)?.images
     const itemPreviews = extractCodexUserImagePreviews(item, item.id)
     const parsed = !literal ? parseCodexStructuredUserMessage(body) : undefined

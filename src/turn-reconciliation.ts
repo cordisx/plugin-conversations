@@ -1,6 +1,6 @@
 import type { CordisXSessionProjection, CordisXTaskContentItem, CordisXTurnProjection } from 'cordisx/contracts'
 import { parseUserAttachmentSummary } from './history-activity.js'
-import { parseMessage } from './prefix.js'
+import { isSystemNoticeEnvelope, parseMessageEnvelope } from './message-envelope.js'
 import type { Draft, Receipt } from './session.js'
 
 const TIMESTAMP_PROXIMITY_MS = 10 * 60_000
@@ -33,10 +33,12 @@ function formatDraftTextSafe(draft: Draft): string {
   return draft.note ? `${text}\n\n[${draft.noteLabel ?? '用户批注'}]\n${draft.note}` : text
 }
 
-/** Normalize prompt text for turn matching across prefix framing and CRLF/whitespace differences. */
+/** Normalize prompt text for turn matching across envelope framing and CRLF/whitespace differences. */
 export function normalizeTurnPromptText(raw: string | undefined): string {
   if (!raw) return ''
-  const body = parseMessage(raw).body
+  const parsed = parseMessageEnvelope(raw)
+  if (isSystemNoticeEnvelope(parsed)) return ''
+  const body = parsed.version === 'plain' ? parsed.raw : parsed.body
   return body.replace(/\r\n/gu, '\n').trim()
 }
 

@@ -1,4 +1,5 @@
-import { type MessageOriginMetadataV1, parseOriginMessage } from '@cordisx/protocol/message-origin/v1'
+import type { MessageOriginMetadataV1 } from '@cordisx/protocol/message-origin/v1'
+import { isSystemNoticeEnvelope, parseMessageEnvelope } from './message-envelope.js'
 export {
   MESSAGE_ORIGIN_PREFIX as marker,
   parseOriginMessage as parseMessage,
@@ -14,10 +15,11 @@ export function caption(metadata: Metadata, order: Field[]) {
   }).join(' · ')
 }
 
-/** A provider may use the first user input as its title. Keep literal and malformed titles intact. */
+/** A provider may use the first user input as its title. Unwrap valid envelopes, skip system notices, and keep literal/malformed titles intact. */
 export function displayTitle(title: string | undefined, fallback: string) {
   if (!title) return fallback
-  const parsed = parseOriginMessage(title)
-  if (!parsed.metadata) return title
+  const parsed = parseMessageEnvelope(title)
+  if (parsed.version === 'plain') return title
+  if (isSystemNoticeEnvelope(parsed)) return fallback
   return parsed.body.split(/\r?\n/).find(line => line.trim())?.trim() || fallback
 }
