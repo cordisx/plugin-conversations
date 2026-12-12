@@ -13,6 +13,14 @@ import { Icon, MarkdownViewer } from 'cordisx/ui'
 import type { Copy } from './locales.js'
 import { prepareSafeMessageMarkdown } from './message-markdown.js'
 import {
+  BatchSendBody,
+  formatSingleTargetLabel,
+  resolveBatchModel,
+  resolveContentTypePlaceholder,
+  resolveEffectiveSentAtIso,
+  ToolTimestamp,
+} from './tool-presentation-batch-ui.js'
+import {
   formatToolPresentationTarget,
   normalizeToolPresentation,
   type ToolPresentationBlock,
@@ -52,15 +60,32 @@ const FEISHU_OFFICIAL_PATHS = [
 ] as const
 
 /** Genuine official Feishu / Lark vector brand mark (open.feishu.cn). */
-export function ToolChannelBrandIcon({ adapterId }: { readonly adapterId?: string }) {
+export function ToolChannelBrandIcon({
+  adapterId,
+  compact = false,
+}: {
+  readonly adapterId?: string
+  readonly compact?: boolean
+}) {
   if (isFeishuOrLark(adapterId)) {
     return (
-      <svg className='cx-tool-brand-svg' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <svg
+        className={compact ? 'cx-tool-brand-svg cx-tool-brand-svg-compact' : 'cx-tool-brand-svg'}
+        viewBox='0 0 16 16'
+        fill='none'
+        aria-hidden='true'
+      >
         {FEISHU_OFFICIAL_PATHS.map((entry, idx) => <path key={idx} d={entry.d} fill={entry.fill} />)}
       </svg>
     )
   }
-  return <Icon name='host:chat' className='cx-tool-glyph-icon' aria-hidden='true' />
+  return (
+    <Icon
+      name='host:chat'
+      className={compact ? 'cx-tool-glyph-icon cx-tool-glyph-icon-compact' : 'cx-tool-glyph-icon'}
+      aria-hidden='true'
+    />
+  )
 }
 
 /** Subscribe reactively to the active `conversationsToolRenderers` registry. */
@@ -171,6 +196,8 @@ function formatStatusLabel(status: ToolPresentationStatus | undefined, customLab
       return t('tool.presentation.status.sent')
     case 'delivered':
       return t('tool.presentation.status.delivered')
+    case 'partial':
+      return t('tool.presentation.status.partial')
     case 'completed':
       return t('tool.presentation.status.completed')
     case 'failed':
@@ -183,16 +210,22 @@ function formatStatusLabel(status: ToolPresentationStatus | undefined, customLab
 function statusTone(status: ToolPresentationStatus | undefined): 'live' | 'ok' | 'warn' | 'error' | 'neutral' {
   if (status === 'sending' || status === 'running' || status === 'pending') return 'live'
   if (status === 'sent' || status === 'delivered' || status === 'completed') return 'ok'
-  if (status === 'queued') return 'warn'
+  if (status === 'queued' || status === 'partial') return 'warn'
   if (status === 'failed' || status === 'declined') return 'error'
   return 'neutral'
 }
 
 function resolveChannelPlatformLabel(presentation: ToolPresentationV1, t: Copy): string | undefined {
-  if (presentation.channel?.platform) return presentation.channel.platform
-  const lower = presentation.channel?.adapterId?.trim().toLowerCase()
-  if (lower === 'feishu') return t('tool.presentation.channel.feishu')
-  if (lower === 'lark') return t('tool.presentation.channel.lark')
+  const rawPlatform = presentation.channel?.platform?.trim()
+  const lowerPlatform = rawPlatform?.toLowerCase()
+  const lowerAdapter = presentation.channel?.adapterId?.trim().toLowerCase()
+  if (lowerPlatform === 'feishu' || (!rawPlatform && lowerAdapter === 'feishu')) {
+    return t('tool.presentation.channel.feishu')
+  }
+  if (lowerPlatform === 'lark' || (!rawPlatform && lowerAdapter === 'lark')) {
+    return t('tool.presentation.channel.lark')
+  }
+  if (rawPlatform) return rawPlatform
   return presentation.channel?.adapterId ?? presentation.badge
 }
 
@@ -369,23 +402,53 @@ export function DeclarativeToolPresentation({
 }: ToolRendererProps<ToolPresentationV1>) {
   const [rawOpen, setRawOpen] = useState(false)
   const presentation = normalizeToolPresentation(data, { allowImplicitContract: true }) ?? data
-  const effectiveStatus = resolveEffectiveStatus(presentation, context)
-  const statusText = formatStatusLabel(effectiveStatus, presentation.statusLabel, t)
-  const targetLabel = formatToolPresentationTarget(presentation.target)
+  const baseStatus = resolveEffectiveStatus(presentation, context)
+  const batchModel = resolveBatchModel(presentation, baseStatus, t)
+  const effectiveStatus = batchModel ? batchModel.effectiveStatus : baseStatus
+  const statusText = batchModel
+    ? batchModel.statusLabel
+    : formatStatusLabel(effectiveStatus, presentation.statusLabel, t)
+  const sentAtIso = resolveEffectiveSentAtIso(presentation, context)
   const channelLabel = resolveChannelPlatformLabel(presentation, t)
+  const accountLabel = presentation.channel?.accountLabel
+      && presentation.channel.accountLabel !== channelLabel
+    ? presentation.channel.accountLabel
+    : undefined
   const actionLabel = resolveDefaultActionLabel(presentation, t)
   const rawToggleLabel = rawOpen ? t('tool.presentation.raw.hide') : t('tool.presentation.raw.show')
 
   if (placement === 'promoted-message') {
-    const heading = channelLabel
-      ? (actionLabel && actionLabel !== channelLabel ? `${channelLabel} · ${actionLabel}` : channelLabel)
-      : (actionLabel ?? context.toolName ?? t('tool.presentation.fallback.title'))
+    const isBatch = Boolean(batchModel)
+    const isAsk = presentation.type === 'channel.ask'
+    const singleTarget = isBatch ? {} : formatSingleTargetLabel(presentation.target, t)
+    const targetLabel = singleTarget.label
+    const replyModeLabel = singleTarget.replyModeLabel
+    const contentPlaceholder = !presentation.body && !isBatch
+      ? resolveContentTypePlaceholder(presentation, t)
+      : undefined
+
+    const headingPrimary = channelLabel ?? actionLabel ?? context.toolName ?? t('tool.presentation.fallback.title')
+    const showActionCue = Boolean(
+      (isBatch || isAsk || (!channelLabel && actionLabel))
+        && actionLabel
+        && actionLabel !== headingPrimary,
+    )
+    const batchTargetCount = batchModel?.summary.totalCount
+    const ariaHeading = isBatch
+      ? `${headingPrimary} · ${t('tool.presentation.channel.send-many')}${
+        batchTargetCount ? ` (${batchTargetCount} ${t('tool.presentation.channel.targets')})` : ''
+      }`
+      : (targetLabel ? `${headingPrimary} → ${targetLabel}` : headingPrimary)
+
     const hasMainBody = Boolean(
-      presentation.body
+      batchModel
+        || presentation.body
+        || contentPlaceholder
         || (presentation.options && presentation.options.length > 0)
         || (presentation.blocks && presentation.blocks.length > 0)
         || presentation.summary,
     )
+
     return (
       <article
         className='cx-tool-promoted-message'
@@ -395,7 +458,7 @@ export function DeclarativeToolPresentation({
         data-status={effectiveStatus}
         data-tone={statusTone(effectiveStatus)}
         data-highlighted={highlighted ? 'true' : undefined}
-        aria-label={targetLabel ? `${heading} → ${targetLabel}` : heading}
+        aria-label={ariaHeading}
         onContextMenu={onOpenContextMenu}
       >
         <header className='cx-tool-promoted-head'>
@@ -403,15 +466,35 @@ export function DeclarativeToolPresentation({
             <span className='cx-tool-icon-slot'>
               <ToolPresentationIcon icon={presentation.icon} adapterId={presentation.channel?.adapterId} />
             </span>
-            <span className='cx-tool-promoted-channel'>{heading}</span>
-            {targetLabel && (
+            <span className='cx-tool-promoted-channel'>{headingPrimary}</span>
+            {accountLabel && (
+              <span className='cx-tool-promoted-account'>
+                <span className='cx-tool-meta-sep' aria-hidden='true'>·</span>
+                <span className='cx-tool-account-text'>{accountLabel}</span>
+              </span>
+            )}
+            {showActionCue && (
+              <span className='cx-tool-promoted-action-cue'>
+                <span className='cx-tool-meta-sep' aria-hidden='true'>·</span>
+                <span>{actionLabel}</span>
+              </span>
+            )}
+            {isBatch && batchTargetCount !== undefined && batchTargetCount > 0 && (
+              <span className='cx-tool-batch-count'>
+                <span className='cx-tool-meta-sep' aria-hidden='true'>·</span>
+                <span>{`${batchTargetCount} ${t('tool.presentation.channel.targets')}`}</span>
+              </span>
+            )}
+            {!isBatch && targetLabel && (
               <span className='cx-tool-promoted-target'>
                 <span className='cx-tool-target-arrow' aria-hidden='true'>→</span>
                 <span className='cx-tool-target-text'>{targetLabel}</span>
               </span>
             )}
+            {!isBatch && replyModeLabel && <span className='cx-tool-reply-cue'>{replyModeLabel}</span>}
           </div>
           <div className='cx-tool-promoted-actions'>
+            <ToolTimestamp iso={sentAtIso} t={t} />
             <StatusPill status={effectiveStatus} label={statusText} />
             <ToolTooltipButton
               label={rawToggleLabel}
@@ -423,8 +506,27 @@ export function DeclarativeToolPresentation({
 
         {hasMainBody && (
           <div className='cx-tool-promoted-body'>
-            {presentation.body && <PresentationMarkdown text={presentation.body} />}
-            {!presentation.body && presentation.summary && <p className='cx-tool-plain-text'>{presentation.summary}</p>}
+            {batchModel
+              ? (
+                <BatchSendBody
+                  batch={batchModel}
+                  defaultAdapterId={presentation.channel?.adapterId}
+                  t={t}
+                  renderIcon={adapterId => <ToolChannelBrandIcon adapterId={adapterId} compact />}
+                  renderMarkdown={text => <PresentationMarkdown text={text} />}
+                />
+              )
+              : (
+                <>
+                  {presentation.body && <PresentationMarkdown text={presentation.body} />}
+                  {!presentation.body && presentation.summary && (
+                    <p className='cx-tool-plain-text'>{presentation.summary}</p>
+                  )}
+                  {!presentation.body && !presentation.summary && contentPlaceholder && (
+                    <p className='cx-tool-plain-text cx-tool-placeholder-text'>{contentPlaceholder}</p>
+                  )}
+                </>
+              )}
             {presentation.options && presentation.options.length > 0 && (
               <div className='cx-tool-options-wrap' aria-label={t('tool.presentation.channel.options')}>
                 {presentation.options.map((opt, idx) => (
@@ -451,6 +553,7 @@ export function DeclarativeToolPresentation({
   }
 
   if (placement === 'inline-card') {
+    const targetLabel = formatToolPresentationTarget(presentation.target)
     const title = presentation.title ?? actionLabel ?? context.toolName ?? t('tool.presentation.fallback.title')
     return (
       <section
@@ -479,6 +582,7 @@ export function DeclarativeToolPresentation({
             )}
           </div>
           <div className='cx-tool-promoted-actions'>
+            <ToolTimestamp iso={sentAtIso} t={t} />
             <StatusPill status={effectiveStatus} label={statusText} />
             <ToolTooltipButton
               label={rawToggleLabel}

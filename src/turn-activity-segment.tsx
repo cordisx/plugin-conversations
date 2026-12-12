@@ -11,6 +11,7 @@ import { McpAppCard } from './mcp-app-card.js'
 import type { McpAppModelContextUpdateRequest, McpAppUiMessageRequest, ResolvedMcpAppItem } from './mcp-app-composer.js'
 import type { CordisXPlatformMcpApps } from './mcp-app-types.js'
 import { ProjectedActivity } from './message-content.js'
+import { parseToolActivityDisplay } from './tool-activity-format.js'
 import { ToolActivityBody } from './tool-activity-body.js'
 import { resolveStepSummaryMeta, ToolPresentationIcon, ToolPresentationSurface } from './tool-presentation-ui.js'
 import type { FoldedTurnSegment } from './turn-process-folding.js'
@@ -103,7 +104,9 @@ export function TurnActivitySegment({
   }
 
   if (segment.kind === 'promoted-message' || segment.kind === 'inline-card') {
-    const highlighted = isHeadSegment && highlightedStepId === segment.item.id
+    const highlighted = isHeadSegment
+      && (highlightedStepId === segment.item.id
+        || Boolean(segment.absorbedContinuations?.some(cont => cont.item.id === highlightedStepId)))
     const fallbackNode = (
       <ProjectedActivity
         item={segment.item}
@@ -148,9 +151,26 @@ export function TurnActivitySegment({
         t={t}
         highlighted={highlighted}
         fallback={fallbackNode}
-        renderRawToolCall={() => (
-          <ToolActivityBody display={segment.renderContext.display} t={t} variant='standalone' />
-        )}
+        renderRawToolCall={() => {
+          const continuations = segment.absorbedContinuations
+          if (!continuations || continuations.length === 0) {
+            return <ToolActivityBody display={segment.renderContext.display} t={t} variant='standalone' />
+          }
+          const primaryDisplay = parseToolActivityDisplay(segment.item, segment.projection)
+          return (
+            <div className='cx-tool-raw-stack'>
+              <ToolActivityBody display={primaryDisplay} t={t} variant='standalone' />
+              {continuations.map(cont => (
+                <div key={cont.item.id} className='cx-tool-raw-continuation' data-pty-continuation-id={cont.item.id}>
+                  <div className='cx-tool-raw-continuation-label'>
+                    {t('tool.presentation.pty.continuation')}
+                  </div>
+                  <ToolActivityBody display={cont.display} t={t} variant='standalone' />
+                </div>
+              ))}
+            </div>
+          )
+        }}
         onCopy={onCopyMessage}
         onOpenContextMenu={handleContextMenu}
       />

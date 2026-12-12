@@ -1,6 +1,11 @@
 import type { CordisXTaskContentItem } from 'cordisx/contracts'
-import type { ResolvedActivityDisplayState } from './history-activity.js'
 import type { ParsedToolActivityDisplay } from './tool-activity-format.js'
+
+export {
+  extractShellFlagValue,
+  flattenChannelContent,
+  recognizeBuiltInChannelCliPresentation,
+} from './tool-presentation-channel-cli.js'
 
 export const TOOL_PRESENTATION_CONTRACT_V1 = 'cordisx.tool-presentation/v1' as const
 export const TOOL_PRESENTATION_SENTINEL_V1 = 'CORDISX_TOOL_PRESENTATION_V1' as const
@@ -14,6 +19,7 @@ export type ToolPresentationStatus =
   | 'queued'
   | 'sent'
   | 'delivered'
+  | 'partial'
   | 'completed'
   | 'failed'
   | 'declined'
@@ -22,6 +28,7 @@ export type ToolPresentationChannel = {
   readonly adapterId: string
   readonly platform?: string
   readonly accountId?: string
+  readonly accountLabel?: string
   readonly conversationId?: string
   readonly conversationName?: string
 }
@@ -30,13 +37,14 @@ export type ToolPresentationTargetItem = {
   readonly id?: string
   readonly label?: string
   readonly name?: string
-  readonly kind?: 'direct' | 'group' | string
+  readonly kind?: 'direct' | 'group' | 'thread' | string
   readonly replyMode?: 'conversation' | 'reply' | 'thread' | string
 }
 
 export type ToolPresentationTargetObject = ToolPresentationTargetItem & {
   readonly conversationId?: string
   readonly replyTo?: string
+  readonly threadId?: string
   readonly count?: number
   readonly targets?: readonly ToolPresentationTargetItem[]
 }
@@ -46,6 +54,25 @@ export type ToolPresentationTarget = string | ToolPresentationTargetObject
 export type ToolPresentationOption = {
   readonly label: string
   readonly value?: string
+}
+
+export type ToolPresentationBatchSummary = {
+  readonly totalCount: number
+  readonly sentCount: number
+  readonly queuedCount?: number
+  readonly pendingCount?: number
+  readonly failedCount: number
+}
+
+export type ToolPresentationBatchItem = {
+  readonly target?: ToolPresentationTargetObject
+  readonly channel?: ToolPresentationChannel
+  readonly title?: string
+  readonly body?: string
+  readonly status?: ToolPresentationStatus
+  readonly externalMessageId?: string
+  readonly code?: string
+  readonly error?: string
 }
 
 export type ToolPresentationNoticeTone = 'neutral' | 'info' | 'success' | 'warning' | 'error'
@@ -77,9 +104,29 @@ export type ToolPresentationV1 = {
   readonly body?: string
   readonly options?: readonly ToolPresentationOption[]
   readonly blocks?: readonly ToolPresentationBlock[]
+  readonly sentAt?: string
+  readonly batch?: ToolPresentationBatchSummary
+  readonly items?: readonly ToolPresentationBatchItem[]
   readonly status?: ToolPresentationStatus
   readonly statusLabel?: string
   readonly meta?: Readonly<Record<string, unknown>>
+}
+
+export type SessionChannelConversationHint = {
+  readonly adapterId: string
+  readonly platform?: string
+  readonly accountId?: string
+  readonly accountLabel?: string
+  readonly conversationId?: string
+  readonly conversationName?: string
+  readonly conversationKind?: 'direct' | 'group' | 'thread' | string
+  readonly senderName?: string
+}
+
+export type SessionChannelFallbackContext = {
+  readonly byConversationId: ReadonlyMap<string, SessionChannelConversationHint>
+  readonly byAccountId: ReadonlyMap<string, SessionChannelConversationHint>
+  readonly defaultChannel?: SessionChannelConversationHint
 }
 
 const VALID_PLACEMENTS = new Set<string>(['promoted-message', 'inline-card', 'step-summary'])
@@ -90,6 +137,7 @@ const VALID_STATUSES = new Set<string>([
   'queued',
   'sent',
   'delivered',
+  'partial',
   'completed',
   'failed',
   'declined',
@@ -97,31 +145,56 @@ const VALID_STATUSES = new Set<string>([
 const VALID_NOTICE_TONES = new Set<string>(['neutral', 'info', 'success', 'warning', 'error'])
 const SENSITIVE_META_KEY_RE =
   /(?:^|[_-])(?:context|contexttoken|progresstoken|token|secret|password|passwd|cookie|authorization|apikey|cordisxhome|credential|privatekey|accesstoken|refreshtoken)(?:$|[_-])/iu
-const CHANNEL_CLI_ACTION_RE =
-  /(?:^|[\s"'/;`&|])(?:cordisx|cli\.[cm]?js|cordisx-cli(?:\.[cm]?js)?)['"]?\s+channel\s+(send-many|send|ask|reaction)\b/iu
 const SENTINEL_LINE_RE = /^CORDISX_TOOL_PRESENTATION_V1\s+(\{[\s\S]*\})$/u
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
+export function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined
 }
 
-function nonEmptyString(value: unknown, maxLen = 4000): string | undefined {
+export function nonEmptyString(value: unknown, maxLen = 4000): string | undefined {
   if (typeof value !== 'string') return undefined
   const trimmed = value.trim()
   if (!trimmed) return undefined
   return trimmed.length > maxLen ? `${trimmed.slice(0, maxLen - 1)}…` : trimmed
 }
 
-function preserveBodyString(value: unknown, maxLen = 24_000): string | undefined {
+export function preserveBodyString(value: unknown, maxLen = 24_000): string | undefined {
   if (typeof value !== 'string') return undefined
   const trimmedEnd = value.trimEnd()
   if (!trimmedEnd.trim()) return undefined
   return trimmedEnd.length > maxLen ? `${trimmedEnd.slice(0, maxLen - 1)}…` : trimmedEnd
 }
 
-function sanitizeMetaRecord(raw: unknown): Readonly<Record<string, unknown>> | undefined {
+export function normalizeTimestampIso(value: unknown): string | undefined {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    const ms = value < 1e12 ? value * 1000 : value
+    const d = new Date(ms)
+    return Number.isFinite(d.getTime()) ? d.toISOString() : undefined
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return undefined
+    const ms = Date.parse(trimmed)
+    return Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : undefined
+  }
+  return undefined
+}
+
+export function extractTimestampIsoFromReceipt(outputObj: Record<string, unknown> | undefined): string | undefined {
+  if (!outputObj) return undefined
+  const receipt = asRecord(outputObj.receipt)
+  return normalizeTimestampIso(receipt?.updatedAt)
+    ?? normalizeTimestampIso(receipt?.sentAt)
+    ?? normalizeTimestampIso(receipt?.createdAt)
+    ?? normalizeTimestampIso(outputObj.updatedAt)
+    ?? normalizeTimestampIso(outputObj.sentAt)
+    ?? normalizeTimestampIso(outputObj.createdAt)
+    ?? normalizeTimestampIso(outputObj.timestamp)
+}
+
+export function sanitizeMetaRecord(raw: unknown): Readonly<Record<string, unknown>> | undefined {
   const rec = asRecord(raw)
   if (!rec) return undefined
   const out: Record<string, unknown> = {}
@@ -158,18 +231,20 @@ function normalizeChannel(raw: unknown): ToolPresentationChannel | undefined {
   const platform = nonEmptyString(rec.platform, 80)
   if (!adapterId && !platform) return undefined
   const accountId = nonEmptyString(rec.accountId, 120)
+  const accountLabel = nonEmptyString(rec.accountLabel, 120) ?? nonEmptyString(rec.accountName, 120)
   const conversationId = nonEmptyString(rec.conversationId, 160)
   const conversationName = nonEmptyString(rec.conversationName, 160)
   return {
     adapterId: adapterId ?? platform!.toLowerCase(),
     ...(platform ? { platform } : {}),
     ...(accountId ? { accountId } : {}),
+    ...(accountLabel ? { accountLabel } : {}),
     ...(conversationId ? { conversationId } : {}),
     ...(conversationName ? { conversationName } : {}),
   }
 }
 
-function normalizeTargetItem(raw: unknown): ToolPresentationTargetItem | undefined {
+export function normalizeTargetItem(raw: unknown): ToolPresentationTargetItem | undefined {
   const rec = asRecord(raw)
   if (!rec) return undefined
   const id = nonEmptyString(rec.id, 160)
@@ -187,13 +262,14 @@ function normalizeTargetItem(raw: unknown): ToolPresentationTargetItem | undefin
   }
 }
 
-function normalizeTarget(raw: unknown): ToolPresentationTarget | undefined {
+export function normalizeTarget(raw: unknown): ToolPresentationTarget | undefined {
   if (typeof raw === 'string') return nonEmptyString(raw, 240)
   const rec = asRecord(raw)
   if (!rec) return undefined
   const base = normalizeTargetItem(rec) ?? {}
   const conversationId = nonEmptyString(rec.conversationId, 160)
   const replyTo = nonEmptyString(rec.replyTo, 160)
+  const threadId = nonEmptyString(rec.threadId, 160)
   const count = typeof rec.count === 'number' && Number.isFinite(rec.count) && rec.count >= 0
     ? Math.floor(rec.count)
     : undefined
@@ -207,6 +283,7 @@ function normalizeTarget(raw: unknown): ToolPresentationTarget | undefined {
   const hasAny = Object.keys(base).length > 0
     || Boolean(conversationId)
     || Boolean(replyTo)
+    || Boolean(threadId)
     || count !== undefined
     || Boolean(targets && targets.length > 0)
   if (!hasAny) return undefined
@@ -214,12 +291,13 @@ function normalizeTarget(raw: unknown): ToolPresentationTarget | undefined {
     ...base,
     ...(conversationId ? { conversationId } : {}),
     ...(replyTo ? { replyTo } : {}),
+    ...(threadId ? { threadId } : {}),
     ...(count !== undefined ? { count } : {}),
     ...(targets && targets.length > 0 ? { targets } : {}),
   }
 }
 
-function normalizeOptions(raw: unknown): readonly ToolPresentationOption[] | undefined {
+export function normalizeOptions(raw: unknown): readonly ToolPresentationOption[] | undefined {
   if (!Array.isArray(raw)) return undefined
   const out: ToolPresentationOption[] = []
   for (const entry of raw) {
@@ -233,6 +311,63 @@ function normalizeOptions(raw: unknown): readonly ToolPresentationOption[] | und
       if (label) out.push({ label, ...(value && value !== label ? { value } : {}) })
     }
     if (out.length >= 20) break
+  }
+  return out.length > 0 ? out : undefined
+}
+
+function normalizeNonNegInt(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : undefined
+}
+
+function normalizeBatchSummary(raw: unknown): ToolPresentationBatchSummary | undefined {
+  const rec = asRecord(raw)
+  if (!rec) return undefined
+  const totalCount = normalizeNonNegInt(rec.totalCount)
+  if (totalCount === undefined) return undefined
+  const sentCount = normalizeNonNegInt(rec.sentCount) ?? 0
+  const queuedCount = normalizeNonNegInt(rec.queuedCount)
+  const pendingCount = normalizeNonNegInt(rec.pendingCount)
+  const failedCount = normalizeNonNegInt(rec.failedCount) ?? 0
+  return {
+    totalCount,
+    sentCount,
+    ...(queuedCount !== undefined ? { queuedCount } : {}),
+    ...(pendingCount !== undefined ? { pendingCount } : {}),
+    failedCount,
+  }
+}
+
+function normalizeBatchItems(raw: unknown): readonly ToolPresentationBatchItem[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const out: ToolPresentationBatchItem[] = []
+  for (const entry of raw) {
+    const rec = asRecord(entry)
+    if (!rec) continue
+    const rawTarget = normalizeTarget(rec.target)
+    const targetObj: ToolPresentationTargetObject | undefined = typeof rawTarget === 'string'
+      ? { label: rawTarget }
+      : rawTarget
+    const channel = normalizeChannel(rec.channel)
+    const title = nonEmptyString(rec.title, 200)
+    const body = preserveBodyString(rec.body, 8000) ?? preserveBodyString(rec.text, 8000)
+    const status = typeof rec.status === 'string' && VALID_STATUSES.has(rec.status)
+      ? (rec.status as ToolPresentationStatus)
+      : undefined
+    const externalMessageId = nonEmptyString(rec.externalMessageId, 160)
+    const code = nonEmptyString(rec.code, 80)
+    const error = nonEmptyString(rec.error, 240)
+    if (!targetObj && !channel && !title && !body && !status) continue
+    out.push({
+      ...(targetObj ? { target: targetObj } : {}),
+      ...(channel ? { channel } : {}),
+      ...(title ? { title } : {}),
+      ...(body ? { body } : {}),
+      ...(status ? { status } : {}),
+      ...(externalMessageId ? { externalMessageId } : {}),
+      ...(code ? { code } : {}),
+      ...(error ? { error } : {}),
+    })
+    if (out.length >= 50) break
   }
   return out.length > 0 ? out : undefined
 }
@@ -313,6 +448,9 @@ export function normalizeToolPresentation(
   const body = preserveBodyString(rec.body)
   const parsedOptions = normalizeOptions(rec.options)
   const blocks = normalizeBlocks(rec.blocks)
+  const sentAt = normalizeTimestampIso(rec.sentAt)
+  const batch = normalizeBatchSummary(rec.batch)
+  const items = normalizeBatchItems(rec.items)
   const status = typeof rec.status === 'string' && VALID_STATUSES.has(rec.status)
     ? (rec.status as ToolPresentationStatus)
     : undefined
@@ -332,13 +470,27 @@ export function normalizeToolPresentation(
     ...(body ? { body } : {}),
     ...(parsedOptions ? { options: parsedOptions } : {}),
     ...(blocks ? { blocks } : {}),
+    ...(sentAt ? { sentAt } : {}),
+    ...(batch ? { batch } : {}),
+    ...(items ? { items } : {}),
     ...(status ? { status } : {}),
     ...(statusLabel ? { statusLabel } : {}),
     ...(meta ? { meta } : {}),
   }
 }
 
-/** Parse JSON object/array from tool stdout text when present. */
+function scoreParsedOutputJson(obj: Record<string, unknown>): number {
+  if ('$cordisx' in obj) return 100
+  if ('receipt' in obj || 'deliveryState' in obj || 'results' in obj || 'externalMessageId' in obj) return 80
+  if ('acknowledgment' in obj && !('deliveryState' in obj)) return 10
+  return 40
+}
+
+/**
+ * Parse JSON object/array from tool stdout text when present.
+ * Scans past warning/metadata lines and prefers rich `$cordisx` / receipt objects
+ * over earlier `input-ack` acknowledgment lines in chained invocations.
+ */
 export function parseToolOutputJson(outputText?: string): unknown {
   if (!outputText) return undefined
   const trimmed = outputText.trim()
@@ -350,22 +502,27 @@ export function parseToolOutputJson(outputText?: string): unknown {
     try {
       const parsed = JSON.parse(trimmed) as unknown
       if (parsed !== null && typeof parsed === 'object') return parsed
-    } catch { /* Fall through to trailing JSON check. */ }
+    } catch { /* Fall through to line-by-line scan. */ }
   }
-  // Support CLI stdout that prints diagnostic lines before a final single-line JSON object.
   const lines = trimmed.split(/\r?\n/u)
+  let bestObj: Record<string, unknown> | undefined
+  let bestScore = -1
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     const line = lines[i]?.trim() ?? ''
-    if (!line) continue
-    if (line.startsWith('{') && line.endsWith('}')) {
-      try {
-        const parsed = JSON.parse(line) as unknown
-        if (parsed !== null && typeof parsed === 'object') return parsed
-      } catch { /* Ignore non-JSON trailing line. */ }
-    }
-    break
+    if (!line || !line.startsWith('{') || !line.endsWith('}')) continue
+    try {
+      const parsed = JSON.parse(line) as unknown
+      const rec = asRecord(parsed)
+      if (!rec) continue
+      const score = scoreParsedOutputJson(rec)
+      if (score > bestScore) {
+        bestObj = rec
+        bestScore = score
+        if (score >= 100) return bestObj
+      }
+    } catch { /* Ignore non-JSON line. */ }
   }
-  return undefined
+  return bestObj
 }
 
 /** Extract a trailing `CORDISX_TOOL_PRESENTATION_V1 {...}` sentinel from plain-text stdout. */
@@ -386,6 +543,118 @@ export function parseToolPresentationSentinel(outputText?: string): ToolPresenta
   return undefined
 }
 
+function isOpaquePlatformId(value: string | undefined): boolean {
+  if (!value) return false
+  return /^(?:oc|ou|om|on|cli)_[a-z0-9]{8,}$/iu.test(value.trim())
+}
+
+function resolveHintTargetLabel(hint: SessionChannelConversationHint): string | undefined {
+  if (hint.conversationName && !isOpaquePlatformId(hint.conversationName)) return hint.conversationName
+  if (hint.conversationKind === 'direct' && hint.senderName && !isOpaquePlatformId(hint.senderName)) {
+    return hint.senderName
+  }
+  return undefined
+}
+
+/**
+ * Enrich a Channel tool presentation with missing human-readable display metadata
+ * (account label, conversation/recipient label, platform) from the session's inbound
+ * Channel envelope context — never overwriting explicit values or guessing across
+ * unrelated conversations.
+ */
+export function enrichChannelPresentationWithSession(
+  presentation: ToolPresentationV1,
+  sessionChannel: SessionChannelFallbackContext | undefined,
+): ToolPresentationV1 {
+  if (!sessionChannel || !presentation.type?.startsWith('channel.')) return presentation
+
+  let channel = presentation.channel
+  let target = presentation.target
+  let items = presentation.items
+
+  const targetObj = typeof target === 'object' ? target : undefined
+  const targetConvId = targetObj?.conversationId ?? targetObj?.id ?? channel?.conversationId
+  const convHint = targetConvId ? sessionChannel.byConversationId.get(targetConvId) : undefined
+  const accountHint = channel?.accountId ? sessionChannel.byAccountId.get(channel.accountId) : undefined
+  const fallbackHint = convHint ?? accountHint ?? (!targetConvId ? sessionChannel.defaultChannel : undefined)
+
+  if (!channel && fallbackHint) {
+    channel = {
+      adapterId: fallbackHint.adapterId,
+      ...(fallbackHint.platform ? { platform: fallbackHint.platform } : {}),
+      ...(fallbackHint.accountId ? { accountId: fallbackHint.accountId } : {}),
+      ...(fallbackHint.accountLabel ? { accountLabel: fallbackHint.accountLabel } : {}),
+    }
+  } else if (channel && !channel.accountLabel) {
+    const label = accountHint?.accountLabel ?? convHint?.accountLabel
+      ?? (sessionChannel.defaultChannel?.adapterId === channel.adapterId
+          && (!channel.accountId || !sessionChannel.defaultChannel.accountId
+            || sessionChannel.defaultChannel.accountId === channel.accountId)
+        ? sessionChannel.defaultChannel.accountLabel
+        : undefined)
+    if (label) {
+      channel = { ...channel, accountLabel: label }
+    }
+  }
+
+  // Enrich single target label only when matching the exact conversationId (or when target is absent completely).
+  if (presentation.type !== 'channel.send-many') {
+    if (convHint && targetObj) {
+      const existingLabel = targetObj.label ?? targetObj.name
+      const enrichedLabel = (!existingLabel || isOpaquePlatformId(existingLabel))
+        ? resolveHintTargetLabel(convHint)
+        : undefined
+      const enrichedKind = targetObj.kind ?? convHint.conversationKind
+      if (enrichedLabel || (enrichedKind && !targetObj.kind)) {
+        target = {
+          ...targetObj,
+          ...(enrichedLabel ? { label: enrichedLabel } : {}),
+          ...(enrichedKind ? { kind: enrichedKind } : {}),
+        }
+      }
+    } else if (!target && sessionChannel.defaultChannel) {
+      const def = sessionChannel.defaultChannel
+      const label = resolveHintTargetLabel(def)
+      if (label || def.conversationId || def.conversationKind) {
+        target = {
+          ...(def.conversationId ? { id: def.conversationId, conversationId: def.conversationId } : {}),
+          ...(label ? { label } : {}),
+          ...(def.conversationKind ? { kind: def.conversationKind } : {}),
+        }
+      }
+    }
+  } else if (items && items.length > 0) {
+    items = items.map(entry => {
+      const entryConvId = entry.target?.conversationId ?? entry.target?.id
+      const entryHint = entryConvId ? sessionChannel.byConversationId.get(entryConvId) : undefined
+      if (!entryHint || !entry.target) return entry
+      const existingLabel = entry.target.label ?? entry.target.name
+      const enrichedLabel = (!existingLabel || isOpaquePlatformId(existingLabel))
+        ? resolveHintTargetLabel(entryHint)
+        : undefined
+      if (!enrichedLabel && (entry.target.kind || !entryHint.conversationKind)) return entry
+      return {
+        ...entry,
+        target: {
+          ...entry.target,
+          ...(enrichedLabel ? { label: enrichedLabel } : {}),
+          ...(!entry.target.kind && entryHint.conversationKind ? { kind: entryHint.conversationKind } : {}),
+        },
+      }
+    })
+  }
+
+  if (channel === presentation.channel && target === presentation.target && items === presentation.items) {
+    return presentation
+  }
+  return {
+    ...presentation,
+    ...(channel ? { channel } : {}),
+    ...(target !== undefined ? { target } : {}),
+    ...(items ? { items } : {}),
+  }
+}
+
 /**
  * Extract canonical `cordisx.tool-presentation/v1` from:
  * 1. Direct `item.toolPresentation` (Phase 3 Host projection forward-compat),
@@ -396,21 +665,41 @@ export function extractToolPresentation(
   item: CordisXTaskContentItem,
   display: ParsedToolActivityDisplay,
   parsedOutputJson?: unknown,
+  options?: {
+    readonly itemTimestamp?: string
+    readonly sessionChannel?: SessionChannelFallbackContext
+  },
 ): ToolPresentationV1 | undefined {
-  const direct = Reflect.get(item, 'toolPresentation')
-  if (direct !== undefined) {
-    const normalized = normalizeToolPresentation(direct)
-    if (normalized) return normalized
-  }
-
+  let resolved: ToolPresentationV1 | undefined
   const outputJson = parsedOutputJson ?? parseToolOutputJson(display.outputText)
   const outputRecord = asRecord(outputJson)
-  if (outputRecord && '$cordisx' in outputRecord) {
-    const normalized = normalizeToolPresentation(outputRecord.$cordisx)
-    if (normalized) return normalized
+
+  const direct = Reflect.get(item, 'toolPresentation')
+  if (direct !== undefined) {
+    resolved = normalizeToolPresentation(direct)
   }
 
-  return parseToolPresentationSentinel(display.outputText)
+  if (!resolved && outputRecord && '$cordisx' in outputRecord) {
+    resolved = normalizeToolPresentation(outputRecord.$cordisx)
+  }
+
+  if (!resolved) {
+    resolved = parseToolPresentationSentinel(display.outputText)
+  }
+
+  if (!resolved) return undefined
+
+  if (!resolved.sentAt) {
+    const fallbackSentAt = normalizeTimestampIso(resolved.meta?.sentAt)
+      ?? normalizeTimestampIso(resolved.meta?.updatedAt)
+      ?? extractTimestampIsoFromReceipt(outputRecord)
+      ?? options?.itemTimestamp
+    if (fallbackSentAt) {
+      resolved = { ...resolved, sentAt: fallbackSentAt }
+    }
+  }
+
+  return enrichChannelPresentationWithSession(resolved, options?.sessionChannel)
 }
 
 /** Format a `ToolPresentationTarget` into a concise human-readable label. */
@@ -431,293 +720,4 @@ export function formatToolPresentationTarget(target: ToolPresentationTarget | un
   if (primary) return primary
   if (target.count !== undefined && target.count > 0) return `${target.count}`
   return undefined
-}
-
-/** Read a shell flag value such as `--input '...'` or `--profile default` cleanly without eval. */
-export function extractShellFlagValue(commandLine: string, flagName: string): string | undefined {
-  const flagRe = new RegExp(`(?:^|\\s)${flagName}(?:=|\\s+)`, 'u')
-  const match = flagRe.exec(commandLine)
-  if (!match) return undefined
-  let cursor = match.index + match[0].length
-  while (cursor < commandLine.length && /\s/u.test(commandLine[cursor]!)) cursor += 1
-  if (cursor >= commandLine.length) return undefined
-
-  const quote = commandLine[cursor]
-  if (quote === "'") {
-    let out = ''
-    cursor += 1
-    while (cursor < commandLine.length) {
-      if (commandLine[cursor] === "'") {
-        // Handle POSIX bash escaped single quote sequences `'\''` and `'"'"'`.
-        if (commandLine.slice(cursor, cursor + 4) === `'\\''`) {
-          out += "'"
-          cursor += 4
-          continue
-        }
-        if (commandLine.slice(cursor, cursor + 5) === `'"'"'`) {
-          out += "'"
-          cursor += 5
-          continue
-        }
-        return out
-      }
-      out += commandLine[cursor]
-      cursor += 1
-    }
-    return out
-  }
-
-  if (quote === '"') {
-    let out = ''
-    cursor += 1
-    while (cursor < commandLine.length) {
-      const ch = commandLine[cursor]!
-      if (ch === '\\' && cursor + 1 < commandLine.length) {
-        const next = commandLine[cursor + 1]!
-        if (next === '"' || next === '\\' || next === '$' || next === '`') {
-          out += next
-          cursor += 2
-          continue
-        }
-      }
-      if (ch === '"') return out
-      out += ch
-      cursor += 1
-    }
-    return out
-  }
-
-  // Unquoted token (or raw JSON object starting with `{`).
-  if (quote === '{') {
-    let depth = 0
-    let inStr = false
-    let escaped = false
-    const start = cursor
-    while (cursor < commandLine.length) {
-      const ch = commandLine[cursor]!
-      if (inStr) {
-        if (escaped) escaped = false
-        else if (ch === '\\') escaped = true
-        else if (ch === '"') inStr = false
-      } else {
-        if (ch === '"') inStr = true
-        else if (ch === '{') depth += 1
-        else if (ch === '}') {
-          depth -= 1
-          if (depth === 0) return commandLine.slice(start, cursor + 1)
-        }
-      }
-      cursor += 1
-    }
-    return commandLine.slice(start)
-  }
-
-  let end = cursor
-  while (end < commandLine.length && !/\s/u.test(commandLine[end]!)) end += 1
-  return commandLine.slice(cursor, end)
-}
-
-function parseJsonObjectSafe(raw: string | undefined): Record<string, unknown> | undefined {
-  if (!raw) return undefined
-  try {
-    return asRecord(JSON.parse(raw.trim()))
-  } catch {
-    return undefined
-  }
-}
-
-function inferChannelFromCli(
-  commandLine: string,
-  inputObj: Record<string, unknown> | undefined,
-  outputObj: Record<string, unknown> | undefined,
-): ToolPresentationChannel | undefined {
-  const outSource = asRecord(outputObj?.source) ?? asRecord(outputObj?.channel)
-  const inTarget = asRecord(inputObj?.target)
-  const flagAdapter = extractShellFlagValue(commandLine, '--adapter')
-    ?? extractShellFlagValue(commandLine, '--binding')
-  const rawAdapter = nonEmptyString(outSource?.adapterId, 80)
-    ?? nonEmptyString(outputObj?.adapterId, 80)
-    ?? nonEmptyString(inTarget?.adapterId, 80)
-    ?? nonEmptyString(inputObj?.adapterId, 80)
-    ?? nonEmptyString(flagAdapter, 80)
-  const rawPlatform = nonEmptyString(outSource?.platform, 80)
-    ?? nonEmptyString(outputObj?.platform, 80)
-    ?? nonEmptyString(inputObj?.platform, 80)
-
-  const lower = (rawAdapter ?? rawPlatform ?? '').toLowerCase()
-  if (lower.includes('feishu')) {
-    return { adapterId: 'feishu', platform: rawPlatform ?? '飞书' }
-  }
-  if (lower.includes('lark')) {
-    return { adapterId: 'lark', platform: rawPlatform ?? 'Lark' }
-  }
-  if (rawAdapter || rawPlatform) {
-    return {
-      adapterId: rawAdapter ?? rawPlatform!.toLowerCase(),
-      ...(rawPlatform ? { platform: rawPlatform } : {}),
-    }
-  }
-  // Check if any conversation/message ID hints Feishu/Lark (`oc_`, `om_`, `ou_`).
-  const targetId = nonEmptyString(inTarget?.conversationId, 160)
-    ?? nonEmptyString(inTarget?.id, 160)
-    ?? nonEmptyString(inputObj?.conversationId, 160)
-    ?? nonEmptyString(outputObj?.externalMessageId, 160)
-    ?? nonEmptyString(outputObj?.conversationId, 160)
-  if (targetId && /^(?:oc|om|ou)_/u.test(targetId)) {
-    return { adapterId: 'feishu', platform: '飞书' }
-  }
-  return undefined
-}
-
-function resolveChannelCliStatus(
-  state: ResolvedActivityDisplayState | undefined,
-  exitCode: number | undefined,
-  outputObj: Record<string, unknown> | undefined,
-): ToolPresentationStatus {
-  if (state === 'in-progress') return 'sending'
-  if (state === 'declined') return 'declined'
-  if (state === 'failed' || (exitCode !== undefined && exitCode !== 0)) return 'failed'
-  if (outputObj) {
-    if (outputObj.ok === false || outputObj.error || outputObj.status === 'failed' || outputObj.status === 'rejected') {
-      return 'failed'
-    }
-    const deliveryState = typeof outputObj.deliveryState === 'string'
-      ? outputObj.deliveryState.toLowerCase()
-      : typeof outputObj.status === 'string'
-      ? outputObj.status.toLowerCase()
-      : undefined
-    if (deliveryState === 'queued') return 'queued'
-    if (deliveryState === 'pending') return 'pending'
-    if (deliveryState === 'delivered') return 'delivered'
-    if (deliveryState === 'sent' || deliveryState === 'ok' || outputObj.ok === true) return 'sent'
-  }
-  return state === 'completed' ? 'sent' : 'pending'
-}
-
-function extractOutwardTextFromInput(
-  inputObj: Record<string, unknown> | undefined,
-  outputObj: Record<string, unknown> | undefined,
-): string | undefined {
-  const fromInput = preserveBodyString(inputObj?.text)
-    ?? preserveBodyString(inputObj?.body)
-    ?? preserveBodyString(inputObj?.message)
-    ?? preserveBodyString(inputObj?.question)
-    ?? preserveBodyString(inputObj?.prompt)
-    ?? preserveBodyString(inputObj?.markdown)
-    ?? preserveBodyString(asRecord(inputObj?.content)?.text)
-  if (fromInput) return fromInput
-  return preserveBodyString(outputObj?.text) ?? preserveBodyString(outputObj?.body)
-}
-
-function extractTargetFromCli(
-  inputObj: Record<string, unknown> | undefined,
-  outputObj: Record<string, unknown> | undefined,
-): ToolPresentationTarget | undefined {
-  const outTarget = normalizeTarget(outputObj?.target)
-  if (outTarget) return outTarget
-  const inTarget = normalizeTarget(inputObj?.target)
-  if (inTarget) return inTarget
-
-  if (Array.isArray(inputObj?.targets) && inputObj.targets.length > 0) {
-    const normalizedTargets = inputObj.targets
-      .map(entry => {
-        if (typeof entry === 'string') return { label: entry }
-        const rec = asRecord(entry)
-        return rec ? normalizeTargetItem(rec) : undefined
-      })
-      .filter((item): item is ToolPresentationTargetItem => Boolean(item))
-    if (normalizedTargets.length > 0) {
-      return { count: normalizedTargets.length, targets: normalizedTargets }
-    }
-  }
-
-  const label = nonEmptyString(inputObj?.recipientName, 160)
-    ?? nonEmptyString(inputObj?.conversationName, 160)
-    ?? nonEmptyString(outputObj?.conversationName, 160)
-  const conversationId = nonEmptyString(inputObj?.conversationId, 160)
-    ?? nonEmptyString(outputObj?.conversationId, 160)
-  const replyMode = nonEmptyString(inputObj?.replyMode, 40)
-    ?? nonEmptyString(outputObj?.replyMode, 40)
-  if (label || conversationId || replyMode) {
-    return {
-      ...(label ? { label } : {}),
-      ...(conversationId ? { conversationId } : {}),
-      ...(replyMode ? { replyMode } : {}),
-    }
-  }
-  return undefined
-}
-
-/**
- * Built-in low-priority recognizer for CordisX Channel CLI calls
- * (`cli.js channel send|send-many|ask|reaction` / `cordisx channel ...`).
- * Handles BOTH live `in-progress` rendering (from `--input` JSON) AND finished receipts
- * when `$cordisx` is not present (e.g. older Host versions or while still executing).
- */
-export function recognizeBuiltInChannelCliPresentation(input: {
-  readonly commandLine?: string
-  readonly argsText?: string
-  readonly parsedOutputJson?: unknown
-  readonly state: ResolvedActivityDisplayState | undefined
-  readonly exitCode?: number
-}): ToolPresentationV1 | undefined {
-  const commandSource = input.commandLine ?? input.argsText
-  if (!commandSource) return undefined
-  const actionMatch = CHANNEL_CLI_ACTION_RE.exec(commandSource)
-  if (!actionMatch?.[1]) return undefined
-
-  const action = actionMatch[1].toLowerCase() as 'send' | 'send-many' | 'ask' | 'reaction'
-  const rawInputFlag = extractShellFlagValue(commandSource, '--input')
-  const inputObj = parseJsonObjectSafe(rawInputFlag)
-  const outputObj = asRecord(input.parsedOutputJson)
-  const channel = inferChannelFromCli(commandSource, inputObj, outputObj)
-  const status = resolveChannelCliStatus(input.state, input.exitCode, outputObj)
-
-  const safeMeta = sanitizeMetaRecord({
-    operationId: outputObj?.operationId ?? inputObj?.operationId,
-    externalMessageId: outputObj?.externalMessageId ?? outputObj?.messageId,
-    externalMessageIds: outputObj?.externalMessageIds,
-    deliveryState: outputObj?.deliveryState,
-    contentType: inputObj?.contentType ?? outputObj?.contentType,
-    presentation: inputObj?.presentation ?? outputObj?.presentation,
-    code: outputObj?.code,
-  })
-
-  if (action === 'reaction') {
-    const emoji = nonEmptyString(inputObj?.emojiType ?? inputObj?.emoji ?? outputObj?.emojiType, 60)
-    const reactAction = nonEmptyString(inputObj?.action ?? outputObj?.action, 20) ?? 'add'
-    const summary = emoji
-      ? `${reactAction === 'remove' ? '-' : '+'} ${emoji}`
-      : undefined
-    return {
-      contract: TOOL_PRESENTATION_CONTRACT_V1,
-      placement: 'step-summary',
-      type: 'channel.reaction',
-      ...(channel ? { channel } : {}),
-      ...(summary ? { summary } : {}),
-      status,
-      ...(safeMeta ? { meta: safeMeta } : {}),
-    }
-  }
-
-  const body = extractOutwardTextFromInput(inputObj, outputObj)
-  const target = extractTargetFromCli(inputObj, outputObj)
-  const options = action === 'ask' ? normalizeOptions(inputObj?.options ?? outputObj?.options) : undefined
-  const type = action === 'send-many'
-    ? 'channel.send-many'
-    : action === 'ask'
-    ? 'channel.ask'
-    : 'channel.send'
-
-  return {
-    contract: TOOL_PRESENTATION_CONTRACT_V1,
-    placement: 'promoted-message',
-    type,
-    ...(channel ? { channel } : {}),
-    ...(target !== undefined ? { target } : {}),
-    ...(body ? { body } : {}),
-    ...(options ? { options } : {}),
-    status,
-    ...(safeMeta ? { meta: safeMeta } : {}),
-  }
 }
