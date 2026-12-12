@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'cordisx/react'
+import { type ReactElement, useEffect, useId, useRef, useState } from 'cordisx/react'
 import { Icon } from 'cordisx/ui'
 import { ComposerPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
@@ -9,10 +9,13 @@ import {
   resolveEnvelopeKindTitle,
   truncateEnvelopeId,
 } from './message-envelope-sections.js'
-import { type ParsedMessageEnvelope, redactEnvelopeContext } from './message-envelope.js'
+import { type MessageEnvelopeSenderV1, type ParsedMessageEnvelope, redactEnvelopeContext } from './message-envelope.js'
 import './message-envelope.css'
 
 type StructuredEnvelope = Exclude<ParsedMessageEnvelope, { readonly version: 'plain' }>
+
+const SAFE_AVATAR_URL_RE = /^(?:https?:\/\/|data:image\/(?:png|jpeg|jpg|webp|gif|avif);base64,)/iu
+const AVATAR_TONE_COUNT = 6
 
 function FeishuWingIcon() {
   return (
@@ -24,10 +27,119 @@ function FeishuWingIcon() {
   )
 }
 
+export function hasChannelBrandIcon(adapterId?: string): boolean {
+  const lower = adapterId?.trim().toLowerCase()
+  return lower === 'feishu' || lower === 'lark'
+}
+
+function ChannelBrandIcon({ adapterId }: { readonly adapterId?: string }) {
+  if (hasChannelBrandIcon(adapterId)) return <FeishuWingIcon />
+  return null
+}
+
 function ChannelPlatformIcon({ adapterId }: { readonly adapterId?: string }) {
-  const lower = adapterId?.toLowerCase()
-  if (lower === 'feishu' || lower === 'lark') return <FeishuWingIcon />
+  if (hasChannelBrandIcon(adapterId)) return <FeishuWingIcon />
   return <Icon name='host:chat' className='cx-envelope-icon' aria-hidden='true' />
+}
+
+export function readSenderAvatarUrl(sender: MessageEnvelopeSenderV1 | undefined): string | undefined {
+  if (!sender || typeof sender !== 'object') return undefined
+  const raw = Reflect.get(sender, 'avatarUrl') ?? Reflect.get(sender, 'avatar')
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  if (!trimmed || !SAFE_AVATAR_URL_RE.test(trimmed)) return undefined
+  return trimmed
+}
+
+export function extractSenderInitial(name?: string, id?: string): string {
+  const cleanName = name?.trim().replace(/^@+/u, '') ?? ''
+  if (cleanName) {
+    const first = Array.from(cleanName)[0]
+    if (first) return /^[a-z]$/u.test(first) ? first.toUpperCase() : first
+  }
+  const cleanId = id?.trim().replace(/^(?:ou_|u_|user_|usr_)/iu, '') ?? ''
+  const idMatch = /[A-Za-z0-9\p{L}]/u.exec(cleanId)
+  if (idMatch) return idMatch[0].toUpperCase()
+  return '?'
+}
+
+function resolveAvatarTone(seed: string): number {
+  let hash = 0
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0
+  }
+  return hash % AVATAR_TONE_COUNT
+}
+
+function EnvelopeTooltip({
+  label,
+  disabled,
+  children,
+}: {
+  readonly label: string
+  readonly disabled?: boolean
+  readonly children: (tooltipId: string) => ReactElement
+}) {
+  const rawId = useId()
+  const tooltipId = `cx-env-tip-${rawId.replaceAll(':', '')}`
+  return (
+    <span className='cx-envelope-tip-wrap' data-tip-disabled={disabled ? 'true' : undefined}>
+      {children(tooltipId)}
+      <span id={tooltipId} role='tooltip' className='cx-envelope-tooltip'>
+        {label}
+      </span>
+    </span>
+  )
+}
+
+function SenderAvatar({
+  name,
+  id,
+  avatarUrl,
+  tooltipLabel,
+}: {
+  readonly name?: string
+  readonly id?: string
+  readonly avatarUrl?: string
+  readonly tooltipLabel: string
+}) {
+  const [imgFailed, setImgFailed] = useState(false)
+
+  useEffect(() => {
+    setImgFailed(false)
+  }, [avatarUrl])
+
+  const initial = extractSenderInitial(name, id)
+  const tone = resolveAvatarTone(id ?? name ?? initial)
+  const showImage = Boolean(avatarUrl && !imgFailed)
+
+  return (
+    <EnvelopeTooltip label={tooltipLabel}>
+      {tooltipId => (
+        <span
+          className='cx-envelope-avatar'
+          data-envelope-sender-avatar='true'
+          data-avatar-tone={showImage ? undefined : String(tone)}
+          role='img'
+          tabIndex={0}
+          aria-label={tooltipLabel}
+          aria-describedby={tooltipId}
+        >
+          {showImage
+            ? (
+              <img
+                className='cx-envelope-avatar-img'
+                src={avatarUrl}
+                alt=''
+                referrerPolicy='no-referrer'
+                onError={() => setImgFailed(true)}
+              />
+            )
+            : <span className='cx-envelope-avatar-initial' aria-hidden='true'>{initial}</span>}
+        </span>
+      )}
+    </EnvelopeTooltip>
+  )
 }
 
 export function MessageEnvelopeDetailPopover({
@@ -44,6 +156,7 @@ export function MessageEnvelopeDetailPopover({
   const [open, setOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const detailViewLabel = t('envelope.details.view')
 
   useEffect(() => () => {
     if (copyTimerRef.current !== undefined) clearTimeout(copyTimerRef.current)
@@ -72,87 +185,105 @@ export function MessageEnvelopeDetailPopover({
   }
 
   return (
-    <ComposerPopover
-      open={open}
-      onOpenChange={setOpen}
-      placement='bottom'
-      align={align}
-      role='dialog'
-      aria-label={t('envelope.details.label')}
-      className='cx-envelope-popover'
-      trigger={
-        <button
-          type='button'
-          className='cx-envelope-detail-trigger'
-          data-envelope-detail-trigger='true'
-          aria-expanded={open}
-          aria-haspopup='dialog'
-          onClick={event => {
-            event.stopPropagation()
-            setOpen(cur => !cur)
-          }}
-        >
-          <Icon name='host:info' className='cx-envelope-detail-icon' aria-hidden='true' />
-          <span>{t('envelope.details')}</span>
-        </button>
-      }
-      content={
-        <div
-          className='cx-envelope-popover-card'
-          data-envelope-detail-card='true'
-          onClick={event => event.stopPropagation()}
-        >
-          <header className='cx-envelope-popover-head'>
-            <span className='cx-envelope-popover-title-wrap'>
-              {parsed.header.source?.channel && (
-                <ChannelPlatformIcon adapterId={parsed.header.source.channel.adapterId} />
-              )}
-              <span className='cx-envelope-popover-title'>{resolveEnvelopeKindTitle(parsed.header, t)}</span>
-            </span>
-            <span className='cx-envelope-popover-version'>{versionLabel}</span>
-          </header>
+    <EnvelopeTooltip label={detailViewLabel} disabled={open}>
+      {tooltipId => (
+        <ComposerPopover
+          open={open}
+          onOpenChange={setOpen}
+          placement='bottom'
+          align={align}
+          role='dialog'
+          aria-label={t('envelope.details.label')}
+          className='cx-envelope-popover'
+          trigger={
+            <button
+              type='button'
+              className='cx-envelope-detail-trigger'
+              data-envelope-detail-trigger='true'
+              aria-label={detailViewLabel}
+              aria-describedby={open ? undefined : tooltipId}
+              aria-expanded={open}
+              aria-haspopup='dialog'
+              onClick={event => {
+                event.stopPropagation()
+                setOpen(cur => !cur)
+              }}
+            >
+              <Icon name='host:info' className='cx-envelope-detail-icon' aria-hidden='true' />
+            </button>
+          }
+          content={
+            <div
+              className='cx-envelope-popover-card'
+              data-envelope-detail-card='true'
+              onClick={event => event.stopPropagation()}
+            >
+              <header className='cx-envelope-popover-head'>
+                <span className='cx-envelope-popover-title-wrap'>
+                  {parsed.header.source?.channel && (
+                    <ChannelPlatformIcon adapterId={parsed.header.source.channel.adapterId} />
+                  )}
+                  <span className='cx-envelope-popover-title'>{resolveEnvelopeKindTitle(parsed.header, t)}</span>
+                </span>
+                <span className='cx-envelope-popover-version'>{versionLabel}</span>
+              </header>
 
-          {sections.map(section => (
-            <section key={section.id} className='cx-envelope-section' data-envelope-section={section.id}>
-              <h4 className='cx-envelope-section-title'>{section.title}</h4>
-              <dl className='cx-envelope-kv-list'>
-                {section.entries.map((entry, idx) => (
-                  <div key={`${section.id}-${idx}-${entry.key}`} className='cx-envelope-kv-row'>
-                    <dt className='cx-envelope-kv-key'>{entry.key}</dt>
-                    <dd className={entry.mono ? 'cx-envelope-kv-val cx-envelope-kv-mono' : 'cx-envelope-kv-val'}>
-                      {entry.value}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-          ))}
+              {sections.map(section => (
+                <section key={section.id} className='cx-envelope-section' data-envelope-section={section.id}>
+                  <h4 className='cx-envelope-section-title'>{section.title}</h4>
+                  <dl className='cx-envelope-kv-list'>
+                    {section.entries.map((entry, idx) => (
+                      <div key={`${section.id}-${idx}-${entry.key}`} className='cx-envelope-kv-row'>
+                        <dt className='cx-envelope-kv-key'>{entry.key}</dt>
+                        <dd className={entry.mono ? 'cx-envelope-kv-val cx-envelope-kv-mono' : 'cx-envelope-kv-val'}>
+                          {entry.value}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </section>
+              ))}
 
-          <details className='cx-envelope-raw-disclosure' data-envelope-raw-disclosure='true'>
-            <summary className='cx-envelope-raw-summary'>{t('envelope.section.raw')}</summary>
-            <div className='cx-envelope-raw-toolbar'>
-              <span className='cx-envelope-raw-note'>{t('envelope.raw.redacted.note')}</span>
-              <button
-                type='button'
-                className='cx-envelope-raw-copy'
-                data-envelope-raw-copy='true'
-                onClick={handleCopyRaw}
-              >
-                <Icon name='host:copy' className='cx-envelope-detail-icon' aria-hidden='true' />
-                <span>{copied ? t('envelope.raw.copied') : t('envelope.raw.copy')}</span>
-              </button>
+              <details className='cx-envelope-raw-disclosure' data-envelope-raw-disclosure='true'>
+                <summary className='cx-envelope-raw-summary'>{t('envelope.section.raw')}</summary>
+                <div className='cx-envelope-raw-toolbar'>
+                  <span className='cx-envelope-raw-note'>{t('envelope.raw.redacted.note')}</span>
+                  <button
+                    type='button'
+                    className='cx-envelope-raw-copy'
+                    data-envelope-raw-copy='true'
+                    onClick={handleCopyRaw}
+                  >
+                    <Icon name='host:copy' className='cx-envelope-detail-icon' aria-hidden='true' />
+                    <span>{copied ? t('envelope.raw.copied') : t('envelope.raw.copy')}</span>
+                  </button>
+                </div>
+                <pre className='cx-envelope-raw-pre' data-envelope-raw-pre='true'>{redactedRaw}</pre>
+              </details>
+
+              <p className='cx-envelope-popover-foot'>{t('message.origin.provenance.only')}</p>
             </div>
-            <pre className='cx-envelope-raw-pre' data-envelope-raw-pre='true'>{redactedRaw}</pre>
-          </details>
-
-          <p className='cx-envelope-popover-foot'>{t('message.origin.provenance.only')}</p>
-        </div>
-      }
-    />
+          }
+        />
+      )}
+    </EnvelopeTooltip>
   )
 }
 
-/** Compact provenance header + files + optional quoted preview above a user/assistant bubble. */
+function buildSenderTooltip(
+  t: Copy,
+  name?: string,
+  id?: string,
+  role?: string,
+): string {
+  const identity = name && id && name !== id
+    ? `${name} (${id})`
+    : (name ?? id ?? '')
+  const withRole = role ? `${identity} · ${role}` : identity
+  return withRole ? `${t('envelope.sender')}: ${withRole}` : t('envelope.sender')
+}
+
+/** Ultra-minimal icon/avatar-first provenance row + files + optional quoted preview above a message bubble. */
 export function MessageEnvelopeHeader({
   parsed,
   t,
@@ -171,101 +302,209 @@ export function MessageEnvelopeHeader({
 
   const channelLabel = ch?.platform ?? ch?.adapterId
   const senderLabel = sender?.name ?? sender?.id
-  const showConvName = Boolean(ch?.conversationName)
+  const senderAvatarUrl = readSenderAvatarUrl(sender)
+
+  const channelTooltip = channelLabel
+    ? (ch?.conversationName
+      ? `${t('envelope.channel')}: ${channelLabel} · ${ch.conversationName}`
+      : `${t('envelope.channel')}: ${channelLabel}`)
+    : undefined
 
   return (
     <>
       <div
         className='cx-envelope-header'
         data-envelope-kind={header.kind}
-        title={t('message.origin.provenance.only')}
       >
         <div className='cx-envelope-provenance'>
           {header.kind === 'channel-incoming' && (
             <>
-              {channelLabel && (
-                <span className='cx-envelope-badge'>
-                  <ChannelPlatformIcon adapterId={ch?.adapterId} />
-                  <span className='cx-envelope-badge-key'>{t('envelope.channel')}:</span>
-                  <bdi className='cx-envelope-badge-val'>{channelLabel}</bdi>
-                </span>
+              {channelLabel && channelTooltip && (
+                hasChannelBrandIcon(ch?.adapterId)
+                  ? (
+                    <EnvelopeTooltip label={channelTooltip}>
+                      {tooltipId => (
+                        <span
+                          className='cx-envelope-glyph'
+                          data-envelope-channel-icon='true'
+                          role='img'
+                          tabIndex={0}
+                          aria-label={channelTooltip}
+                          aria-describedby={tooltipId}
+                        >
+                          <ChannelBrandIcon adapterId={ch?.adapterId} />
+                        </span>
+                      )}
+                    </EnvelopeTooltip>
+                  )
+                  : (
+                    <EnvelopeTooltip label={channelTooltip}>
+                      {tooltipId => (
+                        <span
+                          className='cx-envelope-text-fallback'
+                          tabIndex={0}
+                          aria-label={channelTooltip}
+                          aria-describedby={tooltipId}
+                        >
+                          <bdi>{channelLabel}</bdi>
+                        </span>
+                      )}
+                    </EnvelopeTooltip>
+                  )
               )}
               {senderLabel && (
-                <span className='cx-envelope-badge'>
-                  <span className='cx-envelope-badge-key'>{t('envelope.sender')}:</span>
-                  <bdi className='cx-envelope-badge-val'>{senderLabel}</bdi>
-                </span>
-              )}
-              {showConvName && ch?.conversationName && (
-                <span className='cx-envelope-badge cx-envelope-badge-subtle'>
-                  <bdi className='cx-envelope-badge-val'>{ch.conversationName}</bdi>
-                </span>
+                <SenderAvatar
+                  name={sender?.name}
+                  id={sender?.id}
+                  avatarUrl={senderAvatarUrl}
+                  tooltipLabel={buildSenderTooltip(t, sender?.name, sender?.id, sender?.role)}
+                />
               )}
               {sender?.mentionedBot && (
-                <span className='cx-envelope-badge cx-envelope-badge-subtle'>
-                  {t('envelope.mentioned.bot')}
-                </span>
+                <EnvelopeTooltip label={t('envelope.mentioned.bot')}>
+                  {tooltipId => (
+                    <span
+                      className='cx-envelope-mention-mark'
+                      data-envelope-mention-mark='true'
+                      tabIndex={0}
+                      aria-label={t('envelope.mentioned.bot')}
+                      aria-describedby={tooltipId}
+                    >
+                      @
+                    </span>
+                  )}
+                </EnvelopeTooltip>
               )}
             </>
           )}
 
           {header.kind === 'agent-delegated' && (
-            <span className='cx-envelope-badge'>
-              <Icon name='relationship' className='cx-envelope-icon' aria-hidden='true' />
-              <span className='cx-envelope-badge-val'>{t('envelope.delegated')}</span>
-              {originSession && (
-                <>
-                  <span className='cx-envelope-sep' aria-hidden='true'>·</span>
-                  <bdi className='cx-envelope-badge-key' title={originSession.sessionId}>
-                    {originSession.label ?? truncateEnvelopeId(originSession.sessionId)}
-                  </bdi>
-                </>
+            <EnvelopeTooltip
+              label={originSession
+                ? `${t('envelope.delegated')} · ${originSession.label ?? originSession.sessionId}`
+                : t('envelope.delegated')}
+            >
+              {tooltipId => (
+                <span
+                  className='cx-envelope-glyph'
+                  data-envelope-delegated-icon='true'
+                  role='img'
+                  tabIndex={0}
+                  aria-label={originSession
+                    ? `${t('envelope.delegated')} · ${
+                      originSession.label ?? truncateEnvelopeId(originSession.sessionId)
+                    }`
+                    : t('envelope.delegated')}
+                  aria-describedby={tooltipId}
+                >
+                  <Icon name='relationship' className='cx-envelope-icon' aria-hidden='true' />
+                </span>
               )}
-            </span>
+            </EnvelopeTooltip>
           )}
 
           {header.kind === 'chatroom-assignment' && (
-            <span className='cx-envelope-badge'>
-              <Icon name='role' className='cx-envelope-icon' aria-hidden='true' />
-              <span className='cx-envelope-badge-key'>{t('envelope.chatroom')}:</span>
-              <bdi className='cx-envelope-badge-val'>
-                {chatroom
-                  ? `${chatroom.label ?? chatroom.memberId ?? chatroom.roomId}${
-                    chatroom.role ? ` (${chatroom.role})` : ''
-                  }`
+            <>
+              <EnvelopeTooltip
+                label={chatroom?.roomId
+                  ? `${t('envelope.chatroom')}: ${chatroom.roomId}`
                   : t('envelope.chatroom')}
-              </bdi>
-            </span>
+              >
+                {tooltipId => (
+                  <span
+                    className='cx-envelope-glyph'
+                    role='img'
+                    tabIndex={0}
+                    aria-label={chatroom?.roomId
+                      ? `${t('envelope.chatroom')}: ${chatroom.roomId}`
+                      : t('envelope.chatroom')}
+                    aria-describedby={tooltipId}
+                  >
+                    <Icon name='role' className='cx-envelope-icon' aria-hidden='true' />
+                  </span>
+                )}
+              </EnvelopeTooltip>
+              {(chatroom?.label || chatroom?.memberId) && (
+                <SenderAvatar
+                  name={chatroom.label}
+                  id={chatroom.memberId}
+                  tooltipLabel={buildSenderTooltip(t, chatroom.label, chatroom.memberId, chatroom.role)}
+                />
+              )}
+            </>
           )}
 
           {header.kind === 'origin-tagged' && origin && (
             <>
-              {(['source', 'sender', 'chat'] as const).map(field => {
-                const who = origin[field]
-                if (!who) return null
-                const keyLabel = field === 'source'
-                  ? t('origin.source')
-                  : field === 'sender'
-                  ? t('origin.sender')
-                  : t('origin.chat')
-                const val = who.label && who.label !== who.id ? `${who.label} (${who.id})` : who.id
-                return (
-                  <span key={field} className='cx-envelope-badge'>
-                    <span className='cx-envelope-badge-key'>{keyLabel}:</span>
-                    <bdi className='cx-envelope-badge-val'>{val}</bdi>
-                  </span>
-                )
-              })}
+              {origin.source && (
+                hasChannelBrandIcon(origin.source.id)
+                  ? (
+                    <EnvelopeTooltip
+                      label={`${t('origin.source')}: ${
+                        origin.source.label && origin.source.label !== origin.source.id
+                          ? `${origin.source.label} (${origin.source.id})`
+                          : origin.source.id
+                      }`}
+                    >
+                      {tooltipId => (
+                        <span
+                          className='cx-envelope-glyph'
+                          data-envelope-channel-icon='true'
+                          role='img'
+                          tabIndex={0}
+                          aria-label={`${t('origin.source')}: ${origin.source!.label ?? origin.source!.id}`}
+                          aria-describedby={tooltipId}
+                        >
+                          <ChannelBrandIcon adapterId={origin.source!.id} />
+                        </span>
+                      )}
+                    </EnvelopeTooltip>
+                  )
+                  : (
+                    <EnvelopeTooltip
+                      label={`${t('origin.source')}: ${
+                        origin.source.label && origin.source.label !== origin.source.id
+                          ? `${origin.source.label} (${origin.source.id})`
+                          : origin.source.id
+                      }`}
+                    >
+                      {tooltipId => (
+                        <span
+                          className='cx-envelope-text-fallback'
+                          tabIndex={0}
+                          aria-label={`${t('origin.source')}: ${origin.source!.label ?? origin.source!.id}`}
+                          aria-describedby={tooltipId}
+                        >
+                          <bdi>{origin.source!.label ?? origin.source!.id}</bdi>
+                        </span>
+                      )}
+                    </EnvelopeTooltip>
+                  )
+              )}
+              {origin.sender && (
+                <SenderAvatar
+                  name={origin.sender.label}
+                  id={origin.sender.id}
+                  tooltipLabel={buildSenderTooltip(t, origin.sender.label, origin.sender.id)}
+                />
+              )}
             </>
           )}
 
           {header.kind === 'custom' && (
-            <span className='cx-envelope-badge'>
-              <Icon name='host:tags' className='cx-envelope-icon' aria-hidden='true' />
-              <bdi className='cx-envelope-badge-val'>
-                {header.summary?.title ?? header.customKind ?? t('envelope.details')}
-              </bdi>
-            </span>
+            <EnvelopeTooltip label={header.summary?.title ?? header.customKind ?? t('envelope.details')}>
+              {tooltipId => (
+                <span
+                  className='cx-envelope-glyph'
+                  role='img'
+                  tabIndex={0}
+                  aria-label={header.summary?.title ?? header.customKind ?? t('envelope.details')}
+                  aria-describedby={tooltipId}
+                >
+                  <Icon name='host:tags' className='cx-envelope-icon' aria-hidden='true' />
+                </span>
+              )}
+            </EnvelopeTooltip>
           )}
         </div>
 
@@ -305,7 +544,7 @@ export function MessageEnvelopeHeader({
   )
 }
 
-/** Compact muted system-notice row for `host-notice`, `continuation`, and `channel-reaction`. */
+/** Full-width borderless inline strip for `host-notice`, `continuation`, and `channel-reaction`. */
 export function MessageEnvelopeNoticeRow({
   parsed,
   t,
@@ -318,14 +557,16 @@ export function MessageEnvelopeNoticeRow({
   const { header } = parsed
   const tone = header.summary?.tone ?? (header.kind === 'host-notice' ? 'info' : 'neutral')
 
-  let iconNode = <Icon name='host:info' className='cx-envelope-icon' aria-hidden='true' />
+  let iconNode = <Icon name='host:info' className='cx-envelope-notice-icon' aria-hidden='true' />
   let primaryText = header.summary?.title ?? ''
   let secondaryText = header.summary?.subtitle ?? ''
 
   if (header.kind === 'host-notice') {
     iconNode = tone === 'warning'
-      ? <Icon name='host:warning' className='cx-envelope-icon' aria-hidden='true' />
-      : <Icon name='host:info' className='cx-envelope-icon' aria-hidden='true' />
+      ? <Icon name='host:warning' className='cx-envelope-notice-icon' aria-hidden='true' />
+      : header.notice?.code === 'channel-progress-reminder'
+      ? <Icon name='host:clock' className='cx-envelope-notice-icon' aria-hidden='true' />
+      : <Icon name='host:info' className='cx-envelope-notice-icon' aria-hidden='true' />
     if (!primaryText) {
       if (header.notice?.code === 'channel-progress-reminder') {
         primaryText = header.notice.reminder !== undefined
@@ -339,7 +580,7 @@ export function MessageEnvelopeNoticeRow({
       secondaryText = t('envelope.notice.progress.waiting')
     }
   } else if (header.kind === 'continuation') {
-    iconNode = <Icon name='host:history' className='cx-envelope-icon' aria-hidden='true' />
+    iconNode = <Icon name='host:history' className='cx-envelope-notice-icon' aria-hidden='true' />
     if (!primaryText) primaryText = t('envelope.continuation')
     if (!secondaryText) {
       const modeLabel = formatEnvelopeContinuationMode(header.details?.continuation?.mode, t)
@@ -352,7 +593,10 @@ export function MessageEnvelopeNoticeRow({
     const senderName = header.source?.sender?.name ?? header.source?.sender?.id
     const reaction = header.details?.reaction
     if (!primaryText) {
-      primaryText = [platform, senderName].filter(Boolean).join(' · ') || t('envelope.section.reaction')
+      const parts = hasChannelBrandIcon(header.source?.channel?.adapterId)
+        ? [senderName]
+        : [platform, senderName]
+      primaryText = parts.filter(Boolean).join(' · ') || t('envelope.section.reaction')
     }
     if (!secondaryText && reaction) {
       const verb = reaction.action === 'removed' ? t('envelope.reaction.removed') : t('envelope.reaction.added')
@@ -373,7 +617,7 @@ export function MessageEnvelopeNoticeRow({
         {secondaryText && (
           <>
             <span className='cx-envelope-sep' aria-hidden='true'>·</span>
-            <span className='cx-envelope-notice-sub' title={secondaryText}>{secondaryText}</span>
+            <span className='cx-envelope-notice-sub'>{secondaryText}</span>
           </>
         )}
       </div>

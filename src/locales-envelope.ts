@@ -1,5 +1,6 @@
 export const envelopeStrings = {
   'envelope.details': ['详情', 'Details'],
+  'envelope.details.view': ['查看详情', 'View details'],
   'envelope.details.label': ['消息信封详情', 'Message envelope details'],
   'envelope.channel': ['频道', 'Channel'],
   'envelope.sender': ['发送者', 'Sender'],

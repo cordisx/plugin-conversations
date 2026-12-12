@@ -32,6 +32,7 @@ async function buildEnvelopeHarness(workDir) {
     `import React from 'react'
 const ICON_PATHS = {
   file: 'M6 2h8l5 5v15H6V2Zm2 2v16h9V8h-4V4H8Z',
+  'host:clock': 'M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8Zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67V7Z',
   'host:info': 'M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8Zm-1-9h2v6h-2v-6Zm0-4h2v2h-2V7Z',
   'host:warning': 'M12 3 2 20h20L12 3Zm0 4 6.53 11H5.47L12 7Zm-1 4v4h2v-4h-2Zm0 5v2h2v-2h-2Z',
   'host:chat': 'M4 4h16v12H7l-3 3V4Zm2 2v8.17L6.17 14H18V6H6Z',
@@ -67,16 +68,20 @@ export const Popover = ({ open, trigger, content, role, 'aria-label': ariaLabel,
     'utf8',
   )
 
+  // Mirror real production stylesheet order from `src/overview-page.tsx`:
+  // `ChatTurnList` (and `message-envelope.css`) is imported BEFORE `conversation.css`.
   const harnessSource = `
 import React, { useRef } from 'react'
 import { createRoot } from 'react-dom/client'
+import { ChatTurnList } from ${p('src/chat-turn-list.tsx')}
+import { extractSenderInitial, hasChannelBrandIcon, readSenderAvatarUrl } from ${p('src/message-envelope-ui.tsx')}
 import ${p('src/conversation.css')}
 import ${p('src/message-history.css')}
 import ${p('src/message-interactions.css')}
 import ${p('src/codex-structured-comments.css')}
-import ${p('src/message-envelope.css')}
-import { ChatTurnList } from ${p('src/chat-turn-list.tsx')}
 import { messages } from ${p('src/locales.ts')}
+
+window.__envelopeHelpers = { extractSenderInitial, hasChannelBrandIcon, readSenderAvatarUrl }
 
 const dict = messages(0)
 const t = key => dict[key] ?? key
@@ -273,7 +278,7 @@ window.__envelopeReady = true
   return outDir
 }
 
-test('Headless Chrome renders simplified Feishu DM, muted Host reminder, delegated input, and redacted detail popover cleanly in dark & light', async t => {
+test('Headless Chrome renders minimal icon/avatar provenance, full-width borderless notice strip, and redacted detail popover cleanly in dark & light', async t => {
   const chromePath = findChromeBinary()
   if (!chromePath) {
     t.skip('No Chrome/Chromium binary available')
@@ -390,34 +395,181 @@ test('Headless Chrome renders simplified Feishu DM, muted Host reminder, delegat
         tick()
       })`)
 
+      // Verify helper contracts (brand icon detection, monogram extraction, safe avatarUrl parsing)
+      const helperChecks = await evalJson(`(() => {
+        const { extractSenderInitial, hasChannelBrandIcon, readSenderAvatarUrl } = window.__envelopeHelpers
+        return {
+          feishuIcon: hasChannelBrandIcon('feishu'),
+          larkIcon: hasChannelBrandIcon('Lark'),
+          unknownIcon: hasChannelBrandIcon('acme-chat'),
+          cjkInitial: extractSenderInitial('奉自利', 'ou_1'),
+          latinInitial: extractSenderInitial('alice', 'ou_2'),
+          idInitial: extractSenderInitial(undefined, 'ou_bob'),
+          safeHttps: readSenderAvatarUrl({ avatarUrl: 'https://example.com/a.png' }),
+          unsafeJs: readSenderAvatarUrl({ avatarUrl: 'javascript:alert(1)' }),
+        }
+      })()`)
+      assert.equal(helperChecks.feishuIcon, true)
+      assert.equal(helperChecks.larkIcon, true)
+      assert.equal(helperChecks.unknownIcon, false)
+      assert.equal(helperChecks.cjkInitial, '奉')
+      assert.equal(helperChecks.latinInitial, 'A')
+      assert.equal(helperChecks.idInitial, 'B')
+      assert.equal(helperChecks.safeHttps, 'https://example.com/a.png')
+      assert.equal(helperChecks.unsafeJs, undefined)
+
       const defaultState = await evalJson(`(() => {
+        const logInner = document.querySelector('.cx-log-inner')
         const feishuArticle = document.querySelector('article[data-item-id="u-feishu"]')
         const reminderArticle = document.querySelector('article[data-item-id="u-reminder"]')
+        const assistantArticle = document.querySelector('article[data-item-id="a-1"]')
         const delegatedArticle = document.querySelector('article[data-item-id="u-delegated"]')
+
+        const feishuHeader = feishuArticle?.querySelector('.cx-envelope-header')
+        const channelIcon = feishuHeader?.querySelector('[data-envelope-channel-icon="true"]')
+        const avatar = feishuHeader?.querySelector('[data-envelope-sender-avatar="true"]')
+        const mention = feishuHeader?.querySelector('[data-envelope-mention-mark="true"]')
+        const detailBtn = feishuHeader?.querySelector('[data-envelope-detail-trigger="true"]')
+
+        const noticeRow = reminderArticle?.querySelector('.cx-envelope-notice-row')
+        const noticeStyle = noticeRow ? getComputedStyle(noticeRow) : null
+        const noticeRect = noticeRow?.getBoundingClientRect()
+        const logInnerRect = logInner?.getBoundingClientRect()
+        const feishuBubbleRect = feishuArticle?.querySelector('.cx-chat-bubble')?.getBoundingClientRect()
+        const assistantRect = assistantArticle?.getBoundingClientRect()
+        const avatarRect = avatar?.getBoundingClientRect()
+        const avatarStyle = avatar ? getComputedStyle(avatar) : null
+
+        const delegatedIcon = delegatedArticle?.querySelector('[data-envelope-delegated-icon="true"]')
+
         return {
-          feishuHeader: feishuArticle?.querySelector('.cx-envelope-header')?.textContent ?? '',
+          feishuVisibleText: feishuHeader?.innerText?.trim() ?? '',
+          feishuHeaderHasTitleAttr: feishuHeader?.hasAttribute('title') ?? false,
+          hasChannelIcon: Boolean(channelIcon?.querySelector('svg')),
+          channelAriaLabel: channelIcon?.getAttribute('aria-label') ?? '',
+          channelHasTitleAttr: channelIcon?.hasAttribute('title') ?? false,
+          avatarText: avatar?.textContent?.trim() ?? '',
+          avatarAriaLabel: avatar?.getAttribute('aria-label') ?? '',
+          avatarHasTitleAttr: avatar?.hasAttribute('title') ?? false,
+          avatarWidth: Math.round(avatarRect?.width ?? 0),
+          avatarHeight: Math.round(avatarRect?.height ?? 0),
+          avatarBorderRadius: avatarStyle?.borderRadius ?? '',
+          mentionText: mention?.textContent?.trim() ?? '',
+          mentionAriaLabel: mention?.getAttribute('aria-label') ?? '',
+          detailBtnText: detailBtn?.textContent?.trim() ?? '',
+          detailBtnAriaLabel: detailBtn?.getAttribute('aria-label') ?? '',
+          detailBtnHasTitleAttr: detailBtn?.hasAttribute('title') ?? false,
           feishuFiles: feishuArticle?.querySelector('.cx-envelope-files-row')?.textContent ?? '',
           feishuQuote: feishuArticle?.querySelector('.cx-envelope-quote-strip')?.textContent ?? '',
           feishuBubble: feishuArticle?.querySelector('.cx-message-selectable')?.textContent?.trim() ?? '',
           reminderIsNotice: reminderArticle?.dataset.envelopeNotice === 'true',
           reminderHasBubble: Boolean(reminderArticle?.querySelector('.cx-chat-bubble')),
-          reminderText: reminderArticle?.querySelector('.cx-envelope-notice-row')?.textContent ?? '',
-          delegatedHeader: delegatedArticle?.querySelector('.cx-envelope-header')?.textContent ?? '',
+          reminderVisibleText: noticeRow?.innerText?.trim() ?? '',
+          noticeBorderRadius: noticeStyle?.borderRadius ?? '',
+          noticeBorderLeftWidth: noticeStyle?.borderLeftWidth ?? '',
+          noticeBorderRightWidth: noticeStyle?.borderRightWidth ?? '',
+          noticeBg: noticeStyle?.backgroundColor ?? '',
+          noticeWidthDelta: Math.abs((noticeRect?.width ?? 0) - (logInnerRect?.width ?? 0)),
+          noticeLeftDelta: Math.abs((noticeRect?.left ?? 0) - (assistantRect?.left ?? 0)),
+          noticeRightDelta: Math.abs((noticeRect?.right ?? 0) - (feishuBubbleRect?.right ?? 0)),
+          delegatedHasIcon: Boolean(delegatedIcon),
+          delegatedAriaLabel: delegatedIcon?.getAttribute('aria-label') ?? '',
           delegatedBubble: delegatedArticle?.querySelector('.cx-message-selectable')?.textContent?.trim() ?? '',
         }
       })()`)
 
-      assert.ok(defaultState.feishuHeader.includes('飞书'))
-      assert.ok(defaultState.feishuHeader.includes('奉自利'))
+      // Requirement 1: Ultra-minimal icon/avatar-first provenance row (no noisy text pills or duplicate title)
+      assert.equal(defaultState.hasChannelIcon, true)
+      assert.ok(defaultState.channelAriaLabel.includes('飞书'))
+      assert.equal(defaultState.feishuHeaderHasTitleAttr, false)
+      assert.equal(defaultState.channelHasTitleAttr, false)
+      assert.equal(defaultState.avatarText, '奉')
+      assert.ok(defaultState.avatarAriaLabel.includes('奉自利'))
+      assert.equal(defaultState.avatarHasTitleAttr, false)
+      assert.equal(defaultState.avatarWidth, 18)
+      assert.equal(defaultState.avatarHeight, 18)
+      assert.equal(defaultState.mentionText, '@')
+      assert.equal(defaultState.mentionAriaLabel, '@机器人')
+      assert.equal(defaultState.detailBtnText, '')
+      assert.equal(defaultState.detailBtnAriaLabel, '查看详情')
+      assert.equal(defaultState.detailBtnHasTitleAttr, false)
+      assert.ok(!defaultState.feishuVisibleText.includes('频道'))
+      assert.ok(!defaultState.feishuVisibleText.includes('发送者'))
+      assert.ok(!defaultState.feishuVisibleText.includes('详情'))
+      assert.ok(!defaultState.feishuVisibleText.includes('飞书'))
+      assert.ok(!defaultState.feishuVisibleText.includes('奉自利'))
+
       assert.ok(defaultState.feishuFiles.includes('release-notes.pdf'))
       assert.ok(defaultState.feishuQuote.includes('CordisX Bot'))
       assert.equal(defaultState.feishuBubble, '你好')
+
+      // Requirement 2: Full-width borderless strip for host-notice (beats conversation.css load order)
       assert.equal(defaultState.reminderIsNotice, true)
       assert.equal(defaultState.reminderHasBubble, false)
-      assert.ok(defaultState.reminderText.includes('Host 进度提醒 #1'))
-      assert.ok(defaultState.reminderText.includes('等待回复确认'))
-      assert.ok(defaultState.delegatedHeader.includes('委派输入'))
+      assert.ok(defaultState.reminderVisibleText.includes('Host 进度提醒 #1'))
+      assert.ok(defaultState.reminderVisibleText.includes('等待回复确认'))
+      assert.ok(!defaultState.reminderVisibleText.includes('详情'))
+      assert.equal(defaultState.noticeBorderRadius, '0px')
+      assert.equal(defaultState.noticeBorderLeftWidth, '0px')
+      assert.equal(defaultState.noticeBorderRightWidth, '0px')
+      assert.equal(defaultState.noticeBg, 'rgba(0, 0, 0, 0)')
+      assert.ok(defaultState.noticeWidthDelta <= 1, `expected full width, delta=${defaultState.noticeWidthDelta}`)
+      assert.ok(
+        defaultState.noticeLeftDelta <= 1,
+        `expected left aligned with assistant, delta=${defaultState.noticeLeftDelta}`,
+      )
+      assert.ok(
+        defaultState.noticeRightDelta <= 1,
+        `expected right aligned with user bubble, delta=${defaultState.noticeRightDelta}`,
+      )
+
+      // Delegated row is also icon-first
+      assert.equal(defaultState.delegatedHasIcon, true)
+      assert.ok(defaultState.delegatedAriaLabel.includes('委派输入'))
       assert.equal(defaultState.delegatedBubble, '请检查最新 PR 的 CI 状态并汇总结果。')
+
+      // Narrow mode also keeps full 100% width for notice strip
+      const narrowDelta = await evalJson(`(() => {
+        const root = document.querySelector('.cx-conversations')
+        root?.setAttribute('data-narrow', 'true')
+        const logInner = document.querySelector('.cx-log-inner')
+        const noticeRow = document.querySelector('article[data-item-id="u-reminder"] .cx-envelope-notice-row')
+        const delta = Math.abs((noticeRow?.getBoundingClientRect().width ?? 0) - (logInner?.getBoundingClientRect().width ?? 0))
+        root?.removeAttribute('data-narrow')
+        return delta
+      })()`)
+      assert.ok(narrowDelta <= 1, `expected full width in narrow mode, delta=${narrowDelta}`)
+
+      // Custom tooltip appears on real hover without overflowing viewport and has no native title duplicate
+      const avatarCenter = await evalJson(`(() => {
+        const avatar = document.querySelector('article[data-item-id="u-feishu"] [data-envelope-sender-avatar="true"]')
+        const rect = avatar?.getBoundingClientRect()
+        return rect ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null
+      })()`)
+      assert.ok(avatarCenter)
+      await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: avatarCenter.x, y: avatarCenter.y })
+      await new Promise(r => setTimeout(r, 160))
+      const tipState = await evalJson(`(() => {
+        const avatar = document.querySelector('article[data-item-id="u-feishu"] [data-envelope-sender-avatar="true"]')
+        const tipId = avatar?.getAttribute('aria-describedby')
+        const tipEl = tipId ? document.getElementById(tipId) : null
+        const style = tipEl ? getComputedStyle(tipEl) : null
+        const rect = tipEl?.getBoundingClientRect()
+        return {
+          text: tipEl?.textContent?.trim() ?? '',
+          visibility: style?.visibility ?? '',
+          opacity: Number(style?.opacity ?? 0),
+          rightInViewport: (rect?.right ?? 9999) <= window.innerWidth,
+          leftInViewport: (rect?.left ?? -1) >= 0,
+        }
+      })()`)
+      await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
+      await new Promise(r => setTimeout(r, 160))
+      assert.ok(tipState.text.includes('奉自利'))
+      assert.equal(tipState.visibility, 'visible')
+      assert.ok(tipState.opacity >= 0.9, `expected visible tooltip opacity, got ${tipState.opacity}`)
+      assert.equal(tipState.rightInViewport, true)
+      assert.equal(tipState.leftInViewport, true)
 
       const shotDir = process.env.MSG_ENVELOPE_SHOT_DIR
       const saveShot = async name => {
