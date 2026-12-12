@@ -287,6 +287,8 @@ export function useOverviewCatalog({
       void platform.models.list().then(result => {
         if (!liveRef.current || modelsSeq !== modelsListSeqRef.current || hostIdRef.current !== modelsHostId) return
         if (!result.ok) {
+          const hasLoadedModels = legacyModelsRef.current.length > 0 || runtimeTargetsRef.current.length > 0
+          if (result.error.code === 'adapter-unavailable' && hasLoadedModels) return
           setError(diagnostic(Error(result.error.code), t))
           return
         }
@@ -303,6 +305,8 @@ export function useOverviewCatalog({
         }
       }).catch(e => {
         if (liveRef.current && modelsSeq === modelsListSeqRef.current && hostIdRef.current === modelsHostId) {
+          const hasLoadedModels = legacyModelsRef.current.length > 0 || runtimeTargetsRef.current.length > 0
+          if (e instanceof Error && e.message === 'adapter-unavailable' && hasLoadedModels) return
           setError(diagnostic(e, t))
         }
       })

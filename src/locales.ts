@@ -73,10 +73,13 @@ const strings = {
   'question.closed': ['问题已结束或已由其他客户端处理。', 'The question closed or another client handled it.'],
   'permission-denied': ['本次操作未获授权。', 'Permission was denied.'],
   'adapter-unavailable': [
+    '当前运行时连接暂时不可用或正忙，请稍后重试。',
+    'Runtime connection is temporarily busy or unavailable. Please try again.',
+  ],
+  'adapter-read-only': [
     '当前运行时连接暂不可执行此写入操作；历史记录可直接查看，如需继续对话可切换可用模型接续。',
     'This runtime connection cannot perform this write action right now; history remains readable, and you can select an available model to continue.',
   ],
-  'adapter-read-only': ['当前连接无法执行或确认此操作。', 'This connection cannot perform or confirm this operation.'],
   'adapter-failure': [
     '运行时未能确认结果，请刷新会话核对。',
     'The runtime could not confirm the outcome. Refresh the chat.',
