@@ -115,9 +115,9 @@ export function ComposerSkillMenu({
                       )}
                     </span>
                     <span className='cx-skill-option-pills'>
-                      {skill.scope === 'workspace' && (
-                        <span className='cx-skill-scope-pill'>{t('skills.scope.workspace')}</span>
-                      )}
+                      <span className='cx-skill-scope-pill' data-scope={skill.scope}>
+                        {skill.scope === 'workspace' ? t('skills.scope.workspace') : t('skills.scope.user')}
+                      </span>
                       <span className='cx-skill-source-pill'>{skill.sourceDir}</span>
                     </span>
                   </span>

@@ -307,12 +307,11 @@ export function ChatPane(
     composerQuotes.syncWithDraftText(d.text)
     saveDraftState(d)
   }
+  const activeSelection = targetState.activeSelection
+  const mentionCtx = { t, platform, chat, catalogSessions, target, runtimeTargets, selection: activeSelection }
   const mentionComposer = { draft, edit, busy, focusComposer, editorRef, textareaRef }
-  const workspaceMentions = useSessionWorkspaceMentions(
-    { t, platform, chat, catalogSessions, target, runtimeTargets },
-    mentionComposer,
-  )
-  const composerSkills = useSessionComposerSkills(workspaceMentions, mentionComposer)
+  const workspaceMentions = useSessionWorkspaceMentions(mentionCtx, mentionComposer)
+  const composerSkills = useSessionComposerSkills(workspaceMentions, mentionComposer, mentionCtx)
   const handleCopyMessage = (text: string) =>
     copyChatMessageText({
       text,
@@ -327,7 +326,6 @@ export function ChatPane(
   const questions = chat ? questionCatalog(chat) : undefined
   const resumeNeeded = !!(chat && 'connectionState' in chat && chat.connectionState === 'resume-required')
   const run = liveTurn.liveChat && active(liveTurn.liveChat)
-  const activeSelection = targetState.activeSelection
   const latestSelectionRef = useRef(activeSelection)
   latestSelectionRef.current = activeSelection
   const selectedTargetModel = findSelectedTargetModel(models, activeSelection)
