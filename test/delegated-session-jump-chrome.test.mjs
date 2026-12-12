@@ -542,7 +542,15 @@ test('Headless Chrome E2E: delegated badge and detail popover source session jum
     }
   } finally {
     chrome.kill('SIGKILL')
+    await new Promise(resolve => {
+      if (chrome.exitCode !== null || chrome.killed === false) return resolve()
+      const timer = setTimeout(resolve, 2000)
+      chrome.once('exit', () => {
+        clearTimeout(timer)
+        resolve()
+      })
+    })
     await new Promise(resolve => server.close(resolve))
-    await rm(workDir, { recursive: true, force: true })
+    await rm(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {})
   }
 })
