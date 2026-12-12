@@ -434,11 +434,14 @@ test('header menu, card menu, and archived list share unified supportedControlAc
   assert.match(actionsSource, /supportedControlActions/u)
   assert.match(actionsSource, /rename-v1/u)
 
-  // All 3 surfaces wire unified capabilities, safe new-tab links with noopener noreferrer, and shared DeleteSessionDialog.
-  assert.match(headerSource, /rel='noopener noreferrer'/u)
+  // All 3 surfaces wire unified capabilities, safe same-origin session links, and shared DeleteSessionDialog;
+  // open-in-new-tab lives in the sidebar card menu (not chat header) with rel='noopener noreferrer'.
+  assert.match(headerSource, /validateSameOriginSessionUrl/u)
+  assert.doesNotMatch(headerSource, /data-header-action='open-new-tab'/u)
   assert.match(headerMenuSource, /DeleteSessionDialog/u)
   assert.match(headerMenuSource, /createActionCooldownGate/u)
   assert.match(cardMenuSource, /rel='noopener noreferrer'/u)
+  assert.match(cardMenuSource, /t\('session\.open\.new\.tab'\)/u)
   assert.match(archivedListSource, /resolveSessionControlCapabilities/u)
   assert.match(overviewSource, /resolveSessionLink \?\? route\?\.resolveSessionLink/u)
 

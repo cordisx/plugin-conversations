@@ -10,7 +10,7 @@ import { isLocalArchivedRecord } from './archived-sessions.js'
 import { SelectedCheck } from './brand-icons.js'
 import { resolveSessionArchiveSupport } from './local-archive.js'
 import { type Copy, diagnostic } from './locales.js'
-import { ExternalTabIcon, TraceAnalyticsIcon } from './message-action-icons.js'
+import { TraceAnalyticsIcon } from './message-action-icons.js'
 import { collectAllTags, isSessionPinned, type OrganizationState } from './organization.js'
 import { displayTitle } from './prefix.js'
 import { SessionHeaderMenu } from './session-header-menu.js'
@@ -339,19 +339,6 @@ export function ChatHeader({
                   ? <SelectedCheck />
                   : <Icon name='host:link' className='cx-btn-icon' aria-hidden='true' />}
               </Button>
-            )}
-            {safeSessionUrl && (
-              <a
-                className='cx-header-quick-link'
-                data-header-action='open-new-tab'
-                href={safeSessionUrl}
-                target='_blank'
-                rel='noopener noreferrer'
-                aria-label={t('session.open.new.tab')}
-                title={t('session.open.new.tab')}
-              >
-                <ExternalTabIcon className='cx-btn-icon' />
-              </a>
             )}
             {onToggleTrace && (
               <Button

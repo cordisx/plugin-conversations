@@ -283,8 +283,7 @@
 }
 
 .cx-header-menu-btn,
-.cx-header-quick-btn,
-.cx-header-quick-link {
+.cx-header-quick-btn {
   width: var(--cx-header-control-size, 32px);
   min-width: var(--cx-header-control-size, 32px);
   height: var(--cx-header-control-size, 32px);
@@ -307,8 +306,7 @@
 }
 
 .cx-header-menu-btn .cx-btn-icon,
-.cx-header-quick-btn .cx-btn-icon,
-.cx-header-quick-link .cx-btn-icon {
+.cx-header-quick-btn .cx-btn-icon {
   width: 16px;
   height: 16px;
   font-size: 16px;
@@ -318,29 +316,8 @@
 }
 
 .cx-header-menu-btn svg.cx-btn-icon,
-.cx-header-quick-btn svg.cx-btn-icon,
-.cx-header-quick-link svg.cx-btn-icon {
+.cx-header-quick-btn svg.cx-btn-icon {
   display: block;
-}
-
-.cx-header-quick-link {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--cx-muted, inherit);
-  text-decoration: none;
-  box-sizing: border-box;
-  transition: background-color 120ms ease, color 120ms ease;
-}
-
-.cx-header-quick-link:hover {
-  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
-  color: var(--cx-text, inherit);
-}
-
-.cx-header-quick-link:focus-visible {
-  outline: 2px solid var(--cx-focus, currentColor);
-  outline-offset: -2px;
 }
 
 .cx-header-quick-btn[data-active="true"] {

@@ -638,6 +638,8 @@ test('Real Headless Chrome 2x Retina: header omits status pill, header & sidebar
       return {
         hasHeaderStatus: Boolean(header?.querySelector('.cx-header-status')),
         hasHeaderBadge: Boolean(header?.querySelector('.cx-badge')),
+        hasHeaderCopyLink: Boolean(header?.querySelector('[data-header-action="copy-link"]')),
+        hasHeaderOpenNewTab: Boolean(header?.querySelector('[data-header-action="open-new-tab"], a[aria-label="在新标签页打开"]')),
         headerText: header?.textContent ?? '',
         headerTone: headerIcon?.getAttribute('data-status-tone') ?? null,
         headerAria: headerIcon?.getAttribute('aria-label') ?? null,
@@ -654,6 +656,8 @@ test('Real Headless Chrome 2x Retina: header omits status pill, header & sidebar
 
     assert.equal(runningInspection.hasHeaderStatus, false, 'ChatHeader must not render .cx-header-status')
     assert.equal(runningInspection.hasHeaderBadge, false, 'ChatHeader must not render .cx-badge pill')
+    assert.equal(runningInspection.hasHeaderCopyLink, true, 'ChatHeader must keep copy-link quick action')
+    assert.equal(runningInspection.hasHeaderOpenNewTab, false, 'ChatHeader must not render redundant open-new-tab link')
     assert.doesNotMatch(runningInspection.headerText, /进行中/u, 'ChatHeader must not show 进行中 pill text')
     assert.equal(runningInspection.headerTone, 'running')
     assert.equal(runningInspection.sidebarTone, 'running')

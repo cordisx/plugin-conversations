@@ -137,6 +137,7 @@ test('Item 1: ChatHeader and OptimisticCreateChatPane omit redundant status pill
       hasOutstanding: false,
       busy: false,
       feedback: '',
+      resolveSessionLink: async () => 'http://127.0.0.1/sessions/aiden/sess-codex-live-1',
       work: async () => {},
       read: async () => RUNNING_PROJECTION,
       live: () => true,
@@ -148,6 +149,8 @@ test('Item 1: ChatHeader and OptimisticCreateChatPane omit redundant status pill
   assert.doesNotMatch(runningHeaderHtml, /cx-header-status/u)
   assert.doesNotMatch(runningHeaderHtml, /cx-badge/u)
   assert.doesNotMatch(runningHeaderHtml, /进行中/u)
+  assert.match(runningHeaderHtml, /data-header-action="copy-link"/u)
+  assert.doesNotMatch(runningHeaderHtml, /data-header-action="open-new-tab"|在新标签页打开/u)
   assert.match(runningHeaderHtml, /data-status-tone="running"/u)
   assert.match(runningHeaderHtml, /aria-label="运行时: Codex · 运行中"/u)
   const headerIconTag = runningHeaderHtml.match(/<span[^>]*class="cx-row-runtime-icon[^"]*"[^>]*>/u)
