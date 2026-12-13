@@ -37,6 +37,7 @@ import {
   type ReconciledStatusLayout,
   reconcileStatusLayout,
   resetStatusLayout,
+  resolveInitialComposerStatusLayout,
   setBottomSubcardCollapsed,
   setTopBarCollapsed,
   subscribeComposerStatusLayout,
@@ -249,7 +250,9 @@ export function ComposerStatusDock({
   const locale = resolveStatusLocale(t)
   const theme = useActiveStatusTheme()
 
-  const [layout, setLayout] = useState<ComposerStatusLayoutState>(() => readPersistedStatusLayout())
+  const [layout, setLayout] = useState<ComposerStatusLayoutState>(() =>
+    resolveInitialComposerStatusLayout(readPersistedStatusLayout())
+  )
   const layoutRef = useRef<ComposerStatusLayoutState>(layout)
   layoutRef.current = layout
 

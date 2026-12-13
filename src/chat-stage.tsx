@@ -7,6 +7,7 @@ import { ChatTurnList } from './chat-turn-list.js'
 import type { ResolvedContinuationView, UnifiedTimelineEntry } from './continuation-history.js'
 import type { StitchedContinuationSegment } from './continuation-timeline.js'
 import type { DelegatedSessionLookup } from './delegated-session-target.js'
+import { useConversationsUiPreferences } from './conversations-ui-preferences.js'
 import type { HistoricalDraftCandidate } from './edit-as-draft.js'
 import type { Copy } from './locales.js'
 import type { McpAppModelContextUpdateRequest, McpAppUiMessageRequest } from './mcp-app-composer.js'
@@ -171,23 +172,28 @@ export function ChatStage(props: ChatStageProps) {
     void onLoadNewerTurns()
   }, [isScrollRestoreActive, onLoadNewerTurns])
 
+  const uiPrefs = useConversationsUiPreferences()
+  const showTimeline = uiPrefs.showSessionTimeline && timelineNav.hasTimeline
+
   return (
     <div
       className='cx-chat-stage'
-      data-has-timeline={timelineNav.hasTimeline ? 'true' : undefined}
-      data-timeline-narrow={narrow && timelineNav.hasTimeline ? 'true' : undefined}
+      data-has-timeline={showTimeline ? 'true' : undefined}
+      data-timeline-narrow={narrow && showTimeline ? 'true' : undefined}
     >
-      <SessionTimeline
-        t={t}
-        entries={timelineEntries}
-        activeEntryId={timelineNav.effectiveActiveEntryId}
-        jumpingEntryId={jumpingEntryId}
-        hasFullIndex={hasFullTimelineIndex}
-        hasOlderTurns={hasOlderTurns}
-        loadingOlder={loadingOlder}
-        narrow={narrow}
-        onSelectEntry={timelineNav.jumpToEntry}
-      />
+      {uiPrefs.showSessionTimeline && (
+        <SessionTimeline
+          t={t}
+          entries={timelineEntries}
+          activeEntryId={timelineNav.effectiveActiveEntryId}
+          jumpingEntryId={jumpingEntryId}
+          hasFullIndex={hasFullTimelineIndex}
+          hasOlderTurns={hasOlderTurns}
+          loadingOlder={loadingOlder}
+          narrow={narrow}
+          onSelectEntry={timelineNav.jumpToEntry}
+        />
+      )}
       <ChatTurnList
         t={t}
         platform={platform}

@@ -62,7 +62,50 @@ test('registers a Manager destination alongside the native chat route with seria
       options.name === 'manager.settings.navigation-items' && item.route.id === 'web-chat'
     ),
   )
+  assert.ok(pages.some(page => page.id === 'conversations-settings' && page.contentInset === 'standard'))
+  assert.ok(
+    routes.some(route =>
+      route.id === 'conversations-settings'
+      && route.outlet === 'manager.content'
+      && route.path === '/manager/extensions/conversations/settings'
+    ),
+  )
+  assert.ok(
+    slots.some(({ options, item }) =>
+      options.name === 'manager.settings.navigation-items'
+      && options.group === 'after-settings'
+      && item.route.id === 'conversations-settings'
+      && item.placement === 'settings'
+      && item.settingsGroup?.key === 'settings.nav.group'
+    ),
+  )
   assert.ok(routes.some(route => route.id === 'chat' && route.outlet === 'main'))
+
+  // Older Hosts strictly reject unknown `placement` / `settingsGroup` keys on `manager.settings.navigation-items`.
+  const legacyHostSlots = []
+  assert.doesNotThrow(() => {
+    apply({
+      i18n: { define() {} },
+      pages: { register() {} },
+      routes: { register() {} },
+      slots: {
+        register(options, item) {
+          if (
+            options.name === 'manager.settings.navigation-items'
+            && ('placement' in item || 'settingsGroup' in item)
+          ) {
+            throw new Error('manager settings navigation item has unknown key placement')
+          }
+          legacyHostSlots.push({ options, item })
+        },
+      },
+    })
+  })
+  assert.ok(
+    legacyHostSlots.some(({ options, item }) =>
+      options.name === 'manager.settings.navigation-items' && item.route.id === 'web-chat'
+    ),
+  )
 
   const modernPages = []
   const registeredCommands = []

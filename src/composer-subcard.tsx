@@ -16,6 +16,7 @@ import { type ComposerDockLocalItem, ComposerStatusDock, useComposerStatusDock }
 import {
   broadcastComposerStatusLayout,
   readPersistedStatusLayout,
+  resolveInitialComposerStatusLayout,
   setBottomSubcardCollapsed,
   subscribeComposerStatusLayout,
   writePersistedStatusLayout,
@@ -404,7 +405,7 @@ export function ComposerSubcard({
 }) {
   const dock = useComposerStatusDock()
   const [standaloneCollapsed, setStandaloneCollapsed] = useState<boolean>(() =>
-    Boolean(readPersistedStatusLayout().bottomCollapsed)
+    Boolean(resolveInitialComposerStatusLayout(readPersistedStatusLayout()).bottomCollapsed)
   )
   const [animating, setAnimating] = useState(false)
   const collapsibleInnerRef = useRef<HTMLDivElement>(null)
