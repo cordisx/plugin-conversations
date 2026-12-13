@@ -65,12 +65,12 @@ type Props = {
   readonly containerRef: RefObject<HTMLDivElement | null>
   readonly barRef: RefObject<HTMLDivElement | null>
   readonly onCopy: (text: string) => void
-  readonly onQuote: (input: {
+  readonly onQuote?: (input: {
     readonly excerpt: string
     readonly role: 'user-message' | 'assistant-message'
     readonly originSummary?: string
   }) => void
-  readonly onAddAnnotation: (target: MessageCommentTarget, comment: string) => string | undefined
+  readonly onAddAnnotation?: (target: MessageCommentTarget, comment: string) => string | undefined
   readonly onDismiss: () => void
 }
 
@@ -211,6 +211,7 @@ export function FloatingSelectionBar({
   }
 
   const submitQuickAnnotation = () => {
+    if (!onAddAnnotation) return
     const error = onAddAnnotation(target, commentText)
     if (error) {
       setCommentError(error)
@@ -242,40 +243,44 @@ export function FloatingSelectionBar({
       {!annotating
         ? (
           <div className='cx-floating-selection-actions'>
-            <button
-              type='button'
-              className='cx-floating-sel-btn'
-              disabled={disabled}
-              aria-label={t('message.quote.selection')}
-              title={t('message.quote.selection')}
-              onMouseDown={event => event.preventDefault()}
-              onClick={() => {
-                onQuote({
-                  excerpt: selection.excerpt,
-                  role: selection.role,
-                  originSummary: selection.originSummary,
-                })
-                onDismiss()
-              }}
-            >
-              <QuoteIcon />
-              <span>{t('message.quote')}</span>
-            </button>
-            <button
-              type='button'
-              className='cx-floating-sel-btn cx-floating-sel-btn-accent'
-              disabled={disabled}
-              aria-label={t('message.comment.selection')}
-              title={t('message.comment.selection')}
-              onMouseDown={event => event.preventDefault()}
-              onClick={() => {
-                setCommentError('')
-                setAnnotating(true)
-              }}
-            >
-              <CommentIcon />
-              <span>{t('annotations.title')}</span>
-            </button>
+            {onQuote && (
+              <button
+                type='button'
+                className='cx-floating-sel-btn'
+                disabled={disabled}
+                aria-label={t('message.quote.selection')}
+                title={t('message.quote.selection')}
+                onMouseDown={event => event.preventDefault()}
+                onClick={() => {
+                  onQuote({
+                    excerpt: selection.excerpt,
+                    role: selection.role,
+                    originSummary: selection.originSummary,
+                  })
+                  onDismiss()
+                }}
+              >
+                <QuoteIcon />
+                <span>{t('message.quote')}</span>
+              </button>
+            )}
+            {onAddAnnotation && (
+              <button
+                type='button'
+                className='cx-floating-sel-btn cx-floating-sel-btn-accent'
+                disabled={disabled}
+                aria-label={t('message.comment.selection')}
+                title={t('message.comment.selection')}
+                onMouseDown={event => event.preventDefault()}
+                onClick={() => {
+                  setCommentError('')
+                  setAnnotating(true)
+                }}
+              >
+                <CommentIcon />
+                <span>{t('annotations.title')}</span>
+              </button>
+            )}
             <button
               type='button'
               className='cx-floating-sel-btn cx-floating-sel-icon'

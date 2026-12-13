@@ -147,6 +147,7 @@ type StreamOverlayState<T extends CordisXSessionProjection> = {
 }
 
 export type UseLiveSessionStreamInput<T extends CordisXSessionProjection = CordisXSessionProjection> = {
+  readonly enabled?: boolean
   readonly platform: CordisXPlatform
   readonly target: Ref
   readonly book?: Notebook
@@ -193,6 +194,7 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
   readonly lastStreamEventAtRef: RefObject<number>
 } {
   const {
+    enabled = true,
     platform,
     target,
     book,
@@ -249,6 +251,7 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
     setOverlay(undefined)
     setStreamConnected(false)
     setStreamActive(false)
+    if (!enabled) return
     const subscribe = getPlatformTasksSubscribe(platform)
     if (!subscribe) return
 
@@ -481,7 +484,7 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
       }
       dispose()
     }
-  }, [platform, target.providerId, target.remoteSessionId])
+  }, [enabled, platform, target.providerId, target.remoteSessionId])
 
   const liveChat = overlay && Object.is(overlay.baseChat, chat) ? overlay.projection : chat
   return { liveChat, streamConnected, streamActive, lastStreamEventAtRef }

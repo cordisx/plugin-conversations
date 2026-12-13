@@ -1,0 +1,261 @@
+import type { Ref } from './session.js'
+
+export interface CordisXSessionPrincipalScopeV1 {
+  readonly providerId: string
+  readonly remoteSessionId: string
+  readonly allowLiveStream: boolean
+}
+
+export interface CordisXSessionPrincipalAccountV1 {
+  readonly accountId: string
+  readonly role: 'admin' | 'member' | 'viewer'
+  readonly displayName: string
+  readonly avatarUrl?: string
+}
+
+export interface CordisXSessionPrincipalV1 {
+  readonly mode: 'owner' | 'member' | 'guest-readonly'
+  readonly canManageShares: boolean
+  readonly shareId?: string
+  readonly scope?: CordisXSessionPrincipalScopeV1
+  readonly account?: CordisXSessionPrincipalAccountV1
+}
+
+export interface ShareRecordPublic {
+  readonly shareId: string
+  readonly providerId: string
+  readonly remoteSessionId: string
+  readonly title?: string
+  readonly createdAt: string
+  readonly expiresAt?: string | null
+  readonly revokedAt?: string | null
+  readonly allowLiveStream: boolean
+}
+
+export interface ListSharesResponse {
+  readonly shares: readonly ShareRecordPublic[]
+  readonly publicOrigin: string | null
+}
+
+export interface CreateShareRequest {
+  readonly providerId: string
+  readonly remoteSessionId: string
+  readonly title?: string
+  readonly ttlSeconds?: number | null
+  readonly allowLiveStream?: boolean
+}
+
+export interface CreateShareResponse {
+  readonly share: ShareRecordPublic
+  readonly url: string
+}
+
+export interface RevokeShareResponse {
+  readonly revoked: true
+  readonly shareId: string
+}
+
+const PRINCIPAL_GLOBAL_KEY = '__cordisxSessionPrincipalV1'
+const VALID_MODES = new Set(['owner', 'member', 'guest-readonly'])
+const VALID_ROLES = new Set(['admin', 'member', 'viewer'])
+const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0'])
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function readNonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined
+}
+
+function parseScope(value: unknown): CordisXSessionPrincipalScopeV1 | undefined {
+  if (!isRecord(value)) return undefined
+  const providerId = readNonEmptyString(value.providerId)
+  const remoteSessionId = readNonEmptyString(value.remoteSessionId)
+  if (!providerId || !remoteSessionId) return undefined
+  return {
+    providerId,
+    remoteSessionId,
+    allowLiveStream: value.allowLiveStream === true,
+  }
+}
+
+function parseAccount(value: unknown): CordisXSessionPrincipalAccountV1 | undefined {
+  if (!isRecord(value)) return undefined
+  const accountId = readNonEmptyString(value.accountId)
+  const displayName = readNonEmptyString(value.displayName)
+  const role = typeof value.role === 'string' && VALID_ROLES.has(value.role)
+    ? value.role as CordisXSessionPrincipalAccountV1['role']
+    : undefined
+  if (!accountId || !displayName || !role) return undefined
+  const avatarUrl = readNonEmptyString(value.avatarUrl)
+  return {
+    accountId,
+    role,
+    displayName,
+    ...(avatarUrl ? { avatarUrl } : {}),
+  }
+}
+
+/** Read and validate the Host-injected `window.__cordisxSessionPrincipalV1` contract. */
+export function readSessionPrincipal(hostGlobal?: unknown): CordisXSessionPrincipalV1 | undefined {
+  const target = hostGlobal ?? (typeof window !== 'undefined' ? window : globalThis)
+  if (!target || (typeof target !== 'object' && typeof target !== 'function')) return undefined
+  let raw: unknown
+  try {
+    raw = Reflect.get(target as object, PRINCIPAL_GLOBAL_KEY)
+  } catch {
+    return undefined
+  }
+  if (!isRecord(raw)) return undefined
+  const mode = typeof raw.mode === 'string' && VALID_MODES.has(raw.mode)
+    ? raw.mode as CordisXSessionPrincipalV1['mode']
+    : undefined
+  if (!mode) return undefined
+  const shareId = readNonEmptyString(raw.shareId)
+  const scope = parseScope(raw.scope)
+  const account = parseAccount(raw.account)
+  return {
+    mode,
+    canManageShares: raw.canManageShares === true,
+    ...(shareId ? { shareId } : {}),
+    ...(scope ? { scope } : {}),
+    ...(account ? { account } : {}),
+  }
+}
+
+export function isGuestReadOnlyPrincipal(principal?: CordisXSessionPrincipalV1): boolean {
+  return principal?.mode === 'guest-readonly'
+}
+
+export function canManageSessionShares(principal?: CordisXSessionPrincipalV1): boolean {
+  return principal?.canManageShares === true
+}
+
+export function resolveGuestScopeRef(principal?: CordisXSessionPrincipalV1): Ref | undefined {
+  if (!isGuestReadOnlyPrincipal(principal) || !principal?.scope) return undefined
+  return {
+    providerId: principal.scope.providerId,
+    remoteSessionId: principal.scope.remoteSessionId,
+  }
+}
+
+export function isLoopbackOrigin(origin: string | null | undefined, fallbackHref?: string): boolean {
+  const candidate = origin?.trim() || fallbackHref?.trim()
+    || (typeof window !== 'undefined' ? window.location.href : '')
+  if (!candidate) return true
+  try {
+    const parsed = new URL(candidate)
+    const host = parsed.hostname.toLowerCase()
+    return LOOPBACK_HOSTNAMES.has(host) || host.endsWith('.localhost')
+  } catch {
+    return true
+  }
+}
+
+function parseShareRecord(raw: unknown): ShareRecordPublic | undefined {
+  if (!isRecord(raw)) return undefined
+  const shareId = readNonEmptyString(raw.shareId)
+  const providerId = readNonEmptyString(raw.providerId)
+  const remoteSessionId = readNonEmptyString(raw.remoteSessionId)
+  const createdAt = readNonEmptyString(raw.createdAt)
+  if (!shareId || !providerId || !remoteSessionId || !createdAt) return undefined
+  const title = readNonEmptyString(raw.title)
+  const expiresAt = typeof raw.expiresAt === 'string' ? raw.expiresAt : raw.expiresAt === null ? null : undefined
+  const revokedAt = typeof raw.revokedAt === 'string' ? raw.revokedAt : raw.revokedAt === null ? null : undefined
+  return {
+    shareId,
+    providerId,
+    remoteSessionId,
+    ...(title ? { title } : {}),
+    createdAt,
+    ...(expiresAt !== undefined ? { expiresAt } : {}),
+    ...(revokedAt !== undefined ? { revokedAt } : {}),
+    allowLiveStream: raw.allowLiveStream === true,
+  }
+}
+
+export function isActiveShareRecord(record: ShareRecordPublic, nowMs = Date.now()): boolean {
+  if (record.revokedAt) return false
+  if (record.expiresAt) {
+    const expMs = Date.parse(record.expiresAt)
+    if (Number.isFinite(expMs) && expMs <= nowMs) return false
+  }
+  return true
+}
+
+type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+
+async function readErrorMessage(res: Response): Promise<string> {
+  try {
+    const data = await res.json() as Record<string, unknown>
+    const msg = readNonEmptyString(data.message) ?? readNonEmptyString(data.error)
+    if (msg) return msg
+  } catch {
+    /* Fall back to HTTP status text. */
+  }
+  return `HTTP ${res.status}`
+}
+
+export async function listSessionShares(
+  ref: Ref,
+  fetchFn: FetchLike = fetch,
+): Promise<ListSharesResponse> {
+  const params = new URLSearchParams({
+    providerId: ref.providerId,
+    remoteSessionId: ref.remoteSessionId,
+  })
+  const res = await fetchFn(`/api/shares?${params.toString()}`, {
+    method: 'GET',
+    credentials: 'same-origin',
+    headers: { Accept: 'application/json' },
+  })
+  if (!res.ok) throw new Error(await readErrorMessage(res))
+  const body = await res.json() as Record<string, unknown>
+  const rawShares = Array.isArray(body.shares) ? body.shares : []
+  const shares = rawShares
+    .map(parseShareRecord)
+    .filter((item): item is ShareRecordPublic => item !== undefined)
+  const publicOrigin = typeof body.publicOrigin === 'string' && body.publicOrigin.trim()
+    ? body.publicOrigin.trim()
+    : null
+  return { shares, publicOrigin }
+}
+
+export async function createSessionShare(
+  input: CreateShareRequest,
+  fetchFn: FetchLike = fetch,
+): Promise<CreateShareResponse> {
+  const res = await fetchFn('/api/shares', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(input),
+  })
+  if (!res.ok) throw new Error(await readErrorMessage(res))
+  const body = await res.json() as Record<string, unknown>
+  const share = parseShareRecord(body.share)
+  const url = readNonEmptyString(body.url)
+  if (!share || !url) throw new Error('Invalid share response')
+  return { share, url }
+}
+
+export async function revokeSessionShare(
+  shareId: string,
+  fetchFn: FetchLike = fetch,
+): Promise<RevokeShareResponse> {
+  const res = await fetchFn(`/api/shares/${encodeURIComponent(shareId)}`, {
+    method: 'DELETE',
+    credentials: 'same-origin',
+    headers: { Accept: 'application/json' },
+  })
+  if (!res.ok) throw new Error(await readErrorMessage(res))
+  const body = await res.json() as Record<string, unknown>
+  return {
+    revoked: true,
+    shareId: readNonEmptyString(body.shareId) ?? shareId,
+  }
+}

@@ -1,0 +1,441 @@
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import test from 'node:test'
+import './source-imports.mjs'
+
+const CORDISX_UI_TEST_SHIM = `
+import React from 'react'
+const el = (tag, extra = {}) => ({ children, ...props }) => React.createElement(tag, { ...extra, ...props }, children)
+export const Button = el('button', { type: 'button' })
+export const Icon = ({ name, className, ...rest }) => React.createElement('span', { className, 'data-icon': name, ...rest })
+export const StatusBadge = el('span')
+export const BrandIcon = el('span')
+export const SearchableMenu = el('div')
+export const ReasoningSlider = el('div')
+export const SessionExecutionPolicyControl = el('div')
+export const WorkspaceColumns = undefined
+export const MarkdownEditor = el('textarea')
+export const MarkdownViewer = ({ source }) => React.createElement('div', null, String(source ?? ''))
+export const SearchField = ({ value, placeholder }) => React.createElement('input', { value: value ?? '', placeholder, readOnly: true })
+export const Dialog = ({ open, children }) => (open ? React.createElement('div', { role: 'dialog' }, children) : null)
+export const Popover = ({ open, trigger, content, role, 'aria-label': ariaLabel, className }) => React.createElement(
+  'div',
+  { className: 'cx-menu-anchor' },
+  trigger,
+  open ? React.createElement('div', { className, role, 'aria-label': ariaLabel }, content) : null,
+)
+`
+
+registerHooks({
+  load(url, context, nextLoad) {
+    if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true }
+    if (url.endsWith('/cordisx/dist/src/ui.js')) {
+      return { format: 'module', source: CORDISX_UI_TEST_SHIM, shortCircuit: true }
+    }
+    return nextLoad(url, context)
+  },
+})
+
+const React = await import('cordisx/react')
+const { renderToStaticMarkup } = await import('react-dom/server')
+const { messages } = await import('../src/locales.ts')
+const {
+  canManageSessionShares,
+  createSessionShare,
+  isActiveShareRecord,
+  isGuestReadOnlyPrincipal,
+  isLoopbackOrigin,
+  listSessionShares,
+  readSessionPrincipal,
+  resolveGuestScopeRef,
+  revokeSessionShare,
+} = await import('../src/session-principal.ts')
+const { formatShareExpiry } = await import('../src/session-share-popover.tsx')
+const { ChatHeader } = await import('../src/chat-header.tsx')
+const { MessageActionBar } = await import('../src/message-action-bar.tsx')
+const { buildMessageContextMenuItems } = await import('../src/chat-context-menu-builders.tsx')
+const { OverviewPage } = await import('../src/overview-page.tsx')
+const { GuestChatPane } = await import('../src/guest-chat-pane.tsx')
+
+const zhDict = messages(0)
+const enDict = messages(1)
+const tZh = key => zhDict[key] ?? key
+const tEn = key => enDict[key] ?? key
+
+const SESSION_REF = { providerId: 'openai', remoteSessionId: 'sess-share-01' }
+const SAMPLE_CHAT = {
+  ref: SESSION_REF,
+  title: 'Architecture Review: Auth & Share Links',
+  state: 'active',
+  model: { providerId: 'openai', modelId: 'gpt-5.4' },
+  hostId: 'codex-local',
+  turns: [
+    {
+      id: 'turn-1',
+      state: 'completed',
+      items: [
+        { id: 'u-1', kind: 'user-message', text: 'Summarize the guest share security boundaries.' },
+        {
+          id: 'a-1',
+          kind: 'assistant-message',
+          text: 'Guest links are scoped to a single session.\n\n```ts\nconst ok = true\n```',
+        },
+      ],
+    },
+  ],
+}
+
+test('session-principal parses owner/member/guest-readonly contracts and validates loopback origins', () => {
+  assert.equal(readSessionPrincipal({}), undefined)
+  assert.equal(readSessionPrincipal({ __cordisxSessionPrincipalV1: { mode: 'invalid' } }), undefined)
+
+  const owner = readSessionPrincipal({
+    __cordisxSessionPrincipalV1: {
+      mode: 'owner',
+      canManageShares: true,
+      account: { accountId: 'acc-1', role: 'admin', displayName: 'Alice' },
+    },
+  })
+  assert.equal(owner?.mode, 'owner')
+  assert.equal(canManageSessionShares(owner), true)
+  assert.equal(isGuestReadOnlyPrincipal(owner), false)
+  assert.equal(resolveGuestScopeRef(owner), undefined)
+
+  const guest = readSessionPrincipal({
+    __cordisxSessionPrincipalV1: {
+      mode: 'guest-readonly',
+      canManageShares: false,
+      shareId: 'sh-123',
+      scope: { providerId: 'openai', remoteSessionId: 'sess-share-01', allowLiveStream: true },
+    },
+  })
+  assert.equal(isGuestReadOnlyPrincipal(guest), true)
+  assert.equal(canManageSessionShares(guest), false)
+  assert.deepEqual(resolveGuestScopeRef(guest), SESSION_REF)
+
+  assert.equal(isLoopbackOrigin(null, 'http://127.0.0.1:4310/chat'), true)
+  assert.equal(isLoopbackOrigin('http://localhost:4310'), true)
+  assert.equal(isLoopbackOrigin('https://cordisx.example.com'), false)
+
+  const now = Date.parse('2026-12-13T12:00:00Z')
+  assert.equal(
+    isActiveShareRecord({
+      shareId: 'sh-1',
+      providerId: 'openai',
+      remoteSessionId: 'sess-share-01',
+      createdAt: '2026-12-13T10:00:00Z',
+      expiresAt: '2026-12-20T10:00:00Z',
+      revokedAt: null,
+      allowLiveStream: true,
+    }, now),
+    true,
+  )
+  assert.equal(
+    isActiveShareRecord({
+      shareId: 'sh-2',
+      providerId: 'openai',
+      remoteSessionId: 'sess-share-01',
+      createdAt: '2026-12-13T10:00:00Z',
+      expiresAt: null,
+      revokedAt: '2026-12-13T11:00:00Z',
+      allowLiveStream: false,
+    }, now),
+    false,
+  )
+  assert.equal(
+    isActiveShareRecord({
+      shareId: 'sh-3',
+      providerId: 'openai',
+      remoteSessionId: 'sess-share-01',
+      createdAt: '2026-12-10T10:00:00Z',
+      expiresAt: '2026-12-12T10:00:00Z',
+      revokedAt: null,
+      allowLiveStream: true,
+    }, now),
+    false,
+  )
+})
+
+test('share API helpers call GET / POST / DELETE /api/shares with exact Host contract', async () => {
+  const calls = []
+  const fakeFetch = async (url, init) => {
+    calls.push({ url: String(url), method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : undefined })
+    if (init?.method === 'GET') {
+      return new Response(
+        JSON.stringify({
+          shares: [{
+            shareId: 'sh-existing',
+            providerId: 'openai',
+            remoteSessionId: 'sess-share-01',
+            createdAt: '2026-12-13T08:00:00Z',
+            expiresAt: '2026-12-20T08:00:00Z',
+            revokedAt: null,
+            allowLiveStream: true,
+          }],
+          publicOrigin: 'http://127.0.0.1:4310',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }
+    if (init?.method === 'POST') {
+      return new Response(
+        JSON.stringify({
+          share: {
+            shareId: 'sh-created',
+            providerId: 'openai',
+            remoteSessionId: 'sess-share-01',
+            title: 'Architecture Review',
+            createdAt: '2026-12-13T12:00:00Z',
+            expiresAt: null,
+            revokedAt: null,
+            allowLiveStream: false,
+          },
+          url: 'https://cordisx.example.com/s/sh-created',
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } },
+      )
+    }
+    if (init?.method === 'DELETE') {
+      return new Response(
+        JSON.stringify({ revoked: true, shareId: 'sh-created' }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }
+    return new Response('Not found', { status: 404 })
+  }
+
+  const listed = await listSessionShares(SESSION_REF, fakeFetch)
+  assert.equal(listed.shares.length, 1)
+  assert.equal(listed.shares[0].shareId, 'sh-existing')
+  assert.equal(listed.publicOrigin, 'http://127.0.0.1:4310')
+
+  const created = await createSessionShare(
+    {
+      providerId: SESSION_REF.providerId,
+      remoteSessionId: SESSION_REF.remoteSessionId,
+      title: 'Architecture Review',
+      ttlSeconds: null,
+      allowLiveStream: false,
+    },
+    fakeFetch,
+  )
+  assert.equal(created.url, 'https://cordisx.example.com/s/sh-created')
+  assert.equal(created.share.allowLiveStream, false)
+
+  const revoked = await revokeSessionShare('sh-created', fakeFetch)
+  assert.deepEqual(revoked, { revoked: true, shareId: 'sh-created' })
+
+  assert.equal(calls[0].url, '/api/shares?providerId=openai&remoteSessionId=sess-share-01')
+  assert.equal(calls[1].url, '/api/shares')
+  assert.deepEqual(calls[1].body, {
+    providerId: 'openai',
+    remoteSessionId: 'sess-share-01',
+    title: 'Architecture Review',
+    ttlSeconds: null,
+    allowLiveStream: false,
+  })
+  assert.equal(calls[2].url, '/api/shares/sh-created')
+  assert.equal(calls[2].method, 'DELETE')
+})
+
+test('formatShareExpiry formats never, days, hours, and soon in ZH and EN', () => {
+  const now = Date.parse('2026-12-13T12:00:00Z')
+  assert.equal(formatShareExpiry(null, tZh, now), '永不过期')
+  assert.equal(formatShareExpiry(null, tEn, now), 'Never expires')
+  assert.equal(formatShareExpiry('2026-12-20T12:00:00Z', tZh, now), '剩余 7 天')
+  assert.equal(formatShareExpiry('2026-12-13T18:00:00Z', tZh, now), '剩余 6 小时')
+  assert.equal(formatShareExpiry('2026-12-13T12:30:00Z', tZh, now), '即将过期')
+})
+
+test('ChatHeader switches between Share popover (canManageShares=true) and legacy one-click copy-link fallback (canManageShares=false)', () => {
+  const baseProps = {
+    t: tZh,
+    platform: {},
+    target: SESSION_REF,
+    chat: SAMPLE_CHAT,
+    supportedCapabilities: [],
+    creationUnverified: false,
+    hasOutstanding: false,
+    busy: false,
+    feedback: '',
+    resolveSessionLink: async () => 'http://127.0.0.1:4310/sessions/openai/sess-share-01',
+    work: async () => {},
+    read: async () => SAMPLE_CHAT,
+    live: () => true,
+    onFeedback: () => {},
+    onError: () => {},
+    onToggleTrace: () => {},
+  }
+
+  const ownerHtml = renderToStaticMarkup(
+    React.createElement(ChatHeader, { ...baseProps, canManageShares: true }),
+  )
+  assert.match(ownerHtml, /data-header-action="copy-link"/)
+  assert.match(ownerHtml, /data-share-popover="true"/)
+  assert.match(ownerHtml, /aria-haspopup="dialog"/)
+
+  const fallbackHtml = renderToStaticMarkup(
+    React.createElement(ChatHeader, { ...baseProps, canManageShares: false }),
+  )
+  assert.match(fallbackHtml, /data-header-action="copy-link"/)
+  assert.doesNotMatch(fallbackHtml, /data-share-popover="true"/)
+  assert.doesNotMatch(fallbackHtml, /aria-haspopup="dialog"/)
+})
+
+test('ChatHeader readOnly mode renders 只读分享 badge and Trace toggle while hiding all owner/write controls', () => {
+  const html = renderToStaticMarkup(
+    React.createElement(ChatHeader, {
+      t: tZh,
+      platform: {},
+      target: SESSION_REF,
+      chat: SAMPLE_CHAT,
+      supportedCapabilities: ['tasks.control'],
+      creationUnverified: false,
+      hasOutstanding: false,
+      busy: false,
+      feedback: '',
+      onExpandList: () => {},
+      onBack: () => {},
+      resolveSessionLink: async () => 'http://127.0.0.1:4310/sessions/openai/sess-share-01',
+      onTogglePin: () => {},
+      work: async () => {},
+      read: async () => SAMPLE_CHAT,
+      live: () => true,
+      onFeedback: () => {},
+      onError: () => {},
+      onToggleTrace: () => {},
+      readOnly: true,
+      canManageShares: true,
+    }),
+  )
+
+  assert.match(html, /data-guest-readonly="true"/)
+  assert.match(html, /data-guest-readonly-badge="true"/)
+  assert.match(html, /只读分享/)
+  assert.match(html, /data-header-action="trace"/)
+  assert.doesNotMatch(html, /cx-expand-list-btn/)
+  assert.doesNotMatch(html, /cx-back-btn/)
+  assert.doesNotMatch(html, /data-header-action="pin"/)
+  assert.doesNotMatch(html, /data-header-action="copy-link"/)
+  assert.doesNotMatch(html, /data-header-action="more"/)
+})
+
+test('MessageActionBar and context menu in read-only mode keep Copy, Copy code, and Trace while hiding Quote/Comment/Edit/Multi-select', () => {
+  const barHtml = renderToStaticMarkup(
+    React.createElement(MessageActionBar, {
+      t: tZh,
+      body: 'Here is code:\n\n```js\nconsole.log(1)\n```',
+      role: 'assistant-message',
+      disabled: false,
+      onCopy: () => {},
+      onViewInTrace: () => {},
+    }),
+  )
+  assert.match(barHtml, /复制 \(助手\)/)
+  assert.match(barHtml, /更多操作 \(助手\)/)
+  assert.doesNotMatch(barHtml, /引用/)
+  assert.doesNotMatch(barHtml, /批注/)
+  assert.doesNotMatch(barHtml, /编辑并重发/)
+
+  const menuItems = buildMessageContextMenuItems({
+    t: tZh,
+    sessionRef: SESSION_REF,
+    turnId: 'turn-1',
+    itemId: 'a-1',
+    role: 'assistant-message',
+    body: 'Here is code:\n\n```js\nconsole.log(1)\n```',
+    markdownBody: 'Here is code:\n\n```js\nconsole.log(1)\n```',
+    busy: false,
+    onCopy: () => {},
+    onClearSelection: () => {},
+    onInspectTurnInTrace: () => {},
+  })
+  const ids = menuItems.map(item => item.id)
+  assert.deepEqual(ids, ['copy', 'copy-markdown', 'copy-code', 'view-in-trace'])
+})
+
+test('OverviewPage in guest-readonly mode renders GuestChatPane without sidebar, composer, or owner catalog/model/write calls', () => {
+  const prevPrincipal = globalThis.__cordisxSessionPrincipalV1
+  const forbiddenCalls = []
+  const fakePlatform = {
+    status: () => ({ mode: 'ready', hostId: 'guest-host', supportedCapabilities: ['tasks.content.read'] }),
+    models: {
+      list: async () => {
+        forbiddenCalls.push('models.list')
+        return { ok: false, error: { code: 'permission-denied' } }
+      },
+    },
+    tasks: {
+      list: async () => {
+        forbiddenCalls.push('tasks.list')
+        return { ok: false, error: { code: 'permission-denied' } }
+      },
+      read: async () => ({ ok: true, value: SAMPLE_CHAT }),
+      control: async () => {
+        forbiddenCalls.push('tasks.control')
+        return { ok: false, error: { code: 'permission-denied' } }
+      },
+      create: async () => {
+        forbiddenCalls.push('tasks.create')
+        return { ok: false, error: { code: 'permission-denied' } }
+      },
+    },
+    turns: {
+      submit: async () => {
+        forbiddenCalls.push('turns.submit')
+        return { ok: false, error: { code: 'permission-denied' } }
+      },
+    },
+  }
+  const fakeDocuments = {
+    open: async () => {
+      forbiddenCalls.push('documents.open')
+      throw new Error('forbidden')
+    },
+  }
+
+  try {
+    globalThis.__cordisxSessionPrincipalV1 = {
+      mode: 'guest-readonly',
+      canManageShares: false,
+      shareId: 'sh-guest-01',
+      scope: {
+        providerId: SESSION_REF.providerId,
+        remoteSessionId: SESSION_REF.remoteSessionId,
+        allowLiveStream: false,
+      },
+    }
+
+    const html = renderToStaticMarkup(
+      React.createElement(OverviewPage, {
+        t: tZh,
+        platform: fakePlatform,
+        documents: fakeDocuments,
+        embedded: true,
+      }),
+    )
+
+    assert.match(html, /data-guest-readonly="true"/)
+    assert.match(html, /cx-chat-pane/)
+    assert.match(html, /只读分享/)
+    assert.doesNotMatch(html, /cx-chat-list/)
+    assert.doesNotMatch(html, /cx-composer-dock/)
+    assert.doesNotMatch(html, /cx-composer-box/)
+    assert.doesNotMatch(html, /cx-empty-pane/)
+    assert.deepEqual(forbiddenCalls, [])
+
+    const guestHtml = renderToStaticMarkup(
+      React.createElement(GuestChatPane, {
+        t: tEn,
+        platform: fakePlatform,
+        target: SESSION_REF,
+        allowLiveStream: false,
+      }),
+    )
+    assert.match(guestHtml, /Read-only share/)
+    assert.doesNotMatch(guestHtml, /cx-composer-dock/)
+  } finally {
+    if (prevPrincipal === undefined) delete globalThis.__cordisxSessionPrincipalV1
+    else globalThis.__cordisxSessionPrincipalV1 = prevPrincipal
+  }
+})

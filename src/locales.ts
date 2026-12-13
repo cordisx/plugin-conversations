@@ -7,6 +7,7 @@ import { mentionStrings } from './locales-mentions.js'
 import { modelPickerStrings } from './locales-model-picker.js'
 import { multiSelectStrings } from './locales-multiselect.js'
 import { organizationStrings } from './locales-organization.js'
+import { shareStrings } from './locales-share.js'
 import { skillStrings } from './locales-skills.js'
 import { timestampStrings } from './locales-timestamp.js'
 import { toolPresentationStrings } from './locales-tool-presentation.js'
@@ -24,6 +25,7 @@ const strings = {
   ...mentionStrings,
   ...modelPickerStrings,
   ...multiSelectStrings,
+  ...shareStrings,
   ...skillStrings,
   ...timestampStrings,
   ...toolPresentationStrings,

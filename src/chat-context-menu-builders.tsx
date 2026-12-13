@@ -36,12 +36,12 @@ export type MessageContextMenuInput = {
   readonly selectedAnchor?: ResolvedSelectionAnchor
   readonly busy: boolean
   readonly onCopy: (text: string) => void
-  readonly onQuote: (input: {
+  readonly onQuote?: (input: {
     readonly excerpt: string
     readonly role: 'user-message' | 'assistant-message'
     readonly originSummary?: string
   }) => void
-  readonly onComment: (target: MessageCommentTarget) => void
+  readonly onComment?: (target: MessageCommentTarget) => void
   readonly onClearSelection: () => void
   readonly onEditAsDraft?: (candidate: HistoricalDraftCandidate) => void
   readonly onEnterMultiSelect?: (itemId: string) => void
@@ -85,40 +85,44 @@ export function buildMessageContextMenuItems(input: MessageContextMenuInput): re
         icon: <CopyIcon />,
         onSelect: () => onCopy(excerpt),
       },
-      {
-        id: 'quote-selection',
-        label: t('message.quote.selection'),
-        icon: <QuoteIcon />,
-        disabled: busy,
-        onSelect: () => {
-          onQuote({ excerpt, role, originSummary })
-          onClearSelection()
-        },
-      },
-      {
-        id: 'comment-selection',
-        label: t('message.comment.selection'),
-        icon: <CommentIcon />,
-        disabled: busy,
-        onSelect: () => {
-          onComment({
-            sessionRef,
-            turnId,
-            itemId,
-            role,
-            excerpt,
-            ...(originSummary ? { originSummary } : {}),
-            ...(anchor?.startOffset !== undefined && anchor.endOffset !== undefined
-              ? { startOffset: anchor.startOffset, endOffset: anchor.endOffset }
-              : {}),
-            ...(anchor?.occurrenceIndex !== undefined && anchor.occurrenceCount !== undefined
-              ? { occurrenceIndex: anchor.occurrenceIndex, occurrenceCount: anchor.occurrenceCount }
-              : {}),
-            ...(anchor?.occurrenceContext ? { occurrenceContext: anchor.occurrenceContext } : {}),
-          })
-          onClearSelection()
-        },
-      },
+      ...(onQuote
+        ? [{
+          id: 'quote-selection',
+          label: t('message.quote.selection'),
+          icon: <QuoteIcon />,
+          disabled: busy,
+          onSelect: () => {
+            onQuote({ excerpt, role, originSummary })
+            onClearSelection()
+          },
+        }]
+        : []),
+      ...(onComment
+        ? [{
+          id: 'comment-selection',
+          label: t('message.comment.selection'),
+          icon: <CommentIcon />,
+          disabled: busy,
+          onSelect: () => {
+            onComment({
+              sessionRef,
+              turnId,
+              itemId,
+              role,
+              excerpt,
+              ...(originSummary ? { originSummary } : {}),
+              ...(anchor?.startOffset !== undefined && anchor.endOffset !== undefined
+                ? { startOffset: anchor.startOffset, endOffset: anchor.endOffset }
+                : {}),
+              ...(anchor?.occurrenceIndex !== undefined && anchor.occurrenceCount !== undefined
+                ? { occurrenceIndex: anchor.occurrenceIndex, occurrenceCount: anchor.occurrenceCount }
+                : {}),
+              ...(anchor?.occurrenceContext ? { occurrenceContext: anchor.occurrenceContext } : {}),
+            })
+            onClearSelection()
+          },
+        }]
+        : []),
     )
   }
 
@@ -144,30 +148,34 @@ export function buildMessageContextMenuItems(input: MessageContextMenuInput): re
         onSelect: () => onCopy(codeBlocks.join('\n\n')),
       }]
       : []),
-    {
-      id: 'quote',
-      label: t('message.quote'),
-      icon: <QuoteIcon />,
-      disabled: busy,
-      onSelect: () => onQuote({ excerpt: body, role, originSummary }),
-    },
-    {
-      id: 'comment',
-      label: t('message.comment'),
-      icon: <CommentIcon />,
-      disabled: busy,
-      onSelect: () =>
-        onComment(
-          buildWholeMessageAnnotationTarget({
-            sessionRef,
-            turnId,
-            itemId,
-            role,
-            body,
-            ...(originSummary ? { originSummary } : {}),
-          }),
-        ),
-    },
+    ...(onQuote
+      ? [{
+        id: 'quote',
+        label: t('message.quote'),
+        icon: <QuoteIcon />,
+        disabled: busy,
+        onSelect: () => onQuote({ excerpt: body, role, originSummary }),
+      }]
+      : []),
+    ...(onComment
+      ? [{
+        id: 'comment',
+        label: t('message.comment'),
+        icon: <CommentIcon />,
+        disabled: busy,
+        onSelect: () =>
+          onComment(
+            buildWholeMessageAnnotationTarget({
+              sessionRef,
+              turnId,
+              itemId,
+              role,
+              body,
+              ...(originSummary ? { originSummary } : {}),
+            }),
+          ),
+      }]
+      : []),
     ...(draftCandidate && onEditAsDraft
       ? [{
         id: 'edit-draft',
@@ -209,7 +217,7 @@ export type ActivityContextMenuBuilderInput = {
   readonly onToggleKeepToolUnfolded?: (toolName: string) => void
   readonly onOpenFoldingRules?: () => void
   readonly onCopy: (text: string) => void
-  readonly onQuote: (input: {
+  readonly onQuote?: (input: {
     readonly excerpt: string
     readonly role: 'user-message' | 'assistant-message'
     readonly originSummary?: string
@@ -294,18 +302,20 @@ export function buildActivityContextMenuItems(
         icon: <MarkdownIcon />,
         onSelect: () => onCopy(parts.fullText),
       },
-      {
-        id: 'quote-step',
-        label: t('activity.quote'),
-        icon: <QuoteIcon />,
-        disabled: busy,
-        onSelect: () =>
-          onQuote({
-            excerpt: parts.fullText,
-            role: 'assistant-message',
-            originSummary: projection.name ?? projection.kind,
-          }),
-      },
+      ...(onQuote
+        ? [{
+          id: 'quote-step',
+          label: t('activity.quote'),
+          icon: <QuoteIcon />,
+          disabled: busy,
+          onSelect: () =>
+            onQuote({
+              excerpt: parts.fullText,
+              role: 'assistant-message',
+              originSummary: projection.name ?? projection.kind,
+            }),
+        }]
+        : []),
     )
     if (projection.kind === 'tool') {
       pushToolFoldingActions(projection.name)
@@ -361,18 +371,20 @@ export function buildActivityContextMenuItems(
         icon: <MarkdownIcon />,
         onSelect: () => onCopy(fullSummary),
       },
-      {
-        id: 'quote-step',
-        label: t('activity.quote'),
-        icon: <QuoteIcon />,
-        disabled: busy,
-        onSelect: () =>
-          onQuote({
-            excerpt: fullSummary,
-            role: 'assistant-message',
-            originSummary: request.summaryLabel,
-          }),
-      },
+      ...(onQuote
+        ? [{
+          id: 'quote-step',
+          label: t('activity.quote'),
+          icon: <QuoteIcon />,
+          disabled: busy,
+          onSelect: () =>
+            onQuote({
+              excerpt: fullSummary,
+              role: 'assistant-message',
+              originSummary: request.summaryLabel,
+            }),
+        }]
+        : []),
     )
   }
 

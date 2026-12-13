@@ -89,14 +89,14 @@ type Props = {
   readonly onScrollStickChange: (stickBottom: boolean) => void
   readonly onActiveEntryChange?: (entryId: string | undefined) => void
   readonly onCopyMessage: (text: string) => void
-  readonly onQuoteMessage: (input: {
+  readonly onQuoteMessage?: (input: {
     readonly excerpt: string
     readonly role: 'user-message' | 'assistant-message'
     readonly originSummary?: string
     readonly turnId?: string
     readonly messageId?: string
   }) => void
-  readonly onCommentMessage: (target: MessageCommentTarget) => void
+  readonly onCommentMessage?: (target: MessageCommentTarget) => void
   readonly onAddAnnotation?: (target: MessageCommentTarget, comment: string) => string | undefined
   readonly onEditAsDraft?: (candidate: HistoricalDraftCandidate) => void
   readonly onOpenContinuationPeer?: (peerRef: Ref) => Promise<string | undefined>
@@ -595,11 +595,11 @@ export const ChatTurnList = memo(function ChatTurnList({
   }, [])
   const handleCopyStable = useCallback((text: string) => latestStateRef.current.onCopyMessage(text), [])
   const handleQuoteStable = useCallback(
-    (input: Parameters<Props['onQuoteMessage']>[0]) => latestStateRef.current.onQuoteMessage(input),
+    (input: Parameters<NonNullable<Props['onQuoteMessage']>>[0]) => latestStateRef.current.onQuoteMessage?.(input),
     [],
   )
   const handleCommentStable = useCallback(
-    (target: MessageCommentTarget) => latestStateRef.current.onCommentMessage(target),
+    (target: MessageCommentTarget) => latestStateRef.current.onCommentMessage?.(target),
     [],
   )
   const handleEditAsDraftStable = useCallback(
@@ -768,8 +768,8 @@ export const ChatTurnList = memo(function ChatTurnList({
                           onToggleMultiSelect={handleToggleMultiSelectStable}
                           onEnterMultiSelect={handleEnterMultiSelectStable}
                           onCopyMessage={handleCopyStable}
-                          onQuoteMessage={handleQuoteStable}
-                          onCommentMessage={handleCommentStable}
+                          onQuoteMessage={onQuoteMessage ? handleQuoteStable : undefined}
+                          onCommentMessage={onCommentMessage ? handleCommentStable : undefined}
                           onEditAsDraft={onEditAsDraft ? handleEditAsDraftStable : undefined}
                           delegatedSessionLookup={delegatedSessionLookup}
                           onOpenSession={onOpenSession ? handleOpenSessionStable : undefined}
@@ -830,11 +830,13 @@ export const ChatTurnList = memo(function ChatTurnList({
           barRef={selectionBarRef}
           onCopy={onCopyMessage}
           onQuote={onQuoteMessage}
-          onAddAnnotation={(target, comment) => {
-            if (onAddAnnotation) return onAddAnnotation(target, comment)
-            onCommentMessage(target)
-            return undefined
-          }}
+          onAddAnnotation={onAddAnnotation || onCommentMessage
+            ? (target, comment) => {
+              if (onAddAnnotation) return onAddAnnotation(target, comment)
+              onCommentMessage?.(target)
+              return undefined
+            }
+            : undefined}
           onDismiss={() => setSelection(undefined)}
         />
       )}

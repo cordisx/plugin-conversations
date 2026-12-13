@@ -14,6 +14,8 @@ import { TraceAnalyticsIcon } from './message-action-icons.js'
 import { collectAllTags, isSessionPinned, type OrganizationState } from './organization.js'
 import { resolveSessionDisplayTitle } from './prefix.js'
 import { SessionHeaderMenu } from './session-header-menu.js'
+import { canManageSessionShares, readSessionPrincipal } from './session-principal.js'
+import { SessionSharePopover } from './session-share-popover.js'
 import { SessionRuntimeStatusIcon } from './session-status-icon.js'
 import {
   deleteNativeSession,
@@ -61,6 +63,10 @@ type Props = {
   readonly traceIssueCount?: number
   readonly onToggleTrace?: () => void
   readonly onCloseTrace?: () => void
+  readonly readOnly?: boolean
+  readonly canManageShares?: boolean
+  readonly shareFetchFn?: typeof fetch
+  readonly shareWriteClipboard?: (text: string) => Promise<void>
 }
 
 export function ChatHeader({
@@ -97,7 +103,12 @@ export function ChatHeader({
   traceIssueCount = 0,
   onToggleTrace,
   onCloseTrace,
+  readOnly = false,
+  canManageShares,
+  shareFetchFn,
+  shareWriteClipboard,
 }: Props) {
+  const effectiveCanManageShares = !readOnly && (canManageShares ?? canManageSessionShares(readSessionPrincipal()))
   const [safeSessionUrl, setSafeSessionUrl] = useState<string | undefined>(undefined)
   const [linkCopied, setLinkCopied] = useState(false)
   const linkCopiedTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -131,16 +142,16 @@ export function ChatHeader({
     }
   }, [resolveSessionLink, chat?.ref.providerId, chat?.ref.remoteSessionId])
 
-  const handleCopySessionLink = async () => {
-    if (!chat || !resolveSessionLink) return
+  const handleCopySessionLink = async (): Promise<boolean> => {
+    if (!chat || !resolveSessionLink) return false
     try {
       const resolvedUrl = safeSessionUrl ?? validateSameOriginSessionUrl(await resolveSessionLink(chat.ref))
       if (!resolvedUrl) {
         onError(diagnostic(Error('session.link.unavailable'), t))
-        return
+        return false
       }
-      await writeTextToClipboard(resolvedUrl)
-      if (!live()) return
+      await (shareWriteClipboard ?? writeTextToClipboard)(resolvedUrl)
+      if (!live()) return false
       setLinkCopied(true)
       if (linkCopiedTimerRef.current !== undefined) clearTimeout(linkCopiedTimerRef.current)
       linkCopiedTimerRef.current = setTimeout(() => {
@@ -148,8 +159,10 @@ export function ChatHeader({
         if (live()) setLinkCopied(false)
       }, 1800)
       onFeedback(t('session.copied.link'))
+      return true
     } catch (err) {
       if (live()) onError(diagnostic(err, t))
+      return false
     }
   }
   const sessionControlCaps = chat
@@ -230,9 +243,9 @@ export function ChatHeader({
 
   return (
     <div className='cx-chat-top'>
-      <header className='cx-pane-header'>
+      <header className='cx-pane-header' data-guest-readonly={readOnly ? 'true' : undefined}>
         <div className='cx-header-main'>
-          {onExpandList && (
+          {!readOnly && onExpandList && (
             <Button
               variant='ghost'
               presentation='icon'
@@ -245,7 +258,7 @@ export function ChatHeader({
               <Icon name='host:sidebar-expand' className='cx-btn-icon' aria-hidden='true' />
             </Button>
           )}
-          {onBack && (
+          {!readOnly && onBack && (
             <span className='cx-back-wrap'>
               <Button
                 variant='ghost'
@@ -290,14 +303,19 @@ export function ChatHeader({
               )
               : (
                 <h2 className='cx-pane-title' title={titleText || undefined}>
-                  {titleText || t('sessions')}
+                  {titleText || (readOnly ? t('guest.readonly.title') : t('sessions'))}
                 </h2>
               )}
+            {readOnly && (
+              <span className='cx-header-readonly-badge' data-guest-readonly-badge='true'>
+                {t('guest.readonly.badge')}
+              </span>
+            )}
           </div>
         </div>
         {chat && (
           <div className='cx-header-actions'>
-            {archiveSupport.canRestore && (
+            {!readOnly && archiveSupport.canRestore && (
               <Button
                 variant='ghost'
                 presentation='icon'
@@ -310,7 +328,7 @@ export function ChatHeader({
                 <Icon name='reset' className='cx-btn-icon' aria-hidden='true' />
               </Button>
             )}
-            {onTogglePin && (
+            {!readOnly && onTogglePin && (
               <Button
                 variant='ghost'
                 presentation='icon'
@@ -325,22 +343,38 @@ export function ChatHeader({
                 <Icon name={isPinned ? 'host:pinned' : 'host:pin'} className='cx-btn-icon' aria-hidden='true' />
               </Button>
             )}
-            {resolveSessionLink && (
-              <Button
-                variant='ghost'
-                presentation='icon'
-                className='cx-header-quick-btn'
-                data-header-action='copy-link'
-                data-copied={linkCopied ? 'true' : undefined}
-                aria-label={linkCopied ? t('session.copied.link.short') : t('session.copy.link')}
-                title={linkCopied ? t('session.copied.link.short') : t('session.copy.link')}
-                onClick={() => void handleCopySessionLink()}
-              >
-                {linkCopied
-                  ? <SelectedCheck />
-                  : <Icon name='host:link' className='cx-btn-icon' aria-hidden='true' />}
-              </Button>
-            )}
+            {!readOnly && (effectiveCanManageShares
+              ? (
+                <SessionSharePopover
+                  t={t}
+                  sessionRef={chat.ref}
+                  sessionTitle={titleText || undefined}
+                  hasInternalLink={Boolean(resolveSessionLink)}
+                  onCopyInternalLink={resolveSessionLink ? handleCopySessionLink : undefined}
+                  live={live}
+                  onFeedback={onFeedback}
+                  fetchFn={shareFetchFn}
+                  writeClipboard={shareWriteClipboard}
+                />
+              )
+              : resolveSessionLink
+              ? (
+                <Button
+                  variant='ghost'
+                  presentation='icon'
+                  className='cx-header-quick-btn'
+                  data-header-action='copy-link'
+                  data-copied={linkCopied ? 'true' : undefined}
+                  aria-label={linkCopied ? t('session.copied.link.short') : t('session.copy.link')}
+                  title={linkCopied ? t('session.copied.link.short') : t('session.copy.link')}
+                  onClick={() => void handleCopySessionLink()}
+                >
+                  {linkCopied
+                    ? <SelectedCheck />
+                    : <Icon name='host:link' className='cx-btn-icon' aria-hidden='true' />}
+                </Button>
+              )
+              : null)}
             {onToggleTrace && (
               <Button
                 variant='ghost'
@@ -360,31 +394,33 @@ export function ChatHeader({
                 </span>
               </Button>
             )}
-            <SessionHeaderMenu
-              t={t}
-              chat={chat}
-              capabilities={sessionControlCaps}
-              localArchiveAction={localArchiveAction}
-              customTitle={customTitle}
-              groups={org?.groups ?? []}
-              currentGroupId={targetOrg?.groupId ?? null}
-              tags={targetOrg?.tags ?? []}
-              allTags={allTags}
-              busy={busy}
-              onSetCustomTitle={onSetCustomTitle ? next => onSetCustomTitle(chat.ref, next) : undefined}
-              onSetGroup={onSetSessionGroup ? groupId => onSetSessionGroup(chat.ref, groupId) : undefined}
-              onCreateGroupAndMove={onCreateGroupAndMove
-                ? name => onCreateGroupAndMove(name, chat.ref)
-                : undefined}
-              onSetTags={onSetSessionTags ? nextTags => onSetSessionTags(chat.ref, nextTags) : undefined}
-              onRenameNative={nextTitle => work(() => runRenameNative(nextTitle))}
-              onFork={() => work(runFork)}
-              onArchive={() => work(runArchive)}
-              onRestore={() => work(runRestore)}
-              onDelete={() => work(runDelete)}
-              onFeedback={onFeedback}
-              onError={err => onError(diagnostic(err, t))}
-            />
+            {!readOnly && (
+              <SessionHeaderMenu
+                t={t}
+                chat={chat}
+                capabilities={sessionControlCaps}
+                localArchiveAction={localArchiveAction}
+                customTitle={customTitle}
+                groups={org?.groups ?? []}
+                currentGroupId={targetOrg?.groupId ?? null}
+                tags={targetOrg?.tags ?? []}
+                allTags={allTags}
+                busy={busy}
+                onSetCustomTitle={onSetCustomTitle ? next => onSetCustomTitle(chat.ref, next) : undefined}
+                onSetGroup={onSetSessionGroup ? groupId => onSetSessionGroup(chat.ref, groupId) : undefined}
+                onCreateGroupAndMove={onCreateGroupAndMove
+                  ? name => onCreateGroupAndMove(name, chat.ref)
+                  : undefined}
+                onSetTags={onSetSessionTags ? nextTags => onSetSessionTags(chat.ref, nextTags) : undefined}
+                onRenameNative={nextTitle => work(() => runRenameNative(nextTitle))}
+                onFork={() => work(runFork)}
+                onArchive={() => work(runArchive)}
+                onRestore={() => work(runRestore)}
+                onDelete={() => work(runDelete)}
+                onFeedback={onFeedback}
+                onError={err => onError(diagnostic(err, t))}
+              />
+            )}
           </div>
         )}
       </header>

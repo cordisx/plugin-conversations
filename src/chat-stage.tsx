@@ -18,7 +18,7 @@ import type { MessageMultiSelectController } from './use-message-multiselect.js'
 
 export type ChatStageProps = {
   readonly t: Copy
-  readonly platform: CordisXPlatform
+  readonly platform?: CordisXPlatform
   readonly chat?: CordisXSessionProjection
   readonly error: string
   readonly historyNotices: readonly ChatHistoryNoticeEntry[]
@@ -48,27 +48,27 @@ export type ChatStageProps = {
   readonly onClearOlderLoadFailure: () => void
   readonly onScrollStickChange: (stickBottom: boolean) => void
   readonly onCopyMessage: (text: string) => void
-  readonly onQuoteMessage: (input: {
+  readonly onQuoteMessage?: (input: {
     readonly excerpt: string
     readonly role: 'user-message' | 'assistant-message'
     readonly originSummary?: string
     readonly turnId?: string
     readonly messageId?: string
   }) => void
-  readonly onCommentMessage: (target: MessageCommentTarget) => void
-  readonly onAddAnnotation: (target: MessageCommentTarget, comment: string) => string | undefined
-  readonly onEditAsDraft: (candidate: HistoricalDraftCandidate) => void
+  readonly onCommentMessage?: (target: MessageCommentTarget) => void
+  readonly onAddAnnotation?: (target: MessageCommentTarget, comment: string) => string | undefined
+  readonly onEditAsDraft?: (candidate: HistoricalDraftCandidate) => void
   readonly onOpenContinuationPeer?: (peerRef: Ref) => Promise<string | undefined>
   readonly delegatedSessionLookup?: DelegatedSessionLookup
   readonly onOpenSession?: (ref: Ref) => Promise<void> | void
   readonly onInspectTurnInTrace: (turnId: string, preferredStepId?: string) => void
   readonly onLocateStepInTrace: (turnId: string, stepId: string) => void
-  readonly onMcpAppMessage: (
+  readonly onMcpAppMessage?: (
     req: McpAppUiMessageRequest,
   ) => Promise<{ readonly isError?: boolean; readonly _meta?: Readonly<Record<string, unknown>> } | void> | void
-  readonly onMcpAppModelContext: (req: McpAppModelContextUpdateRequest) => Promise<void> | void
-  readonly multiSelect: MessageMultiSelectController
-  readonly orderedSelectableIds: readonly string[]
+  readonly onMcpAppModelContext?: (req: McpAppModelContextUpdateRequest) => Promise<void> | void
+  readonly multiSelect?: MessageMultiSelectController
+  readonly orderedSelectableIds?: readonly string[]
 }
 
 /**

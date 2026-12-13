@@ -10,6 +10,8 @@ import {
   transitionRouteViewState,
 } from './conversation-route.js'
 import { ChatPane } from './chat-pane.js'
+import { GuestChatPane } from './guest-chat-pane.js'
+import { isGuestReadOnlyPrincipal, readSessionPrincipal, resolveGuestScopeRef } from './session-principal.js'
 import { buildLiveTurnHandoff, type InitialLiveTurnHandoff } from './chat-pane-types.js'
 import {
   type Draft,
@@ -106,6 +108,7 @@ import './message-history.css'
 import './session-timeline.css'
 import './message-interactions.css'
 import './optimistic-create.css'
+import './session-share-popover.css'
 
 type Props = {
   t: Copy
@@ -120,7 +123,54 @@ type Props = {
   onCreateError?: (message: string) => void
 }
 
-export function OverviewPage({
+export function OverviewPage(props: Props) {
+  const principal = readSessionPrincipal()
+  if (isGuestReadOnlyPrincipal(principal)) {
+    return <GuestReadOnlyOverviewPage {...props} principal={principal} />
+  }
+  return <OwnerOverviewPage {...props} />
+}
+
+function GuestReadOnlyOverviewPage({
+  t,
+  platform,
+  embedded = false,
+  modelProviders,
+  route,
+  principal,
+}: Props & { readonly principal: ReturnType<typeof readSessionPrincipal> }) {
+  const providerIcons = useProviderIcons(modelProviders)
+  const target = resolveGuestScopeRef(principal) ?? (route?.view.kind === 'session' ? route.view.ref : undefined)
+  const allowLiveStream = principal?.scope?.allowLiveStream === true
+  return (
+    <div
+      className='cx-conversations'
+      data-embedded={embedded ? 'true' : undefined}
+      data-guest-readonly='true'
+    >
+      <main className='cx-chat-main'>
+        {target
+          ? (
+            <GuestChatPane
+              t={t}
+              key={key(target)}
+              platform={platform}
+              target={target}
+              allowLiveStream={allowLiveStream}
+              providerIcons={providerIcons}
+            />
+          )
+          : (
+            <section className='cx-empty-pane' data-guest-readonly='true'>
+              <p className='cx-log-empty'>{t('guest.scope.missing')}</p>
+            </section>
+          )}
+      </main>
+    </div>
+  )
+}
+
+function OwnerOverviewPage({
   t,
   platform,
   documents,
