@@ -47,6 +47,13 @@ const {
 } = await import('../src/composer-status-metrics.ts')
 
 const { computeStatusPopoverPosition } = await import('../src/composer-status-popover.tsx')
+const {
+  ComposerStatusContextMenu,
+  SUBMENU_CLOSE_GRACE_MS,
+  computeStatusSubmenuPosition,
+} = await import('../src/composer-status-menu.tsx')
+const { COMPOSER_STATUS_ZONES } = await import('../src/composer-status-layout.ts')
+const { messages } = await import('../src/locales.ts')
 
 const DESCRIPTORS = [
   { id: 'token-rate', defaultZone: 'top-left', defaultOrder: 10 },
@@ -611,4 +618,90 @@ test('plugin-conversations provides conversationsComposerStatusBar on Cordis Con
   assert.equal(ctx.get('conversationsComposerStatusBar'), service)
   assert.equal(ctx.get('conversationsComposerStatusBar').contract, CONVERSATIONS_COMPOSER_STATUS_BAR_CONTRACT_V1)
   service.dispose()
+})
+
+test('ComposerStatusContextMenu keeps primary menu compact behind 显示项目 submenu trigger and computes smart left/right/vertical submenu placement', () => {
+  assert.ok(SUBMENU_CLOSE_GRACE_MS >= 100 && SUBMENU_CLOSE_GRACE_MS <= 200)
+  const dict = messages(0)
+  const t = key => dict[key] ?? key
+  const reconciled = reconcileStatusLayout(DESCRIPTORS, DEFAULT_COMPOSER_STATUS_LAYOUT)
+  const entriesById = new Map([
+    ['token-rate', { id: 'token-rate', label: 'Token 输出速率', defaultZone: 'top-left' }],
+    ['turn-duration', { id: 'turn-duration', label: '本轮耗时', defaultZone: 'top-left' }],
+    ['token-usage', { id: 'token-usage', label: 'Token 用量', defaultZone: 'top-right' }],
+    ['turn-activity', { id: 'turn-activity', label: '会话统计', defaultZone: 'top-right' }],
+    ['workspace', { id: 'workspace', label: '工作区', defaultZone: 'bottom-left' }],
+    ['runtime', { id: 'runtime', label: '运行时', defaultZone: 'bottom-right' }],
+  ])
+
+  const primaryHtml = renderToStaticMarkup(
+    React.createElement(ComposerStatusContextMenu, {
+      menu: { x: 640, y: 420, targetItemId: 'turn-activity', targetZone: 'top-right' },
+      t,
+      locale: 'zh-CN',
+      entriesById,
+      reconciled,
+      availableZones: COMPOSER_STATUS_ZONES,
+      onClose: () => {},
+      onHideItem: () => {},
+      onToggleItem: () => {},
+      onMoveToZone: () => {},
+      onResetLayout: () => {},
+    }),
+  )
+
+  // Primary menu shows target actions + 显示项目 submenu trigger + reset, without flattening status items inline
+  assert.match(primaryHtml, /data-status-menu-action="hide-target"/u)
+  assert.match(primaryHtml, /隐藏「会话统计」/u)
+  assert.match(primaryHtml, /data-status-menu-action="move-top-left"/u)
+  assert.match(primaryHtml, /data-status-menu-action="move-bottom-left"/u)
+  assert.match(primaryHtml, /data-status-menu-action="move-bottom-right"/u)
+  assert.match(primaryHtml, /data-status-menu-action="items-submenu"/u)
+  assert.match(primaryHtml, /aria-haspopup="menu"/u)
+  assert.match(primaryHtml, /aria-expanded="false"/u)
+  assert.match(primaryHtml, /cx-top-status-menu-chevron/u)
+  assert.match(primaryHtml, />显示项目</u)
+  assert.match(primaryHtml, /data-status-menu-action="reset"/u)
+  assert.doesNotMatch(primaryHtml, /data-status-menu-toggle=/u)
+  assert.doesNotMatch(primaryHtml, /data-composer-status-submenu="items"/u)
+
+  // 1. Default right placement when plenty of space on the right
+  const rightPlacement = computeStatusSubmenuPosition({
+    parentMenuRect: { left: 180, right: 390, top: 200, bottom: 380, width: 210, height: 180 },
+    triggerRect: { left: 184, right: 386, top: 310, bottom: 340, width: 202, height: 30 },
+    submenuWidth: 216,
+    submenuHeight: 200,
+    viewportWidth: 1024,
+    viewportHeight: 720,
+  })
+  assert.equal(rightPlacement.side, 'right')
+  assert.equal(rightPlacement.left, 394)
+  assert.equal(rightPlacement.top, 306)
+
+  // 2. Right-side dock item (e.g. 会话统计 near right viewport edge) flips submenu cleanly to the left
+  const leftFlip = computeStatusSubmenuPosition({
+    parentMenuRect: { left: 650, right: 860, top: 200, bottom: 380, width: 210, height: 180 },
+    triggerRect: { left: 654, right: 856, top: 310, bottom: 340, width: 202, height: 30 },
+    submenuWidth: 216,
+    submenuHeight: 200,
+    viewportWidth: 880,
+    viewportHeight: 460,
+  })
+  assert.equal(leftFlip.side, 'left')
+  assert.equal(leftFlip.left, 430)
+  assert.ok(leftFlip.left >= 8 && leftFlip.left + 216 <= 650)
+
+  // 3. Many plugin-contributed items clamp vertically with scrollable max-height inside viewport
+  const tallClamped = computeStatusSubmenuPosition({
+    parentMenuRect: { left: 650, right: 860, top: 260, bottom: 440, width: 210, height: 180 },
+    triggerRect: { left: 654, right: 856, top: 370, bottom: 400, width: 202, height: 30 },
+    submenuWidth: 216,
+    submenuHeight: 860,
+    viewportWidth: 880,
+    viewportHeight: 460,
+  })
+  assert.equal(tallClamped.side, 'left')
+  assert.equal(tallClamped.maxHeight, 320)
+  assert.ok(tallClamped.top >= 8)
+  assert.ok(tallClamped.top + tallClamped.maxHeight + 2 <= 460 - 8)
 })

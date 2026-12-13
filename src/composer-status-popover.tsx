@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'cordisx/react'
+import { OverlayPortal } from './overlay-portal.js'
 import { writeTextToClipboard } from './session-menu-actions.js'
 import './composer-status-popover.css'
 
@@ -103,23 +104,25 @@ export function ComposerStatusHoverPopover({
   if (!active) return null
 
   return (
-    <div
-      ref={cardRef}
-      role='tooltip'
-      className='cx-status-popover'
-      data-composer-status-popover='true'
-      data-popover-item-id={active.itemId}
-      data-placement={pos?.placement ?? 'top'}
-      data-positioned={pos !== null ? 'true' : undefined}
-      style={{
-        left: `${pos?.left ?? 0}px`,
-        top: `${pos?.top ?? 0}px`,
-      }}
-      onMouseEnter={onPointerEnterCard}
-      onMouseLeave={onPointerLeaveCard}
-    >
-      {active.content}
-    </div>
+    <OverlayPortal sourceEl={active.anchorEl}>
+      <div
+        ref={cardRef}
+        role='tooltip'
+        className='cx-status-popover'
+        data-composer-status-popover='true'
+        data-popover-item-id={active.itemId}
+        data-placement={pos?.placement ?? 'top'}
+        data-positioned={pos !== null ? 'true' : undefined}
+        style={{
+          left: `${pos?.left ?? 0}px`,
+          top: `${pos?.top ?? 0}px`,
+        }}
+        onMouseEnter={onPointerEnterCard}
+        onMouseLeave={onPointerLeaveCard}
+      >
+        {active.content}
+      </div>
+    </OverlayPortal>
   )
 }
 
