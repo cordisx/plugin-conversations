@@ -33,8 +33,8 @@ type Props = {
   readonly disabled: boolean
   readonly onCopy: (text: string) => void
   readonly onCopyTimestampText?: (text: string) => Promise<void> | void
-  readonly onQuote: (excerpt: string) => void
-  readonly onComment: (excerpt: string) => void
+  readonly onQuote?: (excerpt: string) => void
+  readonly onComment?: (excerpt: string) => void
   readonly onEditAsDraft?: () => void
   readonly onEnterMultiSelect?: () => void
   readonly onViewInTrace?: () => void
@@ -135,26 +135,30 @@ export function MessageActionBar({
         >
           {copied ? <SelectedCheck /> : <CopyIcon />}
         </button>
-        <button
-          type='button'
-          className='cx-msg-icon-btn'
-          disabled={disabled}
-          aria-label={`${t('message.quote')} (${roleLabel})`}
-          title={t('message.quote')}
-          onClick={() => onQuote(body)}
-        >
-          <QuoteIcon />
-        </button>
-        <button
-          type='button'
-          className='cx-msg-icon-btn'
-          disabled={disabled}
-          aria-label={`${t('message.comment')} (${roleLabel}${originSummary ? ` · ${originSummary}` : ''})`}
-          title={t('message.comment')}
-          onClick={() => onComment(body)}
-        >
-          <CommentIcon />
-        </button>
+        {onQuote && (
+          <button
+            type='button'
+            className='cx-msg-icon-btn'
+            disabled={disabled}
+            aria-label={`${t('message.quote')} (${roleLabel})`}
+            title={t('message.quote')}
+            onClick={() => onQuote(body)}
+          >
+            <QuoteIcon />
+          </button>
+        )}
+        {onComment && (
+          <button
+            type='button'
+            className='cx-msg-icon-btn'
+            disabled={disabled}
+            aria-label={`${t('message.comment')} (${roleLabel}${originSummary ? ` · ${originSummary}` : ''})`}
+            title={t('message.comment')}
+            onClick={() => onComment(body)}
+          >
+            <CommentIcon />
+          </button>
+        )}
         {onEditAsDraft && (
           <button
             type='button'

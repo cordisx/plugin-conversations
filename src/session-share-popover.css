@@ -1,0 +1,419 @@
+/* Owner share popover and guest read-only header badge. */
+
+.cx-share-popover {
+  width: min(352px, calc(100vw - 16px));
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 16%, transparent));
+  border-radius: 12px;
+  background: var(--cx-surface-raised, Canvas);
+  color: var(--cx-text, CanvasText);
+  box-shadow: 0 12px 32px var(--cx-shadow, rgb(0 0 0 / 24%));
+  box-sizing: border-box;
+}
+
+.cx-share-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cx-share-internal-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: start;
+  cursor: pointer;
+}
+
+.cx-share-internal-btn:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+}
+
+.cx-share-internal-btn:focus-visible,
+.cx-share-ttl-chip:focus-visible,
+.cx-share-create-btn:focus-visible,
+.cx-share-copy-mini-btn:focus-visible,
+.cx-share-revoke-btn:focus-visible,
+.cx-share-switch-input:focus-visible + .cx-share-switch-track {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 1px;
+}
+
+.cx-share-internal-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cx-share-internal-icon {
+  font-size: 15px;
+  opacity: 0.85;
+}
+
+.cx-share-copied-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cx-accent, #2563eb) 14%, transparent);
+  color: var(--cx-accent, #2563eb);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.cx-share-divider {
+  height: 1px;
+  margin: 0 4px;
+  background: var(
+    --cx-border,
+    color-mix(in srgb, currentColor 12%, transparent)
+  );
+}
+
+.cx-share-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 6px 4px;
+}
+
+.cx-share-section-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  opacity: 0.68;
+}
+
+.cx-share-ttl-group {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+
+.cx-share-ttl-chip {
+  appearance: none;
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  text-align: center;
+  cursor: pointer;
+  opacity: 0.78;
+}
+
+.cx-share-ttl-chip:hover {
+  opacity: 1;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+
+.cx-share-ttl-chip[data-active="true"] {
+  opacity: 1;
+  font-weight: 600;
+  background: var(--cx-surface-raised, Canvas);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+}
+
+.cx-share-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 0;
+  font-size: 12.5px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.cx-share-toggle-label {
+  min-width: 0;
+  opacity: 0.9;
+}
+
+.cx-share-switch-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.cx-share-switch-input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.cx-share-switch-track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 32px;
+  height: 18px;
+  padding: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 22%, transparent);
+  box-sizing: border-box;
+  transition: background-color 140ms ease;
+}
+
+.cx-share-switch-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--cx-surface-raised, #fff);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 24%);
+  transform: translateX(0);
+  transition: transform 140ms ease;
+}
+
+.cx-share-switch-input:checked + .cx-share-switch-track {
+  background: var(--cx-accent, #2563eb);
+}
+
+.cx-share-switch-input:checked + .cx-share-switch-track .cx-share-switch-thumb {
+  transform: translateX(14px);
+}
+
+.cx-share-create-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--cx-accent, #2563eb);
+  color: var(--cx-accent-contrast, #fff);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cx-share-create-btn:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.cx-share-create-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.cx-share-generated-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-accent, #2563eb) 28%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--cx-accent, #2563eb) 7%, transparent);
+}
+
+.cx-share-generated-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cx-share-url-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.cx-share-copy-mini-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.cx-share-copy-mini-btn:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.cx-share-generated-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--cx-accent, #2563eb);
+}
+
+.cx-share-loopback-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  opacity: 0.66;
+}
+
+.cx-share-error {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--cx-danger, #dc2626) 11%, transparent);
+  color: var(--cx-danger, #dc2626);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.cx-share-empty {
+  margin: 0;
+  padding: 4px 0 2px;
+  font-size: 12px;
+  opacity: 0.6;
+}
+
+.cx-share-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.cx-share-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, currentColor 4%, transparent);
+}
+
+.cx-share-item-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+
+.cx-share-item-time {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.72;
+}
+
+.cx-share-item-sep {
+  opacity: 0.45;
+}
+
+.cx-share-item-expiry {
+  font-weight: 500;
+}
+
+.cx-share-item-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  opacity: 0.82;
+}
+
+.cx-share-item-tag[data-share-live="true"] {
+  background: color-mix(in srgb, var(--cx-accent, #2563eb) 14%, transparent);
+  color: var(--cx-accent, #2563eb);
+  opacity: 1;
+}
+
+.cx-share-revoke-btn {
+  appearance: none;
+  padding: 3px 8px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-danger, #dc2626) 28%, transparent);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cx-danger, #dc2626);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.cx-share-revoke-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cx-danger, #dc2626) 10%, transparent);
+}
+
+.cx-share-revoke-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Guest read-only badge pill in ChatHeader */
+.cx-header-readonly-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+  opacity: 0.78;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-share-switch-track,
+  .cx-share-switch-thumb {
+    transition: none;
+  }
+}

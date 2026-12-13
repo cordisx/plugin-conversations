@@ -106,14 +106,14 @@ export type ChatTurnItemProps = {
   readonly onToggleMultiSelect: (scopedItemId: string, shiftKey: boolean) => void
   readonly onEnterMultiSelect: (scopedItemId: string) => void
   readonly onCopyMessage: (text: string) => void
-  readonly onQuoteMessage: (input: {
+  readonly onQuoteMessage?: (input: {
     readonly excerpt: string
     readonly role: 'user-message' | 'assistant-message'
     readonly originSummary?: string
     readonly turnId?: string
     readonly messageId?: string
   }) => void
-  readonly onCommentMessage: (target: MessageCommentTarget) => void
+  readonly onCommentMessage?: (target: MessageCommentTarget) => void
   readonly onEditAsDraft?: (candidate: HistoricalDraftCandidate) => void
   readonly delegatedSessionLookup?: DelegatedSessionLookup
   readonly onOpenSession?: (ref: Ref) => Promise<void> | void
@@ -449,25 +449,29 @@ export const ChatTurnItem = memo(function ChatTurnItem({
                   timestampMs={messageTimestampMs}
                   disabled={busy}
                   onCopy={onCopyMessage}
-                  onQuote={excerpt =>
-                    onQuoteMessage({
-                      excerpt,
-                      role: messageRole,
-                      originSummary,
-                      turnId: turn.id,
-                      messageId: item.id,
-                    })}
-                  onComment={excerpt =>
-                    onCommentMessage(
-                      buildWholeMessageAnnotationTarget({
-                        sessionRef: segmentChat.ref,
-                        turnId: turn.id,
-                        itemId: item.id,
+                  onQuote={onQuoteMessage
+                    ? excerpt =>
+                      onQuoteMessage({
+                        excerpt,
                         role: messageRole,
-                        body: excerpt,
-                        ...(originSummary ? { originSummary } : {}),
-                      }),
-                    )}
+                        originSummary,
+                        turnId: turn.id,
+                        messageId: item.id,
+                      })
+                    : undefined}
+                  onComment={onCommentMessage
+                    ? excerpt =>
+                      onCommentMessage(
+                        buildWholeMessageAnnotationTarget({
+                          sessionRef: segmentChat.ref,
+                          turnId: turn.id,
+                          itemId: item.id,
+                          role: messageRole,
+                          body: excerpt,
+                          ...(originSummary ? { originSummary } : {}),
+                        }),
+                      )
+                    : undefined}
                   onEditAsDraft={draftCandidate && onEditAsDraft
                     ? () => onEditAsDraft(draftCandidate)
                     : undefined}
