@@ -67,6 +67,7 @@ import {
   CORDISX_ROUTE_SCHEMA_V2,
   CORDISX_SURFACE_CONTRIBUTION_SCHEMA_V9,
   type CordisXCommands,
+  type CordisXManagerSettingsNavigationItem,
   type CordisXPageHeaderActionV4,
   type CordisXPluginManifestV13,
   type CordisXReactPageProps,
@@ -95,6 +96,12 @@ export const manifest = {
 
 const title = { key: 'title', fallback: 'Conversations' }
 const description = { key: 'description', fallback: 'Chat with a model available through CordisX.' }
+const settingsTitle = { key: 'settings.page.title', fallback: 'Conversations UI' }
+const settingsDescription = {
+  key: 'settings.page.description',
+  fallback: 'Configure default composer status bar behavior, indicator layout, and conversation interface preferences.',
+}
+const settingsGroup = { key: 'settings.nav.group', fallback: 'Plugin settings' }
 const webChatHeaderActions: readonly CordisXPageHeaderActionV4[] = [
   {
     id: 'search',
@@ -110,6 +117,9 @@ const webChatHeaderActions: readonly CordisXPageHeaderActionV4[] = [
   },
 ]
 const Page = lazy(async () => ({ default: (await import('./overview-page.js')).OverviewPage }))
+const SettingsPage = lazy(async () => ({
+  default: (await import('./conversations-settings-page.js')).ConversationsSettingsPage,
+}))
 const ToastViewport = lazy(async () => ({ default: (await import('./toast-notifications.js')).ToastViewport }))
 type ReactPageRouteUpdateOptions = Readonly<{ routeUpdates: 'same-page/v1' }>
 const defineReactPage: (
@@ -336,4 +346,51 @@ export function apply(ctx: Context) {
     route: { id: 'web-chat' },
     navigationGroup: { id: 'collaboration' },
   })
+  ctx.pages.register(
+    {
+      $schema: CORDISX_PAGE_SCHEMA_V4,
+      schemaVersion: 4,
+      id: 'conversations-settings',
+      title: settingsTitle,
+      description: settingsDescription,
+      icon: 'host:chat',
+      contentInset: 'standard',
+    },
+    defineReactPage(mount => (
+      <Suspense fallback={null}>
+        <SettingsPage t={mount.t} documents={ctx.documents} />
+      </Suspense>
+    )),
+  )
+  ctx.routes.register({
+    $schema: CORDISX_ROUTE_SCHEMA_V2,
+    schemaVersion: 2,
+    id: 'conversations-settings',
+    path: '/manager/extensions/conversations/settings',
+    page: 'conversations-settings',
+    outlet: 'manager.content',
+    title: settingsTitle,
+    description: settingsDescription,
+  })
+  try {
+    const settingsNavigationItem = {
+      route: { id: 'conversations-settings' },
+      placement: 'settings' as const,
+      settingsGroup,
+    }
+    ctx.slots.register(
+      {
+        $schema: CORDISX_SURFACE_CONTRIBUTION_SCHEMA_V9,
+        schemaVersion: 9,
+        name: 'manager.settings.navigation-items',
+        id: 'conversations-settings',
+        group: 'after-settings',
+        order: 15,
+      },
+      settingsNavigationItem as CordisXManagerSettingsNavigationItem,
+    )
+  } catch {
+    // Older Hosts strictly reject `placement` / `settingsGroup` on `manager.settings.navigation-items`;
+    // skip gracefully so conversations remains 100% compatible with older Hosts.
+  }
 }

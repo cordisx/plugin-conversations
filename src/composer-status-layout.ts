@@ -27,6 +27,8 @@ export type ComposerStatusLayoutState = {
   readonly bottomRightOrder: readonly string[]
   readonly topCollapsed?: boolean
   readonly bottomCollapsed?: boolean
+  readonly defaultTopCollapsed?: boolean
+  readonly defaultBottomCollapsed?: boolean
 }
 
 export type ComposerStatusItemDescriptor = {
@@ -75,6 +77,8 @@ export const DEFAULT_COMPOSER_STATUS_LAYOUT: ComposerStatusLayoutState = {
   bottomRightOrder: [],
   topCollapsed: false,
   bottomCollapsed: false,
+  defaultTopCollapsed: false,
+  defaultBottomCollapsed: false,
 }
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem'>
@@ -108,6 +112,8 @@ export function normalizeComposerStatusLayout(raw: unknown): ComposerStatusLayou
   if (!raw || typeof raw !== 'object') return DEFAULT_COMPOSER_STATUS_LAYOUT
   const topCollapsed = Reflect.get(raw, 'topCollapsed') === true
   const bottomCollapsed = Reflect.get(raw, 'bottomCollapsed') === true
+  const defaultTopCollapsed = Reflect.get(raw, 'defaultTopCollapsed') === true
+  const defaultBottomCollapsed = Reflect.get(raw, 'defaultBottomCollapsed') === true
   const hiddenRaw = Reflect.get(raw, 'hiddenIds')
   const hiddenIds = Array.isArray(hiddenRaw) ? dedupeStrings(hiddenRaw) : []
 
@@ -137,6 +143,8 @@ export function normalizeComposerStatusLayout(raw: unknown): ComposerStatusLayou
     bottomRightOrder,
     topCollapsed,
     bottomCollapsed,
+    defaultTopCollapsed,
+    defaultBottomCollapsed,
   }
 }
 
@@ -372,7 +380,63 @@ export function setBottomSubcardCollapsed(
   return { ...layout, version: 2, bottomCollapsed: collapsed }
 }
 
-/** Restore the built-in default zone, ordering, and visibility for all indicators. */
+/** Set whether the top composer status bar defaults to collapsed on newly opened chats (and apply immediately). */
+export function setDefaultTopBarCollapsed(
+  layout: ComposerStatusLayoutState,
+  collapsed: boolean,
+): ComposerStatusLayoutState {
+  if (Boolean(layout.defaultTopCollapsed) === collapsed && Boolean(layout.topCollapsed) === collapsed) {
+    return layout
+  }
+  return {
+    ...layout,
+    version: 2,
+    defaultTopCollapsed: collapsed,
+    topCollapsed: collapsed,
+  }
+}
+
+/** Set whether the bottom composer subcard defaults to collapsed on newly opened chats (and apply immediately). */
+export function setDefaultBottomSubcardCollapsed(
+  layout: ComposerStatusLayoutState,
+  collapsed: boolean,
+): ComposerStatusLayoutState {
+  if (Boolean(layout.defaultBottomCollapsed) === collapsed && Boolean(layout.bottomCollapsed) === collapsed) {
+    return layout
+  }
+  return {
+    ...layout,
+    version: 2,
+    defaultBottomCollapsed: collapsed,
+    bottomCollapsed: collapsed,
+  }
+}
+
+/**
+ * Resolve the initial composer status layout when a fresh composer dock mounts:
+ * if default-collapse is enabled for a bar, start collapsed even if the previous session expanded it;
+ * otherwise preserve the persisted manual collapse state.
+ */
+export function resolveInitialComposerStatusLayout(
+  persisted: ComposerStatusLayoutState,
+): ComposerStatusLayoutState {
+  const topCollapsed = persisted.defaultTopCollapsed === true ? true : Boolean(persisted.topCollapsed)
+  const bottomCollapsed = persisted.defaultBottomCollapsed === true ? true : Boolean(persisted.bottomCollapsed)
+  if (
+    Boolean(persisted.topCollapsed) === topCollapsed
+    && Boolean(persisted.bottomCollapsed) === bottomCollapsed
+  ) {
+    return persisted
+  }
+  return {
+    ...persisted,
+    version: 2,
+    topCollapsed,
+    bottomCollapsed,
+  }
+}
+
+/** Restore the built-in default zone, ordering, visibility, and collapse states for all indicators. */
 export function resetStatusLayout(): ComposerStatusLayoutState {
   return {
     version: 2,
@@ -383,6 +447,8 @@ export function resetStatusLayout(): ComposerStatusLayoutState {
     bottomRightOrder: [],
     topCollapsed: false,
     bottomCollapsed: false,
+    defaultTopCollapsed: false,
+    defaultBottomCollapsed: false,
   }
 }
 
