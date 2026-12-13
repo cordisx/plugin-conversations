@@ -109,6 +109,7 @@ import './session-timeline.css'
 import './message-interactions.css'
 import './optimistic-create.css'
 import './session-share-popover.css'
+import './mesh-peer.css'
 
 type Props = {
   t: Copy

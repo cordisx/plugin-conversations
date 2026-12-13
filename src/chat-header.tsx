@@ -10,6 +10,8 @@ import { isLocalArchivedRecord } from './archived-sessions.js'
 import { SelectedCheck } from './brand-icons.js'
 import { resolveSessionArchiveSupport } from './local-archive.js'
 import { type Copy, diagnostic } from './locales.js'
+import type { MeshPeerDescriptor } from './mesh-peer-meta.js'
+import { MeshNodeBadge } from './mesh-peer-ui.js'
 import { TraceAnalyticsIcon } from './message-action-icons.js'
 import { collectAllTags, isSessionPinned, type OrganizationState } from './organization.js'
 import { resolveSessionDisplayTitle } from './prefix.js'
@@ -33,6 +35,7 @@ type Props = {
   readonly target: Ref
   readonly chat?: CordisXSessionProjection
   readonly runtime?: { readonly runtimeId: string; readonly runtimeLabel: string }
+  readonly meshPeer?: MeshPeerDescriptor
   readonly run?: CordisXTurnProjection
   readonly supportedCapabilities: readonly string[]
   readonly creationUnverified: boolean
@@ -75,6 +78,7 @@ export function ChatHeader({
   target,
   chat,
   runtime,
+  meshPeer,
   run,
   supportedCapabilities,
   creationUnverified,
@@ -306,6 +310,14 @@ export function ChatHeader({
                   {titleText || (readOnly ? t('guest.readonly.title') : t('sessions'))}
                 </h2>
               )}
+            {meshPeer && (
+              <MeshNodeBadge
+                t={t}
+                peer={meshPeer}
+                variant='header'
+                className='cx-header-mesh-badge'
+              />
+            )}
             {readOnly && (
               <span className='cx-header-readonly-badge' data-guest-readonly-badge='true'>
                 {t('guest.readonly.badge')}

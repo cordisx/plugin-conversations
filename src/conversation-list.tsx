@@ -10,6 +10,15 @@ import { DisplayRulesActiveBar, DisplayRulesDialog } from './display-rules-dialo
 import { ListToolbar } from './list-toolbar.js'
 import { resolveSessionArchiveSupport } from './local-archive.js'
 import type { Copy } from './locales.js'
+import {
+  buildMeshNodeCatalog,
+  DEFAULT_MESH_NODE_FILTER,
+  filterSessionsByMeshNode,
+  isMeshNodeFilterActive,
+  type MeshNodeFilter,
+  resolveSessionMeshPeer,
+} from './mesh-peer-meta.js'
+import { MeshNodeFilterBar } from './mesh-peer-ui.js'
 import { SidebarContextMenu, type SidebarContextMenuState } from './sidebar-context-menu.js'
 import { SidebarExpandMoreRow } from './sidebar-expand-more-row.js'
 import type { CreateChatIntent } from './sidebar-group-actions.js'
@@ -68,6 +77,8 @@ type Props = {
   readonly selected?: Ref
   readonly creating: boolean
   readonly filter: string
+  readonly meshNodeFilter?: MeshNodeFilter
+  readonly onMeshNodeFilterChange?: (next: MeshNodeFilter) => void
   readonly busy: boolean
   readonly catalogLoaded?: boolean
   readonly loadingMore?: boolean
@@ -143,6 +154,8 @@ export function ConversationList({
   selected,
   creating,
   filter,
+  meshNodeFilter: controlledMeshNodeFilter,
+  onMeshNodeFilterChange,
   busy,
   catalogLoaded = true,
   loadingMore = false,
@@ -208,19 +221,34 @@ export function ConversationList({
   const [expandedLimits, setExpandedLimits] = useState<GroupVisibleLimits>({})
   const [loadingExpandTarget, setLoadingExpandTarget] = useState<string | null>(null)
 
+  const [uncontrolledMeshNodeFilter, setUncontrolledMeshNodeFilter] = useState<MeshNodeFilter>(
+    DEFAULT_MESH_NODE_FILTER,
+  )
+  const meshNodeFilter = controlledMeshNodeFilter ?? uncontrolledMeshNodeFilter
+  const setMeshNodeFilter = (next: MeshNodeFilter) => {
+    if (controlledMeshNodeFilter === undefined) setUncontrolledMeshNodeFilter(next)
+    onMeshNodeFilterChange?.(next)
+  }
+
   const sidebarRef = useRef<HTMLElement>(null)
   const renameInputRef = useRef<HTMLInputElement>(null)
   const listScrollRef = useRef<HTMLDivElement>(null)
   const savedScrollTopRef = useRef(0)
 
+  const meshCatalog = buildMeshNodeCatalog({ targets: runtimeTargets, models, sessions })
+  const meshFilterActive = isMeshNodeFilterActive(meshNodeFilter, meshCatalog)
+  const meshFilteredSessions = meshFilterActive
+    ? filterSessionsByMeshNode(sessions, meshNodeFilter, meshCatalog)
+    : sessions
+
   const rawSections = buildConversationSections({
-    sessions,
+    sessions: meshFilteredSessions,
     org,
     models,
     runtimeTargets,
-    nativeGroups,
-    nativeProjects,
-    ungroupedCount,
+    nativeGroups: meshFilterActive ? [] : nativeGroups,
+    nativeProjects: meshFilterActive ? [] : nativeProjects,
+    ungroupedCount: meshFilterActive ? undefined : ungroupedCount,
     ancestorsByHeadKey,
     t,
     searchTerm: filter,
@@ -424,6 +452,7 @@ export function ConversationList({
             const nativePinned = readNativeSessionMetadata(session).pinned
             const pinned = isSessionPinned(org, session)
             const runtime = resolveSessionRuntime(runtimeTargets, session)
+            const meshPeer = meshCatalog.hasMeshPeers ? resolveSessionMeshPeer(session, meshCatalog) : undefined
             const cardControlCaps = resolveSessionControlCapabilities({
               supportedCapabilities: canTaskControl ? ['tasks.control'] : [],
               session,
@@ -452,6 +481,7 @@ export function ConversationList({
                 sectionId={section.id}
                 cardIndex={index}
                 runtime={runtime}
+                meshPeer={meshPeer}
                 isSelected={selectedKey === canonical}
                 isPinned={pinned}
                 tags={meta?.tags ?? []}
@@ -534,6 +564,15 @@ export function ConversationList({
         onOpenDisplayRules={() => setRulesDialogOpen(true)}
         onRefreshList={onRefreshList}
       />
+
+      {!archivedOpen && meshCatalog.hasMeshPeers && (
+        <MeshNodeFilterBar
+          t={t}
+          catalog={meshCatalog}
+          filter={meshNodeFilter}
+          onChange={setMeshNodeFilter}
+        />
+      )}
 
       {!archivedOpen && (
         <DisplayRulesActiveBar
@@ -622,6 +661,8 @@ export function ConversationList({
                     ? t('no.connection')
                     : filter.trim()
                     ? t('list.empty.search')
+                    : meshFilterActive
+                    ? t('mesh.node.filter.empty')
                     : t('empty')}
                 </p>
               )

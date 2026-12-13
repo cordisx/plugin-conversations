@@ -12,6 +12,8 @@ import { attachCardGestureController, type CardGestureController } from './card-
 import type { CardMenuAnchor } from './conversation-card-menu.js'
 import { createInlineArchiveConfirmController, type InlineArchiveConfirmController } from './inline-archive-confirm.js'
 import { type Copy, stateLabel } from './locales.js'
+import { formatMeshPeerTooltip, type MeshPeerDescriptor } from './mesh-peer-meta.js'
+import { MeshNodeBadge } from './mesh-peer-ui.js'
 import { readNativeSessionMetadata } from './native-session-metadata.js'
 import { PINNED_SECTION_ID } from './organization.js'
 import { displayTitle } from './prefix.js'
@@ -33,6 +35,7 @@ type Props = {
   readonly sectionId: string
   readonly cardIndex: number
   readonly runtime?: { readonly runtimeId: string; readonly runtimeLabel: string }
+  readonly meshPeer?: MeshPeerDescriptor
   readonly isSelected: boolean
   readonly isPinned: boolean
   readonly tags: readonly string[]
@@ -62,6 +65,7 @@ export function ConversationCard({
   sectionId,
   cardIndex,
   runtime,
+  meshPeer,
   isSelected,
   isPinned,
   tags,
@@ -253,8 +257,10 @@ export function ConversationCard({
     t,
   })
   const projectHint = native.projectName || workspaceDisplayName(session.cwd)
+  const meshPeerHint = meshPeer ? formatMeshPeerTooltip(meshPeer, t) : undefined
   const rowTooltip = [
     title,
+    meshPeerHint,
     statusIndicator.label,
     effectiveRuntimeName,
     projectHint,
@@ -279,6 +285,8 @@ export function ConversationCard({
       data-section-id={sectionId}
       data-card-index={cardIndex}
       data-action-count={actionCount}
+      data-mesh-node={meshPeer?.nodeId}
+      data-mesh-offline={meshPeer && !meshPeer.available ? 'true' : undefined}
       onContextMenu={handleContextMenu}
       onMouseEnter={() => archiveConfirmRef.current?.handleRowMouseEnter()}
       onMouseLeave={() => archiveConfirmRef.current?.handleRowMouseLeave()}
@@ -319,8 +327,9 @@ export function ConversationCard({
               />
             )}
           </span>
-          {(firstTag || session.state !== 'active') && (
+          {(meshPeer || firstTag || session.state !== 'active') && (
             <span className='cx-row-trailing'>
+              {meshPeer && <MeshNodeBadge t={t} peer={meshPeer} variant='card' />}
               {firstTag && (
                 <span className='cx-row-tags' aria-label={t('tags.heading')}>
                   <span className='cx-row-tag-pill'>{firstTag}</span>

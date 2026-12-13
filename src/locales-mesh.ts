@@ -1,0 +1,38 @@
+export const meshStrings = {
+  'mesh.node.all': ['全部节点', 'All nodes'],
+  'mesh.node.local': ['本机', 'Local'],
+  'mesh.node.filter.label': ['按节点筛选', 'Filter by node'],
+  'mesh.node.filter.clear': ['清除节点筛选', 'Clear node filter'],
+  'mesh.node.filter.group': ['分组：{group}', 'Group: {group}'],
+  'mesh.node.filter.empty': ['该节点暂无会话', 'No chats on this node'],
+  'mesh.node.section.peers': ['Mesh 节点', 'Mesh peers'],
+  'mesh.node.section.groups': ['节点分组', 'Node groups'],
+  'mesh.node.status.online': ['在线', 'Online'],
+  'mesh.node.status.offline': ['离线', 'Offline'],
+  'mesh.node.status.degraded': ['降级', 'Degraded'],
+  'mesh.node.status.draining': ['排空中', 'Draining'],
+  'mesh.node.status.reconciling': ['同步中', 'Reconciling'],
+  'mesh.node.tooltip.id': ['节点 ID：{id}', 'Node ID: {id}'],
+  'mesh.node.tooltip.groups': ['分组：{groups}', 'Groups: {groups}'],
+  'mesh.node.tooltip.last.seen': ['上次在线：{time}', 'Last seen: {time}'],
+  'mesh.peer.offline.short': ['离线', 'Offline'],
+  'mesh.peer.offline.notice': [
+    '节点当前离线，无法发送新消息，历史记录仍可只读查看。',
+    'Node is currently offline. Sending new messages is disabled; cached history remains read-only.',
+  ],
+  'mesh.peer.offline.notice.named': [
+    '节点 {name} 当前离线，无法发送新消息，历史记录仍可只读查看。',
+    'Node {name} is currently offline. Sending new messages is disabled; cached history remains read-only.',
+  ],
+  'mesh.peer.offline.placeholder': [
+    '节点当前离线（只读查看）',
+    'Node is currently offline (read-only)',
+  ],
+  'mesh.peer.offline.send.disabled': [
+    '节点当前离线，无法发送消息',
+    'Cannot send while node is offline',
+  ],
+  'mesh.create.target.node': ['目标节点', 'Target node'],
+  'mesh.create.target.node.local.desc': ['当前本机运行时', 'Local host runtimes'],
+  'mesh.create.target.node.offline': ['节点当前离线', 'Node is currently offline'],
+} as const

@@ -1,0 +1,291 @@
+/* CordisX Mesh Phase 1 UI: peer node badges, sidebar node/group filter, cross-node create picker, and offline peer degradation. */
+
+.cx-mesh-node-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 7.5rem;
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 70%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  color: var(--cx-muted, inherit);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.cx-mesh-node-badge[data-variant="header"] {
+  max-width: 10rem;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 550;
+}
+
+.cx-mesh-node-badge[data-mesh-offline="true"] {
+  border-style: dashed;
+  opacity: 0.72;
+}
+
+.cx-mesh-node-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.cx-mesh-node-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--cx-success, #16a34a);
+}
+
+.cx-mesh-node-badge[data-mesh-status="offline"] .cx-mesh-node-dot,
+.cx-mesh-node-dot[data-mesh-status="offline"] {
+  background: var(--cx-muted, #94a3b8);
+  opacity: 0.65;
+}
+
+.cx-mesh-node-badge[data-mesh-status="degraded"] .cx-mesh-node-dot,
+.cx-mesh-node-dot[data-mesh-status="degraded"],
+.cx-mesh-node-badge[data-mesh-status="draining"] .cx-mesh-node-dot,
+.cx-mesh-node-dot[data-mesh-status="draining"],
+.cx-mesh-node-badge[data-mesh-status="reconciling"] .cx-mesh-node-dot,
+.cx-mesh-node-dot[data-mesh-status="reconciling"] {
+  background: var(--cx-warning, #d97706);
+}
+
+/* Dimmed offline peer conversation cards */
+.cx-conversation-item[data-mesh-offline="true"] .cx-conversation-row {
+  opacity: 0.62;
+}
+
+.cx-conversation-item[data-mesh-offline="true"]:is(:hover, :focus-within, [data-selected="true"])
+  .cx-conversation-row {
+  opacity: 0.82;
+}
+
+/* Sidebar Mesh node/group filter bar */
+.cx-mesh-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px var(--cx-column-inset, 12px) 2px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.cx-mesh-filter-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 65%, transparent);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--cx-muted, inherit);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.cx-mesh-filter-trigger:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 7%, transparent));
+  color: var(--cx-text, inherit);
+}
+
+.cx-mesh-filter-trigger[data-active="true"] {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-accent, currentColor) 45%,
+    transparent
+  );
+  background: color-mix(
+    in srgb,
+    var(--cx-accent, currentColor) 8%,
+    transparent
+  );
+  color: var(--cx-text, inherit);
+}
+
+.cx-mesh-filter-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.cx-mesh-filter-icon,
+.cx-mesh-menu-icon,
+.cx-mesh-trigger-icon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  display: block;
+}
+
+.cx-mesh-chevron {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+  display: block;
+  opacity: 0.65;
+}
+
+.cx-mesh-filter-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cx-muted, inherit);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.cx-mesh-filter-clear:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+  color: var(--cx-text, inherit);
+}
+
+.cx-mesh-filter-clear-icon {
+  width: 12px;
+  height: 12px;
+}
+
+/* Shared popover menu for sidebar filter & create target picker */
+.cx-mesh-popover-menu {
+  min-width: 196px;
+  max-width: 260px;
+  padding: 4px;
+}
+
+.cx-mesh-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.cx-mesh-menu-section-label {
+  padding: 6px 8px 3px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--cx-muted, inherit);
+  opacity: 0.72;
+}
+
+.cx-mesh-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cx-text, inherit);
+  font: inherit;
+  font-size: 12px;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.cx-mesh-menu-item:hover:not(:disabled) {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+}
+
+.cx-mesh-menu-item[data-selected="true"] {
+  background: color-mix(
+    in srgb,
+    var(--cx-accent, currentColor) 10%,
+    transparent
+  );
+  font-weight: 500;
+}
+
+.cx-mesh-menu-item:disabled,
+.cx-mesh-menu-item[data-mesh-offline="true"] {
+  color: var(--cx-muted, inherit);
+}
+
+.cx-mesh-menu-item:disabled {
+  opacity: 0.56;
+  cursor: not-allowed;
+}
+
+.cx-mesh-menu-item-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.cx-mesh-menu-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.cx-mesh-menu-offline-tag {
+  padding: 0 5px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 70%, transparent);
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--cx-muted, inherit);
+  flex-shrink: 0;
+}
+
+/* Cross-node target picker trigger in CreateComposer */
+.cx-mesh-create-node-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 11rem;
+  min-width: 0;
+}
+
+.cx-mesh-create-node-trigger[data-mesh-offline="true"] {
+  opacity: 0.72;
+}
+
+.cx-mesh-create-node-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-mesh-filter-trigger,
+  .cx-mesh-menu-item {
+    transition: none;
+  }
+}

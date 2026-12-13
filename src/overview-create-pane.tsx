@@ -13,6 +13,7 @@ import {
   type OptimisticCreateSession,
 } from './optimistic-create.js'
 import type { QuoteChip } from './quote-attachment.js'
+import { buildMeshNodeCatalog, resolveModelMeshPeer, resolveTargetMeshPeer } from './mesh-peer-meta.js'
 import { pickDefaultTarget, pickInitialLocalCwd, type RuntimeTarget } from './runtime-targets.js'
 import { type Draft, key, type PendingCreateFileMigrationRecord, type Ref } from './session.js'
 import type { ComposerFilesController } from './use-composer-files.js'
@@ -35,7 +36,20 @@ export function resolveCreateHydrationDefaults(input: {
   const matchesTarget = input.runtimeTargets.length === 0
     || input.runtimeTargets.some(rt => modelSelectionKey(rt.model) === input.chosen)
   if (!input.chosen || !matchesTarget) {
-    const advertisedDefault = pickDefaultTarget(input.runtimeTargets)?.model
+    const meshCatalog = buildMeshNodeCatalog({
+      targets: input.runtimeTargets,
+      models: input.models,
+      sessions: input.sessions,
+    })
+    const onlineTargets = meshCatalog.hasMeshPeers
+      ? input.runtimeTargets.filter(rt => resolveTargetMeshPeer(rt, meshCatalog)?.available !== false)
+      : input.runtimeTargets
+    const onlineModels = meshCatalog.hasMeshPeers
+      ? input.models.filter(m => resolveModelMeshPeer(m, meshCatalog)?.available !== false)
+      : input.models
+    const advertisedDefault = pickDefaultTarget(onlineTargets.length > 0 ? onlineTargets : input.runtimeTargets)?.model
+      ?? onlineModels.find(m => m.isDefault)
+      ?? onlineModels[0]
       ?? input.models.find(m => m.isDefault)
       ?? input.models[0]
     if (advertisedDefault) {

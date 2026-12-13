@@ -29,6 +29,13 @@ import {
 import { ComposerPopover, hasHostPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
 import {
+  buildMeshNodeCatalog,
+  type MeshPeerDescriptor,
+  resolveModelMeshPeer,
+  resolveTargetMeshPeer,
+} from './mesh-peer-meta.js'
+import { MeshCreateNodePicker } from './mesh-peer-ui.js'
+import {
   creationEfforts,
   modelTargetKey,
   preserveCompatibleEffort,
@@ -137,6 +144,7 @@ export function CreateComposer({
   const actionsRef = useRef<HTMLDivElement>(null)
   const metaBarRef = useRef<HTMLDivElement>(null)
   const plusWrapRef = useRef<HTMLDivElement>(null)
+  const nodeBtnRef = useRef<HTMLButtonElement>(null)
   const runtimeBtnRef = useRef<HTMLButtonElement>(null)
   const providerBtnRef = useRef<HTMLButtonElement>(null)
   const modelBtnRef = useRef<HTMLButtonElement>(null)
@@ -157,6 +165,8 @@ export function CreateComposer({
     if (!restoreFocus || !current) return
     const target = current === 'plus'
       ? plusWrapRef.current?.querySelector<HTMLButtonElement>('button') ?? null
+      : current === 'node'
+      ? nodeBtnRef.current
       : current === 'runtime'
       ? runtimeBtnRef.current
       : current === 'provider'
@@ -196,12 +206,32 @@ export function CreateComposer({
   }, [openMenu])
 
   const hasRuntimeCatalog = runtimeTargets.length > 0
+  const meshCatalog = buildMeshNodeCatalog({ targets: runtimeTargets, models, sessions })
   const matchedTarget = hasRuntimeCatalog && selectedModel
     ? findTargetForModel(runtimeTargets, selectedModel.ref, selectedModel.hostId)
     : undefined
-  const defaultTarget = hasRuntimeCatalog ? pickDefaultTarget(runtimeTargets) : undefined
+  const activeMeshPeer = matchedTarget
+    ? resolveTargetMeshPeer(matchedTarget, meshCatalog)
+    : resolveModelMeshPeer(selectedModel, meshCatalog)
+  const activeNodeId: 'local' | string = activeMeshPeer ? activeMeshPeer.nodeId : 'local'
+  const nodeScopedTargets = meshCatalog.hasMeshPeers
+    ? (activeNodeId === 'local'
+      ? runtimeTargets.filter(rt => !resolveTargetMeshPeer(rt, meshCatalog))
+      : runtimeTargets.filter(rt => resolveTargetMeshPeer(rt, meshCatalog)?.nodeId === activeNodeId))
+    : runtimeTargets
+  const effectiveTargets = nodeScopedTargets.length > 0 ? nodeScopedTargets : runtimeTargets
+  const nodeScopedModels = meshCatalog.hasMeshPeers
+    ? (activeNodeId === 'local'
+      ? models.filter(m => !resolveModelMeshPeer(m, meshCatalog))
+      : models.filter(m => resolveModelMeshPeer(m, meshCatalog)?.nodeId === activeNodeId))
+    : models
+  const effectiveModels = nodeScopedModels.length > 0 ? nodeScopedModels : models
+  const hasLocalNodeTargets = hasRuntimeCatalog
+    ? runtimeTargets.some(rt => !resolveTargetMeshPeer(rt, meshCatalog))
+    : models.some(m => !resolveModelMeshPeer(m, meshCatalog))
+  const defaultTarget = hasRuntimeCatalog ? pickDefaultTarget(effectiveTargets) : undefined
   const runtimes = hasRuntimeCatalog
-    ? [...new Map(runtimeTargets.map(rt => [rt.runtimeId, rt.runtimeLabel])).entries()].map(([id, label]) => ({
+    ? [...new Map(effectiveTargets.map(rt => [rt.runtimeId, rt.runtimeLabel])).entries()].map(([id, label]) => ({
       id,
       label,
     }))
@@ -215,8 +245,8 @@ export function CreateComposer({
   }, [activeRuntimeId])
   const activeRuntimeDefaultPolicy = lookupRuntimeDefaultPolicy(runtimeDefaultPolicies, activeRuntimeId)
   const runtimeScopedTargets = activeRuntimeId
-    ? runtimeTargets.filter(rt => rt.runtimeId === activeRuntimeId)
-    : runtimeTargets
+    ? effectiveTargets.filter(rt => rt.runtimeId === activeRuntimeId)
+    : effectiveTargets
   const services = hasRuntimeCatalog
     ? [...new Map(runtimeScopedTargets.map(rt => [rt.serviceId, rt.serviceLabel])).entries()].map(([id, label]) => ({
       id,
@@ -225,14 +255,14 @@ export function CreateComposer({
     : []
   const activeServiceId = matchedTarget?.serviceId ?? pickDefaultTarget(runtimeScopedTargets)?.serviceId
   const activeProviderKey = hasRuntimeCatalog ? (activeServiceId ?? '') : providerFilter
-  const providers = [...new Set(models.map(m => m.ref.providerId))]
+  const providers = [...new Set(effectiveModels.map(m => m.ref.providerId))]
   const filteredModels = hasRuntimeCatalog
     ? (activeServiceId
       ? runtimeScopedTargets
         .filter(rt => rt.serviceId === activeServiceId)
         .map(rt => rt.model)
       : runtimeScopedTargets.map(rt => rt.model))
-    : (providerFilter ? models.filter(m => m.ref.providerId === providerFilter) : models)
+    : (providerFilter ? effectiveModels.filter(m => m.ref.providerId === providerFilter) : effectiveModels)
 
   const features = selectedModel?.features ?? []
   const supportsCreationSettings = features.includes('creation-settings/v1')
@@ -259,7 +289,7 @@ export function CreateComposer({
 
   const selectRuntime = (runtimeId: string) => {
     if (runtimeId !== activeRuntimeId || !matchedTarget) {
-      const nextTarget = pickDefaultTarget(runtimeTargets.filter(item => item.runtimeId === runtimeId))
+      const nextTarget = pickDefaultTarget(effectiveTargets.filter(item => item.runtimeId === runtimeId))
       if (nextTarget) {
         if (isLocalRuntimeTarget(nextTarget)) lastRemoteSelectionRef.current = undefined
         setChosen(modelSelectionKey(nextTarget.model))
@@ -268,6 +298,47 @@ export function CreateComposer({
       }
     }
     closeMenu(true)
+  }
+
+  const selectLocalNode = () => {
+    if (activeNodeId === 'local') return
+    if (hasRuntimeCatalog) {
+      const nextTarget = pickDefaultTarget(runtimeTargets.filter(rt => !resolveTargetMeshPeer(rt, meshCatalog)))
+      if (nextTarget) {
+        if (isLocalRuntimeTarget(nextTarget)) lastRemoteSelectionRef.current = undefined
+        setChosen(modelSelectionKey(nextTarget.model))
+        setProviderFilter(nextTarget.model.ref.providerId)
+        setChoices({ ...defaults, effort: resolveNextEffort(nextTarget.model, false) })
+      }
+      return
+    }
+    const nextModel = models.find(m => !resolveModelMeshPeer(m, meshCatalog))
+    if (nextModel) {
+      setChosen(modelSelectionKey(nextModel))
+      setProviderFilter(nextModel.ref.providerId)
+      setChoices({ ...defaults, effort: resolveNextEffort(nextModel, false) })
+    }
+  }
+
+  const selectMeshPeerNode = (peer: MeshPeerDescriptor) => {
+    if (!peer.available || activeNodeId === peer.nodeId) return
+    lastRemoteSelectionRef.current = undefined
+    if (hasRuntimeCatalog) {
+      const peerTargets = runtimeTargets.filter(rt => resolveTargetMeshPeer(rt, meshCatalog)?.nodeId === peer.nodeId)
+      const nextTarget = pickDefaultTarget(peerTargets)
+      if (nextTarget) {
+        setChosen(modelSelectionKey(nextTarget.model))
+        setProviderFilter(nextTarget.model.ref.providerId)
+        setChoices({ ...defaults, effort: resolveNextEffort(nextTarget.model, false) })
+      }
+      return
+    }
+    const nextModel = models.find(m => resolveModelMeshPeer(m, meshCatalog)?.nodeId === peer.nodeId)
+    if (nextModel) {
+      setChosen(modelSelectionKey(nextModel))
+      setProviderFilter(nextModel.ref.providerId)
+      setChoices({ ...defaults, effort: resolveNextEffort(nextModel, false) })
+    }
   }
 
   const resolveNextEffort = (nextModel: CordisXModelDescriptor, preserveCurrent: boolean): string => {
@@ -446,8 +517,9 @@ export function CreateComposer({
   const hasOutgoingContent = Boolean(
     draft.text.trim() || quotes.length > 0 || workspaceMentions.references.length > 0 || hasFiles || hasPathAttachments,
   )
+  const isSelectedMeshPeerOffline = Boolean(activeMeshPeer && !activeMeshPeer.available)
   const sendDisabled = busy || pending || !canCreateAndSend || !selectedModel || !runtimeMatched || !cwdValid
-    || !hasOutgoingContent || filesBlocked
+    || isSelectedMeshPeerOffline || !hasOutgoingContent || filesBlocked
   const handleComposerKeyDown = (
     e: ReactKeyboardEvent<HTMLTextAreaElement>,
     readSel?: () => { readonly start: number; readonly end: number },
@@ -681,6 +753,21 @@ export function CreateComposer({
                   />
                 </div>
 
+                {meshCatalog.hasMeshPeers && (
+                  <MeshCreateNodePicker
+                    t={t}
+                    catalog={meshCatalog}
+                    activeNodeId={activeNodeId}
+                    hasLocalTargets={hasLocalNodeTargets}
+                    open={openMenu === 'node'}
+                    onOpenChange={next => setOpenMenu(next ? 'node' : null)}
+                    onSelectLocal={selectLocalNode}
+                    onSelectPeer={selectMeshPeerNode}
+                    triggerRef={nodeBtnRef}
+                    busy={busy}
+                  />
+                )}
+
                 <CreateTargetMenus
                   t={t}
                   openMenu={openMenu}
@@ -689,10 +776,10 @@ export function CreateComposer({
                   busy={busy}
                   hasRuntimeCatalog={hasRuntimeCatalog}
                   runtimeScopedTargets={runtimeScopedTargets}
-                  allRuntimeTargets={runtimeTargets}
+                  allRuntimeTargets={effectiveTargets}
                   services={services}
                   providers={providers}
-                  models={models}
+                  models={effectiveModels}
                   filteredModels={filteredModels}
                   matchedTarget={matchedTarget}
                   activeRuntimeId={activeRuntimeId}

@@ -2,6 +2,16 @@ import type { PlatformRuntimeModelsV1, PlatformRuntimeTargetV1 } from '@cordisx/
 import type { CordisXModelDescriptor, CordisXPlatform } from 'cordisx/contracts'
 import type { ModelPreferencesState } from './model-preferences.js'
 
+function isMeshProviderId(providerId: string | undefined): boolean {
+  if (typeof providerId !== 'string' || !providerId.startsWith('mesh:')) return false
+  const rest = providerId.slice(5)
+  const sep = rest.indexOf(':')
+  if (sep <= 0 || sep >= rest.length - 1) return false
+  const nodeId = rest.slice(0, sep)
+  const remoteProviderId = rest.slice(sep + 1)
+  return nodeId.length <= 128 && remoteProviderId.length <= 256 && !/\s/u.test(nodeId) && !/\s/u.test(remoteProviderId)
+}
+
 const MODEL_PINNED_FEATURE = 'model-pinned/v1'
 const MODEL_FAVORITE_FEATURE = 'model-favorite/v1'
 const MODEL_PREFERENCES_STORAGE_KEY = 'cordisx.conversations.model-preferences.v1'
@@ -141,6 +151,7 @@ function isLocalSessionForCatalog(
   remoteHostIds: ReadonlySet<string>,
 ): boolean {
   if (!session.cwd || !isAbsoluteCwd(session.cwd)) return false
+  if (isMeshProviderId(session.model.providerId)) return false
   if (targets.length > 0) {
     const matched = findTargetForModel(targets, session.model, session.hostId)
     if (matched) return isLocalRuntimeTarget(matched)
@@ -260,7 +271,7 @@ export function collectPairedSshWorkspaces(
 }
 
 export function isLocalRuntimeTarget(target: RuntimeTarget): boolean {
-  return !hasRawWorkspace(target)
+  return !hasRawWorkspace(target) && !isMeshProviderId(target.model.ref.providerId)
 }
 
 export function pickTargetForPairedSshWorkspace(
