@@ -952,7 +952,8 @@ const strings = {
   ],
 } as const
 export type CopyKey = keyof typeof strings
-export type Copy = (key: CopyKey) => string
+export type CopyParams = Readonly<Record<string, string | number | boolean | null>>
+export type Copy = (key: CopyKey, ...args: [params?: undefined] | [params: CopyParams]) => string
 export const messages = (language: 0 | 1) =>
   Object.fromEntries(Object.entries(strings).map(([k, v]) => [k, v[language]]))
 export function diagnostic(error: unknown, t: Copy) {

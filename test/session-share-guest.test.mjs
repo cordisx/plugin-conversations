@@ -39,6 +39,7 @@ registerHooks({
 const React = await import('cordisx/react')
 const { renderToStaticMarkup } = await import('react-dom/server')
 const { messages } = await import('../src/locales.ts')
+const { shareStrings } = await import('../src/locales-share.ts')
 const {
   canManageSessionShares,
   createSessionShare,
@@ -437,5 +438,166 @@ test('OverviewPage in guest-readonly mode renders GuestChatPane without sidebar,
   } finally {
     if (prevPrincipal === undefined) delete globalThis.__cordisxSessionPrincipalV1
     else globalThis.__cordisxSessionPrincipalV1 = prevPrincipal
+  }
+})
+
+function createStrictIcuTranslator(dict) {
+  return (key, params) => {
+    if (!Object.hasOwn(dict, key)) return `[[conversations:${key}]]`
+    const template = dict[key]
+    if (typeof template !== 'string' || template.length === 0) return `[[conversations:${key}]]`
+    let missingParam = false
+    const formatted = template.replace(/\{([a-z][a-zA-Z0-9]*)\}/gu, (_match, name) => {
+      if (!params || !Object.hasOwn(params, name) || params[name] === undefined) {
+        missingParam = true
+        return ''
+      }
+      return String(params[name])
+    })
+    return missingParam ? `[[conversations:${key}]]` : formatted
+  }
+}
+
+test('share & guest i18n keys resolve cleanly under strict ICU formatting in both zh-CN and en without [[...]] leaks', () => {
+  const strictZh = createStrictIcuTranslator(zhDict)
+  const strictEn = createStrictIcuTranslator(enDict)
+  const localIdPattern = /^[a-z0-9][a-z0-9._-]{0,95}$/u
+
+  for (const key of Object.keys(shareStrings)) {
+    assert.match(key, localIdPattern, `share key ${key} must conform to CordisX LOCAL_ID_PATTERN`)
+    assert.equal(typeof zhDict[key], 'string', `zh-CN missing key ${key}`)
+    assert.equal(typeof enDict[key], 'string', `en missing key ${key}`)
+    assert.ok(zhDict[key].trim().length > 0, `zh-CN empty key ${key}`)
+    assert.ok(enDict[key].trim().length > 0, `en empty key ${key}`)
+
+    const zhPlaceholders = [...zhDict[key].matchAll(/\{([a-z][a-zA-Z0-9]*)\}/gu)].map(m => m[1]).sort()
+    const enPlaceholders = [...enDict[key].matchAll(/\{([a-z][a-zA-Z0-9]*)\}/gu)].map(m => m[1]).sort()
+    assert.deepEqual(zhPlaceholders, enPlaceholders, `placeholder mismatch between zh-CN and en for ${key}`)
+
+    const sampleParams = zhPlaceholders.length > 0
+      ? Object.fromEntries(zhPlaceholders.map(name => [name, 7]))
+      : undefined
+    const resolvedZh = strictZh(key, sampleParams)
+    const resolvedEn = strictEn(key, sampleParams)
+    assert.ok(!resolvedZh.includes('[['), `zh-CN leaked raw key for ${key}: ${resolvedZh}`)
+    assert.ok(!resolvedEn.includes('[['), `en leaked raw key for ${key}: ${resolvedEn}`)
+    assert.ok(
+      !/\{[a-z][a-zA-Z0-9]*\}/u.test(resolvedZh),
+      `zh-CN left uninterpolated placeholder for ${key}: ${resolvedZh}`,
+    )
+    assert.ok(
+      !/\{[a-z][a-zA-Z0-9]*\}/u.test(resolvedEn),
+      `en left uninterpolated placeholder for ${key}: ${resolvedEn}`,
+    )
+  }
+
+  // Verify formatShareExpiry passes ICU params so CordisX IntlMessageFormat never falls back to [[conversations:...]].
+  const now = Date.parse('2026-12-13T12:00:00Z')
+  const expiryCases = [
+    [null, '永不过期', 'Never expires'],
+    ['2026-12-13T12:30:00Z', '即将过期', '< 1h left'],
+    ['2026-12-13T17:00:00Z', '剩余 5 小时', '5h left'],
+    ['2026-12-20T12:00:00Z', '剩余 7 天', '7d left'],
+  ]
+  for (const [expiresAt, expectedZh, expectedEn] of expiryCases) {
+    const outZh = formatShareExpiry(expiresAt, strictZh, now)
+    const outEn = formatShareExpiry(expiresAt, strictEn, now)
+    assert.equal(outZh, expectedZh)
+    assert.equal(outEn, expectedEn)
+    assert.ok(!outZh.includes('[['))
+    assert.ok(!outEn.includes('[['))
+  }
+
+  // Verify rendered owner/guest headers and guest pane contain zero raw [[...]] keys in both locales.
+  const fakePlatform = {
+    status: () => ({ hostId: 'codex-local', hostLabel: 'Codex' }),
+    tasks: {
+      read: async () => ({ ok: true, value: SAMPLE_CHAT }),
+      control: async () => ({ ok: false, error: { code: 'permission-denied' } }),
+    },
+    turns: {
+      submit: async () => ({ ok: false, error: { code: 'permission-denied' } }),
+    },
+  }
+  const fakeDocuments = {
+    open: async () => {
+      throw new Error('unused')
+    },
+  }
+
+  for (const strictT of [strictZh, strictEn]) {
+    const ownerHeaderHtml = renderToStaticMarkup(
+      React.createElement(ChatHeader, {
+        t: strictT,
+        platform: fakePlatform,
+        target: SESSION_REF,
+        chat: SAMPLE_CHAT,
+        supportedCapabilities: ['tasks.control'],
+        creationUnverified: false,
+        hasOutstanding: false,
+        busy: false,
+        feedback: '',
+        resolveSessionLink: async () => 'https://cordisx.example.com/chat',
+        work: async () => {},
+        read: async () => SAMPLE_CHAT,
+        live: () => true,
+        onFeedback: () => {},
+        onError: () => {},
+        canManageShares: true,
+      }),
+    )
+    assert.ok(!ownerHeaderHtml.includes('[['), `owner header leaked i18n key: ${ownerHeaderHtml}`)
+
+    const guestHeaderHtml = renderToStaticMarkup(
+      React.createElement(ChatHeader, {
+        t: strictT,
+        platform: fakePlatform,
+        target: SESSION_REF,
+        chat: SAMPLE_CHAT,
+        supportedCapabilities: [],
+        creationUnverified: false,
+        hasOutstanding: false,
+        busy: false,
+        feedback: '',
+        work: async () => {},
+        read: async () => SAMPLE_CHAT,
+        live: () => true,
+        onFeedback: () => {},
+        onError: () => {},
+        readOnly: true,
+      }),
+    )
+    assert.ok(!guestHeaderHtml.includes('[['), `guest header leaked i18n key: ${guestHeaderHtml}`)
+
+    const guestPaneHtml = renderToStaticMarkup(
+      React.createElement(GuestChatPane, {
+        t: strictT,
+        platform: fakePlatform,
+        target: SESSION_REF,
+        allowLiveStream: false,
+      }),
+    )
+    assert.ok(!guestPaneHtml.includes('[['), `guest pane leaked i18n key: ${guestPaneHtml}`)
+
+    const prevPrincipal = globalThis.__cordisxSessionPrincipalV1
+    try {
+      globalThis.__cordisxSessionPrincipalV1 = {
+        mode: 'guest-readonly',
+        canManageShares: false,
+        shareId: 'sh-missing-scope',
+      }
+      const missingScopeHtml = renderToStaticMarkup(
+        React.createElement(OverviewPage, {
+          t: strictT,
+          platform: fakePlatform,
+          documents: fakeDocuments,
+          embedded: true,
+        }),
+      )
+      assert.ok(!missingScopeHtml.includes('[['), `guest missing-scope view leaked i18n key: ${missingScopeHtml}`)
+    } finally {
+      if (prevPrincipal === undefined) delete globalThis.__cordisxSessionPrincipalV1
+      else globalThis.__cordisxSessionPrincipalV1 = prevPrincipal
+    }
   }
 })
