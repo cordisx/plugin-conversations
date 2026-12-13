@@ -3,6 +3,8 @@ import type {
   MessageEnvelopeChannelSourceV1,
   MessageEnvelopeChatroomSourceV1,
   MessageEnvelopeConversationKindV1,
+  MessageEnvelopeCordisxAccountRoleV1,
+  MessageEnvelopeCordisxAccountV1,
   MessageEnvelopeDetailEntryV1,
   MessageEnvelopeDetailSectionV1,
   MessageEnvelopeDetailsV1,
@@ -11,6 +13,7 @@ import type {
   MessageEnvelopeFileV1,
   MessageEnvelopeHeaderV1,
   MessageEnvelopeKindV1,
+  MessageEnvelopeLinkedIdentityV1,
   MessageEnvelopeMentionV1,
   MessageEnvelopeNoticeV1,
   MessageEnvelopeOriginSessionV1,
@@ -28,9 +31,11 @@ const VALID_KINDS = new Set<string>([
   'agent-delegated',
   'continuation',
   'chatroom-assignment',
+  'cordisx-user',
   'origin-tagged',
   'custom',
 ])
+const VALID_ACCOUNT_ROLES = new Set<string>(['admin', 'member', 'viewer'])
 const VALID_CONV_KINDS = new Set<string>(['direct', 'group', 'thread', 'unknown'])
 const VALID_FILE_KINDS = new Set<string>(['image', 'file', 'audio', 'video', 'reference'])
 const VALID_FILE_STATUS = new Set<string>(['ready', 'unavailable'])
@@ -227,12 +232,58 @@ function validateSource(raw: unknown): MessageEnvelopeSourceV1 | undefined {
     if (!origin) return undefined
   }
 
+  const surface = readOptionalString(raw, 'surface', 120)
+  if (!surface.ok) return undefined
+
+  let account: MessageEnvelopeCordisxAccountV1 | undefined
+  if (Object.hasOwn(raw, 'account') && raw.account !== undefined) {
+    const a = raw.account
+    if (!isRecord(a) || !isSafeString(a.id, 256)) return undefined
+    const displayName = readOptionalString(a, 'displayName', 256)
+    const avatarUrl = readOptionalString(a, 'avatarUrl', 4096)
+    const authProvider = readOptionalString(a, 'authProvider', 120)
+    if (!displayName.ok || !avatarUrl.ok || !authProvider.ok) return undefined
+    let role: MessageEnvelopeCordisxAccountRoleV1 | undefined
+    if (Object.hasOwn(a, 'role') && a.role !== undefined) {
+      if (typeof a.role !== 'string' || !VALID_ACCOUNT_ROLES.has(a.role)) return undefined
+      role = a.role as MessageEnvelopeCordisxAccountRoleV1
+    }
+    account = {
+      id: a.id,
+      ...(displayName.value ? { displayName: displayName.value } : {}),
+      ...(role ? { role } : {}),
+      ...(avatarUrl.value ? { avatarUrl: avatarUrl.value } : {}),
+      ...(authProvider.value ? { authProvider: authProvider.value } : {}),
+    }
+  }
+
+  let linkedIdentities: MessageEnvelopeLinkedIdentityV1[] | undefined
+  if (Object.hasOwn(raw, 'linkedIdentities') && raw.linkedIdentities !== undefined) {
+    if (!Array.isArray(raw.linkedIdentities) || raw.linkedIdentities.length > 32) return undefined
+    linkedIdentities = []
+    for (const item of raw.linkedIdentities) {
+      if (!isRecord(item) || !isSafeString(item.provider, 120) || !isSafeString(item.subject, 256)) {
+        return undefined
+      }
+      const displayName = readOptionalString(item, 'displayName', 256)
+      if (!displayName.ok) return undefined
+      linkedIdentities.push({
+        provider: item.provider,
+        subject: item.subject,
+        ...(displayName.value ? { displayName: displayName.value } : {}),
+      })
+    }
+  }
+
   return {
     ...(channel ? { channel } : {}),
     ...(sender ? { sender } : {}),
     ...(originSession ? { originSession } : {}),
     ...(chatroom ? { chatroom } : {}),
     ...(origin ? { origin } : {}),
+    ...(surface.value ? { surface: surface.value } : {}),
+    ...(account ? { account } : {}),
+    ...(linkedIdentities ? { linkedIdentities } : {}),
   }
 }
 

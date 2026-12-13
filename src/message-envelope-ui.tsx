@@ -10,8 +10,11 @@ import type { Copy } from './locales.js'
 import type { Ref } from './session.js'
 import {
   buildEnvelopeDetailSections,
+  formatCordisxAccountRole,
+  formatCordisxUserSourceLabel,
   formatEnvelopeContinuationMode,
   formatEnvelopeEmojiLabel,
+  formatIdentityProviderLabel,
   resolveEnvelopeKindTitle,
   truncateEnvelopeId,
 } from './message-envelope-sections.js'
@@ -47,6 +50,34 @@ export function FeishuBrandIcon({ className = 'cx-envelope-platform-svg' }: { re
   )
 }
 
+export function CordisxSystemMarkIcon(
+  { className = 'cx-envelope-platform-svg' }: { readonly className?: string } = {},
+) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true' data-brand-icon='cordisx'>
+      <ellipse
+        cx='8'
+        cy='8'
+        rx='5.75'
+        ry='2.35'
+        transform='rotate(-35 8 8)'
+        stroke='currentColor'
+        strokeWidth='1.35'
+      />
+      <ellipse
+        cx='8'
+        cy='8'
+        rx='5.75'
+        ry='2.35'
+        transform='rotate(35 8 8)'
+        stroke='currentColor'
+        strokeWidth='1.35'
+      />
+      <circle cx='8' cy='8' r='1.35' fill='currentColor' />
+    </svg>
+  )
+}
+
 export function hasChannelBrandIcon(adapterId?: string): boolean {
   const lower = adapterId?.trim().toLowerCase()
   return lower === 'feishu' || lower === 'lark'
@@ -64,13 +95,16 @@ function ChannelPlatformIcon({ adapterId }: { readonly adapterId?: string }) {
   return <Icon name='host:chat' className='cx-envelope-icon' aria-hidden='true' />
 }
 
-export function readSenderAvatarUrl(sender: MessageEnvelopeSenderV1 | undefined): string | undefined {
-  if (!sender || typeof sender !== 'object') return undefined
-  const raw = Reflect.get(sender, 'avatarUrl') ?? Reflect.get(sender, 'avatar')
+export function sanitizeAvatarUrl(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined
   const trimmed = raw.trim()
   if (!trimmed || !SAFE_AVATAR_URL_RE.test(trimmed)) return undefined
   return trimmed
+}
+
+export function readSenderAvatarUrl(sender: MessageEnvelopeSenderV1 | undefined): string | undefined {
+  if (!sender || typeof sender !== 'object') return undefined
+  return sanitizeAvatarUrl(Reflect.get(sender, 'avatarUrl') ?? Reflect.get(sender, 'avatar'))
 }
 
 export function extractSenderInitial(name?: string, id?: string): string {
@@ -114,6 +148,63 @@ function EnvelopeTooltip({
   )
 }
 
+function useAvatarCircleContent({
+  name,
+  id,
+  avatarUrl,
+}: {
+  readonly name?: string
+  readonly id?: string
+  readonly avatarUrl?: string
+}) {
+  const [imgFailed, setImgFailed] = useState(false)
+
+  useEffect(() => {
+    setImgFailed(false)
+  }, [avatarUrl])
+
+  const initial = extractSenderInitial(name, id)
+  const tone = resolveAvatarTone(id ?? name ?? initial)
+  const showImage = Boolean(avatarUrl && !imgFailed)
+
+  return {
+    tone,
+    showImage,
+    node: showImage
+      ? (
+        <img
+          className='cx-envelope-avatar-img'
+          src={avatarUrl}
+          alt=''
+          referrerPolicy='no-referrer'
+          onError={() => setImgFailed(true)}
+        />
+      )
+      : <span className='cx-envelope-avatar-initial' aria-hidden='true'>{initial}</span>,
+  }
+}
+
+function InlineAccountAvatar({
+  name,
+  id,
+  avatarUrl,
+}: {
+  readonly name?: string
+  readonly id?: string
+  readonly avatarUrl?: string
+}) {
+  const { tone, showImage, node } = useAvatarCircleContent({ name, id, avatarUrl })
+  return (
+    <span
+      className='cx-envelope-avatar cx-envelope-avatar-inline'
+      data-avatar-tone={showImage ? undefined : String(tone)}
+      aria-hidden='true'
+    >
+      {node}
+    </span>
+  )
+}
+
 function SenderAvatar({
   name,
   id,
@@ -125,15 +216,7 @@ function SenderAvatar({
   readonly avatarUrl?: string
   readonly tooltipLabel: string
 }) {
-  const [imgFailed, setImgFailed] = useState(false)
-
-  useEffect(() => {
-    setImgFailed(false)
-  }, [avatarUrl])
-
-  const initial = extractSenderInitial(name, id)
-  const tone = resolveAvatarTone(id ?? name ?? initial)
-  const showImage = Boolean(avatarUrl && !imgFailed)
+  const { tone, showImage, node } = useAvatarCircleContent({ name, id, avatarUrl })
 
   return (
     <EnvelopeTooltip label={tooltipLabel}>
@@ -147,17 +230,7 @@ function SenderAvatar({
           aria-label={tooltipLabel}
           aria-describedby={tooltipId}
         >
-          {showImage
-            ? (
-              <img
-                className='cx-envelope-avatar-img'
-                src={avatarUrl}
-                alt=''
-                referrerPolicy='no-referrer'
-                onError={() => setImgFailed(true)}
-              />
-            )
-            : <span className='cx-envelope-avatar-initial' aria-hidden='true'>{initial}</span>}
+          {node}
         </span>
       )}
     </EnvelopeTooltip>
@@ -181,12 +254,15 @@ export function MessageEnvelopeDetailPopover({
 }) {
   const [open, setOpen] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [accountCopied, setAccountCopied] = useState(false)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const accountCopyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const detailViewLabel = t('envelope.details.view')
   const canJumpDelegated = Boolean(delegatedTarget && !delegatedTarget.isCurrentSession && onOpenSession)
 
   useEffect(() => () => {
     if (copyTimerRef.current !== undefined) clearTimeout(copyTimerRef.current)
+    if (accountCopyTimerRef.current !== undefined) clearTimeout(accountCopyTimerRef.current)
   }, [])
 
   const sections = buildEnvelopeDetailSections(parsed.header, t)
@@ -196,6 +272,20 @@ export function MessageEnvelopeDetailPopover({
     : parsed.version === 1
     ? t('envelope.version.v1')
     : t('envelope.version.legacy')
+
+  const handleCopyAccountId = (accountId: string) => {
+    if (onCopyRedacted) {
+      onCopyRedacted(accountId)
+    } else {
+      void globalThis.navigator?.clipboard?.writeText?.(accountId).catch(() => {})
+    }
+    setAccountCopied(true)
+    if (accountCopyTimerRef.current !== undefined) clearTimeout(accountCopyTimerRef.current)
+    accountCopyTimerRef.current = setTimeout(() => {
+      accountCopyTimerRef.current = undefined
+      setAccountCopied(false)
+    }, 1500)
+  }
 
   const handleCopyRaw = () => {
     if (onCopyRedacted) {
@@ -250,60 +340,157 @@ export function MessageEnvelopeDetailPopover({
                   {parsed.header.source?.channel && (
                     <ChannelPlatformIcon adapterId={parsed.header.source.channel.adapterId} />
                   )}
+                  {parsed.header.kind === 'cordisx-user' && <CordisxSystemMarkIcon />}
                   <span className='cx-envelope-popover-title'>{resolveEnvelopeKindTitle(parsed.header, t)}</span>
                 </span>
                 <span className='cx-envelope-popover-version'>{versionLabel}</span>
               </header>
 
-              {sections.map(section => (
-                <section key={section.id} className='cx-envelope-section' data-envelope-section={section.id}>
-                  <h4 className='cx-envelope-section-title'>{section.title}</h4>
-                  <dl className='cx-envelope-kv-list'>
-                    {section.entries.map((entry, idx) => (
-                      <div key={`${section.id}-${idx}-${entry.key}`} className='cx-envelope-kv-row'>
-                        <dt className='cx-envelope-kv-key'>{entry.key}</dt>
-                        {section.id === 'delegated' && idx === 0 && canJumpDelegated && delegatedTarget
-                          ? (
-                            <dd className='cx-envelope-kv-val'>
-                              <button
-                                type='button'
-                                className='cx-envelope-session-link'
-                                data-envelope-delegated-popover-jump='true'
-                                aria-label={`${t('envelope.delegated.open.prefix')}${
-                                  delegatedTarget.title ?? delegatedTarget.sessionId
-                                }`}
-                                onClick={event => {
-                                  event.stopPropagation()
-                                  setOpen(false)
-                                  void onOpenSession!(delegatedTarget.ref)
-                                }}
-                              >
-                                <span className='cx-envelope-session-link-main'>
-                                  {delegatedTarget.title && (
-                                    <span className='cx-envelope-session-link-title'>{delegatedTarget.title}</span>
-                                  )}
-                                  <span className='cx-envelope-session-link-id cx-envelope-kv-mono'>
-                                    {delegatedTarget.sessionId}
+              {sections.map(section => {
+                if (section.id === 'cordisx-user' && parsed.header.kind === 'cordisx-user') {
+                  const acc = parsed.header.source?.account
+                  const linked = parsed.header.source?.linkedIdentities
+                  const accRoleLabel = formatCordisxAccountRole(acc?.role, t)
+                  const accAvatarUrl = sanitizeAvatarUrl(acc?.avatarUrl)
+                  return (
+                    <section key={section.id} className='cx-envelope-section' data-envelope-section='cordisx-user'>
+                      <h4 className='cx-envelope-section-title'>{section.title}</h4>
+                      <dl className='cx-envelope-kv-list'>
+                        <div className='cx-envelope-kv-row'>
+                          <dt className='cx-envelope-kv-key'>{t('envelope.field.source')}</dt>
+                          <dd className='cx-envelope-kv-val'>
+                            {formatCordisxUserSourceLabel(parsed.header.source?.surface, t)}
+                          </dd>
+                        </div>
+                        {acc && (
+                          <>
+                            <div className='cx-envelope-kv-row'>
+                              <dt className='cx-envelope-kv-key'>{t('envelope.field.sender')}</dt>
+                              <dd className='cx-envelope-kv-val cx-envelope-user-row'>
+                                <InlineAccountAvatar
+                                  name={acc.displayName}
+                                  id={acc.id}
+                                  avatarUrl={accAvatarUrl}
+                                />
+                                <span className='cx-envelope-user-name'>{acc.displayName ?? acc.id}</span>
+                                {accRoleLabel && (
+                                  <span className='cx-envelope-role-pill' data-role={acc.role}>
+                                    {accRoleLabel}
                                   </span>
-                                </span>
-                                <span className='cx-envelope-session-link-cta' aria-hidden='true'>
-                                  {t('envelope.delegated.open.action')} ↗
-                                </span>
-                              </button>
+                                )}
+                              </dd>
+                            </div>
+                            <div className='cx-envelope-kv-row'>
+                              <dt className='cx-envelope-kv-key'>{t('envelope.field.account.id')}</dt>
+                              <dd className='cx-envelope-kv-val cx-envelope-id-copy-row'>
+                                <code className='cx-envelope-kv-mono'>{acc.id}</code>
+                                <button
+                                  type='button'
+                                  className='cx-envelope-inline-copy'
+                                  data-envelope-account-copy='true'
+                                  aria-label={accountCopied ? t('envelope.account.copied') : t('envelope.account.copy')}
+                                  title={accountCopied ? t('envelope.account.copied') : t('envelope.account.copy')}
+                                  onClick={() => handleCopyAccountId(acc.id)}
+                                >
+                                  <Icon name='host:copy' className='cx-envelope-detail-icon' aria-hidden='true' />
+                                  {accountCopied && (
+                                    <span className='cx-envelope-inline-copy-done'>{t('envelope.account.copied')}</span>
+                                  )}
+                                </button>
+                              </dd>
+                            </div>
+                            {acc.authProvider && (
+                              <div className='cx-envelope-kv-row'>
+                                <dt className='cx-envelope-kv-key'>{t('envelope.field.auth.provider')}</dt>
+                                <dd className='cx-envelope-kv-val cx-envelope-provider-val'>
+                                  {hasChannelBrandIcon(acc.authProvider) && (
+                                    <ChannelBrandIcon adapterId={acc.authProvider} />
+                                  )}
+                                  <span>{formatIdentityProviderLabel(acc.authProvider, t)}</span>
+                                </dd>
+                              </div>
+                            )}
+                          </>
+                        )}
+                        {linked && linked.length > 0 && (
+                          <div className='cx-envelope-kv-row'>
+                            <dt className='cx-envelope-kv-key'>{t('envelope.field.linked.identities')}</dt>
+                            <dd className='cx-envelope-kv-val'>
+                              <ul className='cx-envelope-linked-list' data-envelope-linked-identities='true'>
+                                {linked.map((item, idx) => (
+                                  <li
+                                    key={`${item.provider}-${item.subject}-${idx}`}
+                                    className='cx-envelope-linked-item'
+                                  >
+                                    {hasChannelBrandIcon(item.provider)
+                                      ? <ChannelBrandIcon adapterId={item.provider} />
+                                      : <Icon name='host:chat' className='cx-envelope-icon' aria-hidden='true' />}
+                                    <span className='cx-envelope-linked-text'>
+                                      {formatIdentityProviderLabel(item.provider, t)}
+                                      {' · '}
+                                      <code className='cx-envelope-kv-mono'>{item.subject}</code>
+                                      {item.displayName ? ` (${item.displayName})` : ''}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
                             </dd>
-                          )
-                          : (
-                            <dd
-                              className={entry.mono ? 'cx-envelope-kv-val cx-envelope-kv-mono' : 'cx-envelope-kv-val'}
-                            >
-                              {entry.value}
-                            </dd>
-                          )}
-                      </div>
-                    ))}
-                  </dl>
-                </section>
-              ))}
+                          </div>
+                        )}
+                      </dl>
+                    </section>
+                  )
+                }
+                return (
+                  <section key={section.id} className='cx-envelope-section' data-envelope-section={section.id}>
+                    <h4 className='cx-envelope-section-title'>{section.title}</h4>
+                    <dl className='cx-envelope-kv-list'>
+                      {section.entries.map((entry, idx) => (
+                        <div key={`${section.id}-${idx}-${entry.key}`} className='cx-envelope-kv-row'>
+                          <dt className='cx-envelope-kv-key'>{entry.key}</dt>
+                          {section.id === 'delegated' && idx === 0 && canJumpDelegated && delegatedTarget
+                            ? (
+                              <dd className='cx-envelope-kv-val'>
+                                <button
+                                  type='button'
+                                  className='cx-envelope-session-link'
+                                  data-envelope-delegated-popover-jump='true'
+                                  aria-label={`${t('envelope.delegated.open.prefix')}${
+                                    delegatedTarget.title ?? delegatedTarget.sessionId
+                                  }`}
+                                  onClick={event => {
+                                    event.stopPropagation()
+                                    setOpen(false)
+                                    void onOpenSession!(delegatedTarget.ref)
+                                  }}
+                                >
+                                  <span className='cx-envelope-session-link-main'>
+                                    {delegatedTarget.title && (
+                                      <span className='cx-envelope-session-link-title'>{delegatedTarget.title}</span>
+                                    )}
+                                    <span className='cx-envelope-session-link-id cx-envelope-kv-mono'>
+                                      {delegatedTarget.sessionId}
+                                    </span>
+                                  </span>
+                                  <span className='cx-envelope-session-link-cta' aria-hidden='true'>
+                                    {t('envelope.delegated.open.action')} ↗
+                                  </span>
+                                </button>
+                              </dd>
+                            )
+                            : (
+                              <dd
+                                className={entry.mono ? 'cx-envelope-kv-val cx-envelope-kv-mono' : 'cx-envelope-kv-val'}
+                              >
+                                {entry.value}
+                              </dd>
+                            )}
+                        </div>
+                      ))}
+                    </dl>
+                  </section>
+                )
+              })}
 
               <details className='cx-envelope-raw-disclosure' data-envelope-raw-disclosure='true'>
                 <summary className='cx-envelope-raw-summary'>{t('envelope.section.raw')}</summary>
@@ -366,6 +553,13 @@ export function MessageEnvelopeHeader({
   const originSession = header.source?.originSession
   const chatroom = header.source?.chatroom
   const origin = header.source?.origin
+  const cordisxAccount = header.source?.account
+  const cordisxAccountAvatarUrl = sanitizeAvatarUrl(cordisxAccount?.avatarUrl)
+  const cordisxAccountRole = formatCordisxAccountRole(cordisxAccount?.role, t)
+  const cordisxAccountLabel = cordisxAccount?.displayName ?? cordisxAccount?.id
+  const cordisxAccountTooltip = cordisxAccountLabel
+    ? (cordisxAccountRole ? `${cordisxAccountLabel} · ${cordisxAccountRole}` : cordisxAccountLabel)
+    : undefined
   const delegatedTarget = header.kind === 'agent-delegated'
     ? resolveDelegatedSessionTarget({
       header,
@@ -590,6 +784,33 @@ export function MessageEnvelopeHeader({
                   name={origin.sender.label}
                   id={origin.sender.id}
                   tooltipLabel={buildSenderTooltip(t, origin.sender.label, origin.sender.id)}
+                />
+              )}
+            </>
+          )}
+
+          {header.kind === 'cordisx-user' && (
+            <>
+              <EnvelopeTooltip label={t('envelope.cordisx.internal')}>
+                {tooltipId => (
+                  <span
+                    className='cx-envelope-glyph cx-envelope-cordisx-mark'
+                    data-envelope-cordisx-icon='true'
+                    role='img'
+                    tabIndex={0}
+                    aria-label={t('envelope.cordisx.internal')}
+                    aria-describedby={tooltipId}
+                  >
+                    <CordisxSystemMarkIcon />
+                  </span>
+                )}
+              </EnvelopeTooltip>
+              {cordisxAccount && cordisxAccountTooltip && (
+                <SenderAvatar
+                  name={cordisxAccount.displayName}
+                  id={cordisxAccount.id}
+                  avatarUrl={cordisxAccountAvatarUrl}
+                  tooltipLabel={cordisxAccountTooltip}
                 />
               )}
             </>

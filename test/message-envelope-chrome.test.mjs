@@ -192,6 +192,38 @@ const FEISHU_AVATAR_RAW = [
   '飞书图标和头像现在都正常了吗？',
 ].join('\\n')
 
+const CORDISX_USER_RAW = '@cordisx/message/2 ' + JSON.stringify({
+  v: 1,
+  kind: 'cordisx-user',
+  sig: 'future-sig',
+  source: {
+    surface: 'web',
+    account: {
+      id: 'acc_fengzili_web_01',
+      displayName: '奉自利',
+      role: 'admin',
+      avatarUrl: REAL_PORTRAIT_DATA_URL,
+      authProvider: 'feishu',
+    },
+    linkedIdentities: [
+      { provider: 'feishu', subject: 'ou_fengzili_01', displayName: '奉自利' },
+    ],
+  },
+}) + '\\nhi'
+
+const CORDISX_USER_MINIMAL_RAW = '@cordisx/message/2 ' + JSON.stringify({
+  v: 1,
+  kind: 'cordisx-user',
+  source: {
+    surface: 'web',
+    account: {
+      id: 'acc_member_02',
+      displayName: 'Alice',
+      role: 'member',
+    },
+  },
+}) + '\\nminimal cordisx user'
+
 const SAMPLE_CHAT = {
   ref: { providerId: 'codex', remoteSessionId: 'sess-envelope-demo' },
   title: FEISHU_DM_RAW,
@@ -199,6 +231,15 @@ const SAMPLE_CHAT = {
   cwd: '/workspace/cordisx',
   state: 'active',
   turns: [
+    {
+      id: 'turn-cordisx-user',
+      state: 'completed',
+      items: [
+        { id: 'u-cordisx-user', kind: 'user-message', text: CORDISX_USER_RAW },
+        { id: 'u-cordisx-user-min', kind: 'user-message', text: CORDISX_USER_MINIMAL_RAW },
+        { id: 'a-cordisx-user', kind: 'assistant-message', text: '收到，这是系统内发送的消息。' },
+      ],
+    },
     {
       id: 'turn-0',
       state: 'completed',
@@ -678,6 +719,59 @@ test('Headless Chrome renders minimal icon/avatar provenance, full-width borderl
       await evalJson(`document.documentElement.setAttribute('data-theme', 'light')`)
       await new Promise(r => setTimeout(r, 80))
       await saveShot('envelope-popover-light.png')
+
+      // (c) Verify cordisx-user bubble tag & detail popover (full & minimal)
+      const cordisxUserState = await evalJson(`(() => {
+        // Close previous popover first
+        document.querySelector('article[data-item-id="u-feishu"] [data-envelope-detail-trigger="true"]')?.click()
+        const fullArticle = document.querySelector('article[data-item-id="u-cordisx-user"]')
+        const minArticle = document.querySelector('article[data-item-id="u-cordisx-user-min"]')
+        const fullHeader = fullArticle?.querySelector('.cx-envelope-header[data-envelope-kind="cordisx-user"]')
+        const minHeader = minArticle?.querySelector('.cx-envelope-header[data-envelope-kind="cordisx-user"]')
+        return {
+          fullHasCordisxIcon: Boolean(fullHeader?.querySelector('[data-envelope-cordisx-icon="true"]')),
+          fullHasChannelIcon: Boolean(fullHeader?.querySelector('[data-envelope-channel-icon="true"]')),
+          fullHasAvatarImg: Boolean(fullHeader?.querySelector('[data-envelope-sender-avatar="true"] img')),
+          fullBubbleText: fullArticle?.querySelector('.cx-chat-bubble')?.textContent?.trim() ?? '',
+          minHasCordisxIcon: Boolean(minHeader?.querySelector('[data-envelope-cordisx-icon="true"]')),
+          minInitial: minHeader?.querySelector('.cx-envelope-avatar-initial')?.textContent?.trim() ?? '',
+          minBubbleText: minArticle?.querySelector('.cx-chat-bubble')?.textContent?.trim() ?? '',
+        }
+      })()`)
+
+      assert.equal(cordisxUserState.fullHasCordisxIcon, true)
+      assert.equal(cordisxUserState.fullHasChannelIcon, false)
+      assert.equal(cordisxUserState.fullHasAvatarImg, true)
+      assert.equal(cordisxUserState.fullBubbleText, 'hi')
+      assert.equal(cordisxUserState.minHasCordisxIcon, true)
+      assert.equal(cordisxUserState.minInitial, 'A')
+      assert.equal(cordisxUserState.minBubbleText, 'minimal cordisx user')
+
+      // Open cordisx-user detail popover
+      await evalJson(`(() => {
+        document.querySelector('article[data-item-id="u-cordisx-user"] [data-envelope-detail-trigger="true"]')?.click()
+      })()`)
+      await new Promise(r => setTimeout(r, 100))
+
+      const cordisxPopover = await evalJson(`(() => {
+        const card = document.querySelector('[data-envelope-detail-card="true"]')
+        const text = card?.textContent ?? ''
+        const sections = [...(card?.querySelectorAll('[data-envelope-section]') ?? [])].map(el => el.dataset.envelopeSection)
+        const hasCopyBtn = Boolean(card?.querySelector('[data-envelope-account-copy="true"]'))
+        const hasLinked = Boolean(card?.querySelector('[data-envelope-linked-identities="true"]'))
+        return { open: Boolean(card), sections, text, hasCopyBtn, hasLinked }
+      })()`)
+
+      assert.equal(cordisxPopover.open, true)
+      assert.deepEqual(cordisxPopover.sections, ['cordisx-user'])
+      assert.equal(cordisxPopover.hasCopyBtn, true)
+      assert.equal(cordisxPopover.hasLinked, true)
+      assert.ok(cordisxPopover.text.includes('CordisX Web（系统内发送）'))
+      assert.ok(cordisxPopover.text.includes('奉自利'))
+      assert.ok(cordisxPopover.text.includes('管理员'))
+      assert.ok(cordisxPopover.text.includes('acc_fengzili_web_01'))
+      assert.ok(cordisxPopover.text.includes('飞书'))
+      assert.ok(cordisxPopover.text.includes('ou_fengzili_01'))
     } finally {
       ws.close()
     }

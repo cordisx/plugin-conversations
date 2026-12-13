@@ -57,6 +57,26 @@ export function formatEnvelopeEmojiLabel(emojiType: string): string {
   return glyph ? `${glyph} (${emojiType})` : emojiType
 }
 
+export function formatCordisxAccountRole(role: string | undefined, t: Copy): string | undefined {
+  if (role === 'admin') return t('envelope.role.admin')
+  if (role === 'member') return t('envelope.role.member')
+  if (role === 'viewer') return t('envelope.role.viewer')
+  return role
+}
+
+export function formatIdentityProviderLabel(provider: string, t: Copy): string {
+  const lower = provider.trim().toLowerCase()
+  if (lower === 'feishu') return t('envelope.provider.feishu')
+  if (lower === 'lark') return t('envelope.provider.lark')
+  return provider
+}
+
+export function formatCordisxUserSourceLabel(surface: string | undefined, t: Copy): string {
+  const normalized = surface?.trim().toLowerCase()
+  if (!normalized || normalized === 'web') return t('envelope.cordisx.source.web')
+  return `${t('envelope.cordisx.source.other')} · ${surface}`
+}
+
 export function resolveEnvelopeKindTitle(header: MessageEnvelopeHeaderV1, t: Copy): string {
   if (header.summary?.title) return header.summary.title
   switch (header.kind) {
@@ -74,6 +94,8 @@ export function resolveEnvelopeKindTitle(header: MessageEnvelopeHeaderV1, t: Cop
       return t('envelope.continuation')
     case 'chatroom-assignment':
       return t('envelope.chatroom')
+    case 'cordisx-user':
+      return t('envelope.cordisx.user.title')
     case 'origin-tagged':
       return t('envelope.section.origin')
     case 'custom':
@@ -157,6 +179,40 @@ export function buildEnvelopeDetailSections(
   }
   if (senderEntries.length > 0) {
     sections.push({ id: 'sender', title: t('envelope.section.sender'), entries: senderEntries })
+  }
+
+  // 2a. CordisX internal web user account & linked channel identities
+  const cordisxAcc = header.source?.account
+  const linkedIdentities = header.source?.linkedIdentities
+  if (header.kind === 'cordisx-user' || cordisxAcc || (linkedIdentities && linkedIdentities.length > 0)) {
+    const cuEntries: MessageEnvelopeDetailEntryV1[] = [
+      { key: t('envelope.field.source'), value: formatCordisxUserSourceLabel(header.source?.surface, t) },
+    ]
+    if (cordisxAcc) {
+      const roleLabel = formatCordisxAccountRole(cordisxAcc.role, t)
+      const senderSummary = [cordisxAcc.displayName, roleLabel].filter(Boolean).join(' · ')
+      if (senderSummary) {
+        cuEntries.push({ key: t('envelope.field.sender'), value: senderSummary })
+      }
+      cuEntries.push({ key: t('envelope.field.account.id'), value: cordisxAcc.id, mono: true })
+      if (cordisxAcc.authProvider) {
+        cuEntries.push({
+          key: t('envelope.field.auth.provider'),
+          value: formatIdentityProviderLabel(cordisxAcc.authProvider, t),
+        })
+      }
+    }
+    if (linkedIdentities && linkedIdentities.length > 0) {
+      const formatted = linkedIdentities
+        .map(id => {
+          const providerLabel = formatIdentityProviderLabel(id.provider, t)
+          const base = `${providerLabel} · ${id.subject}`
+          return id.displayName ? `${base} (${id.displayName})` : base
+        })
+        .join(', ')
+      cuEntries.push({ key: t('envelope.field.linked.identities'), value: formatted })
+    }
+    sections.push({ id: 'cordisx-user', title: t('envelope.section.cordisx.user'), entries: cuEntries })
   }
 
   // 2b. Delegated / Chatroom / Notice / Reaction / Origin v1
