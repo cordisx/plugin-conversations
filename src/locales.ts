@@ -4,6 +4,7 @@ import { composerStatusStrings } from './locales-composer-status.js'
 import { envelopeStrings } from './locales-envelope.js'
 import { mcpAppStrings } from './locales-mcp-apps.js'
 import { mentionStrings } from './locales-mentions.js'
+import { meshStrings } from './locales-mesh.js'
 import { modelPickerStrings } from './locales-model-picker.js'
 import { multiSelectStrings } from './locales-multiselect.js'
 import { organizationStrings } from './locales-organization.js'
@@ -23,6 +24,7 @@ const strings = {
   ...envelopeStrings,
   ...mcpAppStrings,
   ...mentionStrings,
+  ...meshStrings,
   ...modelPickerStrings,
   ...multiSelectStrings,
   ...shareStrings,

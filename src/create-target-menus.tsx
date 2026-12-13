@@ -14,7 +14,7 @@ import {
 import { pickDefaultTarget, type RuntimeTarget } from './runtime-targets.js'
 import { SearchableMenu, type SearchableMenuItem } from './searchable-menu.js'
 
-export type CreateOpenMenu = 'plus' | 'runtime' | 'provider' | 'model' | 'workspace' | 'permission' | null
+export type CreateOpenMenu = 'plus' | 'node' | 'runtime' | 'provider' | 'model' | 'workspace' | 'permission' | null
 
 function selectionKey(model: Pick<CordisXModelDescriptor, 'hostId' | 'ref'>) {
   return JSON.stringify([model.hostId, model.ref.providerId, model.ref.modelId])

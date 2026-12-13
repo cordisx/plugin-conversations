@@ -87,6 +87,8 @@ export function buildChatHistoryNotices(input: {
   readonly receiptTurnState?: CordisXSessionProjection['turns'][number]['state']
   readonly creationUnverified?: boolean
   readonly unsupportedQuestion?: boolean
+  readonly meshPeerOffline?: boolean
+  readonly meshPeerName?: string
   readonly omittedImageCount?: number
   readonly busy?: boolean
   readonly onRefresh?: () => void
@@ -103,6 +105,8 @@ export function buildChatHistoryNotices(input: {
     receiptTurnState,
     creationUnverified = false,
     unsupportedQuestion = false,
+    meshPeerOffline = false,
+    meshPeerName,
     omittedImageCount = 0,
     busy = false,
     onRefresh,
@@ -166,6 +170,16 @@ export function buildChatHistoryNotices(input: {
     })
   }
 
+  if (meshPeerOffline) {
+    entries.push({
+      id: 'mesh-peer-offline',
+      tone: 'warning',
+      message: meshPeerName
+        ? t('mesh.peer.offline.notice.named', { name: meshPeerName })
+        : t('mesh.peer.offline.notice'),
+    })
+  }
+
   if (unsupportedQuestion) {
     entries.push({
       id: 'unsupported-question',
@@ -217,6 +231,8 @@ export function useChatHistoryNotices(input: {
   readonly chat?: CordisXSessionProjection
   readonly error: string
   readonly unsupportedQuestion: boolean
+  readonly meshPeerOffline?: boolean
+  readonly meshPeerName?: string
   readonly omittedImageCount?: number
   readonly hasMemoryFiles: boolean
   readonly busy: boolean
@@ -275,6 +291,8 @@ export function useChatHistoryNotices(input: {
     receiptTurnState,
     creationUnverified: !!input.book?.data.creationUnverified,
     unsupportedQuestion: input.unsupportedQuestion,
+    meshPeerOffline: input.meshPeerOffline,
+    meshPeerName: input.meshPeerName,
     omittedImageCount: input.omittedImageCount,
     busy: input.busy,
     onRefresh: handleRefresh,

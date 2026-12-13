@@ -59,6 +59,7 @@ import * as fileHandoffStore from './file-handoff-store.js'
 import { useMessageAnnotations } from './use-message-annotations.js'
 import { useMessageMultiSelect } from './use-message-multiselect.js'
 import { useTracePanel } from './use-trace-panel.js'
+import { resolveChatSessionMeshPeer } from './mesh-peer-meta.js'
 import { resolveSessionRuntime } from './runtime-targets.js'
 import { resolvePendingTargetInfo, useChatTargetState } from './pending-target-bar.js'
 import type { MarkdownEditorHandle } from 'cordisx/ui'
@@ -492,6 +493,15 @@ export function ChatPane(
     work,
     read,
   })
+  const { peer: sessionMeshPeer, offline: isMeshPeerOffline } = resolveChatSessionMeshPeer({
+    target,
+    chat: displayedChat,
+    targets: runtimeTargets,
+    models,
+    sessions: catalogSessions,
+  })
+  const composerDisabled = busy || isMeshPeerOffline
+  const composerPlaceholder = isMeshPeerOffline ? t('mesh.peer.offline.placeholder') : t('message.placeholder')
   const {
     hasFiles,
     hasOutgoingContent,
@@ -512,6 +522,7 @@ export function ChatPane(
     running: !!run,
     resumeNeeded,
     canControlTasks: caps.includes('tasks.control'),
+    meshPeerOffline: isMeshPeerOffline,
   })
   const attachHint = composerFiles.stagingMode === 'path-based' ? t('attach.hint.path.files') : undefined
   const unsupportedQuestion = !!(
@@ -524,6 +535,8 @@ export function ChatPane(
     chat,
     error,
     unsupportedQuestion,
+    meshPeerOffline: isMeshPeerOffline,
+    meshPeerName: sessionMeshPeer?.displayName,
     omittedImageCount: editAsDraft.omittedImageCount,
     hasMemoryFiles: hasFiles,
     busy,
@@ -606,6 +619,7 @@ export function ChatPane(
         target={target}
         chat={displayedChat}
         runtime={resolvedRuntime}
+        meshPeer={sessionMeshPeer}
         run={run}
         supportedCapabilities={caps}
         creationUnverified={!!book?.data.creationUnverified}
@@ -844,8 +858,8 @@ export function ChatPane(
                                     embedded
                                     className='cx-composer-editor'
                                     aria-label={t('message')}
-                                    placeholder={t('message.placeholder')}
-                                    disabled={busy}
+                                    placeholder={composerPlaceholder}
+                                    disabled={composerDisabled}
                                     maxLength={24000}
                                     value={draft.text}
                                     inlineReplacements={composerQuotes.inlineReplacements}
@@ -865,8 +879,8 @@ export function ChatPane(
                                     ref={textareaRef}
                                     className='cx-composer-textarea'
                                     aria-label={t('message')}
-                                    placeholder={t('message.placeholder')}
-                                    disabled={busy}
+                                    placeholder={composerPlaceholder}
+                                    disabled={composerDisabled}
                                     value={draft.text}
                                     maxLength={24000}
                                     {...composerSkills.textareaHandlers}

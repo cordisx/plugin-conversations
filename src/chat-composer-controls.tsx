@@ -77,6 +77,7 @@ export function computeChatComposerGuards(input: {
   readonly running: boolean
   readonly resumeNeeded: boolean
   readonly canControlTasks: boolean
+  readonly meshPeerOffline?: boolean
 }) {
   const { draft, book, chat, files } = input
   const hasFiles = files.files.length > 0
@@ -93,12 +94,14 @@ export function computeChatComposerGuards(input: {
   const hasContinuation = !!book?.data.continuation
   const hasQueue = !!book?.data.queue.length
   const hasOutstanding = hasReceipt || hasModelChange || hasContinuation || hasQueue
-  const commonBlocked = input.busy || !!book?.data.creationUnverified || !hasOutgoingContent
-    || chat?.state !== 'active' || !input.hasSelectedModel || hasReceipt || hasContinuation || hasModelChange
+  const commonBlocked = input.busy || Boolean(input.meshPeerOffline) || !!book?.data.creationUnverified
+    || !hasOutgoingContent || chat?.state !== 'active' || !input.hasSelectedModel || hasReceipt || hasContinuation
+    || hasModelChange
   const submitDisabled = commonBlocked || filesBlocked || ((hasFiles || hasPathAttachments) && input.running)
     || (input.resumeNeeded && !input.canControlTasks) || (!input.running && hasQueue)
   const steerDisabled = commonBlocked || steerFilesBlocked
-  const canSendMcpDirect = !input.busy && !input.running && !hasOutstanding && chat?.state === 'active'
+  const canSendMcpDirect = !input.busy && !input.meshPeerOffline && !input.running && !hasOutstanding
+    && chat?.state === 'active'
     && input.hasSelectedModel && !book?.data.creationUnverified && !hasFiles && !hasPathAttachments
     && input.quoteCount === 0 && input.annotationCount === 0
   return {
