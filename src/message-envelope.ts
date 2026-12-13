@@ -17,6 +17,7 @@ export type MessageEnvelopeKindV1 =
   | 'agent-delegated'
   | 'continuation'
   | 'chatroom-assignment'
+  | 'cordisx-user'
   | 'origin-tagged'
   | 'custom'
 
@@ -62,12 +63,31 @@ export interface MessageEnvelopeChatroomSourceV1 {
   readonly runId?: string
 }
 
+export type MessageEnvelopeCordisxAccountRoleV1 = 'admin' | 'member' | 'viewer'
+
+export interface MessageEnvelopeCordisxAccountV1 {
+  readonly id: string
+  readonly displayName?: string
+  readonly role?: MessageEnvelopeCordisxAccountRoleV1
+  readonly avatarUrl?: string
+  readonly authProvider?: string
+}
+
+export interface MessageEnvelopeLinkedIdentityV1 {
+  readonly provider: string
+  readonly subject: string
+  readonly displayName?: string
+}
+
 export interface MessageEnvelopeSourceV1 {
   readonly channel?: MessageEnvelopeChannelSourceV1
   readonly sender?: MessageEnvelopeSenderV1
   readonly originSession?: MessageEnvelopeOriginSessionV1
   readonly chatroom?: MessageEnvelopeChatroomSourceV1
   readonly origin?: MessageOriginMetadataV1
+  readonly surface?: string
+  readonly account?: MessageEnvelopeCordisxAccountV1
+  readonly linkedIdentities?: readonly MessageEnvelopeLinkedIdentityV1[]
 }
 
 export interface MessageEnvelopeFileV1 {
@@ -396,7 +416,16 @@ export function isSystemNoticeEnvelope(parsed: ParsedMessageEnvelope): boolean {
 export function hasEnvelopeProvenance(parsed: ParsedMessageEnvelope): boolean {
   if (parsed.version === 'plain') return false
   const src = parsed.header.source
-  return Boolean(src?.channel || src?.sender || src?.originSession || src?.chatroom || src?.origin)
+  return Boolean(
+    src?.channel
+      || src?.sender
+      || src?.originSession
+      || src?.chatroom
+      || src?.origin
+      || src?.account
+      || src?.surface
+      || (src?.linkedIdentities && src.linkedIdentities.length > 0),
+  )
 }
 
 /** Human-readable single-line provenance caption used in quotes, annotations, copy metadata, and Markdown export. */
@@ -433,6 +462,16 @@ export function formatEnvelopeOriginSummary(parsed: ParsedMessageEnvelope): stri
     const member = cr.label ?? cr.memberId
     const rolePart = cr.role ? ` (${cr.role})` : ''
     return member ? `${member}${rolePart}` : cr.roomId
+  }
+  if (header.kind === 'cordisx-user') {
+    const acc = header.source?.account
+    const who = acc?.displayName ?? acc?.id
+    const surface = header.source?.surface
+    const parts = [
+      surface ? `CordisX (${surface})` : 'CordisX',
+      who,
+    ].filter((v): v is string => Boolean(v))
+    return parts.join(' · ')
   }
   return header.summary?.title
 }
@@ -481,6 +520,19 @@ export function formatEnvelopeMarkdownMetaLines(parsed: ParsedMessageEnvelope): 
     if (!cr) return []
     const who = cr.label ?? cr.memberId ?? cr.roomId
     return [`> Chatroom: ${who}${cr.role ? ` (${cr.role})` : ''}`]
+  }
+  if (header.kind === 'cordisx-user') {
+    const lines: string[] = []
+    const surface = header.source?.surface
+    lines.push(`> Source: CordisX${surface ? ` (${surface})` : ''}`)
+    const acc = header.source?.account
+    if (acc) {
+      const val = acc.displayName && acc.displayName !== acc.id
+        ? `${acc.displayName} (${acc.id})`
+        : acc.id
+      lines.push(`> Sender: ${val}`)
+    }
+    return lines
   }
   return []
 }

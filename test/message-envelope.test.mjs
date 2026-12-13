@@ -498,3 +498,111 @@ test('sender avatarUrl round-trips through @cordisx/message/2 and rejects unsafe
       body: 'hi',
     }), TypeError)
 })
+
+test('kind "cordisx-user" parses full, minimal, and future-extended envelopes cleanly without leaking JSON', () => {
+  const fullPayload = {
+    v: 1,
+    kind: 'cordisx-user',
+    auth: { method: 'session', issuedAt: 1734000000 },
+    sig: 'ed25519:future-signature',
+    source: {
+      surface: 'web',
+      account: {
+        id: 'acc_fengzili_01',
+        displayName: '奉自利',
+        role: 'admin',
+        avatarUrl: 'https://example.com/avatar.png',
+        authProvider: 'feishu',
+        extraAccountField: 'tolerated',
+      },
+      linkedIdentities: [
+        { provider: 'feishu', subject: 'ou_123456', displayName: '奉自利' },
+        { provider: 'lark', subject: 'ou_789012' },
+      ],
+    },
+  }
+  const fullWire = `${MESSAGE_ENVELOPE_PREFIX}${JSON.stringify(fullPayload)}\nhi`
+  const parsedFull = parseMessageEnvelope(fullWire)
+  assert.equal(parsedFull.version, 2)
+  assert.equal(parsedFull.header.kind, 'cordisx-user')
+  assert.equal(parsedFull.body, 'hi')
+  assert.equal(isSystemNoticeEnvelope(parsedFull), false)
+  assert.equal(hasEnvelopeProvenance(parsedFull), true)
+  assert.equal(parsedFull.header.source?.surface, 'web')
+  assert.equal(parsedFull.header.source?.account?.id, 'acc_fengzili_01')
+  assert.equal(parsedFull.header.source?.account?.role, 'admin')
+  assert.equal(parsedFull.header.source?.account?.authProvider, 'feishu')
+  assert.equal(parsedFull.header.source?.linkedIdentities?.length, 2)
+
+  // Clean body projection across sidebar title, copy body, timeline & markdown export
+  assert.equal(displayTitle(fullWire, 'fallback'), 'hi')
+  const copyMeta = extractMessageCopyBody(fullWire)
+  assert.equal(copyMeta.body, 'hi')
+  assert.equal(copyMeta.literal, false)
+  assert.ok(copyMeta.originSummary?.includes('CordisX (web)'))
+  assert.ok(copyMeta.originSummary?.includes('奉自利'))
+
+  const timeline = buildSessionTimeline({
+    turns: [{ id: 't1', items: [{ id: 'u1', kind: 'user-message', text: fullWire }] }],
+  })
+  assert.equal(timeline.length, 1)
+  assert.equal(timeline[0]?.snippet, 'hi')
+  assert.equal(timeline[0]?.snippet.includes('@cordisx/message/2'), false)
+
+  assert.deepEqual(formatEnvelopeMarkdownMetaLines(parsedFull), [
+    '> Source: CordisX (web)',
+    '> Sender: 奉自利 (acc_fengzili_01)',
+  ])
+
+  const sectionsFull = buildEnvelopeDetailSections(parsedFull.header, tZh)
+  assert.deepEqual(sectionsFull.map(s => s.id), ['cordisx-user'])
+  const entryMap = Object.fromEntries(sectionsFull[0].entries.map(e => [e.key, e.value]))
+  assert.equal(entryMap['来源'], 'CordisX Web（系统内发送）')
+  assert.equal(entryMap['发送者'], '奉自利 · 管理员')
+  assert.equal(entryMap['系统账号 ID'], 'acc_fengzili_01')
+  assert.equal(entryMap['登录方式'], '飞书')
+  assert.ok(entryMap['关联频道身份']?.includes('飞书 · ou_123456 (奉自利)'))
+
+  // Minimal cordisx-user (no avatarUrl, no linkedIdentities, no authProvider)
+  const minimalWire = `${MESSAGE_ENVELOPE_PREFIX}${
+    JSON.stringify({
+      v: 1,
+      kind: 'cordisx-user',
+      source: {
+        surface: 'web',
+        account: { id: 'acc_viewer_02', role: 'viewer' },
+      },
+    })
+  }\n请帮我看下这个日志`
+  const parsedMin = parseMessageEnvelope(minimalWire)
+  assert.equal(parsedMin.version, 2)
+  assert.equal(parsedMin.header.kind, 'cordisx-user')
+  assert.equal(parsedMin.body, '请帮我看下这个日志')
+  const sectionsMin = buildEnvelopeDetailSections(parsedMin.header, tZh)
+  assert.equal(sectionsMin.length, 1)
+  assert.equal(sectionsMin[0].entries.some(e => e.key === '关联频道身份'), false)
+  assert.equal(sectionsMin[0].entries.some(e => e.key === '登录方式'), false)
+
+  // i18n keys exist in both zh-CN and en without raw [[...]] placeholders
+  const dictEn = messages(1)
+  for (
+    const key of [
+      'envelope.cordisx.internal',
+      'envelope.cordisx.user.title',
+      'envelope.cordisx.source.web',
+      'envelope.section.cordisx.user',
+      'envelope.field.source',
+      'envelope.field.account.id',
+      'envelope.field.auth.provider',
+      'envelope.field.linked.identities',
+      'envelope.account.copy',
+      'envelope.account.copied',
+      'envelope.role.admin',
+      'envelope.role.member',
+      'envelope.role.viewer',
+    ]
+  ) {
+    assert.ok(dictZh[key] && !dictZh[key].startsWith('[['), `missing zh key ${key}`)
+    assert.ok(dictEn[key] && !dictEn[key].startsWith('[['), `missing en key ${key}`)
+  }
+})
