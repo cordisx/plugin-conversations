@@ -3,6 +3,7 @@ import { Icon, type IconProps } from 'cordisx/ui'
 import { SelectedCheck } from './brand-icons.js'
 import type { Copy } from './locales.js'
 import type { GroupMode } from './organization.js'
+import { OverlayPortal } from './overlay-portal.js'
 
 const VIEWPORT_EDGE = 8
 const MENU_GAP = 4
@@ -92,6 +93,7 @@ export function SidebarMoreMenu({
   const submenuRef = useRef<HTMLDivElement>(null)
   const groupTriggerRef = useRef<HTMLButtonElement>(null)
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const hoverOpenedAtRef = useRef(0)
   const [groupSubmenuOpen, setGroupSubmenuOpen] = useState(false)
   const [focusSubmenuOnOpen, setFocusSubmenuOnOpen] = useState(false)
 
@@ -102,8 +104,11 @@ export function SidebarMoreMenu({
     }
   }
 
-  const openSubmenu = (focusChild = false) => {
+  const openSubmenu = (focusChild = false, fromHover = false) => {
     clearCloseTimer()
+    if (fromHover && !groupSubmenuOpen) {
+      hoverOpenedAtRef.current = Date.now()
+    }
     setFocusSubmenuOnOpen(focusChild)
     setGroupSubmenuOpen(true)
   }
@@ -271,7 +276,7 @@ export function SidebarMoreMenu({
   }
 
   return (
-    <>
+    <OverlayPortal sourceEl={anchor.triggerEl}>
       <div
         ref={menuRef}
         className='cx-sidebar-more-popover'
@@ -288,14 +293,21 @@ export function SidebarMoreMenu({
           data-submenu-trigger='group-mode'
           aria-haspopup='menu'
           aria-expanded={groupSubmenuOpen}
-          onMouseEnter={() => openSubmenu(false)}
+          onMouseEnter={() => openSubmenu(false, true)}
           onMouseLeave={scheduleCloseSubmenu}
           onClick={() => {
             clearCloseTimer()
-            setGroupSubmenuOpen(cur => !cur)
+            if (!groupSubmenuOpen) {
+              setGroupSubmenuOpen(true)
+              return
+            }
+            if (Date.now() - hoverOpenedAtRef.current < 350) {
+              return
+            }
+            setGroupSubmenuOpen(false)
           }}
           onKeyDown={event => {
-            if (event.key === 'ArrowRight') {
+            if (event.key === 'ArrowRight' || event.key === 'Enter' || event.key === ' ') {
               event.preventDefault()
               event.stopPropagation()
               openSubmenu(true)
@@ -319,7 +331,7 @@ export function SidebarMoreMenu({
             aria-checked={archivedOpen}
             className='cx-composer-menu-item cx-sidebar-more-item'
             data-more-action='archived'
-            onMouseEnter={() => setGroupSubmenuOpen(false)}
+            onMouseEnter={scheduleCloseSubmenu}
             onClick={() => {
               onClose(false)
               onToggleArchived()
@@ -344,7 +356,7 @@ export function SidebarMoreMenu({
             role='menuitem'
             className='cx-composer-menu-item'
             data-more-action='expand-all'
-            onMouseEnter={() => setGroupSubmenuOpen(false)}
+            onMouseEnter={scheduleCloseSubmenu}
             onClick={() => {
               onClose(false)
               onExpandAllSections()
@@ -363,7 +375,7 @@ export function SidebarMoreMenu({
             role='menuitem'
             className='cx-composer-menu-item'
             data-more-action='collapse-all'
-            onMouseEnter={() => setGroupSubmenuOpen(false)}
+            onMouseEnter={scheduleCloseSubmenu}
             onClick={() => {
               onClose(false)
               onCollapseAllSections()
@@ -382,7 +394,7 @@ export function SidebarMoreMenu({
             role='menuitem'
             className='cx-composer-menu-item'
             data-more-action='display-rules'
-            onMouseEnter={() => setGroupSubmenuOpen(false)}
+            onMouseEnter={scheduleCloseSubmenu}
             onClick={() => {
               onClose(false)
               onOpenDisplayRules()
@@ -401,7 +413,7 @@ export function SidebarMoreMenu({
             role='menuitem'
             className='cx-composer-menu-item'
             data-more-action='refresh'
-            onMouseEnter={() => setGroupSubmenuOpen(false)}
+            onMouseEnter={scheduleCloseSubmenu}
             onClick={() => {
               onClose(false)
               onRefreshList()
@@ -465,6 +477,6 @@ export function SidebarMoreMenu({
           })}
         </div>
       )}
-    </>
+    </OverlayPortal>
   )
 }

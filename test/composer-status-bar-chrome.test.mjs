@@ -275,46 +275,132 @@ test('Headless Chrome 2x E2E: top composer status bar symmetry, drag-and-drop re
       await evalJson(`document.documentElement.dataset.theme = 'dark'`)
       await waitFrame()
 
-      // 2. Open right-click context menu on token-rate and verify portal-like top-layer positioning & actions
+      // 2. Open right-click context menu on token-rate and verify compact primary menu + Portal on document.body + 显示项目 submenu
       await openContextMenuOn('[data-status-item-id="token-rate"]')
       const menuInfo = await evalJson(`(() => {
         const menu = document.querySelector('[data-composer-status-menu="true"]')
         if (!menu) return null
         const rect = menu.getBoundingClientRect()
         const style = getComputedStyle(menu)
+        const trigger = menu.querySelector('[data-status-menu-action="items-submenu"]')
         return {
           visible: style.visibility === 'visible',
           zIndex: Number(style.zIndex),
+          portaledToBody: menu.closest('[data-overlay-portal="true"]')?.parentElement === document.body,
           inViewport: rect.left >= 0 && rect.top >= 0 && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight,
           hideText: menu.querySelector('[data-status-menu-action="hide-target"]')?.textContent?.trim() ?? '',
           moveText: menu.querySelector('[data-status-menu-action="move-top-right"]')?.textContent?.trim() ?? '',
           moveBottomRightText: menu.querySelector('[data-status-menu-action="move-bottom-right"]')?.textContent?.trim() ?? '',
-          toggleIds: [...menu.querySelectorAll('[data-status-menu-toggle]')].map(e => ({
-            id: e.dataset.statusMenuToggle,
-            checked: e.getAttribute('aria-checked'),
-          })),
+          inlineToggleCount: menu.querySelectorAll('[data-status-menu-toggle]').length,
+          submenuOpenInitially: Boolean(document.querySelector('[data-composer-status-submenu="items"]')),
+          submenuTriggerText: trigger?.textContent?.trim() ?? '',
+          submenuTriggerExpanded: trigger?.getAttribute('aria-expanded'),
+          submenuTriggerHasChevron: Boolean(trigger?.querySelector('.cx-top-status-menu-chevron svg')),
           hasReset: Boolean(menu.querySelector('[data-status-menu-action="reset"]')),
         }
       })()`)
       assert.ok(menuInfo)
       assert.equal(menuInfo.visible, true)
       assert.ok(menuInfo.zIndex > 1000)
+      assert.equal(menuInfo.portaledToBody, true, 'status context menu must portal to document.body')
       assert.equal(menuInfo.inViewport, true)
       assert.match(menuInfo.hideText, /隐藏「Token 输出速率」/u)
       assert.equal(menuInfo.moveText, '移到上方右侧')
       assert.equal(menuInfo.moveBottomRightText, '移到下方右侧')
+      assert.equal(menuInfo.inlineToggleCount, 0, 'primary menu must NOT flatten status items inline')
+      assert.equal(menuInfo.submenuOpenInitially, false)
+      assert.equal(menuInfo.submenuTriggerText, '显示项目')
+      assert.equal(menuInfo.submenuTriggerExpanded, 'false')
+      assert.equal(menuInfo.submenuTriggerHasChevron, true)
       assert.equal(menuInfo.hasReset, true)
-      assert.equal(menuInfo.toggleIds.length, 7)
-      assert.ok(menuInfo.toggleIds.every(item => item.checked === 'true'))
+
+      // 2a. Hover 显示项目 › trigger -> opens submenu smoothly on the right; diagonal sweep across reset row within grace window keeps it open!
+      const submenuTriggerPt = await evalJson(`(() => {
+        const el = document.querySelector('[data-status-menu-action="items-submenu"]')
+        const r = el.getBoundingClientRect()
+        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }
+      })()`)
+      await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: submenuTriggerPt.x, y: submenuTriggerPt.y })
+      await waitFrame()
+
+      const submenuRightInfo = await evalJson(`(() => {
+        const menu = document.querySelector('[data-composer-status-menu="true"]')
+        const sub = document.querySelector('[data-composer-status-submenu="items"]')
+        const trigger = menu?.querySelector('[data-status-menu-action="items-submenu"]')
+        if (!menu || !sub) return null
+        const mRect = menu.getBoundingClientRect()
+        const sRect = sub.getBoundingClientRect()
+        const mStyle = getComputedStyle(menu)
+        const sStyle = getComputedStyle(sub)
+        return {
+          visible: sStyle.visibility === 'visible',
+          side: sub.dataset.side,
+          expanded: trigger?.getAttribute('aria-expanded'),
+          portaledToBody: sub.closest('[data-overlay-portal="true"]')?.parentElement === document.body,
+          inViewport: sRect.left >= 0 && sRect.top >= 0 && sRect.right <= window.innerWidth && sRect.bottom <= window.innerHeight,
+          placedRightOfMenu: sRect.left >= mRect.right,
+          sameSurface: sStyle.backgroundColor === mStyle.backgroundColor && sStyle.borderTopLeftRadius === mStyle.borderTopLeftRadius,
+          toggleItems: [...sub.querySelectorAll('[data-status-menu-toggle]')].map(e => ({
+            id: e.dataset.statusMenuToggle,
+            checked: e.getAttribute('aria-checked'),
+            zoneTag: e.querySelector('.cx-top-status-menu-zone-tag')?.textContent?.trim() ?? '',
+          })),
+        }
+      })()`)
+      assert.ok(submenuRightInfo, 'hovering 显示项目 must open secondary submenu')
+      assert.equal(submenuRightInfo.visible, true)
+      assert.equal(submenuRightInfo.side, 'right')
+      assert.equal(submenuRightInfo.expanded, 'true')
+      assert.equal(submenuRightInfo.portaledToBody, true)
+      assert.equal(submenuRightInfo.inViewport, true)
+      assert.equal(submenuRightInfo.placedRightOfMenu, true)
+      assert.equal(submenuRightInfo.sameSurface, true, 'submenu styling matches primary menu')
+      assert.equal(submenuRightInfo.toggleItems.length, 7)
+      assert.ok(submenuRightInfo.toggleItems.every(item => item.checked === 'true'))
+      assert.equal(submenuRightInfo.toggleItems.find(i => i.id === 'token-rate')?.zoneTag, '上左')
+      assert.equal(submenuRightInfo.toggleItems.find(i => i.id === 'turn-activity')?.zoneTag, '上右')
+      assert.equal(submenuRightInfo.toggleItems.find(i => i.id === 'workspace')?.zoneTag, '下左')
+      assert.equal(submenuRightInfo.toggleItems.find(i => i.id === 'runtime')?.zoneTag, '下右')
+
+      // Simulate diagonal cursor movement across 恢复默认布局 (reset row) for 45ms (< ~140ms grace) into the submenu
+      const diagonalPts = await evalJson(`(() => {
+        const reset = document.querySelector('[data-status-menu-action="reset"]').getBoundingClientRect()
+        const sub = document.querySelector('[data-composer-status-submenu="items"]').getBoundingClientRect()
+        return {
+          midX: Math.round(reset.right - 8),
+          midY: Math.round(reset.top + reset.height / 2),
+          subX: Math.round(sub.left + 32),
+          subY: Math.round(sub.top + Math.min(80, sub.height / 2)),
+        }
+      })()`)
+      await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: diagonalPts.midX, y: diagonalPts.midY })
+      await evalJson(`new Promise(r => setTimeout(r, 45))`)
+      await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: diagonalPts.subX, y: diagonalPts.subY })
+      await evalJson(`new Promise(r => setTimeout(r, 170))`)
+      assert.equal(
+        await evalJson(`Boolean(document.querySelector('[data-composer-status-submenu="items"]'))`),
+        true,
+        'diagonal cursor movement into submenu within grace window must never close submenu',
+      )
 
       await saveShot('dark-context-menu.png')
       await evalJson(`document.documentElement.dataset.theme = 'light'`)
       await waitFrame()
+      const lightMenuSurface = await evalJson(`(() => {
+        const m = document.querySelector('[data-composer-status-menu="true"]')
+        const s = document.querySelector('[data-composer-status-submenu="items"]')
+        return {
+          menuBg: m ? getComputedStyle(m).backgroundColor : '',
+          subBg: s ? getComputedStyle(s).backgroundColor : '',
+        }
+      })()`)
+      assert.equal(lightMenuSurface.menuBg, lightMenuSurface.subBg)
       await saveShot('light-context-menu.png')
       await evalJson(`document.documentElement.dataset.theme = 'dark'`)
       await waitFrame()
+      await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 })
 
-      // Hide token-rate via context menu
+      // Hide token-rate via primary menu action
       await evalJson(`document.querySelector('[data-status-menu-action="hide-target"]').click()`)
       await waitFrame()
       const afterHide = await evalJson(`({
@@ -326,16 +412,159 @@ test('Headless Chrome 2x E2E: top composer status bar symmetry, drag-and-drop re
       assert.equal(afterHide.tokenRateVisible, false)
       assert.deepEqual(afterHide.stored.hiddenIds, ['token-rate'])
 
-      // Re-open menu on empty bar area & restore token-rate via checklist checkbox
-      await openContextMenuOn('.cx-composer-top-status')
+      // 2b. Right-click right-side item (turn-activity / 会话统计), click 显示项目 to open submenu -> flips LEFT, multi-toggles without closing, keyboard nav & scrollable overflow!
+      await evalJson(`window.__registerManyPlugins(14)`)
+      await waitFrame()
+      await openContextMenuOn('[data-status-item-id="turn-activity"]')
+      // Open submenu via keyboard: ArrowDown onto 显示项目, then ArrowRight to open & focus first item
+      await evalJson(`(() => {
+        const menu = document.querySelector('[data-composer-status-menu="true"]')
+        const trigger = menu.querySelector('[data-status-menu-action="items-submenu"]')
+        trigger.focus()
+        menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+        return true
+      })()`)
+      await waitFrame()
+
+      const flippedAndScrollable = await evalJson(`(() => {
+        const menu = document.querySelector('[data-composer-status-menu="true"]')
+        const sub = document.querySelector('[data-composer-status-submenu="items"]')
+        const scrollEl = sub?.querySelector('[data-status-submenu-scroll="true"]')
+        if (!menu || !sub || !scrollEl) return null
+        const mRect = menu.getBoundingClientRect()
+        const sRect = sub.getBoundingClientRect()
+        return {
+          side: sub.dataset.side,
+          flippedLeft: sRect.right <= mRect.left + 1,
+          inViewport: sRect.left >= 0 && sRect.top >= 0 && sRect.right <= window.innerWidth && sRect.bottom <= window.innerHeight,
+          scrollable: scrollEl.scrollHeight > scrollEl.clientHeight && getComputedStyle(scrollEl).overflowY === 'auto',
+          activeToggleId: document.activeElement?.getAttribute('data-status-menu-toggle') ?? null,
+        }
+      })()`)
+      assert.ok(flippedAndScrollable)
+      assert.equal(flippedAndScrollable.side, 'left', 'right-side dock item submenu must flip to the left')
+      assert.equal(flippedAndScrollable.flippedLeft, true)
+      assert.equal(flippedAndScrollable.inViewport, true, 'tall submenu must clamp vertically inside viewport')
+      assert.equal(flippedAndScrollable.scrollable, true, 'many plugin items must scroll smoothly inside max-height')
+      assert.equal(flippedAndScrollable.activeToggleId, 'token-rate', 'ArrowRight focuses first submenu checkbox item')
+
+      // Scrolling inside the submenu must NOT dismiss the menu!
+      await evalJson(`(() => {
+        const scrollEl = document.querySelector('[data-status-submenu-scroll="true"]')
+        scrollEl.scrollTop = 90
+        scrollEl.dispatchEvent(new Event('scroll', { bubbles: false }))
+        return true
+      })()`)
+      await waitFrame()
+      assert.equal(
+        await evalJson(`Boolean(document.querySelector('[data-composer-status-submenu="items"]'))`),
+        true,
+        'scrolling inside 显示项目 submenu must not dismiss menu',
+      )
+
+      // Toggle multiple items in one go WITHOUT closing submenu (restore token-rate + toggle turn-duration off & back on)
       await evalJson(`document.querySelector('[data-status-menu-toggle="token-rate"]').click()`)
       await waitFrame()
-      const afterRestore = await evalJson(`Boolean(document.querySelector('[data-status-item-id="token-rate"]'))`)
-      assert.equal(afterRestore, true)
-      // Close via Escape key
+      await evalJson(`document.querySelector('[data-status-menu-toggle="turn-duration"]').click()`)
+      await waitFrame()
+      const midMultiToggle = await evalJson(`({
+        submenuStillOpen: Boolean(document.querySelector('[data-composer-status-submenu="items"]')),
+        tokenRateChecked: document.querySelector('[data-status-menu-toggle="token-rate"]')?.getAttribute('aria-checked'),
+        turnDurationChecked: document.querySelector('[data-status-menu-toggle="turn-duration"]')?.getAttribute('aria-checked'),
+        tokenRateVisible: Boolean(document.querySelector('[data-status-item-id="token-rate"]')),
+        turnDurationVisible: Boolean(document.querySelector('[data-status-item-id="turn-duration"]')),
+      })`)
+      assert.equal(
+        midMultiToggle.submenuStillOpen,
+        true,
+        'clicking items in 显示项目 must keep submenu open for multi-toggle',
+      )
+      assert.equal(midMultiToggle.tokenRateChecked, 'true')
+      assert.equal(midMultiToggle.turnDurationChecked, 'false')
+      assert.equal(midMultiToggle.tokenRateVisible, true)
+      assert.equal(midMultiToggle.turnDurationVisible, false)
+
+      // Toggle turn-duration back on, then use ArrowDown + ArrowLeft to close submenu and return focus to trigger!
+      await evalJson(`document.querySelector('[data-status-menu-toggle="turn-duration"]').click()`)
+      await waitFrame()
+      const afterArrowLeft = await evalJson(`(async () => {
+        const sub = document.querySelector('[data-composer-status-submenu="items"]')
+        sub.querySelector('[data-status-menu-toggle="token-rate"]').focus()
+        sub.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+        const secondFocused = document.activeElement?.getAttribute('data-status-menu-toggle')
+        sub.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }))
+        await new Promise(r => setTimeout(r, 20))
+        return {
+          secondFocused,
+          submenuOpen: Boolean(document.querySelector('[data-composer-status-submenu="items"]')),
+          primaryMenuOpen: Boolean(document.querySelector('[data-composer-status-menu="true"]')),
+          triggerFocused: document.activeElement?.getAttribute('data-status-menu-action') === 'items-submenu',
+        }
+      })()`)
+      assert.equal(afterArrowLeft.secondFocused, 'turn-duration')
+      assert.equal(afterArrowLeft.submenuOpen, false, 'ArrowLeft closes secondary submenu')
+      assert.equal(afterArrowLeft.primaryMenuOpen, true, 'ArrowLeft keeps primary menu open')
+      assert.equal(afterArrowLeft.triggerFocused, true, 'ArrowLeft restores focus to 显示项目 trigger')
+
+      // Click 显示项目 trigger to reopen submenu, then press Escape once (closes submenu) and Escape again (closes primary menu)
+      await evalJson(`document.querySelector('[data-status-menu-action="items-submenu"]').click()`)
+      await waitFrame()
+      assert.equal(await evalJson(`Boolean(document.querySelector('[data-composer-status-submenu="items"]'))`), true)
+      await evalJson(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+      await waitFrame()
+      assert.equal(await evalJson(`Boolean(document.querySelector('[data-composer-status-submenu="items"]'))`), false)
+      assert.equal(await evalJson(`Boolean(document.querySelector('[data-composer-status-menu="true"]'))`), true)
       await evalJson(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
       await waitFrame()
       assert.equal(await evalJson(`Boolean(document.querySelector('[data-composer-status-menu="true"]'))`), false)
+      await evalJson(`window.__unregisterManyPlugins()`)
+      await waitFrame()
+
+      // 2c. Sidebar header 更多操作 (...) dropdown + 分组模式 › submenu Portal layering verification (unclipped above overflow:hidden + transform sidebar & right pane!)
+      await evalJson(`document.querySelector('[data-sidebar-more-trigger="true"]').click()`)
+      await waitFrame()
+      const sidebarMoreCheck = await evalJson(`(async () => {
+        const menu = document.querySelector('div[aria-label="更多操作"][data-more-menu="true"]')
+        if (!menu) return null
+        const groupTrigger = menu.querySelector('[data-submenu-trigger="group-mode"]')
+        groupTrigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+        const sub = document.querySelector('[data-more-submenu="group-mode"]')
+        const sidebarRect = document.querySelector('.cx-workspace-sidebar-shell').getBoundingClientRect()
+        const mRect = menu.getBoundingClientRect()
+        const sRect = sub?.getBoundingClientRect()
+        const topHit = document.elementFromPoint(mRect.left + mRect.width / 2, mRect.top + 6)
+        const rightHit = sRect ? document.elementFromPoint(sRect.right - 8, sRect.top + 16) : null
+        return {
+          menuPortaledToBody: menu.closest('[data-overlay-portal="true"]')?.parentElement === document.body,
+          subPortaledToBody: sub?.closest('[data-overlay-portal="true"]')?.parentElement === document.body,
+          menuVisible: getComputedStyle(menu).visibility === 'visible',
+          subVisible: sub ? getComputedStyle(sub).visibility === 'visible' : false,
+          submenuCrossesSidebarRightEdge: Boolean(sRect && sRect.right > sidebarRect.right),
+          topUnoccluded: Boolean(topHit && menu.contains(topHit)),
+          rightSubmenuUnoccluded: Boolean(rightHit && sub?.contains(rightHit)),
+        }
+      })()`)
+      assert.ok(sidebarMoreCheck, 'sidebar 更多操作 menu must render')
+      assert.equal(sidebarMoreCheck.menuPortaledToBody, true, '更多操作 menu must portal to document.body')
+      assert.equal(sidebarMoreCheck.subPortaledToBody, true, '分组模式 submenu must portal to document.body')
+      assert.equal(sidebarMoreCheck.menuVisible, true)
+      assert.equal(sidebarMoreCheck.subVisible, true)
+      assert.equal(
+        sidebarMoreCheck.submenuCrossesSidebarRightEdge,
+        true,
+        '分组模式 submenu extends past sidebar right boundary without clipping',
+      )
+      assert.equal(sidebarMoreCheck.topUnoccluded, true, '更多操作 top edge must never be occluded')
+      assert.equal(
+        sidebarMoreCheck.rightSubmenuUnoccluded,
+        true,
+        '分组模式 right edge must never be occluded by main pane',
+      )
+      await evalJson(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+      await waitFrame()
+      await evalJson(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+      await waitFrame()
 
       // 3. Rich structured hover detail popovers (token-rate & token-usage, dark & light, zero native title)
       const hoverAndCheckPopover = async (itemId) => {

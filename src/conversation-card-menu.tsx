@@ -4,6 +4,7 @@ import { Button, Icon } from 'cordisx/ui'
 import { SelectedCheck } from './brand-icons.js'
 import type { Copy } from './locales.js'
 import { normalizeCustomTitle, normalizeTag, type UserGroup } from './organization.js'
+import { OverlayPortal } from './overlay-portal.js'
 import { displayTitle } from './prefix.js'
 import {
   normalizeNativeSessionTitle,
@@ -256,446 +257,265 @@ export function ConversationCardMenu({
   const hasNativeSection = showRenameNative || showFork || showArchiveOrRestore || showDelete
 
   return (
-    <div
-      ref={panelRef}
-      className='cx-card-menu'
-      role={mode === 'alias' || mode === 'native-rename' || mode === 'tags' ? 'dialog' : 'menu'}
-      aria-label={mode === 'tags' ? t('card.edit.tags') : t('card.actions')}
-      onKeyDown={handleMenuKeyDown}
-      onClick={event => event.stopPropagation()}
-      onPointerDown={event => event.stopPropagation()}
-    >
-      {mode === 'menu' && (
-        <>
-          <div className='cx-menu-section-label'>{t('session.menu.view.section')}</div>
-          {onSetCustomTitle && (
-            <button
-              type='button'
-              role='menuitem'
-              className='cx-card-menu-item'
-              onClick={() => {
-                setAliasDraft(effectiveTitle)
-                setMode('alias')
-              }}
-            >
-              <Icon name='host:edit' className='cx-menu-icon' aria-hidden='true' />
-              <span className='cx-card-menu-label'>{t('session.rename.display')}</span>
-              <span className='cx-card-menu-chevron' aria-hidden='true'>›</span>
-            </button>
-          )}
-
-          <button
-            type='button'
-            role='menuitem'
-            className='cx-card-menu-item'
-            onClick={() => {
-              onTogglePin()
-              onClose(true)
-            }}
-          >
-            <Icon name={isPinned ? 'host:pinned' : 'host:pin'} className='cx-menu-icon' aria-hidden='true' />
-            <span>{isPinned ? t('card.unpin') : t('card.pin')}</span>
-          </button>
-
-          <button
-            type='button'
-            role='menuitem'
-            className='cx-card-menu-item'
-            onClick={() => setMode('groups')}
-          >
-            <Icon name='host:folder' className='cx-menu-icon' aria-hidden='true' />
-            <span className='cx-card-menu-label'>{t('card.move.group')}</span>
-            <span className='cx-card-menu-chevron' aria-hidden='true'>›</span>
-          </button>
-
-          <button
-            type='button'
-            role='menuitem'
-            className='cx-card-menu-item'
-            onClick={() => {
-              setMode('groups')
-              setCreatingGroup(true)
-            }}
-          >
-            <Icon name='host:new' className='cx-menu-icon' aria-hidden='true' />
-            <span className='cx-card-menu-label'>{t('group.new')}</span>
-          </button>
-
-          <button
-            type='button'
-            role='menuitem'
-            className='cx-card-menu-item'
-            onClick={() => setMode('tags')}
-          >
-            <Icon name='host:tags' className='cx-menu-icon' aria-hidden='true' />
-            <span className='cx-card-menu-label'>{t('card.edit.tags')}</span>
-            {tags.length > 0 && <span className='cx-card-menu-count'>{tags.length}</span>}
-          </button>
-
-          {showLocalArchiveOrRestore && (
-            <button
-              type='button'
-              role='menuitem'
-              className='cx-card-menu-item'
-              disabled={busy}
-              onClick={() => {
-                onClose(true)
-                onArchiveOrRestore()
-              }}
-            >
-              <Icon
-                name={localArchiveAction === 'restore' ? 'host:restore' : 'host:archive'}
-                className='cx-menu-icon'
-                aria-hidden='true'
-              />
-              <span>{localArchiveAction === 'restore' ? t('card.restore') : t('card.archive')}</span>
-            </button>
-          )}
-
-          {(canMoveUp || canMoveDown) && <div className='cx-card-menu-sep' role='separator' />}
-
-          {canMoveUp && (
-            <button
-              type='button'
-              role='menuitem'
-              className='cx-card-menu-item'
-              onClick={() => {
-                onMoveDelta(-1)
-                onClose(true)
-              }}
-            >
-              <span className='cx-menu-icon cx-menu-arrow' aria-hidden='true'>↑</span>
-              <span>{t('card.move.up')}</span>
-            </button>
-          )}
-
-          {canMoveDown && (
-            <button
-              type='button'
-              role='menuitem'
-              className='cx-card-menu-item'
-              onClick={() => {
-                onMoveDelta(1)
-                onClose(true)
-              }}
-            >
-              <span className='cx-menu-icon cx-menu-arrow' aria-hidden='true'>↓</span>
-              <span>{t('card.move.down')}</span>
-            </button>
-          )}
-
-          {hasLinkSection && (
-            <>
-              <div className='cx-card-menu-sep' role='separator' />
-              <div className='cx-menu-section-label'>{t('session.menu.copy.section')}</div>
-              {safeSessionUrl && (
-                <a
-                  role='menuitem'
-                  className='cx-card-menu-item cx-card-menu-link'
-                  href={safeSessionUrl}
-                  target='_blank'
-                  rel='noopener noreferrer'
-                  onClick={() => onClose(false)}
-                >
-                  <Icon name='host:link' className='cx-menu-icon' aria-hidden='true' />
-                  <span className='cx-card-menu-label'>{t('session.open.new.tab')}</span>
-                </a>
-              )}
-              {resolveSessionLink && (
-                <button
-                  type='button'
-                  role='menuitem'
-                  className='cx-card-menu-item'
-                  onClick={() => {
-                    onClose(true)
-                    void (async () => {
-                      const url = safeSessionUrl ?? validateSameOriginSessionUrl(await resolveSessionLink(session.ref))
-                      if (!url) throw Error('session.link.unavailable')
-                      await writeTextToClipboard(url)
-                    })().catch(err => onError?.(err))
-                  }}
-                >
-                  <Icon name='host:link' className='cx-menu-icon' aria-hidden='true' />
-                  <span className='cx-card-menu-label'>{t('session.copy.link')}</span>
-                </button>
-              )}
-              {hasCwd && (
-                <button
-                  type='button'
-                  role='menuitem'
-                  className='cx-card-menu-item'
-                  onClick={() => {
-                    onClose(true)
-                    void writeTextToClipboard(session.cwd).catch(err => onError?.(err))
-                  }}
-                >
-                  <Icon name='folder' className='cx-menu-icon' aria-hidden='true' />
-                  <span className='cx-card-menu-label'>{t('session.copy.cwd')}</span>
-                </button>
-              )}
-            </>
-          )}
-
-          {hasNativeSection && (
-            <>
-              <div className='cx-card-menu-sep' role='separator' />
-              <div className='cx-menu-section-label'>{t('session.menu.native.section')}</div>
-              {showRenameNative && (
-                <button
-                  type='button'
-                  role='menuitem'
-                  className='cx-card-menu-item'
-                  disabled={busy}
-                  onClick={() => {
-                    setNativeTitleDraft(nativeTitle)
-                    setMode('native-rename')
-                  }}
-                >
-                  <Icon name='host:edit' className='cx-menu-icon' aria-hidden='true' />
-                  <span className='cx-card-menu-label'>{t('session.rename.native')}</span>
-                  <span className='cx-card-menu-chevron' aria-hidden='true'>›</span>
-                </button>
-              )}
-              {showFork && (
-                <button
-                  type='button'
-                  role='menuitem'
-                  className='cx-card-menu-item'
-                  disabled={busy}
-                  onClick={() => {
-                    onClose(true)
-                    onFork?.()
-                  }}
-                >
-                  <Icon name='relationship' className='cx-menu-icon' aria-hidden='true' />
-                  <span className='cx-card-menu-label'>{t('session.fork')}</span>
-                </button>
-              )}
-              {showArchiveOrRestore && (
-                <button
-                  type='button'
-                  role='menuitem'
-                  className='cx-card-menu-item'
-                  disabled={busy}
-                  onClick={() => {
-                    onClose(true)
-                    onArchiveOrRestore()
-                  }}
-                >
-                  <Icon
-                    name={capabilities.canRestore ? 'host:restore' : 'host:archive'}
-                    className='cx-menu-icon'
-                    aria-hidden='true'
-                  />
-                  <span>{capabilities.canRestore ? t('card.restore') : t('card.archive')}</span>
-                </button>
-              )}
-              {showDelete && (
-                <button
-                  type='button'
-                  role='menuitem'
-                  className='cx-card-menu-item cx-menu-item-danger'
-                  disabled={busy}
-                  onClick={() => {
-                    onClose(false)
-                    onRequestDelete?.()
-                  }}
-                >
-                  <Icon name='host:delete' className='cx-menu-icon' aria-hidden='true' />
-                  <span className='cx-card-menu-label'>{t('session.delete')}</span>
-                </button>
-              )}
-            </>
-          )}
-        </>
-      )}
-
-      {mode === 'alias' && onSetCustomTitle && (
-        <div className='cx-tag-editor'>
-          <div className='cx-card-menu-subhead'>
-            <button
-              type='button'
-              className='cx-card-menu-back'
-              aria-label={t('cancel')}
-              onClick={() => setMode('menu')}
-            >
-              <Icon name='host:back' className='cx-menu-icon' aria-hidden='true' />
-            </button>
-            <span className='cx-card-menu-subtitle'>{t('session.rename.display')}</span>
-          </div>
-          <p className='cx-menu-section-hint'>{t('session.rename.hint')}</p>
-          <div className='cx-menu-inline-form'>
-            <input
-              ref={aliasInputRef}
-              className='cx-inline-text-input'
-              aria-label={t('session.rename.display')}
-              placeholder={t('session.rename.placeholder')}
-              maxLength={80}
-              value={aliasDraft}
-              onChange={e => setAliasDraft(e.currentTarget.value)}
-              onKeyDown={e => {
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                  e.preventDefault()
-                  submitAlias()
-                }
-              }}
-            />
-            <Button variant='primary' disabled={!normalizeCustomTitle(aliasDraft)} onClick={submitAlias}>
-              {t('group.save')}
-            </Button>
-          </div>
-          {customTitle && (
-            <div className='cx-tag-editor-footer'>
-              <Button
-                variant='ghost'
-                onClick={() => {
-                  onSetCustomTitle('')
-                  onClose(true)
-                }}
-              >
-                {t('session.rename.reset')}
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {mode === 'native-rename' && showRenameNative && (
-        <div className='cx-tag-editor'>
-          <div className='cx-card-menu-subhead'>
-            <button
-              type='button'
-              className='cx-card-menu-back'
-              aria-label={t('cancel')}
-              onClick={() => setMode('menu')}
-            >
-              <Icon name='host:back' className='cx-menu-icon' aria-hidden='true' />
-            </button>
-            <span className='cx-card-menu-subtitle'>{t('session.rename.native')}</span>
-          </div>
-          <p className='cx-menu-section-hint'>{t('session.rename.native.hint')}</p>
-          {customTitle && <p className='cx-menu-section-hint'>{t('session.rename.native.alias.note')}</p>}
-          <div className='cx-menu-inline-form'>
-            <input
-              ref={nativeRenameInputRef}
-              className='cx-inline-text-input'
-              aria-label={t('session.rename.native')}
-              placeholder={t('session.rename.native.placeholder')}
-              maxLength={120}
-              disabled={busy}
-              value={nativeTitleDraft}
-              onChange={e => setNativeTitleDraft(e.currentTarget.value)}
-              onKeyDown={e => {
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                  e.preventDefault()
-                  submitNativeRename()
-                }
-              }}
-            />
-            <Button
-              variant='primary'
-              disabled={busy || !normalizeNativeSessionTitle(nativeTitleDraft)}
-              onClick={submitNativeRename}
-            >
-              {t('group.save')}
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {mode === 'groups' && (
-        <>
-          <div className='cx-card-menu-subhead'>
-            <button
-              type='button'
-              className='cx-card-menu-back'
-              aria-label={t('back.sessions')}
-              onClick={() => {
-                setCreatingGroup(false)
-                setMode('menu')
-              }}
-            >
-              <Icon name='host:back' className='cx-menu-icon' aria-hidden='true' />
-            </button>
-            <span className='cx-card-menu-subtitle'>{t('card.move.group')}</span>
-          </div>
-          <button
-            type='button'
-            role='menuitem'
-            className='cx-card-menu-item'
-            onClick={() => {
-              onSetGroup(null)
-              onClose(true)
-            }}
-          >
-            {(currentGroupId !== null || hasActiveNativeBucket) && (
-              <Icon name='host:close' className='cx-menu-icon' aria-hidden='true' />
-            )}
-            <span className='cx-card-menu-label'>
-              {hasActiveNativeBucket
-                ? t('card.remove.group')
-                : (currentGroupId !== null ? t('card.remove.group') : t('group.ungrouped'))}
-            </span>
-            {currentGroupId === null && !hasActiveNativeBucket && <SelectedCheck />}
-          </button>
-          {groups.map(group => (
-            <button
-              key={group.id}
-              type='button'
-              role='menuitem'
-              className='cx-card-menu-item'
-              onClick={() => {
-                onSetGroup(group.id)
-                onClose(true)
-              }}
-            >
-              <Icon name='host:folder' className='cx-menu-icon' aria-hidden='true' />
-              <span className='cx-card-menu-label'>{group.name}</span>
-              {currentGroupId === group.id && <SelectedCheck />}
-            </button>
-          ))}
-          <div className='cx-card-menu-sep' role='separator' />
-          {creatingGroup
-            ? (
-              <div className='cx-menu-inline-form'>
-                <input
-                  ref={newGroupInputRef}
-                  className='cx-inline-text-input'
-                  aria-label={t('group.name.placeholder')}
-                  placeholder={t('group.name.placeholder')}
-                  maxLength={48}
-                  value={newGroupName}
-                  onChange={e => setNewGroupName(e.currentTarget.value)}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                      e.preventDefault()
-                      submitNewGroup()
-                    }
-                  }}
-                />
-                <Button variant='primary' disabled={!newGroupName.trim()} onClick={submitNewGroup}>
-                  {t('group.create.confirm')}
-                </Button>
-              </div>
-            )
-            : (
+    <OverlayPortal>
+      <div
+        ref={panelRef}
+        className='cx-card-menu'
+        role={mode === 'alias' || mode === 'native-rename' || mode === 'tags' ? 'dialog' : 'menu'}
+        aria-label={mode === 'tags' ? t('card.edit.tags') : t('card.actions')}
+        onKeyDown={handleMenuKeyDown}
+        onClick={event => event.stopPropagation()}
+        onPointerDown={event => event.stopPropagation()}
+      >
+        {mode === 'menu' && (
+          <>
+            <div className='cx-menu-section-label'>{t('session.menu.view.section')}</div>
+            {onSetCustomTitle && (
               <button
                 type='button'
                 role='menuitem'
                 className='cx-card-menu-item'
-                onClick={() => setCreatingGroup(true)}
+                onClick={() => {
+                  setAliasDraft(effectiveTitle)
+                  setMode('alias')
+                }}
               >
-                <Icon name='host:new' className='cx-menu-icon' aria-hidden='true' />
-                <span>{t('group.new')}</span>
+                <Icon name='host:edit' className='cx-menu-icon' aria-hidden='true' />
+                <span className='cx-card-menu-label'>{t('session.rename.display')}</span>
+                <span className='cx-card-menu-chevron' aria-hidden='true'>›</span>
               </button>
             )}
-        </>
-      )}
 
-      {mode === 'tags' && (
-        <div className='cx-tag-editor'>
-          <div className='cx-card-menu-subhead'>
-            {initialMode === 'menu' && (
+            <button
+              type='button'
+              role='menuitem'
+              className='cx-card-menu-item'
+              onClick={() => {
+                onTogglePin()
+                onClose(true)
+              }}
+            >
+              <Icon name={isPinned ? 'host:pinned' : 'host:pin'} className='cx-menu-icon' aria-hidden='true' />
+              <span>{isPinned ? t('card.unpin') : t('card.pin')}</span>
+            </button>
+
+            <button
+              type='button'
+              role='menuitem'
+              className='cx-card-menu-item'
+              onClick={() => setMode('groups')}
+            >
+              <Icon name='host:folder' className='cx-menu-icon' aria-hidden='true' />
+              <span className='cx-card-menu-label'>{t('card.move.group')}</span>
+              <span className='cx-card-menu-chevron' aria-hidden='true'>›</span>
+            </button>
+
+            <button
+              type='button'
+              role='menuitem'
+              className='cx-card-menu-item'
+              onClick={() => {
+                setMode('groups')
+                setCreatingGroup(true)
+              }}
+            >
+              <Icon name='host:new' className='cx-menu-icon' aria-hidden='true' />
+              <span className='cx-card-menu-label'>{t('group.new')}</span>
+            </button>
+
+            <button
+              type='button'
+              role='menuitem'
+              className='cx-card-menu-item'
+              onClick={() => setMode('tags')}
+            >
+              <Icon name='host:tags' className='cx-menu-icon' aria-hidden='true' />
+              <span className='cx-card-menu-label'>{t('card.edit.tags')}</span>
+              {tags.length > 0 && <span className='cx-card-menu-count'>{tags.length}</span>}
+            </button>
+
+            {showLocalArchiveOrRestore && (
+              <button
+                type='button'
+                role='menuitem'
+                className='cx-card-menu-item'
+                disabled={busy}
+                onClick={() => {
+                  onClose(true)
+                  onArchiveOrRestore()
+                }}
+              >
+                <Icon
+                  name={localArchiveAction === 'restore' ? 'host:restore' : 'host:archive'}
+                  className='cx-menu-icon'
+                  aria-hidden='true'
+                />
+                <span>{localArchiveAction === 'restore' ? t('card.restore') : t('card.archive')}</span>
+              </button>
+            )}
+
+            {(canMoveUp || canMoveDown) && <div className='cx-card-menu-sep' role='separator' />}
+
+            {canMoveUp && (
+              <button
+                type='button'
+                role='menuitem'
+                className='cx-card-menu-item'
+                onClick={() => {
+                  onMoveDelta(-1)
+                  onClose(true)
+                }}
+              >
+                <span className='cx-menu-icon cx-menu-arrow' aria-hidden='true'>↑</span>
+                <span>{t('card.move.up')}</span>
+              </button>
+            )}
+
+            {canMoveDown && (
+              <button
+                type='button'
+                role='menuitem'
+                className='cx-card-menu-item'
+                onClick={() => {
+                  onMoveDelta(1)
+                  onClose(true)
+                }}
+              >
+                <span className='cx-menu-icon cx-menu-arrow' aria-hidden='true'>↓</span>
+                <span>{t('card.move.down')}</span>
+              </button>
+            )}
+
+            {hasLinkSection && (
+              <>
+                <div className='cx-card-menu-sep' role='separator' />
+                <div className='cx-menu-section-label'>{t('session.menu.copy.section')}</div>
+                {safeSessionUrl && (
+                  <a
+                    role='menuitem'
+                    className='cx-card-menu-item cx-card-menu-link'
+                    href={safeSessionUrl}
+                    target='_blank'
+                    rel='noopener noreferrer'
+                    onClick={() => onClose(false)}
+                  >
+                    <Icon name='host:link' className='cx-menu-icon' aria-hidden='true' />
+                    <span className='cx-card-menu-label'>{t('session.open.new.tab')}</span>
+                  </a>
+                )}
+                {resolveSessionLink && (
+                  <button
+                    type='button'
+                    role='menuitem'
+                    className='cx-card-menu-item'
+                    onClick={() => {
+                      onClose(true)
+                      void (async () => {
+                        const url = safeSessionUrl
+                          ?? validateSameOriginSessionUrl(await resolveSessionLink(session.ref))
+                        if (!url) throw Error('session.link.unavailable')
+                        await writeTextToClipboard(url)
+                      })().catch(err => onError?.(err))
+                    }}
+                  >
+                    <Icon name='host:link' className='cx-menu-icon' aria-hidden='true' />
+                    <span className='cx-card-menu-label'>{t('session.copy.link')}</span>
+                  </button>
+                )}
+                {hasCwd && (
+                  <button
+                    type='button'
+                    role='menuitem'
+                    className='cx-card-menu-item'
+                    onClick={() => {
+                      onClose(true)
+                      void writeTextToClipboard(session.cwd).catch(err => onError?.(err))
+                    }}
+                  >
+                    <Icon name='folder' className='cx-menu-icon' aria-hidden='true' />
+                    <span className='cx-card-menu-label'>{t('session.copy.cwd')}</span>
+                  </button>
+                )}
+              </>
+            )}
+
+            {hasNativeSection && (
+              <>
+                <div className='cx-card-menu-sep' role='separator' />
+                <div className='cx-menu-section-label'>{t('session.menu.native.section')}</div>
+                {showRenameNative && (
+                  <button
+                    type='button'
+                    role='menuitem'
+                    className='cx-card-menu-item'
+                    disabled={busy}
+                    onClick={() => {
+                      setNativeTitleDraft(nativeTitle)
+                      setMode('native-rename')
+                    }}
+                  >
+                    <Icon name='host:edit' className='cx-menu-icon' aria-hidden='true' />
+                    <span className='cx-card-menu-label'>{t('session.rename.native')}</span>
+                    <span className='cx-card-menu-chevron' aria-hidden='true'>›</span>
+                  </button>
+                )}
+                {showFork && (
+                  <button
+                    type='button'
+                    role='menuitem'
+                    className='cx-card-menu-item'
+                    disabled={busy}
+                    onClick={() => {
+                      onClose(true)
+                      onFork?.()
+                    }}
+                  >
+                    <Icon name='relationship' className='cx-menu-icon' aria-hidden='true' />
+                    <span className='cx-card-menu-label'>{t('session.fork')}</span>
+                  </button>
+                )}
+                {showArchiveOrRestore && (
+                  <button
+                    type='button'
+                    role='menuitem'
+                    className='cx-card-menu-item'
+                    disabled={busy}
+                    onClick={() => {
+                      onClose(true)
+                      onArchiveOrRestore()
+                    }}
+                  >
+                    <Icon
+                      name={capabilities.canRestore ? 'host:restore' : 'host:archive'}
+                      className='cx-menu-icon'
+                      aria-hidden='true'
+                    />
+                    <span>{capabilities.canRestore ? t('card.restore') : t('card.archive')}</span>
+                  </button>
+                )}
+                {showDelete && (
+                  <button
+                    type='button'
+                    role='menuitem'
+                    className='cx-card-menu-item cx-menu-item-danger'
+                    disabled={busy}
+                    onClick={() => {
+                      onClose(false)
+                      onRequestDelete?.()
+                    }}
+                  >
+                    <Icon name='host:delete' className='cx-menu-icon' aria-hidden='true' />
+                    <span className='cx-card-menu-label'>{t('session.delete')}</span>
+                  </button>
+                )}
+              </>
+            )}
+          </>
+        )}
+
+        {mode === 'alias' && onSetCustomTitle && (
+          <div className='cx-tag-editor'>
+            <div className='cx-card-menu-subhead'>
               <button
                 type='button'
                 className='cx-card-menu-back'
@@ -704,75 +524,259 @@ export function ConversationCardMenu({
               >
                 <Icon name='host:back' className='cx-menu-icon' aria-hidden='true' />
               </button>
-            )}
-            <span className='cx-card-menu-subtitle'>{t('card.edit.tags')}</span>
-          </div>
-          <div className='cx-tag-chip-list'>
-            {tags.length === 0
-              ? <span className='cx-tag-empty'>{t('tags.empty')}</span>
-              : tags.map(tag => (
-                <span key={tag} className='cx-tag-chip'>
-                  <span>{tag}</span>
-                  <button
-                    type='button'
-                    className='cx-tag-chip-remove'
-                    aria-label={`${t('tags.remove')}: ${tag}`}
-                    onClick={() => toggleTag(tag)}
-                  >
-                    ×
-                  </button>
-                </span>
-              ))}
-          </div>
-          <div className='cx-menu-inline-form'>
-            <input
-              ref={tagInputRef}
-              className='cx-inline-text-input'
-              aria-label={t('tags.heading')}
-              placeholder={t('tags.placeholder')}
-              maxLength={32}
-              value={tagDraft}
-              onChange={e => setTagDraft(e.currentTarget.value)}
-              onKeyDown={e => {
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                  e.preventDefault()
-                  addTag(tagDraft)
-                }
-              }}
-            />
-            <Button variant='secondary' disabled={!normalizeTag(tagDraft)} onClick={() => addTag(tagDraft)}>
-              {t('tags.add')}
-            </Button>
-          </div>
-          {allTags.some(candidate => !tags.some(tItem => tItem.toLocaleLowerCase() === candidate.toLocaleLowerCase()))
-            && (
-              <div className='cx-tag-suggestions'>
-                <span className='cx-tag-suggestions-label'>{t('tags.existing')}</span>
-                <div className='cx-tag-chip-list'>
-                  {allTags
-                    .filter(candidate =>
-                      !tags.some(tItem => tItem.toLocaleLowerCase() === candidate.toLocaleLowerCase())
-                    )
-                    .map(tag => (
-                      <button
-                        key={tag}
-                        type='button'
-                        className='cx-tag-suggestion-btn'
-                        onClick={() => toggleTag(tag)}
-                      >
-                        + {tag}
-                      </button>
-                    ))}
-                </div>
+              <span className='cx-card-menu-subtitle'>{t('session.rename.display')}</span>
+            </div>
+            <p className='cx-menu-section-hint'>{t('session.rename.hint')}</p>
+            <div className='cx-menu-inline-form'>
+              <input
+                ref={aliasInputRef}
+                className='cx-inline-text-input'
+                aria-label={t('session.rename.display')}
+                placeholder={t('session.rename.placeholder')}
+                maxLength={80}
+                value={aliasDraft}
+                onChange={e => setAliasDraft(e.currentTarget.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    submitAlias()
+                  }
+                }}
+              />
+              <Button variant='primary' disabled={!normalizeCustomTitle(aliasDraft)} onClick={submitAlias}>
+                {t('group.save')}
+              </Button>
+            </div>
+            {customTitle && (
+              <div className='cx-tag-editor-footer'>
+                <Button
+                  variant='ghost'
+                  onClick={() => {
+                    onSetCustomTitle('')
+                    onClose(true)
+                  }}
+                >
+                  {t('session.rename.reset')}
+                </Button>
               </div>
             )}
-          <div className='cx-tag-editor-footer'>
-            <Button variant='primary' onClick={() => onClose(true)}>
-              {t('tags.done')}
-            </Button>
           </div>
-        </div>
-      )}
-    </div>
+        )}
+
+        {mode === 'native-rename' && showRenameNative && (
+          <div className='cx-tag-editor'>
+            <div className='cx-card-menu-subhead'>
+              <button
+                type='button'
+                className='cx-card-menu-back'
+                aria-label={t('cancel')}
+                onClick={() => setMode('menu')}
+              >
+                <Icon name='host:back' className='cx-menu-icon' aria-hidden='true' />
+              </button>
+              <span className='cx-card-menu-subtitle'>{t('session.rename.native')}</span>
+            </div>
+            <p className='cx-menu-section-hint'>{t('session.rename.native.hint')}</p>
+            {customTitle && <p className='cx-menu-section-hint'>{t('session.rename.native.alias.note')}</p>}
+            <div className='cx-menu-inline-form'>
+              <input
+                ref={nativeRenameInputRef}
+                className='cx-inline-text-input'
+                aria-label={t('session.rename.native')}
+                placeholder={t('session.rename.native.placeholder')}
+                maxLength={120}
+                disabled={busy}
+                value={nativeTitleDraft}
+                onChange={e => setNativeTitleDraft(e.currentTarget.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    submitNativeRename()
+                  }
+                }}
+              />
+              <Button
+                variant='primary'
+                disabled={busy || !normalizeNativeSessionTitle(nativeTitleDraft)}
+                onClick={submitNativeRename}
+              >
+                {t('group.save')}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {mode === 'groups' && (
+          <>
+            <div className='cx-card-menu-subhead'>
+              <button
+                type='button'
+                className='cx-card-menu-back'
+                aria-label={t('back.sessions')}
+                onClick={() => {
+                  setCreatingGroup(false)
+                  setMode('menu')
+                }}
+              >
+                <Icon name='host:back' className='cx-menu-icon' aria-hidden='true' />
+              </button>
+              <span className='cx-card-menu-subtitle'>{t('card.move.group')}</span>
+            </div>
+            <button
+              type='button'
+              role='menuitem'
+              className='cx-card-menu-item'
+              onClick={() => {
+                onSetGroup(null)
+                onClose(true)
+              }}
+            >
+              {(currentGroupId !== null || hasActiveNativeBucket) && (
+                <Icon name='host:close' className='cx-menu-icon' aria-hidden='true' />
+              )}
+              <span className='cx-card-menu-label'>
+                {hasActiveNativeBucket
+                  ? t('card.remove.group')
+                  : (currentGroupId !== null ? t('card.remove.group') : t('group.ungrouped'))}
+              </span>
+              {currentGroupId === null && !hasActiveNativeBucket && <SelectedCheck />}
+            </button>
+            {groups.map(group => (
+              <button
+                key={group.id}
+                type='button'
+                role='menuitem'
+                className='cx-card-menu-item'
+                onClick={() => {
+                  onSetGroup(group.id)
+                  onClose(true)
+                }}
+              >
+                <Icon name='host:folder' className='cx-menu-icon' aria-hidden='true' />
+                <span className='cx-card-menu-label'>{group.name}</span>
+                {currentGroupId === group.id && <SelectedCheck />}
+              </button>
+            ))}
+            <div className='cx-card-menu-sep' role='separator' />
+            {creatingGroup
+              ? (
+                <div className='cx-menu-inline-form'>
+                  <input
+                    ref={newGroupInputRef}
+                    className='cx-inline-text-input'
+                    aria-label={t('group.name.placeholder')}
+                    placeholder={t('group.name.placeholder')}
+                    maxLength={48}
+                    value={newGroupName}
+                    onChange={e => setNewGroupName(e.currentTarget.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                        e.preventDefault()
+                        submitNewGroup()
+                      }
+                    }}
+                  />
+                  <Button variant='primary' disabled={!newGroupName.trim()} onClick={submitNewGroup}>
+                    {t('group.create.confirm')}
+                  </Button>
+                </div>
+              )
+              : (
+                <button
+                  type='button'
+                  role='menuitem'
+                  className='cx-card-menu-item'
+                  onClick={() => setCreatingGroup(true)}
+                >
+                  <Icon name='host:new' className='cx-menu-icon' aria-hidden='true' />
+                  <span>{t('group.new')}</span>
+                </button>
+              )}
+          </>
+        )}
+
+        {mode === 'tags' && (
+          <div className='cx-tag-editor'>
+            <div className='cx-card-menu-subhead'>
+              {initialMode === 'menu' && (
+                <button
+                  type='button'
+                  className='cx-card-menu-back'
+                  aria-label={t('cancel')}
+                  onClick={() => setMode('menu')}
+                >
+                  <Icon name='host:back' className='cx-menu-icon' aria-hidden='true' />
+                </button>
+              )}
+              <span className='cx-card-menu-subtitle'>{t('card.edit.tags')}</span>
+            </div>
+            <div className='cx-tag-chip-list'>
+              {tags.length === 0
+                ? <span className='cx-tag-empty'>{t('tags.empty')}</span>
+                : tags.map(tag => (
+                  <span key={tag} className='cx-tag-chip'>
+                    <span>{tag}</span>
+                    <button
+                      type='button'
+                      className='cx-tag-chip-remove'
+                      aria-label={`${t('tags.remove')}: ${tag}`}
+                      onClick={() => toggleTag(tag)}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+            </div>
+            <div className='cx-menu-inline-form'>
+              <input
+                ref={tagInputRef}
+                className='cx-inline-text-input'
+                aria-label={t('tags.heading')}
+                placeholder={t('tags.placeholder')}
+                maxLength={32}
+                value={tagDraft}
+                onChange={e => setTagDraft(e.currentTarget.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    addTag(tagDraft)
+                  }
+                }}
+              />
+              <Button variant='secondary' disabled={!normalizeTag(tagDraft)} onClick={() => addTag(tagDraft)}>
+                {t('tags.add')}
+              </Button>
+            </div>
+            {allTags.some(candidate => !tags.some(tItem => tItem.toLocaleLowerCase() === candidate.toLocaleLowerCase()))
+              && (
+                <div className='cx-tag-suggestions'>
+                  <span className='cx-tag-suggestions-label'>{t('tags.existing')}</span>
+                  <div className='cx-tag-chip-list'>
+                    {allTags
+                      .filter(candidate =>
+                        !tags.some(tItem => tItem.toLocaleLowerCase() === candidate.toLocaleLowerCase())
+                      )
+                      .map(tag => (
+                        <button
+                          key={tag}
+                          type='button'
+                          className='cx-tag-suggestion-btn'
+                          onClick={() => toggleTag(tag)}
+                        >
+                          + {tag}
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              )}
+            <div className='cx-tag-editor-footer'>
+              <Button variant='primary' onClick={() => onClose(true)}>
+                {t('tags.done')}
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    </OverlayPortal>
   )
 }

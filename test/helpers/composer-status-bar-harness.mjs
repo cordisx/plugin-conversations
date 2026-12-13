@@ -15,6 +15,9 @@ export async function buildComposerTopBarHarness(workDir) {
     uiShimPath,
     `import React from 'react'
 export const Button = ({ children, ...rest }) => <button type='button' {...rest}>{children}</button>
+export const SearchField = ({ value, onChange, ...rest }) => (
+  <input type='search' value={value} onChange={e => onChange?.(e.target.value)} {...rest} />
+)
 export const Icon = ({ name, className, ...rest }) => (
   <span className={['cxr-ui-icon', className].filter(Boolean).join(' ')} data-icon-name={name} {...rest}>
     <svg viewBox='0 0 16 16' fill='none' aria-hidden='true'>
@@ -39,9 +42,12 @@ import {
   renderWorkspaceDetailCard,
 } from ${p('src/composer-subcard.tsx')}
 import { OverviewWorkspaceLayout } from ${p('src/overview-workspace-layout.tsx')}
+import { ListToolbar } from ${p('src/list-toolbar.tsx')}
 import { RuntimeGlyph } from ${p('src/brand-icons.tsx')}
 import { messages } from ${p('src/locales.ts')}
 import ${p('src/conversation.css')}
+import ${p('src/conversation-menus.css')}
+import ${p('src/list-toolbar.css')}
 import ${p('src/workspace-layout.css')}
 import ${p('src/composer.css')}
 import ${p('src/composer-workspace-badge.css')}
@@ -127,6 +133,7 @@ function CrashingPluginWidget() {
 
 let customDisposer = null
 let crashDisposer = null
+let manyDisposers = []
 
 window.__registerCustomPlugin = () => {
   if (customDisposer) return
@@ -141,6 +148,25 @@ window.__registerCustomPlugin = () => {
 window.__unregisterCustomPlugin = () => {
   customDisposer?.()
   customDisposer = null
+}
+window.__registerManyPlugins = (count = 14) => {
+  if (manyDisposers.length > 0) return
+  for (let i = 1; i <= count; i++) {
+    const idx = i
+    manyDisposers.push(
+      registry.register({
+        id: \`plugin:extra-\${idx}\`,
+        label: locale => (locale === 'zh-CN' ? \`扩展指标 #\${idx}\` : \`Extra metric #\${idx}\`),
+        defaultZone: idx % 2 === 0 ? 'right' : 'left',
+        defaultOrder: 50 + idx,
+        render: () => <span className='cx-top-status-value'>M{idx}</span>,
+      }),
+    )
+  }
+}
+window.__unregisterManyPlugins = () => {
+  for (const d of manyDisposers) d()
+  manyDisposers = []
 }
 window.__registerCrashingPlugin = () => {
   if (crashDisposer) return
@@ -185,30 +211,47 @@ function App() {
   const [draft, setDraft] = useState('')
   const [chatMode, setChatMode] = useState('measured')
   const [listCollapsed, setListCollapsed] = useState(false)
+  const [groupMode, setGroupMode] = useState('custom')
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [filterText, setFilterText] = useState('')
+  const [archivedOpen, setArchivedOpen] = useState(false)
   window.__setChatMode = mode => setChatMode(mode)
+  window.__getGroupMode = () => groupMode
   const activeChat = chatMode === 'acp-no-timing' ? ACP_NO_TIMING_CHAT : chatMode === 'empty' ? EMPTY_CHAT : DEMO_CHAT
 
   const middlePane = (
-    <aside className='cx-chat-list' aria-label='会话列表' style={{ padding: '12px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
-        <span className='cx-pane-title'>会话列表</span>
-        <button
-          type='button'
-          aria-label='收起会话列表'
-          aria-expanded={!listCollapsed}
-          onClick={() => setListCollapsed(true)}
-        >
-          ←
-        </button>
-      </div>
-      <div className='cx-sidebar-sample-item' style={{ fontSize: '13px', lineHeight: 1.4 }}>
+    <aside className='cx-chat-list' aria-label='会话列表' style={{ overflow: 'hidden' }}>
+      <ListToolbar
+        t={t}
+        groupMode={groupMode}
+        onGroupModeChange={setGroupMode}
+        searchOpen={searchOpen}
+        onSearchOpenChange={setSearchOpen}
+        filter={filterText}
+        onFilterChange={setFilterText}
+        onSearchSubmit={() => {}}
+        archivedCount={2}
+        archivedOpen={archivedOpen}
+        onArchivedOpenChange={setArchivedOpen}
+        canTaskControl
+        showInlineCollapse
+        onCollapseList={() => setListCollapsed(true)}
+        onExpandAllSections={() => {}}
+        onCollapseAllSections={() => {}}
+        onOpenDisplayRules={() => {}}
+        onRefreshList={() => {}}
+      />
+      <div className='cx-sidebar-sample-item' style={{ padding: '10px 12px', fontSize: '13px', lineHeight: 1.4 }}>
         顶部状态栏交互与动画验证会话标题文本
       </div>
     </aside>
   )
 
   const mainPane = (
-    <div className='cx-chat-main' style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+    <div
+      className='cx-chat-main'
+      style={{ position: 'relative', zIndex: 10, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}
+    >
       <div style={{ padding: '10px 16px' }}>
         {listCollapsed && (
           <button

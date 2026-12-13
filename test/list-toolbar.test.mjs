@@ -69,6 +69,7 @@ test('GROUP_MODES exposes all five grouping modes with short visible labels, ful
   assert.match(moreMenuSource, /role='menuitemcheckbox'/u)
   assert.match(moreMenuSource, /event\.key === 'ArrowRight'/u)
   assert.match(moreMenuSource, /event\.key === 'ArrowLeft'/u)
+  assert.match(moreMenuSource, /OverlayPortal/u)
 })
 
 test('nextMenuItemIndex supports wrapping ArrowDown, ArrowUp, Home, and End navigation', () => {
