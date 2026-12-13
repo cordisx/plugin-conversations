@@ -251,7 +251,7 @@ export function ComposerStatusContextMenu({
               <EyeOffIcon />
             </span>
             <span className='cx-top-status-menu-label'>
-              {t('composer.status.menu.hide').replace('{label}', targetLabel)}
+              {t('composer.status.menu.hide', { label: targetLabel }).replace('{label}', targetLabel)}
             </span>
           </button>
           {moveTargets.map(zone => (

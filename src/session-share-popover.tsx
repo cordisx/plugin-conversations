@@ -33,10 +33,10 @@ export function formatShareExpiry(expiresAt: string | null | undefined, t: Copy,
   if (remainingMs <= 3_600_000) return t('share.expiry.soon')
   const remainingHours = Math.ceil(remainingMs / 3_600_000)
   if (remainingHours < 24) {
-    return t('share.expiry.hours').replace('{n}', String(remainingHours))
+    return t('share.expiry.hours', { n: remainingHours }).replace('{n}', String(remainingHours))
   }
   const remainingDays = Math.max(1, Math.ceil(remainingMs / 86_400_000))
-  return t('share.expiry.days').replace('{n}', String(remainingDays))
+  return t('share.expiry.days', { n: remainingDays }).replace('{n}', String(remainingDays))
 }
 
 export function formatShareCreatedAt(createdAt: string): string {

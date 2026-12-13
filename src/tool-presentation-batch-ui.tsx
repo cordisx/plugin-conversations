@@ -345,7 +345,10 @@ export function BatchSendBody({
   const hiddenCount = Math.max(0, batch.items.length - visibleItems.length)
   const extraTruncatedCount = Math.max(0, batch.summary.totalCount - batch.items.length)
   const totalHidden = hiddenCount + (expanded ? extraTruncatedCount : extraTruncatedCount)
-  const moreLabel = t('tool.presentation.channel.batch-more').replace('{count}', String(totalHidden))
+  const moreLabel = t('tool.presentation.channel.batch-more', { count: totalHidden }).replace(
+    '{count}',
+    String(totalHidden),
+  )
 
   if (batch.isHomogeneous) {
     return (
@@ -398,7 +401,10 @@ export function BatchSendBody({
             )}
             {hiddenCount === 0 && extraTruncatedCount > 0 && (
               <span className='cx-tool-batch-overflow-note'>
-                {t('tool.presentation.channel.batch-more').replace('{count}', String(extraTruncatedCount))}
+                {t('tool.presentation.channel.batch-more', { count: extraTruncatedCount }).replace(
+                  '{count}',
+                  String(extraTruncatedCount),
+                )}
               </span>
             )}
           </div>
