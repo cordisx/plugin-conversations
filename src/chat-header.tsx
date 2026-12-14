@@ -421,16 +421,14 @@ export function ChatHeader({
             {readOnly && onOpenInteractiveChat && (
               <Button
                 variant='ghost'
-                className='cx-header-open-chat-btn'
+                presentation='icon'
+                className='cx-header-quick-btn'
                 data-header-action='open-interactive-chat'
-                aria-label={t('guest.open.chat.tooltip')}
+                aria-label={t('guest.open.chat')}
                 title={t('guest.open.chat.tooltip')}
                 onClick={onOpenInteractiveChat}
               >
-                <span className='cx-btn-content'>
-                  <Icon name='host:open' className='cx-btn-icon' aria-hidden='true' />
-                  <span>{t('guest.open.chat')}</span>
-                </span>
+                <Icon name='host:open' className='cx-btn-icon' aria-hidden='true' />
               </Button>
             )}
             {chat && !readOnly && (

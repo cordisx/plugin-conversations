@@ -297,11 +297,11 @@ test('ChatHeader switches between Share popover (canManageShares=true) and legac
   assert.doesNotMatch(fallbackHtml, /aria-haspopup="dialog"/)
 })
 
-test('buildGuestContinueToChatUrl builds /api/auth/continue?next=... preserving optional source param', () => {
+test('buildGuestContinueToChatUrl builds /api/auth/continue?next=... with JSON-encoded params and optional source', () => {
   const path = buildInteractiveConversationPath(SESSION_REF, '')
   assert.equal(
     path,
-    '/manager/app/conversations%3Aopen-web/web-chat-session?p.providerId=openai&p.sessionId=sess-share-01',
+    '/manager/app/conversations%3Aopen-web/web-chat-session?p.providerId=%22openai%22&p.sessionId=%22sess-share-01%22',
   )
 
   const continueUrl = buildGuestContinueToChatUrl(SESSION_REF, '')
@@ -313,7 +313,7 @@ test('buildGuestContinueToChatUrl builds /api/auth/continue?next=... preserving 
   const pathWithSource = buildInteractiveConversationPath(SESSION_REF, '?source=ssh%3Adev-box&unused=1')
   assert.equal(
     pathWithSource,
-    '/manager/app/conversations%3Aopen-web/web-chat-session?p.providerId=openai&p.sessionId=sess-share-01&source=ssh%3Adev-box',
+    '/manager/app/conversations%3Aopen-web/web-chat-session?p.providerId=%22openai%22&p.sessionId=%22sess-share-01%22&source=ssh%3Adev-box',
   )
   assert.equal(
     buildGuestContinueToChatUrl(SESSION_REF, '?source=ssh%3Adev-box&unused=1'),
@@ -365,8 +365,9 @@ test('ChatHeader readOnly loading state renders title skeleton instead of placeh
   assert.match(loadingPaneHtml, /cx-guest-markdown-preloader/)
   assert.match(loadingPaneHtml, /aria-hidden="true"/)
   assert.match(loadingPaneHtml, /data-header-action="open-interactive-chat"/)
-  assert.match(loadingPaneHtml, /进入对话/)
-  assert.match(loadingPaneHtml, /进入可发送消息的对话（未登录将跳转登录）/)
+  assert.match(loadingPaneHtml, /class="cx-header-quick-btn"[^>]*data-header-action="open-interactive-chat"/)
+  assert.match(loadingPaneHtml, /aria-label="进入对话"/)
+  assert.match(loadingPaneHtml, /title="进入对话（未登录将跳转登录）"/)
 
   const loadingPaneEnHtml = renderToStaticMarkup(
     React.createElement(GuestChatPane, {
@@ -377,7 +378,8 @@ test('ChatHeader readOnly loading state renders title skeleton instead of placeh
     }),
   )
   assert.match(loadingPaneEnHtml, /data-header-action="open-interactive-chat"/)
-  assert.match(loadingPaneEnHtml, /Open chat/)
+  assert.match(loadingPaneEnHtml, /aria-label="Open chat"/)
+  assert.match(loadingPaneEnHtml, /title="Open chat \(sign in if needed\)"/)
 })
 
 test('ChatHeader readOnly mode renders 只读分享 badge and Trace toggle while hiding all owner/write controls', () => {

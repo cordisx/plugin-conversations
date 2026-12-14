@@ -145,8 +145,8 @@ export function resolveGuestScopeRef(principal?: CordisXSessionPrincipalV1): Ref
 
 export function buildInteractiveConversationPath(target: Ref, currentSearch?: string): string {
   const params = new URLSearchParams()
-  params.set('p.providerId', target.providerId)
-  params.set('p.sessionId', target.remoteSessionId)
+  params.set('p.providerId', JSON.stringify(target.providerId))
+  params.set('p.sessionId', JSON.stringify(target.remoteSessionId))
   const rawSearch = currentSearch ?? (typeof window !== 'undefined' ? window.location.search : '')
   if (rawSearch) {
     const source = new URLSearchParams(rawSearch).get('source')?.trim()

@@ -838,6 +838,7 @@ test('Headless Chrome 2x Retina E2E: Owner Share Popover & Guest Read-Only Viewe
         documentTitle: document.title,
         hasTraceBtn: Boolean(document.querySelector('[data-header-action="trace"]')),
         hasOpenChatBtn: Boolean(document.querySelector('[data-header-action="open-interactive-chat"]')),
+        openChatBtnLabel: document.querySelector('[data-header-action="open-interactive-chat"]')?.getAttribute('aria-label'),
         openChatBtnText: document.querySelector('[data-header-action="open-interactive-chat"]')?.textContent?.trim(),
         turnCount: document.querySelectorAll('.cx-turn').length,
         hasTimeline: Boolean(document.querySelector('.cx-timeline-rail, .cx-session-timeline')),
@@ -858,7 +859,8 @@ test('Headless Chrome 2x Retina E2E: Owner Share Popover & Guest Read-Only Viewe
     assert.equal(guestCheck.documentTitle, 'CordisX 匿名只读分享与权限隔离评审 · CordisX')
     assert.equal(guestCheck.hasTraceBtn, true)
     assert.equal(guestCheck.hasOpenChatBtn, true)
-    assert.equal(guestCheck.openChatBtnText, '进入对话')
+    assert.equal(guestCheck.openChatBtnLabel, '进入对话')
+    assert.equal(guestCheck.openChatBtnText, '')
     assert.equal(guestCheck.turnCount, 2)
     assert.equal(guestCheck.hasSidebar, false)
     assert.equal(guestCheck.hasComposer, false)
