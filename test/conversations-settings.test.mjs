@@ -47,7 +47,12 @@ const {
   writeConversationsUiPreferences,
 } = await import('../src/conversations-ui-preferences.ts')
 
-const { ConversationsSettingsPage } = await import('../src/conversations-settings-page.tsx')
+const {
+  buildConversationsSettingsFields,
+  buildConversationsSettingsValue,
+  ConversationsSettingsPage,
+} = await import('../src/conversations-settings-page.tsx')
+const { resolveDeclarativeSchemaForm } = await import('../src/host-schema-form.tsx')
 const { messages } = await import('../src/locales.ts')
 
 function makeTranslator(index) {
@@ -225,6 +230,7 @@ test('ConversationsSettingsPage renders zh-CN & en with 0 missing keys, built-in
       )
       assert.ok(html.includes('data-testid="reset-dock-layout-btn"'))
       assert.ok(html.includes('data-testid="toggle-show-session-timeline"'))
+      assert.ok(html.includes('data-schema-form-mode="fallback"'))
     }
 
     // Verify status layout broadcast & reconciliation consistency.
@@ -239,6 +245,177 @@ test('ConversationsSettingsPage renders zh-CN & en with 0 missing keys, built-in
     } finally {
       unsub()
     }
+  } finally {
+    if (prevStorage === undefined) {
+      delete globalThis.localStorage
+    } else {
+      Object.defineProperty(globalThis, 'localStorage', { value: prevStorage, configurable: true })
+    }
+  }
+})
+
+test('resolveDeclarativeSchemaForm strictly requires supportsDeclarativeFields === true', () => {
+  assert.equal(resolveDeclarativeSchemaForm({}), undefined)
+  assert.equal(resolveDeclarativeSchemaForm({ SchemaForm: () => null }), undefined)
+  assert.equal(
+    resolveDeclarativeSchemaForm({
+      SchemaForm: Object.assign(() => null, { supportsDeclarativeFields: false }),
+    }),
+    undefined,
+  )
+  const declarative = Object.assign(() => null, { supportsDeclarativeFields: true })
+  assert.equal(resolveDeclarativeSchemaForm({ SchemaForm: declarative }), declarative)
+})
+
+test('ConversationsSettingsPage delegates all 6 standard fields to Host declarative SchemaForm and persists onChange diffs', () => {
+  const storage = makeMemoryStorage()
+  const prevStorage = globalThis.localStorage
+  Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true })
+
+  try {
+    writePersistedStatusLayout(setDefaultTopBarCollapsed(DEFAULT_COMPOSER_STATUS_LAYOUT, true), storage)
+    writeConversationsUiPreferences({ version: 1, showSessionTimeline: true }, storage)
+
+    const captured = []
+    const MockHostSchemaForm = Object.assign(
+      props => {
+        captured.push(props)
+        return React.createElement(
+          'div',
+          {
+            'data-testid': 'mock-host-schema-form',
+            'data-identity': props.identity,
+            'data-field-count': String(props.fields.length),
+          },
+          props.fields.map(field =>
+            React.createElement(
+              'div',
+              { key: field.key, 'data-schema-field': field.key, 'data-schema-group': field.group?.id ?? '' },
+              `${field.label}:${String(props.value[field.key])}`,
+            )
+          ),
+        )
+      },
+      { supportsDeclarativeFields: true },
+    )
+
+    const registry = createComposerStatusBarRegistry({ initialItems: BUILTIN_COMPOSER_STATUS_ITEMS })
+
+    for (
+      const [localeIndex, expectedLocale, expectedGroupLabel] of [
+        [0, 'zh-CN', '自定义分组'],
+        [1, 'en', 'Custom groups'],
+      ]
+    ) {
+      captured.length = 0
+      const t = makeTranslator(localeIndex)
+      const html = renderToStaticMarkup(
+        React.createElement(ConversationsSettingsPage, {
+          t,
+          registry,
+          schemaFormComponent: MockHostSchemaForm,
+        }),
+      )
+
+      assert.ok(!html.includes('[['), `raw i18n key leaked in locale ${expectedLocale}: ${html}`)
+      assert.ok(html.includes('data-schema-form-mode="host"'))
+      assert.ok(html.includes('data-testid="mock-host-schema-form"'))
+      assert.ok(html.includes('data-testid="dock-items-list"'))
+      assert.ok(html.includes('data-testid="reset-dock-layout-btn"'))
+      assert.ok(html.includes('data-testid="conversations-org-unavailable-note"'))
+      // Legacy form switches must NOT be rendered when Host declarative SchemaForm is active.
+      assert.equal(html.includes('data-testid="toggle-default-top-collapsed"'), false)
+      assert.equal(html.includes('data-testid="toggle-show-session-timeline"'), false)
+
+      assert.equal(captured.length, 1)
+      const props = captured[0]
+      assert.equal(props.identity, 'conversations-settings')
+      assert.equal(props.locale, expectedLocale)
+      assert.equal(props.hideFooter, true)
+      assert.deepEqual(
+        props.fields.map(field => field.key),
+        [
+          'defaultTopCollapsed',
+          'defaultBottomCollapsed',
+          'groupMode',
+          'defaultCollapsed',
+          'listCollapsed',
+          'showSessionTimeline',
+        ],
+      )
+      assert.deepEqual(
+        props.fields.map(field => field.group?.id),
+        [
+          'dock-defaults',
+          'dock-defaults',
+          'conversation-layout',
+          'conversation-layout',
+          'conversation-layout',
+          'conversation-layout',
+        ],
+      )
+      // Per-field disabled: org fields disabled when documents is absent; local fields remain enabled.
+      const byKey = new Map(props.fields.map(field => [field.key, field]))
+      assert.equal(byKey.get('defaultTopCollapsed')?.disabled, undefined)
+      assert.equal(byKey.get('defaultBottomCollapsed')?.disabled, undefined)
+      assert.equal(byKey.get('groupMode')?.disabled, true)
+      assert.equal(byKey.get('defaultCollapsed')?.disabled, true)
+      assert.equal(byKey.get('listCollapsed')?.disabled, true)
+      assert.equal(byKey.get('showSessionTimeline')?.disabled, undefined)
+      assert.equal(byKey.get('groupMode')?.options?.length, 5)
+      assert.equal(byKey.get('groupMode')?.options?.[0]?.label, expectedGroupLabel)
+      assert.equal(props.value.defaultTopCollapsed, true)
+      assert.equal(props.value.defaultBottomCollapsed, false)
+      assert.equal(props.value.groupMode, 'custom')
+      assert.equal(props.value.showSessionTimeline, true)
+
+      // Verify ready org state enables the 3 org fields cleanly.
+      const readyFields = buildConversationsSettingsFields(t, false)
+      assert.equal(readyFields.find(f => f.key === 'groupMode')?.disabled, false)
+      assert.equal(readyFields.find(f => f.key === 'defaultCollapsed')?.disabled, false)
+      assert.equal(readyFields.find(f => f.key === 'listCollapsed')?.disabled, false)
+      assert.deepEqual(
+        buildConversationsSettingsValue(
+          setDefaultBottomSubcardCollapsed(DEFAULT_COMPOSER_STATUS_LAYOUT, true),
+          {
+            version: 1,
+            groupMode: 'project',
+            defaultCollapsed: true,
+            listCollapsed: true,
+            groups: [],
+            memberships: {},
+            aliases: {},
+            collapsedSections: [],
+          },
+          false,
+        ),
+        {
+          defaultTopCollapsed: false,
+          defaultBottomCollapsed: true,
+          groupMode: 'project',
+          defaultCollapsed: true,
+          listCollapsed: true,
+          showSessionTimeline: false,
+        },
+      )
+    }
+
+    // Invoke onChange from captured declarative SchemaForm props and confirm stores persist cleanly.
+    const latestOnChange = captured[0].onChange
+    latestOnChange({
+      value: {
+        ...captured[0].value,
+        defaultTopCollapsed: false,
+        defaultBottomCollapsed: true,
+        showSessionTimeline: false,
+      },
+      valid: true,
+      issues: [],
+    })
+    const persistedLayout = readPersistedStatusLayout(storage)
+    assert.equal(persistedLayout.defaultTopCollapsed, false)
+    assert.equal(persistedLayout.defaultBottomCollapsed, true)
+    assert.equal(readConversationsUiPreferences(storage).showSessionTimeline, false)
   } finally {
     if (prevStorage === undefined) {
       delete globalThis.localStorage
