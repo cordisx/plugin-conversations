@@ -25,6 +25,7 @@ const {
   renameNativeSession,
   resolveSessionControlCapabilities,
   validateSameOriginSessionUrl,
+  writeTextPromiseToClipboard,
   writeTextToClipboard,
 } = await import('../src/session-menu-actions.ts')
 
@@ -301,7 +302,7 @@ test('createActionCooldownGate blocks overlapping calls and rapid re-triggers un
   assert.equal(calls, 1)
 })
 
-test('writeTextToClipboard is write-only and fails cleanly when unavailable', async () => {
+test('writeTextToClipboard is write-only, supports plain-HTTP execCommand fallback, and fails cleanly when all mechanisms fail', async () => {
   let written = ''
   let readCalled = false
   await writeTextToClipboard('http://127.0.0.1:56804/chat/1', {
@@ -316,6 +317,235 @@ test('writeTextToClipboard is write-only and fails cleanly when unavailable', as
   assert.equal(written, 'http://127.0.0.1:56804/chat/1')
   assert.equal(readCalled, false)
   await assert.rejects(writeTextToClipboard('x', undefined), /clipboard\.unavailable/)
+
+  // Plain-HTTP LAN origin: navigator.clipboard is undefined -> execCommand('copy') fallback succeeds
+  const createMockDoc = ({ execResult = true, execThrows = false } = {}) => {
+    const events = []
+    let restoredFocus = false
+    let appended = null
+    let removed = false
+    const textarea = {
+      value: '',
+      readOnly: false,
+      style: {},
+      attrs: {},
+      setAttribute(name, value) {
+        this.attrs[name] = value
+      },
+      focus(opts) {
+        events.push(['focus', opts])
+      },
+      select() {
+        events.push(['select'])
+      },
+      setSelectionRange(start, end) {
+        events.push(['setSelectionRange', start, end])
+      },
+      remove() {
+        removed = true
+        events.push(['remove'])
+      },
+    }
+    const doc = {
+      body: {
+        appendChild(node) {
+          appended = node
+          events.push(['appendChild'])
+        },
+      },
+      activeElement: {
+        focus(opts) {
+          restoredFocus = true
+          events.push(['restoreFocus', opts])
+        },
+      },
+      createElement(tag) {
+        assert.equal(tag, 'textarea')
+        return textarea
+      },
+      execCommand(cmd) {
+        events.push(['execCommand', cmd])
+        if (execThrows) throw Error('execCommand-failed')
+        return execResult
+      },
+    }
+    return {
+      doc,
+      textarea,
+      events,
+      isAppended: () => appended === textarea,
+      isRemoved: () => removed,
+      wasFocusRestored: () => restoredFocus,
+    }
+  }
+
+  const httpMock = createMockDoc({ execResult: true })
+  await writeTextToClipboard('http://10.37.51.228:19646/s/abc123', undefined, httpMock.doc)
+  assert.equal(httpMock.textarea.value, 'http://10.37.51.228:19646/s/abc123')
+  assert.equal(httpMock.textarea.readOnly, true)
+  assert.equal(httpMock.textarea.style.position, 'fixed')
+  assert.equal(httpMock.textarea.style.opacity, '0')
+  assert.equal(httpMock.isAppended(), true)
+  assert.equal(httpMock.isRemoved(), true)
+  assert.equal(httpMock.wasFocusRestored(), true)
+  assert.deepEqual(
+    httpMock.events.map(entry => entry[0]),
+    ['appendChild', 'focus', 'select', 'setSelectionRange', 'execCommand', 'remove', 'restoreFocus'],
+  )
+
+  // Secure Context where navigator.clipboard.writeText rejects (e.g. NotAllowedError) -> falls back to execCommand
+  const fallbackMock = createMockDoc({ execResult: true })
+  await writeTextToClipboard(
+    'https://cordisx.example/s/xyz',
+    {
+      async writeText() {
+        throw Error('NotAllowedError')
+      },
+    },
+    fallbackMock.doc,
+  )
+  assert.equal(fallbackMock.textarea.value, 'https://cordisx.example/s/xyz')
+  assert.equal(fallbackMock.isRemoved(), true)
+
+  // Genuine total failure: writeText rejects AND execCommand returns false / throws
+  const failFalse = createMockDoc({ execResult: false })
+  await assert.rejects(
+    writeTextToClipboard(
+      'https://cordisx.example/s/fail',
+      {
+        async writeText() {
+          throw Error('NotAllowedError')
+        },
+      },
+      failFalse.doc,
+    ),
+    /clipboard\.unavailable/,
+  )
+  assert.equal(failFalse.isRemoved(), true)
+
+  const failThrow = createMockDoc({ execThrows: true })
+  await assert.rejects(
+    writeTextToClipboard('http://10.37.51.228/s/fail', undefined, failThrow.doc),
+    /clipboard\.unavailable/,
+  )
+  assert.equal(failThrow.isRemoved(), true)
+})
+
+test('writeTextPromiseToClipboard preserves user gesture via ClipboardItem and falls back cleanly on writeText/HTTP/failure', async () => {
+  // 1. Secure Context with ClipboardItem + clipboard.write: called synchronously before textPromise resolves
+  let resolveUrl
+  const pendingUrl = new Promise(resolve => {
+    resolveUrl = resolve
+  })
+  let writeCalledSynchronously = false
+  let capturedBlobText = ''
+  class MockClipboardItem {
+    constructor(items) {
+      this.items = items
+    }
+  }
+  const writePromise = writeTextPromiseToClipboard(pendingUrl, {
+    ClipboardItemCtor: MockClipboardItem,
+    clipboard: {
+      async write(items) {
+        writeCalledSynchronously = true
+        assert.equal(items.length, 1)
+        const blob = await items[0].items['text/plain']
+        capturedBlobText = await blob.text()
+      },
+      async writeText() {
+        throw Error('should-not-use-writeText-when-ClipboardItem-succeeds')
+      },
+    },
+    doc: undefined,
+  })
+  assert.equal(writeCalledSynchronously, true)
+  resolveUrl('https://cordisx.example/s/async-ok')
+  await writePromise
+  assert.equal(capturedBlobText, 'https://cordisx.example/s/async-ok')
+
+  // 2. ClipboardItem write rejects -> falls back to clipboard.writeText
+  let writeTextValue = ''
+  await writeTextPromiseToClipboard(Promise.resolve('https://cordisx.example/s/fallback-wt'), {
+    ClipboardItemCtor: MockClipboardItem,
+    clipboard: {
+      async write() {
+        throw Error('ClipboardItem promise unsupported')
+      },
+      async writeText(val) {
+        writeTextValue = val
+      },
+    },
+    doc: undefined,
+  })
+  assert.equal(writeTextValue, 'https://cordisx.example/s/fallback-wt')
+
+  // 3. Plain-HTTP LAN (clipboard === undefined) -> awaits promise and falls back to execCommand('copy')
+  let copiedHttp = ''
+  let removedHttp = false
+  const httpDoc = {
+    body: { appendChild() {} },
+    createElement() {
+      return {
+        value: '',
+        readOnly: false,
+        style: {},
+        focus() {},
+        select() {},
+        setSelectionRange() {},
+        remove() {
+          removedHttp = true
+        },
+      }
+    },
+    execCommand(cmd) {
+      assert.equal(cmd, 'copy')
+      return true
+    },
+  }
+  // Capture value assigned to textarea
+  const origCreate = httpDoc.createElement
+  httpDoc.createElement = () => {
+    const el = origCreate()
+    return new Proxy(el, {
+      set(target, prop, val) {
+        if (prop === 'value') copiedHttp = val
+        target[prop] = val
+        return true
+      },
+    })
+  }
+  await writeTextPromiseToClipboard(Promise.resolve('http://10.37.51.228:19646/s/lan-share'), {
+    clipboard: undefined,
+    ClipboardItemCtor: undefined,
+    doc: httpDoc,
+  })
+  assert.equal(copiedHttp, 'http://10.37.51.228:19646/s/lan-share')
+  assert.equal(removedHttp, true)
+
+  // 4. Upstream textPromise rejection propagates original error (not clipboard.unavailable)
+  await assert.rejects(
+    writeTextPromiseToClipboard(Promise.reject(Error('share.create.http.500')), {
+      ClipboardItemCtor: MockClipboardItem,
+      clipboard: {
+        async write(items) {
+          await items[0].items['text/plain']
+        },
+      },
+      doc: undefined,
+    }),
+    /share\.create\.http\.500/,
+  )
+
+  // 5. Genuine total failure rejects with clipboard.unavailable
+  await assert.rejects(
+    writeTextPromiseToClipboard(Promise.resolve('http://10.37.51.228:19646/s/none'), {
+      clipboard: undefined,
+      ClipboardItemCtor: undefined,
+      doc: undefined,
+    }),
+    /clipboard\.unavailable/,
+  )
 })
 
 test('forkNativeSession and deleteNativeSession verify exact session scope and Host response contracts', async () => {

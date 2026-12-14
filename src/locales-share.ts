@@ -12,6 +12,14 @@ export const shareStrings = {
   'share.create.button': ['生成并复制匿名链接', 'Create & copy share link'],
   'share.creating': ['正在生成…', 'Creating…'],
   'share.copy.url': ['复制链接', 'Copy link'],
+  'share.copy.json': ['复制 JSON 链接', 'Copy JSON link'],
+  'share.copy.link.aria': ['复制分享链接', 'Copy share link'],
+  'share.copy.legacy.unavailable': [
+    '旧链接未保存原文，请重新生成',
+    'Original URL unavailable for legacy link; create a new one',
+  ],
+  'share.copied.link': ['已复制分享链接', 'Share link copied'],
+  'share.copied.json': ['已复制 JSON 链接', 'JSON link copied'],
   'share.loopback.hint': [
     '当前为本机地址，可在「账号管理」配置对外访问地址',
     'Loopback address detected. Configure a public origin in Account Management.',
@@ -26,6 +34,8 @@ export const shareStrings = {
   'share.tag.live': ['实时', 'Live'],
   'share.tag.static': ['静态', 'Static'],
   'share.revoke': ['撤销', 'Revoke'],
+  'share.revoke.aria': ['撤销分享链接', 'Revoke share link'],
+  'share.revoke.tooltip': ['撤销链接', 'Revoke link'],
   'share.revoking': ['撤销中…', 'Revoking…'],
   'share.revoked': ['已撤销分享链接', 'Share link revoked'],
   'share.created.copied': ['已生成并复制匿名分享链接', 'Anonymous share link created and copied'],
