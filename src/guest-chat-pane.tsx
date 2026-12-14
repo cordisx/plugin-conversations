@@ -15,7 +15,7 @@ import { useProviderIcons } from './overview-header-bridge.js'
 import { resolveSessionDisplayTitle } from './prefix.js'
 import { SessionActions } from './session-actions.js'
 import { writeTextToClipboard } from './session-menu-actions.js'
-import { type readSessionPrincipal, resolveGuestScopeRef } from './session-principal.js'
+import { buildGuestContinueToChatUrl, type readSessionPrincipal, resolveGuestScopeRef } from './session-principal.js'
 import { active, key, type Ref } from './session.js'
 import { buildIndexedSessionTimeline } from './timeline-index.js'
 import { pushToast } from './toast-notifications.js'
@@ -40,6 +40,7 @@ export type GuestChatPaneProps = {
   readonly allowLiveStream: boolean
   readonly providerIcons?: ProviderIconMap
   readonly narrow?: boolean
+  readonly onNavigate?: (url: string) => void
 }
 
 /**
@@ -53,6 +54,7 @@ export function GuestChatPane({
   allowLiveStream,
   providerIcons,
   narrow = false,
+  onNavigate,
 }: GuestChatPaneProps) {
   const [error, showError] = useState('')
   const [, render] = useState(0)
@@ -183,6 +185,15 @@ export function GuestChatPane({
     }
   }, [scrollSig, history.hasNewerTurns])
 
+  const handleOpenInteractiveChat = () => {
+    const url = buildGuestContinueToChatUrl(target)
+    if (onNavigate) {
+      onNavigate(url)
+    } else if (typeof window !== 'undefined') {
+      window.location.assign(url)
+    }
+  }
+
   const showTraceStage = tracePanel.open && !!displayedChat
 
   return (
@@ -207,6 +218,7 @@ export function GuestChatPane({
         traceIssueCount={tracePanel.issueCount}
         onToggleTrace={tracePanel.toggleOpen}
         onCloseTrace={tracePanel.close}
+        onOpenInteractiveChat={handleOpenInteractiveChat}
         readOnly
       />
       {showTraceStage

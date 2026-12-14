@@ -684,6 +684,8 @@ test('Headless Chrome 2x Retina E2E: Owner Share Popover & Guest Read-Only Viewe
         hasMarkdownPreloader: Boolean(document.querySelector('.cx-guest-markdown-preloader')),
         documentTitle: document.title,
         hasTraceBtn: Boolean(document.querySelector('[data-header-action="trace"]')),
+        hasOpenChatBtn: Boolean(document.querySelector('[data-header-action="open-interactive-chat"]')),
+        openChatBtnText: document.querySelector('[data-header-action="open-interactive-chat"]')?.textContent?.trim(),
         turnCount: document.querySelectorAll('.cx-turn').length,
         hasTimeline: Boolean(document.querySelector('.cx-timeline-rail, .cx-session-timeline')),
         hasSidebar: Boolean(document.querySelector('.cx-chat-list')),
@@ -702,6 +704,8 @@ test('Headless Chrome 2x Retina E2E: Owner Share Popover & Guest Read-Only Viewe
     assert.equal(guestCheck.hasMarkdownPreloader, false)
     assert.equal(guestCheck.documentTitle, 'CordisX 匿名只读分享与权限隔离评审 · CordisX')
     assert.equal(guestCheck.hasTraceBtn, true)
+    assert.equal(guestCheck.hasOpenChatBtn, true)
+    assert.equal(guestCheck.openChatBtnText, '进入对话')
     assert.equal(guestCheck.turnCount, 2)
     assert.equal(guestCheck.hasSidebar, false)
     assert.equal(guestCheck.hasComposer, false)

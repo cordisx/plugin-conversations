@@ -35,5 +35,10 @@ export const shareStrings = {
   'share.error.revoke': ['撤销分享链接失败', 'Could not revoke share link'],
   'guest.readonly.badge': ['只读分享', 'Read-only share'],
   'guest.readonly.title': ['只读分享对话', 'Shared conversation (read-only)'],
+  'guest.open.chat': ['进入对话', 'Open chat'],
+  'guest.open.chat.tooltip': [
+    '进入可发送消息的对话（未登录将跳转登录）',
+    'Open interactive chat (sign in if needed)',
+  ],
   'guest.scope.missing': ['分享链接缺少有效的会话信息。', 'This share link is missing a valid session scope.'],
 } as const

@@ -140,6 +140,23 @@ export function resolveGuestScopeRef(principal?: CordisXSessionPrincipalV1): Ref
   }
 }
 
+export function buildInteractiveConversationPath(target: Ref, currentSearch?: string): string {
+  const params = new URLSearchParams()
+  params.set('p.providerId', target.providerId)
+  params.set('p.sessionId', target.remoteSessionId)
+  const rawSearch = currentSearch ?? (typeof window !== 'undefined' ? window.location.search : '')
+  if (rawSearch) {
+    const source = new URLSearchParams(rawSearch).get('source')?.trim()
+    if (source) params.set('source', source)
+  }
+  return `/manager/app/conversations%3Aopen-web/web-chat-session?${params.toString()}`
+}
+
+export function buildGuestContinueToChatUrl(target: Ref, currentSearch?: string): string {
+  const targetPath = buildInteractiveConversationPath(target, currentSearch)
+  return `/api/auth/continue?next=${encodeURIComponent(targetPath)}`
+}
+
 export function isLoopbackOrigin(origin: string | null | undefined, fallbackHref?: string): boolean {
   const candidate = origin?.trim() || fallbackHref?.trim()
     || (typeof window !== 'undefined' ? window.location.href : '')

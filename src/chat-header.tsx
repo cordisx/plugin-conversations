@@ -67,6 +67,7 @@ type Props = {
   readonly onToggleTrace?: () => void
   readonly onCloseTrace?: () => void
   readonly readOnly?: boolean
+  readonly onOpenInteractiveChat?: () => void
   readonly canManageShares?: boolean
   readonly shareFetchFn?: typeof fetch
   readonly shareWriteClipboard?: (text: string) => Promise<void>
@@ -108,6 +109,7 @@ export function ChatHeader({
   onToggleTrace,
   onCloseTrace,
   readOnly = false,
+  onOpenInteractiveChat,
   canManageShares,
   shareFetchFn,
   shareWriteClipboard,
@@ -335,9 +337,9 @@ export function ChatHeader({
             )}
           </div>
         </div>
-        {chat && (
+        {(chat || (readOnly && onOpenInteractiveChat)) && (
           <div className='cx-header-actions'>
-            {!readOnly && archiveSupport.canRestore && (
+            {chat && !readOnly && archiveSupport.canRestore && (
               <Button
                 variant='ghost'
                 presentation='icon'
@@ -350,7 +352,7 @@ export function ChatHeader({
                 <Icon name='reset' className='cx-btn-icon' aria-hidden='true' />
               </Button>
             )}
-            {!readOnly && onTogglePin && (
+            {chat && !readOnly && onTogglePin && (
               <Button
                 variant='ghost'
                 presentation='icon'
@@ -365,7 +367,7 @@ export function ChatHeader({
                 <Icon name={isPinned ? 'host:pinned' : 'host:pin'} className='cx-btn-icon' aria-hidden='true' />
               </Button>
             )}
-            {!readOnly && (effectiveCanManageShares
+            {chat && !readOnly && (effectiveCanManageShares
               ? (
                 <SessionSharePopover
                   t={t}
@@ -397,7 +399,7 @@ export function ChatHeader({
                 </Button>
               )
               : null)}
-            {onToggleTrace && (
+            {chat && onToggleTrace && (
               <Button
                 variant='ghost'
                 presentation='icon'
@@ -416,7 +418,22 @@ export function ChatHeader({
                 </span>
               </Button>
             )}
-            {!readOnly && (
+            {readOnly && onOpenInteractiveChat && (
+              <Button
+                variant='ghost'
+                className='cx-header-open-chat-btn'
+                data-header-action='open-interactive-chat'
+                aria-label={t('guest.open.chat.tooltip')}
+                title={t('guest.open.chat.tooltip')}
+                onClick={onOpenInteractiveChat}
+              >
+                <span className='cx-btn-content'>
+                  <Icon name='host:open' className='cx-btn-icon' aria-hidden='true' />
+                  <span>{t('guest.open.chat')}</span>
+                </span>
+              </Button>
+            )}
+            {chat && !readOnly && (
               <SessionHeaderMenu
                 t={t}
                 chat={chat}
