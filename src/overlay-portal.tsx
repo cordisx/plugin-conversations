@@ -49,13 +49,35 @@ function createBodyPortalNode(children: ReactNode, container: Element, key: stri
   } as unknown as ReactNode
 }
 
-function readThemeVariables(doc: Document, sourceEl?: HTMLElement | null): CSSProperties {
+const THEME_DATA_ATTRS = [
+  'data-theme',
+  'data-color-theme',
+  'data-color-scheme',
+  'data-cordisx-app-theme',
+] as const
+
+type PortalThemeSnapshot = {
+  readonly style: CSSProperties
+  readonly attrs: Readonly<Record<string, string>>
+}
+
+function readThemeSnapshot(doc: Document, sourceEl?: HTMLElement | null): PortalThemeSnapshot {
   const view = doc.defaultView
-  if (!view || typeof view.getComputedStyle !== 'function') return { display: 'contents' }
   const themeProbe = (sourceEl?.isConnected ? sourceEl : null)
     ?? doc.querySelector<HTMLElement>('.cx-conversations')
     ?? doc.documentElement
-  if (!themeProbe) return { display: 'contents' }
+  const attrs: Record<string, string> = {}
+  if (themeProbe) {
+    for (const attr of THEME_DATA_ATTRS) {
+      const host = themeProbe.closest<HTMLElement>(`[${attr}]`)
+        ?? (doc.documentElement?.hasAttribute(attr) ? doc.documentElement : null)
+      const val = host?.getAttribute(attr)?.trim()
+      if (val) attrs[attr] = val
+    }
+  }
+  if (!view || typeof view.getComputedStyle !== 'function' || !themeProbe) {
+    return { style: { display: 'contents' }, attrs }
+  }
   const computed = view.getComputedStyle(themeProbe)
   const vars: Record<string, string> = { display: 'contents' }
   for (const prop of HOST_THEME_TOKEN_PROPS) {
@@ -66,13 +88,14 @@ function readThemeVariables(doc: Document, sourceEl?: HTMLElement | null): CSSPr
   if (colorScheme && colorScheme !== 'normal') {
     vars.colorScheme = colorScheme
   }
-  return vars as CSSProperties
+  return { style: vars as CSSProperties, attrs }
 }
 
 /**
  * Render floating menus and popovers into `document.body` so ancestor `overflow: hidden`,
  * `transform`, or column stacking contexts never clip or occlude top-layer overlays,
- * while preserving live `--cx-*` theme tokens from the enclosing Host/Conversations root.
+ * while preserving live `--cx-*` theme tokens and theme data attributes from the enclosing
+ * Host/Conversations root.
  */
 export function OverlayPortal({
   children,
@@ -83,14 +106,14 @@ export function OverlayPortal({
 }) {
   const doc = sourceEl?.ownerDocument ?? (typeof document !== 'undefined' ? document : undefined)
   const portalTarget = doc?.body ?? null
-  const [themeStyle, setThemeStyle] = useState<CSSProperties>(() =>
-    doc && portalTarget ? readThemeVariables(doc, sourceEl) : { display: 'contents' }
+  const [themeSnapshot, setThemeSnapshot] = useState<PortalThemeSnapshot>(() =>
+    doc && portalTarget ? readThemeSnapshot(doc, sourceEl) : { style: { display: 'contents' }, attrs: {} }
   )
 
   useLayoutEffect(() => {
     if (!doc || !portalTarget) return
     const sync = () => {
-      setThemeStyle(readThemeVariables(doc, sourceEl))
+      setThemeSnapshot(readThemeSnapshot(doc, sourceEl))
     }
     sync()
     const Observer = doc.defaultView?.MutationObserver
@@ -101,10 +124,7 @@ export function OverlayPortal({
       attributeFilter: [
         'style',
         'class',
-        'data-theme',
-        'data-color-theme',
-        'data-color-scheme',
-        'data-cordisx-app-theme',
+        ...THEME_DATA_ATTRS,
       ],
     }
     if (doc.documentElement) observer.observe(doc.documentElement, observeAttrs)
@@ -122,7 +142,12 @@ export function OverlayPortal({
   }
 
   return createBodyPortalNode(
-    <div className='cx-overlay-portal' data-overlay-portal='true' style={themeStyle}>
+    <div
+      className='cx-overlay-portal'
+      data-overlay-portal='true'
+      {...themeSnapshot.attrs}
+      style={themeSnapshot.style}
+    >
       {children}
     </div>,
     portalTarget,

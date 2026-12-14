@@ -67,6 +67,7 @@ export const BrandIcon = ({ kind, id, className = 'cx-brand-icon', size = 16 }) 
 import React, { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import ${p('src/conversation.css')}
+import ${p('src/conversation-menus.css')}
 import ${p('src/composer.css')}
 import ${p('src/composer-settings.css')}
 import ${p('src/model-picker-actions.css')}
