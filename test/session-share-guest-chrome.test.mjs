@@ -195,8 +195,39 @@ const initialShares = [
     expiresAt: EXP_7D,
     revokedAt: null,
     allowLiveStream: true,
+    url: 'https://share.cordisx.dev/s/sh-existing-01',
+  },
+  {
+    shareId: 'sh-legacy-cached',
+    providerId: 'openai',
+    remoteSessionId: 'sess-e2e-1',
+    title: SAMPLE_CHAT.title,
+    createdAt: NOW_ISO,
+    expiresAt: EXP_7D,
+    revokedAt: null,
+    allowLiveStream: false,
+  },
+  {
+    shareId: 'sh-legacy-missing',
+    providerId: 'openai',
+    remoteSessionId: 'sess-e2e-1',
+    title: SAMPLE_CHAT.title,
+    createdAt: NOW_ISO,
+    expiresAt: null,
+    revokedAt: null,
+    allowLiveStream: false,
   },
 ]
+localStorage.setItem(
+  'cordisx.conversations.shareUrls.v1',
+  JSON.stringify({
+    'sh-legacy-cached': {
+      url: 'https://share.cordisx.dev/s/sh-legacy-cached-from-local',
+      sessionKey: 'openai\\u0000sess-e2e-1',
+      updatedAt: Date.now(),
+    },
+  }),
+)
 
 const state = {
   shares: [...initialShares],
@@ -645,10 +676,68 @@ test('Headless Chrome 2x Retina E2E: Owner Share Popover & Guest Read-Only Viewe
     assert.equal(ownerCheck.hasInternalBtn, true)
     assert.equal(ownerCheck.hasCopiedBadge, true)
     assert.equal(ownerCheck.hasLoopbackHint, true)
-    assert.equal(ownerCheck.activeItemCount, 2)
+    assert.equal(ownerCheck.activeItemCount, 4)
     assert.match(ownerCheck.lastClipboard, /^https:\/\/share\.cordisx\.dev\/s\/sh-new-/u)
     assert.equal(ownerCheck.postCall.body.ttlSeconds, 2592000)
     assert.equal(ownerCheck.postCall.body.allowLiveStream, false)
+
+    // Verify icon buttons on active share rows: server url, localStorage fallback, disabled legacy, and icon revoke
+    const rowIconCheck = await cdp.evalJs(`(() => {
+      const copyExisting = document.querySelector('[data-share-action="copy-row"][data-share-id="sh-existing-01"]')
+      const copyCached = document.querySelector('[data-share-action="copy-row"][data-share-id="sh-legacy-cached"]')
+      const copyMissing = document.querySelector('[data-share-action="copy-row"][data-share-id="sh-legacy-missing"]')
+      const revokeExisting = document.querySelector('[data-share-action="revoke"][data-share-id="sh-existing-01"]')
+      const copyRect = copyExisting?.getBoundingClientRect()
+      const revokeRect = revokeExisting?.getBoundingClientRect()
+      return {
+        copyAria: copyExisting?.getAttribute('aria-label'),
+        copyTitle: copyExisting?.getAttribute('title'),
+        copyDisabled: copyExisting?.disabled,
+        copyCachedDisabled: copyCached?.disabled,
+        copyMissingDisabled: copyMissing?.disabled,
+        copyMissingTitle: copyMissing?.getAttribute('title'),
+        revokeAria: revokeExisting?.getAttribute('aria-label'),
+        revokeTitle: revokeExisting?.getAttribute('title'),
+        revokeText: revokeExisting?.textContent?.trim() ?? '',
+        copySize: copyRect ? [Math.round(copyRect.width), Math.round(copyRect.height)] : null,
+        revokeSize: revokeRect ? [Math.round(revokeRect.width), Math.round(revokeRect.height)] : null,
+      }
+    })()`)
+    assert.equal(rowIconCheck.copyAria, '复制分享链接')
+    assert.equal(rowIconCheck.copyTitle, '复制链接')
+    assert.equal(rowIconCheck.copyDisabled, false)
+    assert.equal(rowIconCheck.copyCachedDisabled, false)
+    assert.equal(rowIconCheck.copyMissingDisabled, true)
+    assert.equal(rowIconCheck.copyMissingTitle, '旧链接未保存原文，请重新生成')
+    assert.equal(rowIconCheck.revokeAria, '撤销分享链接')
+    assert.equal(rowIconCheck.revokeTitle, '撤销链接')
+    assert.equal(rowIconCheck.revokeText, '')
+    assert.deepEqual(rowIconCheck.copySize, [28, 28])
+    assert.deepEqual(rowIconCheck.revokeSize, [28, 28])
+
+    // Click copy on server-url row and verify clipboard + checkmark state
+    await cdp.evalJs(`document.querySelector('[data-share-action="copy-row"][data-share-id="sh-existing-01"]').click()`)
+    await cdp.evalJs(`new Promise(resolve => {
+      const check = () => document.querySelector('[data-share-action="copy-row"][data-share-id="sh-existing-01"][data-share-row-copied="true"]') ? resolve(true) : setTimeout(check, 20)
+      check()
+    })`)
+    assert.equal(
+      await cdp.evalJs(`window.__shareGuestHarness.getState().clipboardWrites.at(-1)`),
+      'https://share.cordisx.dev/s/sh-existing-01',
+    )
+
+    // Click copy on localStorage-cached row (no server item.url) and verify fallback works
+    await cdp.evalJs(
+      `document.querySelector('[data-share-action="copy-row"][data-share-id="sh-legacy-cached"]').click()`,
+    )
+    await cdp.evalJs(`new Promise(resolve => {
+      const check = () => document.querySelector('[data-share-action="copy-row"][data-share-id="sh-legacy-cached"][data-share-row-copied="true"]') ? resolve(true) : setTimeout(check, 20)
+      check()
+    })`)
+    assert.equal(
+      await cdp.evalJs(`window.__shareGuestHarness.getState().clipboardWrites.at(-1)`),
+      'https://share.cordisx.dev/s/sh-legacy-cached-from-local',
+    )
 
     await saveShot('owner-share-popover-dark.png')
     await cdp.evalJs(`window.__shareGuestHarness.setTheme('light')`)
@@ -658,7 +747,7 @@ test('Headless Chrome 2x Retina E2E: Owner Share Popover & Guest Read-Only Viewe
     // Revoke one share and confirm immediate removal
     await cdp.evalJs(`document.querySelector('[data-share-action="revoke"][data-share-id="sh-existing-01"]').click()`)
     await cdp.evalJs(`new Promise(resolve => {
-      const check = () => document.querySelectorAll('.cx-share-item').length === 1 ? resolve(true) : setTimeout(check, 30)
+      const check = () => document.querySelectorAll('.cx-share-item').length === 3 ? resolve(true) : setTimeout(check, 30)
       check()
     })`)
     const deleteCall = await cdp.evalJs(

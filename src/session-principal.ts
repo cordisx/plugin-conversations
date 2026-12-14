@@ -30,6 +30,7 @@ export interface ShareRecordPublic {
   readonly expiresAt?: string | null
   readonly revokedAt?: string | null
   readonly allowLiveStream: boolean
+  readonly url?: string
 }
 
 export interface ListSharesResponse {
@@ -163,6 +164,7 @@ function parseShareRecord(raw: unknown): ShareRecordPublic | undefined {
   const title = readNonEmptyString(raw.title)
   const expiresAt = typeof raw.expiresAt === 'string' ? raw.expiresAt : raw.expiresAt === null ? null : undefined
   const revokedAt = typeof raw.revokedAt === 'string' ? raw.revokedAt : raw.revokedAt === null ? null : undefined
+  const url = readNonEmptyString(raw.url) ?? readNonEmptyString(raw.shareUrl)
   return {
     shareId,
     providerId,
@@ -172,7 +174,133 @@ function parseShareRecord(raw: unknown): ShareRecordPublic | undefined {
     ...(expiresAt !== undefined ? { expiresAt } : {}),
     ...(revokedAt !== undefined ? { revokedAt } : {}),
     allowLiveStream: raw.allowLiveStream === true,
+    ...(url ? { url } : {}),
   }
+}
+
+const SHARE_URL_CACHE_STORAGE_KEY = 'cordisx.conversations.shareUrls.v1'
+const MAX_CACHED_SHARE_URLS = 200
+
+type CachedShareUrlEntry = {
+  readonly url: string
+  readonly sessionKey: string
+  readonly updatedAt: number
+}
+
+export type ShareUrlStorageLike = Pick<Storage, 'getItem' | 'setItem'>
+
+function getDefaultShareUrlStorage(): ShareUrlStorageLike | undefined {
+  try {
+    return typeof globalThis.localStorage !== 'undefined' ? globalThis.localStorage : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function readRawShareUrlEntries(
+  storage: ShareUrlStorageLike | undefined = getDefaultShareUrlStorage(),
+): Record<string, CachedShareUrlEntry> {
+  if (!storage) return {}
+  try {
+    const raw = storage.getItem(SHARE_URL_CACHE_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as unknown
+    if (!isRecord(parsed)) return {}
+    const entries: Record<string, CachedShareUrlEntry> = {}
+    for (const [shareId, value] of Object.entries(parsed)) {
+      if (!shareId.trim() || !isRecord(value)) continue
+      const url = readNonEmptyString(value.url)
+      const sessionKey = readNonEmptyString(value.sessionKey) ?? ''
+      const updatedAt = typeof value.updatedAt === 'number' && Number.isFinite(value.updatedAt) ? value.updatedAt : 0
+      if (url) entries[shareId] = { url, sessionKey, updatedAt }
+    }
+    return entries
+  } catch {
+    return {}
+  }
+}
+
+function writeRawShareUrlEntries(
+  entries: Record<string, CachedShareUrlEntry>,
+  storage: ShareUrlStorageLike | undefined = getDefaultShareUrlStorage(),
+): void {
+  if (!storage) return
+  try {
+    const ordered = Object.entries(entries)
+      .sort((a, b) => b[1].updatedAt - a[1].updatedAt)
+      .slice(0, MAX_CACHED_SHARE_URLS)
+    storage.setItem(SHARE_URL_CACHE_STORAGE_KEY, JSON.stringify(Object.fromEntries(ordered)))
+  } catch {
+    /* Ignore storage quota or private-mode errors. */
+  }
+}
+
+function entriesToUrlMap(entries: Record<string, CachedShareUrlEntry>): Record<string, string> {
+  const result: Record<string, string> = {}
+  for (const [shareId, entry] of Object.entries(entries)) {
+    result[shareId] = entry.url
+  }
+  return result
+}
+
+export function buildShareSessionCacheKey(ref: Ref): string {
+  return `${ref.providerId}\u0000${ref.remoteSessionId}`
+}
+
+export function readCachedShareUrlMap(
+  storage: ShareUrlStorageLike | undefined = getDefaultShareUrlStorage(),
+): Record<string, string> {
+  return entriesToUrlMap(readRawShareUrlEntries(storage))
+}
+
+export function cacheShareUrl(
+  shareId: string,
+  url: string,
+  sessionKey: string,
+  storage: ShareUrlStorageLike | undefined = getDefaultShareUrlStorage(),
+  nowMs = Date.now(),
+): Record<string, string> {
+  const entries = readRawShareUrlEntries(storage)
+  entries[shareId] = { url, sessionKey, updatedAt: nowMs }
+  writeRawShareUrlEntries(entries, storage)
+  return entriesToUrlMap(entries)
+}
+
+export function removeCachedShareUrl(
+  shareId: string,
+  storage: ShareUrlStorageLike | undefined = getDefaultShareUrlStorage(),
+): Record<string, string> {
+  const entries = readRawShareUrlEntries(storage)
+  if (shareId in entries) {
+    delete entries[shareId]
+    writeRawShareUrlEntries(entries, storage)
+  }
+  return entriesToUrlMap(entries)
+}
+
+export function pruneCachedShareUrlsForSession(
+  sessionKey: string,
+  activeShareIds: ReadonlySet<string>,
+  storage: ShareUrlStorageLike | undefined = getDefaultShareUrlStorage(),
+): Record<string, string> {
+  const entries = readRawShareUrlEntries(storage)
+  let changed = false
+  for (const [shareId, entry] of Object.entries(entries)) {
+    if (entry.sessionKey === sessionKey && !activeShareIds.has(shareId)) {
+      delete entries[shareId]
+      changed = true
+    }
+  }
+  if (changed) writeRawShareUrlEntries(entries, storage)
+  return entriesToUrlMap(entries)
+}
+
+/** Prefer server-returned `item.url`, falling back to same-browser `localStorage` cache for older Hosts. */
+export function resolveShareRecordUrl(
+  record: Pick<ShareRecordPublic, 'shareId' | 'url'>,
+  cachedUrls?: Readonly<Record<string, string>>,
+): string | undefined {
+  return readNonEmptyString(record.url) ?? readNonEmptyString(cachedUrls?.[record.shareId])
 }
 
 export function isActiveShareRecord(record: ShareRecordPublic, nowMs = Date.now()): boolean {
