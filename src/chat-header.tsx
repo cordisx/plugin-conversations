@@ -28,6 +28,7 @@ import {
   writeTextToClipboard,
 } from './session-menu-actions.js'
 import { key, type Ref, same } from './session.js'
+import './chat-header.css'
 
 type Props = {
   readonly t: Copy
@@ -67,6 +68,7 @@ type Props = {
   readonly onToggleTrace?: () => void
   readonly onCloseTrace?: () => void
   readonly readOnly?: boolean
+  readonly onOpenInteractiveChat?: () => void
   readonly canManageShares?: boolean
   readonly shareFetchFn?: typeof fetch
   readonly shareWriteClipboard?: (text: string) => Promise<void>
@@ -108,6 +110,7 @@ export function ChatHeader({
   onToggleTrace,
   onCloseTrace,
   readOnly = false,
+  onOpenInteractiveChat,
   canManageShares,
   shareFetchFn,
   shareWriteClipboard,
@@ -305,6 +308,16 @@ export function ChatHeader({
                   <span className='cx-header-breadcrumb-current' aria-current='page'>Trace</span>
                 </nav>
               )
+              : readOnly && !chat
+              ? (
+                <span
+                  className='cx-header-title-skeleton'
+                  role='status'
+                  aria-busy='true'
+                  aria-label={t('guest.readonly.title')}
+                  data-guest-title-skeleton='true'
+                />
+              )
               : (
                 <h2 className='cx-pane-title' title={titleText || undefined}>
                   {titleText || (readOnly ? t('guest.readonly.title') : t('sessions'))}
@@ -325,9 +338,9 @@ export function ChatHeader({
             )}
           </div>
         </div>
-        {chat && (
+        {(chat || (readOnly && onOpenInteractiveChat)) && (
           <div className='cx-header-actions'>
-            {!readOnly && archiveSupport.canRestore && (
+            {chat && !readOnly && archiveSupport.canRestore && (
               <Button
                 variant='ghost'
                 presentation='icon'
@@ -340,7 +353,7 @@ export function ChatHeader({
                 <Icon name='reset' className='cx-btn-icon' aria-hidden='true' />
               </Button>
             )}
-            {!readOnly && onTogglePin && (
+            {chat && !readOnly && onTogglePin && (
               <Button
                 variant='ghost'
                 presentation='icon'
@@ -355,7 +368,7 @@ export function ChatHeader({
                 <Icon name={isPinned ? 'host:pinned' : 'host:pin'} className='cx-btn-icon' aria-hidden='true' />
               </Button>
             )}
-            {!readOnly && (effectiveCanManageShares
+            {chat && !readOnly && (effectiveCanManageShares
               ? (
                 <SessionSharePopover
                   t={t}
@@ -387,7 +400,7 @@ export function ChatHeader({
                 </Button>
               )
               : null)}
-            {onToggleTrace && (
+            {chat && onToggleTrace && (
               <Button
                 variant='ghost'
                 presentation='icon'
@@ -406,7 +419,20 @@ export function ChatHeader({
                 </span>
               </Button>
             )}
-            {!readOnly && (
+            {readOnly && onOpenInteractiveChat && (
+              <Button
+                variant='ghost'
+                presentation='icon'
+                className='cx-header-quick-btn'
+                data-header-action='open-interactive-chat'
+                aria-label={t('guest.open.chat')}
+                title={t('guest.open.chat.tooltip')}
+                onClick={onOpenInteractiveChat}
+              >
+                <Icon name='host:open' className='cx-btn-icon' aria-hidden='true' />
+              </Button>
+            )}
+            {chat && !readOnly && (
               <SessionHeaderMenu
                 t={t}
                 chat={chat}

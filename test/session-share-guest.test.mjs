@@ -41,6 +41,8 @@ const { renderToStaticMarkup } = await import('react-dom/server')
 const { messages } = await import('../src/locales.ts')
 const { shareStrings } = await import('../src/locales-share.ts')
 const {
+  buildGuestContinueToChatUrl,
+  buildInteractiveConversationPath,
   buildShareSessionCacheKey,
   cacheShareUrl,
   canManageSessionShares,
@@ -293,6 +295,91 @@ test('ChatHeader switches between Share popover (canManageShares=true) and legac
   assert.match(fallbackHtml, /data-header-action="copy-link"/)
   assert.doesNotMatch(fallbackHtml, /data-share-popover="true"/)
   assert.doesNotMatch(fallbackHtml, /aria-haspopup="dialog"/)
+})
+
+test('buildGuestContinueToChatUrl builds /api/auth/continue?next=... with JSON-encoded params and optional source', () => {
+  const path = buildInteractiveConversationPath(SESSION_REF, '')
+  assert.equal(
+    path,
+    '/manager/app/conversations%3Aopen-web/web-chat-session?p.providerId=%22openai%22&p.sessionId=%22sess-share-01%22',
+  )
+
+  const continueUrl = buildGuestContinueToChatUrl(SESSION_REF, '')
+  assert.equal(
+    continueUrl,
+    `/api/auth/continue?next=${encodeURIComponent(path)}`,
+  )
+
+  const pathWithSource = buildInteractiveConversationPath(SESSION_REF, '?source=ssh%3Adev-box&unused=1')
+  assert.equal(
+    pathWithSource,
+    '/manager/app/conversations%3Aopen-web/web-chat-session?p.providerId=%22openai%22&p.sessionId=%22sess-share-01%22&source=ssh%3Adev-box',
+  )
+  assert.equal(
+    buildGuestContinueToChatUrl(SESSION_REF, '?source=ssh%3Adev-box&unused=1'),
+    `/api/auth/continue?next=${encodeURIComponent(pathWithSource)}`,
+  )
+})
+
+test('ChatHeader readOnly loading state renders title skeleton instead of placeholder text and GuestChatPane preloads MarkdownViewer', () => {
+  const loadingHeaderHtml = renderToStaticMarkup(
+    React.createElement(ChatHeader, {
+      t: tZh,
+      platform: {},
+      target: SESSION_REF,
+      chat: undefined,
+      supportedCapabilities: [],
+      creationUnverified: false,
+      hasOutstanding: false,
+      busy: false,
+      feedback: '',
+      work: async () => {},
+      read: async () => SAMPLE_CHAT,
+      live: () => true,
+      onFeedback: () => {},
+      onError: () => {},
+      readOnly: true,
+    }),
+  )
+  assert.match(loadingHeaderHtml, /data-guest-title-skeleton="true"/)
+  assert.match(loadingHeaderHtml, /aria-busy="true"/)
+  assert.match(loadingHeaderHtml, /cx-header-title-skeleton/)
+  assert.match(loadingHeaderHtml, /data-guest-readonly-badge="true"/)
+  assert.doesNotMatch(loadingHeaderHtml, /<h2[^>]*class="cx-pane-title"/)
+
+  const fakePlatform = {
+    status: () => ({ mode: 'ready', hostId: 'guest-preload-host', supportedCapabilities: ['tasks.content.read'] }),
+    tasks: {
+      read: async () => ({ ok: true, value: SAMPLE_CHAT }),
+    },
+  }
+  const loadingPaneHtml = renderToStaticMarkup(
+    React.createElement(GuestChatPane, {
+      t: tZh,
+      platform: fakePlatform,
+      target: SESSION_REF,
+      allowLiveStream: false,
+    }),
+  )
+  assert.match(loadingPaneHtml, /data-guest-title-skeleton="true"/)
+  assert.match(loadingPaneHtml, /cx-guest-markdown-preloader/)
+  assert.match(loadingPaneHtml, /aria-hidden="true"/)
+  assert.match(loadingPaneHtml, /data-header-action="open-interactive-chat"/)
+  assert.match(loadingPaneHtml, /class="cx-header-quick-btn"[^>]*data-header-action="open-interactive-chat"/)
+  assert.match(loadingPaneHtml, /aria-label="进入对话"/)
+  assert.match(loadingPaneHtml, /title="进入对话（未登录将跳转登录）"/)
+
+  const loadingPaneEnHtml = renderToStaticMarkup(
+    React.createElement(GuestChatPane, {
+      t: tEn,
+      platform: fakePlatform,
+      target: SESSION_REF,
+      allowLiveStream: false,
+    }),
+  )
+  assert.match(loadingPaneEnHtml, /data-header-action="open-interactive-chat"/)
+  assert.match(loadingPaneEnHtml, /aria-label="Open chat"/)
+  assert.match(loadingPaneEnHtml, /title="Open chat \(sign in if needed\)"/)
 })
 
 test('ChatHeader readOnly mode renders 只读分享 badge and Trace toggle while hiding all owner/write controls', () => {

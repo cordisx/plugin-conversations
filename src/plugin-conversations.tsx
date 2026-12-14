@@ -15,8 +15,9 @@ import {
 import { BUILTIN_COMPOSER_STATUS_ITEMS } from './composer-status-builtins.js'
 import type { ComposerStatusZone } from './composer-status-layout.js'
 import type { ComposerStatusMetrics, ComposerStatusMetricSource } from './composer-status-metrics.js'
-import { createWebChatHeaderBridge } from './host-workspace.js'
+import { createWebChatHeaderBridge, type WebChatHeaderBridge } from './host-workspace.js'
 import { getDefaultPluginHydrationTracker } from './plugin-renderer-pending.js'
+import { isGuestReadOnlyPrincipal, readSessionPrincipal } from './session-principal.js'
 import {
   CONVERSATIONS_TOOL_RENDERERS_CONTRACT_V1,
   type ConversationsToolRenderersService,
@@ -117,6 +118,7 @@ const webChatHeaderActions: readonly CordisXPageHeaderActionV4[] = [
   },
 ]
 const Page = lazy(async () => ({ default: (await import('./overview-page.js')).OverviewPage }))
+const GuestPage = lazy(async () => ({ default: (await import('./guest-chat-pane.js')).GuestReadOnlyPage }))
 const SettingsPage = lazy(async () => ({
   default: (await import('./conversations-settings-page.js')).ConversationsSettingsPage,
 }))
@@ -227,6 +229,51 @@ function pageNavigation(mount: CordisXReactPageProps) {
   return route ? { route, resolveSessionLink: route.resolveSessionLink } : {}
 }
 
+function renderConversationsPage(
+  mount: CordisXReactPageProps,
+  deps: {
+    readonly platform: Context['platform']
+    readonly documents: Context['documents']
+    readonly modelProviders: ModelProvidersFacade
+    readonly embedded?: boolean
+    readonly hasHostHeaderActions?: boolean
+    readonly headerBridge?: WebChatHeaderBridge
+  },
+) {
+  const nav = pageNavigation(mount)
+  const principal = readSessionPrincipal()
+  if (isGuestReadOnlyPrincipal(principal)) {
+    return (
+      <Suspense fallback={null}>
+        <GuestPage
+          route={nav.route}
+          t={mount.t}
+          platform={deps.platform}
+          modelProviders={deps.modelProviders}
+          embedded={deps.embedded}
+          principal={principal}
+        />
+        <ToastViewport dismissLabel={mount.t('attach.staged.dismiss')} />
+      </Suspense>
+    )
+  }
+  return (
+    <Suspense fallback={null}>
+      <Page
+        {...nav}
+        t={mount.t}
+        platform={deps.platform}
+        documents={deps.documents}
+        modelProviders={deps.modelProviders}
+        embedded={deps.embedded}
+        hasHostHeaderActions={deps.hasHostHeaderActions}
+        headerBridge={deps.headerBridge}
+      />
+      <ToastViewport dismissLabel={mount.t('attach.staged.dismiss')} />
+    </Suspense>
+  )
+}
+
 export function apply(ctx: Context) {
   const modelProviders = createOptionalModelProviders(ctx)
   const toolRenderers = createScopedToolRendererService(getDefaultToolRendererRegistry())
@@ -267,18 +314,15 @@ export function apply(ctx: Context) {
   })
   ctx.pages.register(
     { $schema: CORDISX_PAGE_SCHEMA_V3, schemaVersion: 3, id: 'chat', title, description, icon: 'host:info' },
-    defineReactPage(mount => (
-      <Suspense fallback={null}>
-        <Page
-          {...pageNavigation(mount)}
-          t={mount.t}
-          platform={ctx.platform}
-          documents={ctx.documents}
-          modelProviders={modelProviders}
-        />
-        <ToastViewport dismissLabel={mount.t('attach.staged.dismiss')} />
-      </Suspense>
-    ), samePageRouteUpdates),
+    defineReactPage(
+      mount =>
+        renderConversationsPage(mount, {
+          platform: ctx.platform,
+          documents: ctx.documents,
+          modelProviders,
+        }),
+      samePageRouteUpdates,
+    ),
   )
   registerChatRoutes(ctx, 'chat', 'main', '/main/conversations')
   ctx.slots.register({ name: 'sidebar.navigation.items', id: 'open', order: 10 }, {
@@ -294,21 +338,18 @@ export function apply(ctx: Context) {
     } catch { /* Minimal test contexts may omit lifecycle hooks. */ }
   }
   const makeWebChatPage = (hostedHeaderActions: boolean) =>
-    defineReactPage(mount => (
-      <Suspense fallback={null}>
-        <Page
-          {...pageNavigation(mount)}
-          t={mount.t}
-          platform={ctx.platform}
-          documents={ctx.documents}
-          modelProviders={modelProviders}
-          embedded
-          hasHostHeaderActions={hostedHeaderActions}
-          headerBridge={hostedHeaderActions ? headerBridge : undefined}
-        />
-        <ToastViewport dismissLabel={mount.t('attach.staged.dismiss')} />
-      </Suspense>
-    ), samePageRouteUpdates)
+    defineReactPage(
+      mount =>
+        renderConversationsPage(mount, {
+          platform: ctx.platform,
+          documents: ctx.documents,
+          modelProviders,
+          embedded: true,
+          hasHostHeaderActions: hostedHeaderActions,
+          headerBridge: hostedHeaderActions ? headerBridge : undefined,
+        }),
+      samePageRouteUpdates,
+    )
   const baseWebChatMetadata = {
     $schema: CORDISX_PAGE_SCHEMA_V4,
     schemaVersion: 4,

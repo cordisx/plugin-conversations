@@ -450,7 +450,27 @@
   font-size: 15px;
 }
 
-/* Guest read-only badge pill in ChatHeader */
+/* Guest read-only badge pill and loading title skeleton in ChatHeader */
+.cx-header-title-skeleton {
+  display: inline-block;
+  width: clamp(7rem, 18vw, 12rem);
+  height: 14px;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  flex-shrink: 0;
+  animation: cx-header-skeleton-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes cx-header-skeleton-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
 .cx-header-readonly-badge {
   display: inline-flex;
   align-items: center;
@@ -468,6 +488,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .cx-header-title-skeleton {
+    animation: none;
+  }
+
   .cx-share-switch-track,
   .cx-share-switch-thumb,
   .cx-share-row-icon-btn {

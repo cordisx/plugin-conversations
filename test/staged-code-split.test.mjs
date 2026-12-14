@@ -155,6 +155,55 @@ test('dist/runtime/artifact.json enforces L0/L1/L2 staged code-splitting budgets
     false,
     'L1 chat-pane static graph must not include settings page',
   )
+
+  // Guest read-only direct entry: module.js dynamically imports guest-chat-pane directly,
+  // and guest-chat-pane's static graph never pulls overview-page JS/CSS, ConversationList,
+  // draft-files-client, chat-pane, overview-create-pane, or trace-analytics-panel.
+  const entryModule = fileByPath.get('./module.js')
+  assert.ok(entryModule, './module.js entry must exist')
+  assert.equal(
+    entryModule.dynamicImports.includes(guestChatPaneJs.path),
+    true,
+    'module.js must dynamically import guest-chat-pane directly for guest read-only entry',
+  )
+  const guestStaticGraph = collectStaticReachable(guestChatPaneJs.path)
+  assert.equal(
+    guestStaticGraph.has(overviewJs.path),
+    false,
+    'guest-chat-pane static graph must not pull overview-page JS',
+  )
+  assert.equal(
+    guestStaticGraph.has(chatPaneJs.path),
+    false,
+    'guest-chat-pane static graph must not pull owner chat-pane JS',
+  )
+  assert.equal(
+    guestStaticGraph.has(createPaneJs.path),
+    false,
+    'guest-chat-pane static graph must not pull overview-create-pane JS',
+  )
+  assert.equal(
+    guestStaticGraph.has(tracePanelJs.path),
+    false,
+    'guest-chat-pane static graph must not pull L2 trace-analytics-panel JS',
+  )
+  const draftFilesChunk = findChunk('draft-files-client')
+  if (draftFilesChunk) {
+    assert.equal(
+      guestStaticGraph.has(draftFilesChunk.path),
+      false,
+      'guest-chat-pane static graph must not pull owner draft-files-client JS',
+    )
+  }
+  const guestStaticStyles = new Set()
+  for (const dep of guestStaticGraph) {
+    for (const style of fileByPath.get(dep)?.styles ?? []) guestStaticStyles.add(style)
+  }
+  assert.equal(
+    guestStaticStyles.has(overviewCss.path),
+    false,
+    'guest-chat-pane static graph must not pull overview-page owner sidebar CSS',
+  )
 })
 
 test('Stage L0 OverviewPage renders SWR cached sidebar sessions at Frame 0 before tasks.list resolves', () => {
