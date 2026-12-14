@@ -1,21 +1,27 @@
 import type { CordisXPlatform } from 'cordisx/contracts'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'cordisx/react'
-import type { ProviderIconMap } from './brand-icons.js'
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'cordisx/react'
+import { MarkdownViewer } from 'cordisx/ui'
+import type { ModelProvidersFacade, ProviderIconMap } from './brand-icons.js'
 import { copyChatMessageText, useTransientFeedback } from './chat-composer-controls.js'
 import { ChatHeader } from './chat-header.js'
 import { ChatStage } from './chat-stage.js'
 import type { ResolvedContinuationView } from './continuation-history.js'
 import { scopedSegmentTurnKey, type StitchedContinuationSegment } from './continuation-timeline.js'
+import type { ConversationRoute } from './conversation-route.js'
 import { streamScrollSignature, useLiveSessionStream } from './live-session-stream.js'
 import { type Copy, diagnostic } from './locales.js'
 import type { PaginatedSessionProjection } from './native-session-metadata.js'
+import { useProviderIcons } from './overview-header-bridge.js'
+import { resolveSessionDisplayTitle } from './prefix.js'
 import { SessionActions } from './session-actions.js'
 import { writeTextToClipboard } from './session-menu-actions.js'
+import { type readSessionPrincipal, resolveGuestScopeRef } from './session-principal.js'
 import { active, key, type Ref } from './session.js'
 import { buildIndexedSessionTimeline } from './timeline-index.js'
 import { pushToast } from './toast-notifications.js'
 import { useChatHistory } from './use-chat-history.js'
 import { useTracePanel } from './use-trace-panel.js'
+import './conversation.css'
 
 const EMPTY_CONTINUATION_VIEW: ResolvedContinuationView = {
   sourceKind: 'none',
@@ -101,6 +107,26 @@ export function GuestChatPane({
   const displayedChat = liveStream.liveChat
   const run = displayedChat && active(displayedChat)
   const targetSessionKey = key(target)
+  const resolvedTitle = displayedChat ? resolveSessionDisplayTitle(displayedChat).trim() : ''
+  const initialDocumentTitleRef = useRef<string | undefined>(undefined)
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    if (initialDocumentTitleRef.current === undefined) {
+      initialDocumentTitleRef.current = document.title
+    }
+    return () => {
+      if (initialDocumentTitleRef.current !== undefined) {
+        document.title = initialDocumentTitleRef.current
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || !resolvedTitle) return
+    document.title = `${resolvedTitle} · CordisX`
+  }, [resolvedTitle])
+
   const pushUtilityError = (message: string) => void pushToast({ tone: 'error', message })
 
   const tracePanel = useTracePanel({
@@ -225,6 +251,65 @@ export function GuestChatPane({
             onLocateStepInTrace={tracePanel.locateStepInTrace}
           />
         )}
+      {!displayedChat && (
+        <div className='cx-guest-markdown-preloader' hidden aria-hidden='true'>
+          <Suspense fallback={null}>
+            <MarkdownViewer source='' />
+          </Suspense>
+        </div>
+      )}
     </section>
+  )
+}
+
+export type GuestReadOnlyPageProps = {
+  readonly t: Copy
+  readonly platform: CordisXPlatform
+  readonly embedded?: boolean
+  readonly modelProviders?: ModelProvidersFacade
+  readonly route?: ConversationRoute
+  readonly principal: ReturnType<typeof readSessionPrincipal>
+}
+
+/**
+ * Direct guest read-only route entry that completely bypasses OverviewPage
+ * and all owner sidebar, composer, catalog, and model chunks.
+ */
+export function GuestReadOnlyPage({
+  t,
+  platform,
+  embedded = false,
+  modelProviders,
+  route,
+  principal,
+}: GuestReadOnlyPageProps) {
+  const providerIcons = useProviderIcons(modelProviders)
+  const target = resolveGuestScopeRef(principal) ?? (route?.view.kind === 'session' ? route.view.ref : undefined)
+  const allowLiveStream = principal?.scope?.allowLiveStream === true
+  return (
+    <div
+      className='cx-conversations'
+      data-embedded={embedded ? 'true' : undefined}
+      data-guest-readonly='true'
+    >
+      <main className='cx-chat-main'>
+        {target
+          ? (
+            <GuestChatPane
+              t={t}
+              key={key(target)}
+              platform={platform}
+              target={target}
+              allowLiveStream={allowLiveStream}
+              providerIcons={providerIcons}
+            />
+          )
+          : (
+            <section className='cx-empty-pane' data-guest-readonly='true'>
+              <p className='cx-log-empty'>{t('guest.scope.missing')}</p>
+            </section>
+          )}
+      </main>
+    </div>
   )
 }

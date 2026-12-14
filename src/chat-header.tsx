@@ -305,6 +305,16 @@ export function ChatHeader({
                   <span className='cx-header-breadcrumb-current' aria-current='page'>Trace</span>
                 </nav>
               )
+              : readOnly && !chat
+              ? (
+                <span
+                  className='cx-header-title-skeleton'
+                  role='status'
+                  aria-busy='true'
+                  aria-label={t('guest.readonly.title')}
+                  data-guest-title-skeleton='true'
+                />
+              )
               : (
                 <h2 className='cx-pane-title' title={titleText || undefined}>
                   {titleText || (readOnly ? t('guest.readonly.title') : t('sessions'))}

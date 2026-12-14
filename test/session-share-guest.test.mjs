@@ -283,6 +283,51 @@ test('ChatHeader switches between Share popover (canManageShares=true) and legac
   assert.doesNotMatch(fallbackHtml, /aria-haspopup="dialog"/)
 })
 
+test('ChatHeader readOnly loading state renders title skeleton instead of placeholder text and GuestChatPane preloads MarkdownViewer', () => {
+  const loadingHeaderHtml = renderToStaticMarkup(
+    React.createElement(ChatHeader, {
+      t: tZh,
+      platform: {},
+      target: SESSION_REF,
+      chat: undefined,
+      supportedCapabilities: [],
+      creationUnverified: false,
+      hasOutstanding: false,
+      busy: false,
+      feedback: '',
+      work: async () => {},
+      read: async () => SAMPLE_CHAT,
+      live: () => true,
+      onFeedback: () => {},
+      onError: () => {},
+      readOnly: true,
+    }),
+  )
+  assert.match(loadingHeaderHtml, /data-guest-title-skeleton="true"/)
+  assert.match(loadingHeaderHtml, /aria-busy="true"/)
+  assert.match(loadingHeaderHtml, /cx-header-title-skeleton/)
+  assert.match(loadingHeaderHtml, /data-guest-readonly-badge="true"/)
+  assert.doesNotMatch(loadingHeaderHtml, /<h2[^>]*class="cx-pane-title"/)
+
+  const fakePlatform = {
+    status: () => ({ mode: 'ready', hostId: 'guest-preload-host', supportedCapabilities: ['tasks.content.read'] }),
+    tasks: {
+      read: async () => ({ ok: true, value: SAMPLE_CHAT }),
+    },
+  }
+  const loadingPaneHtml = renderToStaticMarkup(
+    React.createElement(GuestChatPane, {
+      t: tZh,
+      platform: fakePlatform,
+      target: SESSION_REF,
+      allowLiveStream: false,
+    }),
+  )
+  assert.match(loadingPaneHtml, /data-guest-title-skeleton="true"/)
+  assert.match(loadingPaneHtml, /cx-guest-markdown-preloader/)
+  assert.match(loadingPaneHtml, /aria-hidden="true"/)
+})
+
 test('ChatHeader readOnly mode renders 只读分享 badge and Trace toggle while hiding all owner/write controls', () => {
   const html = renderToStaticMarkup(
     React.createElement(ChatHeader, {

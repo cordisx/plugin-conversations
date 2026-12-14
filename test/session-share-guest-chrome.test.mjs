@@ -667,6 +667,7 @@ test('Headless Chrome 2x Retina E2E: Owner Share Popover & Guest Read-Only Viewe
     assert.equal(deleteCall.url, '/api/shares/sh-existing-01')
 
     // 2. Guest Read-Only Viewer Mode (Dark & Light + Trace waterfall)
+    const initialDocumentTitle = await cdp.evalJs(`document.title`)
     await cdp.evalJs(`window.__shareGuestHarness.setTheme('dark')`)
     await cdp.evalJs(`window.__shareGuestHarness.setMode('guest', { allowLiveStream: false })`)
     await cdp.evalJs(`new Promise(resolve => {
@@ -679,6 +680,9 @@ test('Headless Chrome 2x Retina E2E: Owner Share Popover & Guest Read-Only Viewe
       return {
         hasReadOnlyBadge: Boolean(document.querySelector('[data-guest-readonly-badge="true"]')),
         badgeText: document.querySelector('[data-guest-readonly-badge="true"]')?.textContent?.trim(),
+        hasTitleSkeleton: Boolean(document.querySelector('[data-guest-title-skeleton="true"]')),
+        hasMarkdownPreloader: Boolean(document.querySelector('.cx-guest-markdown-preloader')),
+        documentTitle: document.title,
         hasTraceBtn: Boolean(document.querySelector('[data-header-action="trace"]')),
         turnCount: document.querySelectorAll('.cx-turn').length,
         hasTimeline: Boolean(document.querySelector('.cx-timeline-rail, .cx-session-timeline')),
@@ -694,6 +698,9 @@ test('Headless Chrome 2x Retina E2E: Owner Share Popover & Guest Read-Only Viewe
 
     assert.equal(guestCheck.hasReadOnlyBadge, true)
     assert.equal(guestCheck.badgeText, '只读分享')
+    assert.equal(guestCheck.hasTitleSkeleton, false)
+    assert.equal(guestCheck.hasMarkdownPreloader, false)
+    assert.equal(guestCheck.documentTitle, 'CordisX 匿名只读分享与权限隔离评审 · CordisX')
     assert.equal(guestCheck.hasTraceBtn, true)
     assert.equal(guestCheck.turnCount, 2)
     assert.equal(guestCheck.hasSidebar, false)
@@ -719,6 +726,12 @@ test('Headless Chrome 2x Retina E2E: Owner Share Popover & Guest Read-Only Viewe
     const traceOpen = await cdp.evalJs(`Boolean(document.querySelector('[data-trace-open="true"]'))`)
     assert.equal(traceOpen, true)
     await saveShot('guest-readonly-trace-dark.png')
+
+    // Unmount GuestChatPane by switching back to owner mode and verify document.title restores cleanly
+    await cdp.evalJs(`window.__shareGuestHarness.setMode('owner')`)
+    await cdp.evalJs(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`)
+    const restoredTitle = await cdp.evalJs(`document.title`)
+    assert.equal(restoredTitle, initialDocumentTitle)
   } finally {
     if (cdp) await cdp.close()
     if (server) await new Promise(resolve => server.close(resolve))
