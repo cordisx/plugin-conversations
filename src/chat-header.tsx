@@ -28,6 +28,7 @@ import {
   writeTextToClipboard,
 } from './session-menu-actions.js'
 import { key, type Ref, same } from './session.js'
+import './chat-header.css'
 
 type Props = {
   readonly t: Copy
