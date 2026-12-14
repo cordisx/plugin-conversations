@@ -1,41 +1,43 @@
 .cx-settings-page {
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  max-width: 920px;
+  gap: 1.35rem;
+  width: 100%;
+  min-width: 0;
   color: var(--cx-text);
 }
 
-.cx-settings-card {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 18px 20px;
-  border: 1px solid var(--cx-border);
-  border-radius: 14px;
-  background: var(--cx-surface-raised);
+.cx-settings-page[data-schema-form-mode="host"] {
+  gap: 6px;
 }
 
-.cx-settings-card-header {
+.cx-settings-section {
+  display: grid;
+  min-width: 0;
+  gap: 9px;
+}
+
+.cx-settings-section-heading {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+  padding: 0 4px;
 }
 
-.cx-settings-card-title {
+.cx-settings-section-title {
   margin: 0;
   color: var(--cx-text);
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.35;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 20px;
 }
 
-.cx-settings-card-desc {
+.cx-settings-section-desc {
   margin: 3px 0 0;
   color: var(--cx-muted);
-  font-size: 12.5px;
-  line-height: 1.45;
+  font-size: 11px;
+  line-height: 1.5;
 }
 
 .cx-settings-reset-btn {
@@ -66,21 +68,31 @@
   outline-offset: 2px;
 }
 
-.cx-settings-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.cx-settings-grid {
+  display: grid;
+  min-width: 0;
+  overflow: clip;
+  border: 1px solid var(--cx-border);
+  border-radius: 12px;
+  background: color-mix(
+    in srgb,
+    var(--cx-surface-raised) 86%,
+    var(--cx-surface)
+  );
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
 }
 
 .cx-settings-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  padding: 12px 14px;
-  border: 1px solid var(--cx-border);
-  border-radius: 10px;
-  background: var(--cx-surface);
+  gap: 20px;
+  min-width: 0;
+  padding: 14px 16px;
+}
+
+.cx-settings-row + .cx-settings-row {
+  border-top: 1px solid var(--cx-border);
 }
 
 .cx-settings-row[data-disabled="true"] {
@@ -105,14 +117,14 @@
 .cx-settings-row-title {
   color: var(--cx-text);
   font-size: 13.5px;
-  font-weight: 500;
-  line-height: 1.35;
+  font-weight: 600;
+  line-height: 24px;
 }
 
 .cx-settings-row-desc {
   color: var(--cx-muted);
   font-size: 12px;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .cx-settings-badge {
@@ -142,7 +154,7 @@
   padding: 2px;
   border: 1px solid var(--cx-border);
   border-radius: 8px;
-  background: var(--cx-surface-raised);
+  background: var(--cx-surface);
   gap: 2px;
 }
 
@@ -173,7 +185,7 @@
   background: color-mix(
     in srgb,
     var(--cx-primary, #3b82f6) 16%,
-    var(--cx-surface)
+    var(--cx-surface-raised)
   );
   color: var(--cx-text);
 }
@@ -190,7 +202,7 @@
   padding: 2px;
   border: 1px solid var(--cx-border);
   border-radius: 8px;
-  background: var(--cx-surface-raised);
+  background: var(--cx-surface);
   gap: 2px;
 }
 
@@ -221,7 +233,7 @@
   background: color-mix(
     in srgb,
     var(--cx-primary, #3b82f6) 16%,
-    var(--cx-surface)
+    var(--cx-surface-raised)
   );
   color: var(--cx-text);
 }
@@ -245,7 +257,7 @@
   padding: 2px;
   border: 1px solid var(--cx-border);
   border-radius: 999px;
-  background: var(--cx-surface-raised);
+  background: var(--cx-surface);
   cursor: pointer;
   transition: background-color 0.16s ease, border-color 0.16s ease;
 }
@@ -283,20 +295,20 @@
 .cx-settings-empty,
 .cx-settings-note {
   margin: 0;
-  padding: 12px 14px;
+  padding: 12px 16px;
   border: 1px dashed var(--cx-border);
-  border-radius: 10px;
+  border-radius: 12px;
   color: var(--cx-muted);
-  font-size: 12.5px;
-  line-height: 1.45;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
-@media (width <= 680px) {
-  .cx-settings-card {
-    padding: 14px;
-  }
+.cx-settings-page[data-schema-form-mode="host"] > .cx-settings-note {
+  margin-bottom: 14px;
+}
 
-  .cx-settings-card-header {
+@media (width <= 760px) {
+  .cx-settings-section-heading {
     flex-direction: column;
     align-items: stretch;
   }
@@ -304,6 +316,7 @@
   .cx-settings-row {
     flex-direction: column;
     align-items: stretch;
+    gap: 10px;
   }
 
   .cx-settings-row-controls {

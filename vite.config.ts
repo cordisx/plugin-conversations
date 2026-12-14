@@ -11,6 +11,7 @@ const PUBLIC_HOST_UI_COMPAT_EXPORTS = [
   'BrandIcon',
   'ReasoningSlider',
   'SessionExecutionPolicyControl',
+  'SchemaForm',
 ] as const
 
 const baseConfig: ReturnType<typeof cordisXPluginViteConfig> = cordisXPluginViteConfig({

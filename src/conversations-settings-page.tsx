@@ -29,6 +29,13 @@ import {
   useConversationsUiPreferences,
   writeConversationsUiPreferences,
 } from './conversations-ui-preferences.js'
+import {
+  type DeclarativeSchemaFormComponent,
+  resolveDeclarativeSchemaForm,
+  type SchemaFormFieldGroupV1,
+  type SchemaFormFieldV1,
+  type SchemaFormSnapshotV1,
+} from './host-schema-form.js'
 import type { Copy } from './locales.js'
 import {
   emptyOrganizationState,
@@ -71,6 +78,12 @@ const GROUP_MODE_OPTIONS: readonly {
   { mode: 'tag', labelKey: 'group.mode.tag' },
 ]
 
+const VALID_GROUP_MODES = new Set<string>(GROUP_MODE_OPTIONS.map(option => option.mode))
+
+function isGroupMode(value: unknown): value is GroupMode {
+  return typeof value === 'string' && VALID_GROUP_MODES.has(value)
+}
+
 type SettingsDockItem = {
   readonly id: string
   readonly label: string
@@ -89,6 +102,100 @@ function zoneLabel(zone: ComposerStatusZone, t: Copy): string {
       return t('settings.dock.zone.bottom.left')
     case 'bottom-right':
       return t('settings.dock.zone.bottom.right')
+  }
+}
+
+export function buildConversationsSettingsFields(t: Copy, orgDisabled: boolean): readonly SchemaFormFieldV1[] {
+  const dockDefaultsGroup: SchemaFormFieldGroupV1 = {
+    id: 'dock-defaults',
+    title: t('settings.dock.defaults.title'),
+    description: t('settings.dock.defaults.description'),
+    icon: 'host:settings',
+  }
+  const layoutGroup: SchemaFormFieldGroupV1 = {
+    id: 'conversation-layout',
+    title: t('settings.layout.title'),
+    description: t('settings.layout.description'),
+    icon: 'host:palette',
+  }
+
+  return [
+    {
+      key: 'defaultTopCollapsed',
+      type: 'boolean',
+      label: t('settings.dock.default.top.collapsed'),
+      description: t('settings.dock.default.top.collapsed.desc'),
+      defaultValue: false,
+      icon: 'host:settings',
+      group: dockDefaultsGroup,
+    },
+    {
+      key: 'defaultBottomCollapsed',
+      type: 'boolean',
+      label: t('settings.dock.default.bottom.collapsed'),
+      description: t('settings.dock.default.bottom.collapsed.desc'),
+      defaultValue: false,
+      icon: 'host:folder',
+      group: dockDefaultsGroup,
+    },
+    {
+      key: 'groupMode',
+      type: 'enum',
+      label: t('settings.layout.group.mode'),
+      description: t('settings.layout.group.mode.desc'),
+      defaultValue: 'custom',
+      disabled: orgDisabled,
+      icon: 'host:tags',
+      options: GROUP_MODE_OPTIONS.map(option => ({
+        value: option.mode,
+        label: t(option.labelKey),
+      })),
+      group: layoutGroup,
+    },
+    {
+      key: 'defaultCollapsed',
+      type: 'boolean',
+      label: t('settings.layout.groups.collapsed'),
+      description: t('settings.layout.groups.collapsed.desc'),
+      defaultValue: false,
+      disabled: orgDisabled,
+      icon: 'host:folder',
+      group: layoutGroup,
+    },
+    {
+      key: 'listCollapsed',
+      type: 'boolean',
+      label: t('settings.layout.list.collapsed'),
+      description: t('settings.layout.list.collapsed.desc'),
+      defaultValue: false,
+      disabled: orgDisabled,
+      icon: 'host:files',
+      group: layoutGroup,
+    },
+    {
+      key: 'showSessionTimeline',
+      type: 'boolean',
+      label: t('settings.layout.timeline.show'),
+      description: t('settings.layout.timeline.show.desc'),
+      defaultValue: true,
+      icon: 'host:clock',
+      group: layoutGroup,
+    },
+  ]
+}
+
+export function buildConversationsSettingsValue(
+  layout: ComposerStatusLayoutState,
+  orgState: OrganizationState,
+  showSessionTimeline: boolean,
+): Readonly<Record<string, unknown>> {
+  return {
+    defaultTopCollapsed: Boolean(layout.defaultTopCollapsed),
+    defaultBottomCollapsed: Boolean(layout.defaultBottomCollapsed),
+    groupMode: orgState.groupMode,
+    defaultCollapsed: orgState.defaultCollapsed === true,
+    listCollapsed: orgState.listCollapsed,
+    showSessionTimeline,
   }
 }
 
@@ -121,20 +228,174 @@ function ToggleSwitch({
   )
 }
 
+function LegacyConversationsSettingsForm({
+  t,
+  layout,
+  orgState,
+  orgDisabled,
+  showSessionTimeline,
+  onToggleDefaultTop,
+  onToggleDefaultBottom,
+  onSelectGroupMode,
+  onToggleDefaultGroupsCollapsed,
+  onToggleListCollapsed,
+  onToggleTimeline,
+}: {
+  readonly t: Copy
+  readonly layout: ComposerStatusLayoutState
+  readonly orgState: OrganizationState
+  readonly orgDisabled: boolean
+  readonly showSessionTimeline: boolean
+  readonly onToggleDefaultTop: (next: boolean) => void
+  readonly onToggleDefaultBottom: (next: boolean) => void
+  readonly onSelectGroupMode: (mode: GroupMode) => void
+  readonly onToggleDefaultGroupsCollapsed: (next: boolean) => void
+  readonly onToggleListCollapsed: (next: boolean) => void
+  readonly onToggleTimeline: (next: boolean) => void
+}) {
+  return (
+    <>
+      <section className='cx-settings-section' aria-labelledby='cx-settings-dock-defaults-heading'>
+        <header className='cx-settings-section-heading'>
+          <div>
+            <h3 id='cx-settings-dock-defaults-heading' className='cx-settings-section-title'>
+              {t('settings.dock.defaults.title')}
+            </h3>
+            <p className='cx-settings-section-desc'>{t('settings.dock.defaults.description')}</p>
+          </div>
+        </header>
+
+        <div className='cx-settings-grid'>
+          <div className='cx-settings-row'>
+            <div className='cx-settings-row-info'>
+              <span className='cx-settings-row-title'>{t('settings.dock.default.top.collapsed')}</span>
+              <span className='cx-settings-row-desc'>{t('settings.dock.default.top.collapsed.desc')}</span>
+            </div>
+            <ToggleSwitch
+              checked={Boolean(layout.defaultTopCollapsed)}
+              label={t('settings.dock.default.top.collapsed')}
+              testId='toggle-default-top-collapsed'
+              onChange={onToggleDefaultTop}
+            />
+          </div>
+
+          <div className='cx-settings-row'>
+            <div className='cx-settings-row-info'>
+              <span className='cx-settings-row-title'>{t('settings.dock.default.bottom.collapsed')}</span>
+              <span className='cx-settings-row-desc'>{t('settings.dock.default.bottom.collapsed.desc')}</span>
+            </div>
+            <ToggleSwitch
+              checked={Boolean(layout.defaultBottomCollapsed)}
+              label={t('settings.dock.default.bottom.collapsed')}
+              testId='toggle-default-bottom-collapsed'
+              onChange={onToggleDefaultBottom}
+            />
+          </div>
+        </div>
+      </section>
+
+      <section className='cx-settings-section' aria-labelledby='cx-settings-layout-heading'>
+        <header className='cx-settings-section-heading'>
+          <div>
+            <h3 id='cx-settings-layout-heading' className='cx-settings-section-title'>
+              {t('settings.layout.title')}
+            </h3>
+            <p className='cx-settings-section-desc'>{t('settings.layout.description')}</p>
+          </div>
+        </header>
+
+        <div className='cx-settings-grid'>
+          <div className='cx-settings-row' data-disabled={orgDisabled ? 'true' : undefined}>
+            <div className='cx-settings-row-info'>
+              <span className='cx-settings-row-title'>{t('settings.layout.group.mode')}</span>
+              <span className='cx-settings-row-desc'>{t('settings.layout.group.mode.desc')}</span>
+            </div>
+            <div
+              className='cx-settings-segmented'
+              role='group'
+              aria-label={t('settings.layout.group.mode')}
+            >
+              {GROUP_MODE_OPTIONS.map(option => (
+                <button
+                  key={option.mode}
+                  type='button'
+                  className='cx-settings-seg-btn'
+                  disabled={orgDisabled}
+                  aria-pressed={orgState.groupMode === option.mode}
+                  data-group-mode={option.mode}
+                  onClick={() => onSelectGroupMode(option.mode)}
+                >
+                  {t(option.labelKey)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className='cx-settings-row' data-disabled={orgDisabled ? 'true' : undefined}>
+            <div className='cx-settings-row-info'>
+              <span className='cx-settings-row-title'>{t('settings.layout.groups.collapsed')}</span>
+              <span className='cx-settings-row-desc'>{t('settings.layout.groups.collapsed.desc')}</span>
+            </div>
+            <ToggleSwitch
+              checked={orgState.defaultCollapsed === true}
+              disabled={orgDisabled}
+              label={t('settings.layout.groups.collapsed')}
+              testId='toggle-default-groups-collapsed'
+              onChange={onToggleDefaultGroupsCollapsed}
+            />
+          </div>
+
+          <div className='cx-settings-row' data-disabled={orgDisabled ? 'true' : undefined}>
+            <div className='cx-settings-row-info'>
+              <span className='cx-settings-row-title'>{t('settings.layout.list.collapsed')}</span>
+              <span className='cx-settings-row-desc'>{t('settings.layout.list.collapsed.desc')}</span>
+            </div>
+            <ToggleSwitch
+              checked={orgState.listCollapsed}
+              disabled={orgDisabled}
+              label={t('settings.layout.list.collapsed')}
+              testId='toggle-list-collapsed'
+              onChange={onToggleListCollapsed}
+            />
+          </div>
+
+          <div className='cx-settings-row'>
+            <div className='cx-settings-row-info'>
+              <span className='cx-settings-row-title'>{t('settings.layout.timeline.show')}</span>
+              <span className='cx-settings-row-desc'>{t('settings.layout.timeline.show.desc')}</span>
+            </div>
+            <ToggleSwitch
+              checked={showSessionTimeline}
+              label={t('settings.layout.timeline.show')}
+              testId='toggle-show-session-timeline'
+              onChange={onToggleTimeline}
+            />
+          </div>
+        </div>
+      </section>
+    </>
+  )
+}
+
 export type ConversationsSettingsPageProps = {
   readonly t: Copy
   readonly documents?: Context['documents']
   readonly registry?: ConversationsComposerStatusBarService
+  /** Optional override for unit tests; defaults to Host `cordisx/ui` declarative `SchemaForm`. */
+  readonly schemaFormComponent?: DeclarativeSchemaFormComponent | null
 }
 
 export function ConversationsSettingsPage({
   t,
   documents,
   registry,
+  schemaFormComponent,
 }: ConversationsSettingsPageProps) {
   const locale: ComposerStatusBarLocale = resolveStatusLocale(t)
   const registeredItems = useComposerStatusRegistry(registry)
   const uiPrefs = useConversationsUiPreferences()
+  const uiPrefsRef = useRef(uiPrefs)
+  uiPrefsRef.current = uiPrefs
 
   const [layout, setLayout] = useState<ComposerStatusLayoutState>(() => readPersistedStatusLayout())
   const layoutRef = useRef(layout)
@@ -168,6 +429,8 @@ export function ConversationsSettingsPage({
   }, [])
 
   const [orgState, setOrgState] = useState<OrganizationState>(() => emptyOrganizationState())
+  const orgStateRef = useRef(orgState)
+  orgStateRef.current = orgState
   const [orgStatus, setOrgStatus] = useState<'loading' | 'ready' | 'unavailable'>(() =>
     documents ? 'loading' : 'unavailable'
   )
@@ -185,10 +448,14 @@ export function ConversationsSettingsPage({
       .then(store => {
         if (!active) return
         orgStoreRef.current = store
+        orgStateRef.current = store.state
         setOrgState(store.state)
         setOrgStatus(store.readOnly ? 'unavailable' : 'ready')
         unsubscribeRemote = store.subscribeRemote(next => {
-          if (active) setOrgState(next)
+          if (active) {
+            orgStateRef.current = next
+            setOrgState(next)
+          }
         })
       })
       .catch(() => {
@@ -204,13 +471,23 @@ export function ConversationsSettingsPage({
   const mutateOrg = useCallback((edit: (current: OrganizationState) => OrganizationState) => {
     const store = orgStoreRef.current
     if (!store || store.readOnly) return
-    setOrgState(current => edit(current))
+    setOrgState(current => {
+      const next = edit(current)
+      orgStateRef.current = next
+      return next
+    })
     void store.mutate(edit)
       .then(saved => {
-        if (orgStoreRef.current === store) setOrgState(saved)
+        if (orgStoreRef.current === store) {
+          orgStateRef.current = saved
+          setOrgState(saved)
+        }
       })
       .catch(() => {
-        if (orgStoreRef.current === store) setOrgState(store.state)
+        if (orgStoreRef.current === store) {
+          orgStateRef.current = store.state
+          setOrgState(store.state)
+        }
       })
   }, [])
 
@@ -259,54 +536,135 @@ export function ConversationsSettingsPage({
 
   const orgDisabled = orgStatus !== 'ready'
 
+  const DeclarativeSchemaForm = useMemo<DeclarativeSchemaFormComponent | undefined>(() => {
+    if (schemaFormComponent === null) return undefined
+    if (schemaFormComponent !== undefined) {
+      return schemaFormComponent.supportsDeclarativeFields === true ? schemaFormComponent : undefined
+    }
+    return resolveDeclarativeSchemaForm()
+  }, [schemaFormComponent])
+
+  const schemaFields = useMemo(
+    () => buildConversationsSettingsFields(t, orgDisabled),
+    [t, orgDisabled],
+  )
+
+  const schemaValue = useMemo(
+    () => buildConversationsSettingsValue(layout, orgState, uiPrefs.showSessionTimeline),
+    [layout, orgState, uiPrefs.showSessionTimeline],
+  )
+
+  const handleSchemaFormChange = useCallback((snapshot: SchemaFormSnapshotV1) => {
+    const next = snapshot.value
+    const nextTopCollapsed = typeof next.defaultTopCollapsed === 'boolean'
+      ? next.defaultTopCollapsed
+      : Boolean(layoutRef.current.defaultTopCollapsed)
+    const nextBottomCollapsed = typeof next.defaultBottomCollapsed === 'boolean'
+      ? next.defaultBottomCollapsed
+      : Boolean(layoutRef.current.defaultBottomCollapsed)
+
+    if (
+      nextTopCollapsed !== Boolean(layoutRef.current.defaultTopCollapsed)
+      || nextBottomCollapsed !== Boolean(layoutRef.current.defaultBottomCollapsed)
+    ) {
+      updateLayout(cur => {
+        let updated = cur
+        if (nextTopCollapsed !== Boolean(updated.defaultTopCollapsed)) {
+          updated = setDefaultTopBarCollapsed(updated, nextTopCollapsed)
+        }
+        if (nextBottomCollapsed !== Boolean(updated.defaultBottomCollapsed)) {
+          updated = setDefaultBottomSubcardCollapsed(updated, nextBottomCollapsed)
+        }
+        return updated
+      })
+    }
+
+    if (!orgDisabled) {
+      const nextGroupMode = isGroupMode(next.groupMode) ? next.groupMode : orgStateRef.current.groupMode
+      const nextDefaultCollapsed = typeof next.defaultCollapsed === 'boolean'
+        ? next.defaultCollapsed
+        : orgStateRef.current.defaultCollapsed === true
+      const nextListCollapsed = typeof next.listCollapsed === 'boolean'
+        ? next.listCollapsed
+        : orgStateRef.current.listCollapsed
+
+      if (
+        nextGroupMode !== orgStateRef.current.groupMode
+        || nextDefaultCollapsed !== (orgStateRef.current.defaultCollapsed === true)
+        || nextListCollapsed !== orgStateRef.current.listCollapsed
+      ) {
+        mutateOrg(cur => {
+          let updated = cur
+          if (nextGroupMode !== updated.groupMode) {
+            updated = setGroupMode(updated, nextGroupMode)
+          }
+          if (nextDefaultCollapsed !== (updated.defaultCollapsed === true)) {
+            updated = setAllSectionsCollapsed(updated, [], nextDefaultCollapsed)
+          }
+          if (nextListCollapsed !== updated.listCollapsed) {
+            updated = setListCollapsed(updated, nextListCollapsed)
+          }
+          return updated
+        })
+      }
+    }
+
+    const nextShowTimeline = typeof next.showSessionTimeline === 'boolean'
+      ? next.showSessionTimeline
+      : uiPrefsRef.current.showSessionTimeline
+    if (nextShowTimeline !== uiPrefsRef.current.showSessionTimeline) {
+      writeConversationsUiPreferences(setShowSessionTimeline(uiPrefsRef.current, nextShowTimeline))
+    }
+  }, [mutateOrg, orgDisabled, updateLayout])
+
+  const schemaMode = DeclarativeSchemaForm ? 'host' : 'fallback'
+
   return (
-    <div className='cx-settings-page' data-testid='conversations-settings-page'>
-      <section className='cx-settings-card' aria-labelledby='cx-settings-dock-defaults-heading'>
-        <header className='cx-settings-card-header'>
+    <div
+      className='cx-settings-page'
+      data-testid='conversations-settings-page'
+      data-schema-form-mode={schemaMode}
+    >
+      {DeclarativeSchemaForm
+        ? (
+          <DeclarativeSchemaForm
+            identity='conversations-settings'
+            fields={schemaFields}
+            value={schemaValue}
+            locale={locale}
+            hideFooter
+            onChange={handleSchemaFormChange}
+          />
+        )
+        : (
+          <LegacyConversationsSettingsForm
+            t={t}
+            layout={layout}
+            orgState={orgState}
+            orgDisabled={orgDisabled}
+            showSessionTimeline={uiPrefs.showSessionTimeline}
+            onToggleDefaultTop={next => updateLayout(cur => setDefaultTopBarCollapsed(cur, next))}
+            onToggleDefaultBottom={next => updateLayout(cur => setDefaultBottomSubcardCollapsed(cur, next))}
+            onSelectGroupMode={mode => mutateOrg(cur => setGroupMode(cur, mode))}
+            onToggleDefaultGroupsCollapsed={next => mutateOrg(cur => setAllSectionsCollapsed(cur, [], next))}
+            onToggleListCollapsed={next => mutateOrg(cur => setListCollapsed(cur, next))}
+            onToggleTimeline={next => writeConversationsUiPreferences(setShowSessionTimeline(uiPrefsRef.current, next))}
+          />
+        )}
+
+      {orgStatus === 'unavailable' && (
+        <p className='cx-settings-note' role='note' data-testid='conversations-org-unavailable-note'>
+          {t('settings.layout.org.unavailable')}
+        </p>
+      )}
+
+      <section className='cx-settings-section' aria-labelledby='cx-settings-dock-items-heading'>
+        <header className='cx-settings-section-heading'>
           <div>
-            <h2 id='cx-settings-dock-defaults-heading' className='cx-settings-card-title'>
-              {t('settings.dock.defaults.title')}
-            </h2>
-            <p className='cx-settings-card-desc'>{t('settings.dock.defaults.description')}</p>
-          </div>
-        </header>
-
-        <div className='cx-settings-rows'>
-          <div className='cx-settings-row'>
-            <div className='cx-settings-row-info'>
-              <span className='cx-settings-row-title'>{t('settings.dock.default.top.collapsed')}</span>
-              <span className='cx-settings-row-desc'>{t('settings.dock.default.top.collapsed.desc')}</span>
-            </div>
-            <ToggleSwitch
-              checked={Boolean(layout.defaultTopCollapsed)}
-              label={t('settings.dock.default.top.collapsed')}
-              testId='toggle-default-top-collapsed'
-              onChange={next => updateLayout(cur => setDefaultTopBarCollapsed(cur, next))}
-            />
-          </div>
-
-          <div className='cx-settings-row'>
-            <div className='cx-settings-row-info'>
-              <span className='cx-settings-row-title'>{t('settings.dock.default.bottom.collapsed')}</span>
-              <span className='cx-settings-row-desc'>{t('settings.dock.default.bottom.collapsed.desc')}</span>
-            </div>
-            <ToggleSwitch
-              checked={Boolean(layout.defaultBottomCollapsed)}
-              label={t('settings.dock.default.bottom.collapsed')}
-              testId='toggle-default-bottom-collapsed'
-              onChange={next => updateLayout(cur => setDefaultBottomSubcardCollapsed(cur, next))}
-            />
-          </div>
-        </div>
-      </section>
-
-      <section className='cx-settings-card' aria-labelledby='cx-settings-dock-items-heading'>
-        <header className='cx-settings-card-header'>
-          <div>
-            <h2 id='cx-settings-dock-items-heading' className='cx-settings-card-title'>
+            <h3 id='cx-settings-dock-items-heading' className='cx-settings-section-title'>
               {t('settings.dock.items.title')}
-            </h2>
-            <p className='cx-settings-card-desc'>{t('settings.dock.items.description')}</p>
+            </h3>
+            <p className='cx-settings-section-desc'>{t('settings.dock.items.description')}</p>
           </div>
           <button
             type='button'
@@ -321,7 +679,7 @@ export function ConversationsSettingsPage({
         {dockItems.length === 0
           ? <p className='cx-settings-empty'>{t('settings.dock.items.empty')}</p>
           : (
-            <div className='cx-settings-rows' data-testid='dock-items-list'>
+            <div className='cx-settings-grid' data-testid='dock-items-list'>
               {dockItems.map(item => {
                 const activeZone = reconciled.zoneById.get(item.id) ?? item.defaultZone
                 const visible = !reconciled.hiddenSet.has(item.id)
@@ -374,88 +732,6 @@ export function ConversationsSettingsPage({
               })}
             </div>
           )}
-      </section>
-
-      <section className='cx-settings-card' aria-labelledby='cx-settings-layout-heading'>
-        <header className='cx-settings-card-header'>
-          <div>
-            <h2 id='cx-settings-layout-heading' className='cx-settings-card-title'>
-              {t('settings.layout.title')}
-            </h2>
-            <p className='cx-settings-card-desc'>{t('settings.layout.description')}</p>
-          </div>
-        </header>
-
-        <div className='cx-settings-rows'>
-          <div className='cx-settings-row' data-disabled={orgDisabled ? 'true' : undefined}>
-            <div className='cx-settings-row-info'>
-              <span className='cx-settings-row-title'>{t('settings.layout.group.mode')}</span>
-              <span className='cx-settings-row-desc'>{t('settings.layout.group.mode.desc')}</span>
-            </div>
-            <div
-              className='cx-settings-segmented'
-              role='group'
-              aria-label={t('settings.layout.group.mode')}
-            >
-              {GROUP_MODE_OPTIONS.map(option => (
-                <button
-                  key={option.mode}
-                  type='button'
-                  className='cx-settings-seg-btn'
-                  disabled={orgDisabled}
-                  aria-pressed={orgState.groupMode === option.mode}
-                  data-group-mode={option.mode}
-                  onClick={() => mutateOrg(cur => setGroupMode(cur, option.mode))}
-                >
-                  {t(option.labelKey)}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className='cx-settings-row' data-disabled={orgDisabled ? 'true' : undefined}>
-            <div className='cx-settings-row-info'>
-              <span className='cx-settings-row-title'>{t('settings.layout.groups.collapsed')}</span>
-              <span className='cx-settings-row-desc'>{t('settings.layout.groups.collapsed.desc')}</span>
-            </div>
-            <ToggleSwitch
-              checked={orgState.defaultCollapsed === true}
-              disabled={orgDisabled}
-              label={t('settings.layout.groups.collapsed')}
-              testId='toggle-default-groups-collapsed'
-              onChange={next => mutateOrg(cur => setAllSectionsCollapsed(cur, [], next))}
-            />
-          </div>
-
-          <div className='cx-settings-row' data-disabled={orgDisabled ? 'true' : undefined}>
-            <div className='cx-settings-row-info'>
-              <span className='cx-settings-row-title'>{t('settings.layout.list.collapsed')}</span>
-              <span className='cx-settings-row-desc'>{t('settings.layout.list.collapsed.desc')}</span>
-            </div>
-            <ToggleSwitch
-              checked={orgState.listCollapsed}
-              disabled={orgDisabled}
-              label={t('settings.layout.list.collapsed')}
-              testId='toggle-list-collapsed'
-              onChange={next => mutateOrg(cur => setListCollapsed(cur, next))}
-            />
-          </div>
-
-          <div className='cx-settings-row'>
-            <div className='cx-settings-row-info'>
-              <span className='cx-settings-row-title'>{t('settings.layout.timeline.show')}</span>
-              <span className='cx-settings-row-desc'>{t('settings.layout.timeline.show.desc')}</span>
-            </div>
-            <ToggleSwitch
-              checked={uiPrefs.showSessionTimeline}
-              label={t('settings.layout.timeline.show')}
-              testId='toggle-show-session-timeline'
-              onChange={next => writeConversationsUiPreferences(setShowSessionTimeline(uiPrefs, next))}
-            />
-          </div>
-        </div>
-
-        {orgStatus === 'unavailable' && <p className='cx-settings-note'>{t('settings.layout.org.unavailable')}</p>}
       </section>
     </div>
   )
