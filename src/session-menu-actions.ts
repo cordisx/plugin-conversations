@@ -153,19 +153,148 @@ export function formatSessionAsMarkdown(
   return sections.join('\n\n')
 }
 
-/** Write-only clipboard helper; never reads the user clipboard. */
+export type ClipboardLike = Partial<Pick<Clipboard, 'writeText' | 'write'>>
+
+export type ClipboardTextareaLike = {
+  value: string
+  readOnly: boolean
+  style: Record<string, string>
+  setAttribute?: (name: string, value: string) => void
+  focus: (options?: { readonly preventScroll?: boolean }) => void
+  select: () => void
+  setSelectionRange?: (start: number, end: number) => void
+  remove: () => void
+}
+
+export type ClipboardDocumentLike = {
+  readonly body: { appendChild: (node: ClipboardTextareaLike) => unknown } | null
+  readonly activeElement?: { focus?: (options?: { readonly preventScroll?: boolean }) => void } | null
+  readonly createElement: (tag: 'textarea') => ClipboardTextareaLike
+  readonly execCommand?: (commandId: string) => boolean
+}
+
+/**
+ * Legacy write-only clipboard fallback via a visually hidden read-only textarea and
+ * `document.execCommand('copy')`. Works on plain-HTTP LAN origins where `navigator.clipboard`
+ * is undefined because `window.isSecureContext === false`.
+ */
+export function copyTextViaExecCommand(
+  text: string,
+  doc: ClipboardDocumentLike | undefined = globalThis.document as unknown as ClipboardDocumentLike | undefined,
+): boolean {
+  if (!doc || !doc.body || typeof doc.createElement !== 'function' || typeof doc.execCommand !== 'function') {
+    return false
+  }
+  const previousFocus = doc.activeElement
+  const textarea = doc.createElement('textarea')
+  textarea.value = text
+  textarea.readOnly = true
+  textarea.setAttribute?.('aria-hidden', 'true')
+  textarea.setAttribute?.('tabindex', '-1')
+  textarea.style.position = 'fixed'
+  textarea.style.top = '0'
+  textarea.style.left = '0'
+  textarea.style.width = '1px'
+  textarea.style.height = '1px'
+  textarea.style.padding = '0'
+  textarea.style.border = '0'
+  textarea.style.opacity = '0'
+  textarea.style.pointerEvents = 'none'
+  textarea.style.fontSize = '16px'
+  doc.body.appendChild(textarea)
+  try {
+    textarea.focus({ preventScroll: true })
+    textarea.select()
+    textarea.setSelectionRange?.(0, text.length)
+    return Boolean(doc.execCommand('copy'))
+  } catch {
+    return false
+  } finally {
+    textarea.remove()
+    if (previousFocus && typeof previousFocus.focus === 'function') {
+      try {
+        previousFocus.focus({ preventScroll: true })
+      } catch {
+        // Ignore focus restoration errors if previous node detached.
+      }
+    }
+  }
+}
+
+/**
+ * Write-only clipboard helper; never reads the user clipboard.
+ * Tries `navigator.clipboard.writeText` in Secure Contexts and falls back to
+ * `document.execCommand('copy')` on plain-HTTP LAN origins or when `writeText` rejects.
+ */
 export async function writeTextToClipboard(
   text: string,
-  clipboard: Pick<Clipboard, 'writeText'> | undefined = globalThis.navigator?.clipboard,
+  clipboard: ClipboardLike | undefined = globalThis.navigator?.clipboard,
+  doc: ClipboardDocumentLike | undefined = globalThis.document as unknown as ClipboardDocumentLike | undefined,
 ): Promise<void> {
-  if (!clipboard || typeof clipboard.writeText !== 'function') {
-    throw Error('clipboard.unavailable')
+  if (clipboard && typeof clipboard.writeText === 'function') {
+    try {
+      await clipboard.writeText(text)
+      return
+    } catch {
+      // Fall through to legacy execCommand('copy') fallback below.
+    }
   }
-  try {
-    await clipboard.writeText(text)
-  } catch {
-    throw Error('clipboard.unavailable')
+  if (copyTextViaExecCommand(text, doc)) {
+    return
   }
+  throw Error('clipboard.unavailable')
+}
+
+export type WriteTextPromiseOptions = {
+  readonly clipboard?: ClipboardLike
+  readonly ClipboardItemCtor?: typeof ClipboardItem
+  readonly doc?: ClipboardDocumentLike
+}
+
+/**
+ * Write-only async clipboard helper for text produced by an async request (e.g. `POST /api/shares`).
+ * In Secure Contexts with `ClipboardItem` + `clipboard.write`, binds the `Promise<Blob>` synchronously
+ * inside the click handler so Safari / strict Chrome preserve user-gesture activation across `fetch()`.
+ * Falls back cleanly to `writeTextToClipboard` (`writeText` -> `execCommand('copy')`) otherwise.
+ */
+export async function writeTextPromiseToClipboard(
+  textPromise: Promise<string>,
+  options?: WriteTextPromiseOptions,
+): Promise<void> {
+  const clipboard = options && 'clipboard' in options ? options.clipboard : globalThis.navigator?.clipboard
+  const ClipboardItemCtor = options && 'ClipboardItemCtor' in options
+    ? options.ClipboardItemCtor
+    : globalThis.ClipboardItem
+  const doc = options && 'doc' in options
+    ? options.doc
+    : (globalThis.document as unknown as ClipboardDocumentLike | undefined)
+
+  if (
+    clipboard
+    && typeof clipboard.write === 'function'
+    && typeof ClipboardItemCtor === 'function'
+    && typeof Blob === 'function'
+  ) {
+    let writeOp: Promise<void> | undefined
+    try {
+      const blobPromise = textPromise.then(value => new Blob([value], { type: 'text/plain' }))
+      void blobPromise.catch(() => {})
+      writeOp = clipboard.write([new ClipboardItemCtor({ 'text/plain': blobPromise })])
+    } catch {
+      writeOp = undefined
+    }
+    if (writeOp) {
+      try {
+        await writeOp
+        return
+      } catch {
+        // Fall through: either textPromise rejected (re-thrown below) or ClipboardItem failed.
+      }
+    }
+  }
+
+  const text = await textPromise
+  await writeTextToClipboard(text, clipboard, doc)
 }
 
 export type ActionCooldownGate = {

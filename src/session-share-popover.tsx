@@ -12,7 +12,7 @@ import {
   revokeSessionShare,
   type ShareRecordPublic,
 } from './session-principal.js'
-import { writeTextToClipboard } from './session-menu-actions.js'
+import { writeTextPromiseToClipboard, writeTextToClipboard } from './session-menu-actions.js'
 import type { Ref } from './session.js'
 import './session-share-popover.css'
 
@@ -85,6 +85,7 @@ export function SessionSharePopover({
   const [internalCopied, setInternalCopied] = useState(false)
   const [generated, setGenerated] = useState<{ readonly shareId: string; readonly url: string } | undefined>(undefined)
   const [generatedCopied, setGeneratedCopied] = useState(false)
+  const [manualCopyHint, setManualCopyHint] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
   const mountedRef = useRef(true)
   const timersRef = useRef<Array<ReturnType<typeof setTimeout>>>([])
@@ -114,6 +115,7 @@ export function SessionSharePopover({
     setListLoaded(false)
     setGenerated(undefined)
     setGeneratedCopied(false)
+    setManualCopyHint(false)
     setInternalCopied(false)
     setErrorMessage('')
   }, [sessionRef.providerId, sessionRef.remoteSessionId])
@@ -155,28 +157,36 @@ export function SessionSharePopover({
     if (creating) return
     setCreating(true)
     setErrorMessage('')
+    setManualCopyHint(false)
+    const createPromise = createSessionShare(
+      {
+        providerId: sessionRef.providerId,
+        remoteSessionId: sessionRef.remoteSessionId,
+        ...(sessionTitle?.trim() ? { title: sessionTitle.trim() } : {}),
+        ttlSeconds,
+        allowLiveStream,
+      },
+      fetchFn,
+    )
+    const copyPromise = writeClipboard === writeTextToClipboard
+      ? writeTextPromiseToClipboard(createPromise.then(created => created.url))
+      : createPromise.then(created => writeClipboard(created.url))
+    void copyPromise.catch(() => {})
     try {
-      const created = await createSessionShare(
-        {
-          providerId: sessionRef.providerId,
-          remoteSessionId: sessionRef.remoteSessionId,
-          ...(sessionTitle?.trim() ? { title: sessionTitle.trim() } : {}),
-          ttlSeconds,
-          allowLiveStream,
-        },
-        fetchFn,
-      )
+      const created = await createPromise
       if (!mountedRef.current || !live()) return
       setShares(prev => [created.share, ...prev.filter(item => item.shareId !== created.share.shareId)])
       setGenerated({ shareId: created.share.shareId, url: created.url })
       try {
-        await writeClipboard(created.url)
+        await copyPromise
         if (!mountedRef.current || !live()) return
         setGeneratedCopied(true)
+        setManualCopyHint(false)
         onFeedback(t('share.created.copied'))
       } catch {
         if (!mountedRef.current || !live()) return
         setGeneratedCopied(false)
+        setManualCopyHint(true)
         onFeedback(t('share.created.manual'))
       }
     } catch {
@@ -188,13 +198,18 @@ export function SessionSharePopover({
 
   const handleRecopyGenerated = async () => {
     if (!generated) return
+    setErrorMessage('')
     try {
       await writeClipboard(generated.url)
       if (!mountedRef.current || !live()) return
       setGeneratedCopied(true)
+      setManualCopyHint(false)
       onFeedback(t('share.created.copied'))
     } catch {
-      if (mountedRef.current && live()) setErrorMessage(t('share.created.manual'))
+      if (mountedRef.current && live()) {
+        setGeneratedCopied(false)
+        setManualCopyHint(true)
+      }
     }
   }
 
@@ -206,7 +221,14 @@ export function SessionSharePopover({
       await revokeSessionShare(shareId, fetchFn)
       if (!mountedRef.current || !live()) return
       setShares(prev => prev.filter(item => item.shareId !== shareId))
-      setGenerated(prev => (prev?.shareId === shareId ? undefined : prev))
+      setGenerated(prev => {
+        if (prev?.shareId === shareId) {
+          setGeneratedCopied(false)
+          setManualCopyHint(false)
+          return undefined
+        }
+        return prev
+      })
       onFeedback(t('share.revoked'))
     } catch {
       if (mountedRef.current && live()) setErrorMessage(t('share.error.revoke'))
@@ -339,6 +361,12 @@ export function SessionSharePopover({
                   </div>
                 )}
               </div>
+            )}
+
+            {manualCopyHint && generated && (
+              <p className='cx-share-manual-hint' role='status' data-share-manual-hint='true'>
+                {t('share.created.manual')}
+              </p>
             )}
 
             {showLoopbackHint && (

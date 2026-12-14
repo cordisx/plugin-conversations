@@ -1,6 +1,7 @@
 import { type ReactElement, useEffect, useId, useRef, useState } from 'cordisx/react'
 import { Icon } from 'cordisx/ui'
 import { ComposerPopover } from './host-popover.js'
+import { writeTextToClipboard } from './session-menu-actions.js'
 import {
   type DelegatedSessionLookup,
   type ResolvedDelegatedSessionTarget,
@@ -277,7 +278,7 @@ export function MessageEnvelopeDetailPopover({
     if (onCopyRedacted) {
       onCopyRedacted(accountId)
     } else {
-      void globalThis.navigator?.clipboard?.writeText?.(accountId).catch(() => {})
+      void writeTextToClipboard(accountId).catch(() => {})
     }
     setAccountCopied(true)
     if (accountCopyTimerRef.current !== undefined) clearTimeout(accountCopyTimerRef.current)
@@ -291,7 +292,7 @@ export function MessageEnvelopeDetailPopover({
     if (onCopyRedacted) {
       onCopyRedacted(redactedRaw)
     } else {
-      void globalThis.navigator?.clipboard?.writeText?.(redactedRaw).catch(() => {})
+      void writeTextToClipboard(redactedRaw).catch(() => {})
     }
     setCopied(true)
     if (copyTimerRef.current !== undefined) clearTimeout(copyTimerRef.current)

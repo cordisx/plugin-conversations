@@ -1,5 +1,6 @@
 import { isSystemNoticeEnvelope, parseMessageEnvelope } from './message-envelope.js'
 import { type InlineSpan, parseMarkdownBlocksForCard } from './message-share-layout.js'
+import { writeTextToClipboard } from './session-menu-actions.js'
 
 export type SelectableChatMessage = {
   readonly id: string
@@ -429,13 +430,9 @@ export async function copySelectedMessagesToClipboard(
   messages: readonly SelectableChatMessage[],
   meta: MessageBatchExportMeta,
 ): Promise<boolean> {
-  const clipboard = globalThis.navigator?.clipboard
-  if (!clipboard || typeof clipboard.writeText !== 'function') {
-    return false
-  }
   const markdown = formatSelectedMessagesMarkdown(messages, meta)
   try {
-    await clipboard.writeText(markdown)
+    await writeTextToClipboard(markdown)
     return true
   } catch {
     return false
