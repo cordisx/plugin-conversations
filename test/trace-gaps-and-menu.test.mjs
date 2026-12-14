@@ -346,12 +346,13 @@ test('Context menu helpers: slowest turn, latest turn, zoom-in/out, copy summary
 })
 
 test('UI & CSS contracts: context menu actions, idle-gap CSS, zero !important, and header/toolbar button border fix', async () => {
-  const [menuSrc, overviewSrc, gapsUiSrc, gapsCss, menusCss, wfCss] = await Promise.all([
+  const [menuSrc, overviewSrc, gapsUiSrc, gapsCss, menusCss, headerCss, wfCss] = await Promise.all([
     readFile(new URL('../src/trace-overview-context-menu.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/trace-overview.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/trace-waterfall-gaps-ui.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/trace-waterfall-gaps.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/conversation-menus.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/chat-header.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/trace-waterfall.css', import.meta.url), 'utf8'),
   ])
 
@@ -383,11 +384,13 @@ test('UI & CSS contracts: context menu actions, idle-gap CSS, zero !important, a
   assert.doesNotMatch(gapsCss, /!important/u)
   assert.match(gapsCss, /prefers-reduced-motion:\s*reduce/u)
   assert.doesNotMatch(menusCss, /!important/u)
+  assert.doesNotMatch(headerCss, /!important/u)
   assert.ok(wfCss.split('\n').length <= 1000, 'trace-waterfall.css must remain <= 1000 lines')
 
-  // Header & Trace toolbar button border-inline-start neutralization.
-  assert.match(menusCss, /\.cx-header-actions \.cx-header-quick-btn \+ \.cx-header-quick-btn/u)
-  assert.match(menusCss, /\.cx-trace-toolbar-actions \.cx-header-quick-btn \+ \.cx-header-quick-btn/u)
-  assert.match(menusCss, /border-inline-start:\s*0;/u)
-  assert.match(menusCss, /box-shadow:\s*none;/u)
+  // Header & Trace toolbar button border-inline-start neutralization (owned by chat-header.css for both owner & guest).
+  assert.match(headerCss, /\.cx-header-actions \.cx-header-quick-btn \+ \.cx-header-quick-btn/u)
+  assert.match(headerCss, /\.cx-trace-toolbar-actions \.cx-header-quick-btn \+ \.cx-header-quick-btn/u)
+  assert.match(headerCss, /border-inline-start:\s*0;/u)
+  assert.match(headerCss, /border-radius:\s*8px;/u)
+  assert.match(headerCss, /box-shadow:\s*none;/u)
 })
