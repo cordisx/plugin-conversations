@@ -802,6 +802,23 @@ test('Headless Chrome 2x Retina E2E: Owner Share Popover & Guest Read-Only Viewe
     )
     assert.equal(deleteCall.url, '/api/shares/sh-existing-01')
 
+    // Dispatch cordisx:reconnected while popover is open and confirm silent GET /api/shares refresh
+    const getCountBeforeReconnect = await cdp.evalJs(
+      `window.__shareGuestHarness.getState().apiCalls.filter(c => c.method === 'GET').length`,
+    )
+    await cdp.evalJs(`window.dispatchEvent(new Event('cordisx:reconnected'))`)
+    await cdp.evalJs(`new Promise((resolve, reject) => {
+      const deadline = Date.now() + 3000
+      const check = () => {
+        const count = window.__shareGuestHarness.getState().apiCalls.filter(c => c.method === 'GET').length
+        if (count > ${getCountBeforeReconnect}) return resolve(true)
+        if (Date.now() > deadline) return reject(new Error('Timed out waiting for cordisx:reconnected share reload'))
+        setTimeout(check, 25)
+      }
+      check()
+    })`)
+    assert.equal(await cdp.evalJs(`Boolean(document.querySelector('.cx-share-error'))`), false)
+
     // 2. Guest Read-Only Viewer Mode (Dark & Light + Trace waterfall)
     await cdp.evalJs(`window.__shareGuestHarness.setTheme('dark')`)
     await cdp.evalJs(`window.__shareGuestHarness.setMode('guest', { allowLiveStream: false })`)

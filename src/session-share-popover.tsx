@@ -102,6 +102,7 @@ export function SessionSharePopover({
   const [manualCopyHint, setManualCopyHint] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
   const mountedRef = useRef(true)
+  const loadSeqRef = useRef(0)
   const timersRef = useRef<Array<ReturnType<typeof setTimeout>>>([])
 
   const scheduleTimer = (fn: () => void, ms: number) => {
@@ -123,6 +124,7 @@ export function SessionSharePopover({
 
   // Reset per-session state when switching conversations.
   useEffect(() => {
+    loadSeqRef.current += 1
     setOpen(false)
     setShares([])
     setPublicOrigin(null)
@@ -137,14 +139,15 @@ export function SessionSharePopover({
     setErrorMessage('')
   }, [sessionRef.providerId, sessionRef.remoteSessionId])
 
-  useEffect(() => {
-    if (!open) return
-    let active = true
-    setLoadingList(true)
-    setErrorMessage('')
+  const loadShares = (opts?: { readonly silent?: boolean }) => {
+    const seq = ++loadSeqRef.current
+    if (!opts?.silent) {
+      setLoadingList(true)
+      setErrorMessage('')
+    }
     void listSessionShares(sessionRef, fetchFn)
       .then(result => {
-        if (!active || !mountedRef.current) return
+        if (seq !== loadSeqRef.current || !mountedRef.current || !live()) return
         const activeShares = result.shares.filter(item => isActiveShareRecord(item))
         setShares(activeShares)
         setCachedUrls(
@@ -154,18 +157,33 @@ export function SessionSharePopover({
           ),
         )
         setPublicOrigin(result.publicOrigin)
+        setErrorMessage('')
         setListLoaded(true)
       })
       .catch(() => {
-        if (!active || !mountedRef.current) return
-        setErrorMessage(t('share.error.load'))
+        if (seq !== loadSeqRef.current || !mountedRef.current || !live()) return
+        if (!opts?.silent) setErrorMessage(t('share.error.load'))
         setListLoaded(true)
       })
       .finally(() => {
-        if (active && mountedRef.current) setLoadingList(false)
+        if (seq === loadSeqRef.current && mountedRef.current) setLoadingList(false)
       })
+  }
+
+  useEffect(() => {
+    if (!open) return
+    loadShares()
+    const onReconnected = () => {
+      if (mountedRef.current && live()) loadShares({ silent: true })
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('cordisx:reconnected', onReconnected)
+    }
     return () => {
-      active = false
+      loadSeqRef.current += 1
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('cordisx:reconnected', onReconnected)
+      }
     }
   }, [open, sessionRef.providerId, sessionRef.remoteSessionId, fetchFn])
 
@@ -179,6 +197,9 @@ export function SessionSharePopover({
 
   const handleCreateShare = async () => {
     if (creating) return
+    // Invalidate any earlier in-flight GET /api/shares so a slow/failing load cannot
+    // overwrite the newly created share or stamp a stale load error on top of it.
+    loadSeqRef.current += 1
     setCreating(true)
     setErrorMessage('')
     setManualCopyHint(false)
@@ -199,6 +220,7 @@ export function SessionSharePopover({
     try {
       const created = await createPromise
       if (!mountedRef.current || !live()) return
+      setErrorMessage('')
       const resolvedJsonUrl = created.jsonUrl ?? created.share.jsonUrl ?? deriveShareJsonUrl(created.url)
       const createdWithUrl: ShareRecordPublic = {
         ...created.share,
@@ -293,6 +315,7 @@ export function SessionSharePopover({
 
   const handleRevoke = async (shareId: string) => {
     if (revokingId) return
+    loadSeqRef.current += 1
     setRevokingId(shareId)
     setErrorMessage('')
     try {
