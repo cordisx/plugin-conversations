@@ -429,7 +429,8 @@
   opacity: 1;
 }
 
-.cx-share-row-icon-btn[data-share-row-copied="true"] {
+.cx-share-row-icon-btn[data-share-row-copied="true"],
+.cx-share-row-icon-btn[data-share-json-copied="true"] {
   color: var(--cx-primary, currentColor);
   opacity: 1;
 }

@@ -153,3 +153,18 @@ export function CheckGlyphIcon({ className = 'cx-msg-select-check-svg' }: { read
     </svg>
   )
 }
+
+/** Crisp curly-braces glyph for copying JSON share links. */
+export function JsonBracesIcon({ className = 'cx-msg-icon' }: { readonly className?: string }) {
+  return (
+    <svg className={className} width='15' height='15' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M5.5 3C4.4 3 4 3.6 4 4.5V6.2C4 7.1 3.4 7.6 2.5 8C3.4 8.4 4 8.9 4 9.8V11.5C4 12.4 4.4 13 5.5 13M10.5 3C11.6 3 12 3.6 12 4.5V6.2C12 7.1 12.6 7.6 13.5 8C12.6 8.4 12 8.9 12 9.8V11.5C12 12.4 11.6 13 10.5 13'
+        stroke='currentColor'
+        strokeWidth='1.45'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}

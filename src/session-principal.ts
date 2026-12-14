@@ -31,6 +31,7 @@ export interface ShareRecordPublic {
   readonly revokedAt?: string | null
   readonly allowLiveStream: boolean
   readonly url?: string
+  readonly jsonUrl?: string
 }
 
 export interface ListSharesResponse {
@@ -49,6 +50,7 @@ export interface CreateShareRequest {
 export interface CreateShareResponse {
   readonly share: ShareRecordPublic
   readonly url: string
+  readonly jsonUrl?: string
 }
 
 export interface RevokeShareResponse {
@@ -165,6 +167,7 @@ function parseShareRecord(raw: unknown): ShareRecordPublic | undefined {
   const expiresAt = typeof raw.expiresAt === 'string' ? raw.expiresAt : raw.expiresAt === null ? null : undefined
   const revokedAt = typeof raw.revokedAt === 'string' ? raw.revokedAt : raw.revokedAt === null ? null : undefined
   const url = readNonEmptyString(raw.url) ?? readNonEmptyString(raw.shareUrl)
+  const jsonUrl = readNonEmptyString(raw.jsonUrl)
   return {
     shareId,
     providerId,
@@ -175,6 +178,7 @@ function parseShareRecord(raw: unknown): ShareRecordPublic | undefined {
     ...(revokedAt !== undefined ? { revokedAt } : {}),
     allowLiveStream: raw.allowLiveStream === true,
     ...(url ? { url } : {}),
+    ...(jsonUrl ? { jsonUrl } : {}),
   }
 }
 
@@ -303,6 +307,29 @@ export function resolveShareRecordUrl(
   return readNonEmptyString(record.url) ?? readNonEmptyString(cachedUrls?.[record.shareId])
 }
 
+/** Derive `/s/:token.json` from an existing share URL without clobbering query/hash segments. */
+export function deriveShareJsonUrl(url: string | undefined): string | undefined {
+  const clean = readNonEmptyString(url)
+  if (!clean) return undefined
+  try {
+    const parsed = new URL(clean)
+    if (!parsed.pathname.endsWith('.json')) {
+      parsed.pathname = `${parsed.pathname}.json`
+    }
+    return parsed.href
+  } catch {
+    return clean.endsWith('.json') ? clean : `${clean}.json`
+  }
+}
+
+/** Prefer server-returned `item.jsonUrl`, falling back to deriving `${url}.json` from the share URL. */
+export function resolveShareRecordJsonUrl(
+  record: Pick<ShareRecordPublic, 'shareId' | 'url' | 'jsonUrl'>,
+  cachedUrls?: Readonly<Record<string, string>>,
+): string | undefined {
+  return readNonEmptyString(record.jsonUrl) ?? deriveShareJsonUrl(resolveShareRecordUrl(record, cachedUrls))
+}
+
 export function isActiveShareRecord(record: ShareRecordPublic, nowMs = Date.now()): boolean {
   if (record.revokedAt) return false
   if (record.expiresAt) {
@@ -367,8 +394,9 @@ export async function createSessionShare(
   const body = await res.json() as Record<string, unknown>
   const share = parseShareRecord(body.share)
   const url = readNonEmptyString(body.url)
+  const jsonUrl = readNonEmptyString(body.jsonUrl)
   if (!share || !url) throw new Error('Invalid share response')
-  return { share, url }
+  return { share, url, ...(jsonUrl ? { jsonUrl } : {}) }
 }
 
 export async function revokeSessionShare(
