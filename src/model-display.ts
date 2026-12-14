@@ -1,5 +1,10 @@
 import type { CordisXModelDescriptor } from 'cordisx/contracts'
 
+/** Build a stable selection key for a model descriptor. */
+export function modelSelectionKey(model: Pick<CordisXModelDescriptor, 'hostId' | 'ref'>) {
+  return JSON.stringify([model.hostId, model.ref.providerId, model.ref.modelId])
+}
+
 const FM_HASH_SEGMENT_RE = /^fm-[0-9a-f]{8,}$/iu
 const FM_RAW_LABEL_RE = /^(?:[^/\s]+::)?fm-[0-9a-f]{8,}\//iu
 

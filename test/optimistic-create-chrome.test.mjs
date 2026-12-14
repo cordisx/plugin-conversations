@@ -322,7 +322,7 @@ function startStaticServer(rootDir) {
           '',
         )
         const data = await readFile(path.join(rootDir, rel))
-        const ct = rel.endsWith('.js')
+        const ct = rel.endsWith('.js') || rel.endsWith('.mjs')
           ? 'text/javascript; charset=utf-8'
           : rel.endsWith('.css')
           ? 'text/css; charset=utf-8'

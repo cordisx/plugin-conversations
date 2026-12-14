@@ -823,9 +823,9 @@ test('locales and UI source modules honor public API boundaries, real stylesheet
   // Timeline renders for any real entry (including single-turn/continuation) and hides on empty history; CSS never pierces Host .cxr-* classes.
   assert.match(files[13], /entries\.length === 0/u)
   assert.match(files[13], /entry\.kind === 'continuation'/u)
-  assert.match(files[22], /import '\.\/message-history\.css'/u)
-  assert.match(files[22], /import '\.\/session-timeline\.css'/u)
-  assert.match(files[22], /import '\.\/message-interactions\.css'/u)
+  assert.match(files[40], /import '\.\/message-history\.css'/u)
+  assert.match(files[40], /import '\.\/session-timeline\.css'/u)
+  assert.match(files[40], /import '\.\/message-interactions\.css'/u)
   assert.doesNotMatch(files[23], /\.cxr-/u)
   assert.doesNotMatch(files[28], /\.cxr-/u)
   assert.doesNotMatch(files[35], /\.cxr-/u)

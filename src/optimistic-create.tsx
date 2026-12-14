@@ -30,6 +30,7 @@ import {
 import { modelTriggerDisplay } from './reasoning-effort.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import { SessionRuntimeStatusIcon } from './session-status-icon.js'
+import './optimistic-create.css'
 
 const { Button, Icon } = cordisxUi
 

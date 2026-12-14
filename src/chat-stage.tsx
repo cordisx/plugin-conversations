@@ -16,6 +16,9 @@ import type { Ref } from './session.js'
 import { SessionTimeline } from './session-timeline.js'
 import { useSessionTimelineNav } from './use-continuation-links.js'
 import type { MessageMultiSelectController } from './use-message-multiselect.js'
+import './message-history.css'
+import './session-timeline.css'
+import './message-interactions.css'
 
 export type ChatStageProps = {
   readonly t: Copy
