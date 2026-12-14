@@ -23,6 +23,9 @@ import {
 } from './composer-status-layout.js'
 import { StatusDetailCard, StatusDetailCopyablePath, StatusDetailRow } from './composer-status-popover.js'
 import { ComposerWorkspaceBadge, resolveComposerWorkspace } from './composer-workspace-badge.js'
+import './composer.css'
+import './composer-settings.css'
+import './model-picker-actions.css'
 import { ExecutionPermissionMenu, readObservedExecutionPolicy } from './execution-permission-menu.js'
 import {
   lookupRuntimeDefaultPolicy,

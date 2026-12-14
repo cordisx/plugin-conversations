@@ -6,7 +6,7 @@ import {
   mergeSessionLists,
   reconcileArchivedWithCatalog,
 } from './archived-sessions.js'
-import { modelSelectionKey } from './create-composer.js'
+import { modelSelectionKey } from './model-display.js'
 import { type Copy, diagnostic } from './locales.js'
 import {
   type ExtendedTasksListInput,

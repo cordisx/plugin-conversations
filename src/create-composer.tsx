@@ -1,6 +1,7 @@
 import type { CordisXModelDescriptor, CordisXPlatform, CordisXSessionSummary } from 'cordisx/contracts'
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from 'cordisx/react'
 import { Button, type MarkdownEditorHandle } from 'cordisx/ui'
+import { modelSelectionKey } from './model-display.js'
 import { PlusGlyph, type ProviderIconMap, SendArrow } from './brand-icons.js'
 import { ComposerAttachMenuIcon, ComposerNoteMenuIcon } from './chat-toolbar.js'
 import { attachUnavailableNoteKey, ComposerFileTray } from './composer-file-tray.js'
@@ -70,9 +71,7 @@ import {
 
 export { isAbsoluteCwd }
 
-export function modelSelectionKey(model: Pick<CordisXModelDescriptor, 'hostId' | 'ref'>) {
-  return JSON.stringify([model.hostId, model.ref.providerId, model.ref.modelId])
-}
+export { modelSelectionKey }
 
 type Props = {
   t: Copy

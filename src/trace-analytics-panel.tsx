@@ -1,5 +1,5 @@
 import type { CordisXSessionProjection } from 'cordisx/contracts'
-import { useEffect, useRef, useState } from 'cordisx/react'
+import { useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import { Button } from 'cordisx/ui'
 import { SelectedCheck } from './brand-icons.js'
 import type { Copy } from './locales.js'
@@ -12,7 +12,7 @@ import {
 } from './trace-analytics.js'
 import { TraceOverviewDashboard } from './trace-overview-dashboard.js'
 import type { TraceTurnFocusRequest } from './trace-turn-focus.js'
-import type { TraceWaterfallData } from './trace-waterfall-model.js'
+import { buildTraceWaterfall, type TraceWaterfallData } from './trace-waterfall-model.js'
 import { TraceWaterfall } from './trace-waterfall.js'
 import './trace-analytics.css'
 
@@ -22,7 +22,7 @@ type Props = {
   readonly t: Copy
   readonly session?: CordisXSessionProjection
   readonly analytics: SessionTraceAnalytics
-  readonly waterfall: TraceWaterfallData
+  readonly waterfall?: TraceWaterfallData
   readonly narrow: boolean
   readonly activeTab: TracePanelTab
   readonly selectedTurnId?: string
@@ -137,6 +137,21 @@ export function TraceAnalyticsPanel({
     target?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [selectedTurnId, activeTab])
 
+  const computedWaterfall = useMemo(
+    () =>
+      waterfall ?? (session
+        ? buildTraceWaterfall(session, {
+          userMessage: t('trace.waterfall.msg.user'),
+          assistantMessage: t('trace.waterfall.msg.assistant'),
+          reasoning: t('reasoning.event'),
+          compaction: t('trace.compaction.badge'),
+          error: t('activity.error.event'),
+        })
+        : undefined),
+    [waterfall, session, t],
+  )
+  if (!computedWaterfall) return null
+
   const isPartial = analytics.totalTurnCount !== undefined && analytics.totalTurnCount > analytics.turnCount
 
   const triggerCopySummary = () => {
@@ -164,7 +179,7 @@ export function TraceAnalyticsPanel({
   }
 
   const handleInspectTurnInTimeline = (turnId: string, firstStepId?: string) => {
-    const stepId = firstStepId ?? waterfall.entries.find(entry => entry.turnId === turnId)?.stepId
+    const stepId = firstStepId ?? computedWaterfall.entries.find(entry => entry.turnId === turnId)?.stepId
     if (stepId && onInspectStepInTimeline) {
       onInspectStepInTimeline(turnId, stepId)
       return
@@ -203,7 +218,7 @@ export function TraceAnalyticsPanel({
             >
               <TimelineTabIcon />
               <span>{t('trace.tab.timeline')}</span>
-              <span className='cx-trace-tab-count'>{waterfall.entries.length}</span>
+              <span className='cx-trace-tab-count'>{computedWaterfall.entries.length}</span>
             </button>
             <button
               type='button'
@@ -264,7 +279,7 @@ export function TraceAnalyticsPanel({
           <TraceWaterfall
             t={t}
             session={session}
-            waterfall={waterfall}
+            waterfall={computedWaterfall}
             sessionId={analytics.sessionId}
             totalSpanMs={analytics.durationMs}
             selectedStepId={selectedStepId}
@@ -289,7 +304,7 @@ export function TraceAnalyticsPanel({
                   <TraceOverviewDashboard
                     t={t}
                     analytics={analytics}
-                    waterfall={waterfall}
+                    waterfall={computedWaterfall}
                     narrow={narrow}
                     selectedTurnId={selectedTurnId}
                     selectedToolFilter={selectedToolFilter}

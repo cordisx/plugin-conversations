@@ -418,12 +418,22 @@ test('OverviewPage in guest-readonly mode renders GuestChatPane without sidebar,
 
     assert.match(html, /data-guest-readonly="true"/)
     assert.match(html, /cx-chat-pane/)
-    assert.match(html, /只读分享/)
     assert.doesNotMatch(html, /cx-chat-list/)
     assert.doesNotMatch(html, /cx-composer-dock/)
     assert.doesNotMatch(html, /cx-composer-box/)
     assert.doesNotMatch(html, /cx-empty-pane/)
     assert.deepEqual(forbiddenCalls, [])
+
+    const guestHtmlZh = renderToStaticMarkup(
+      React.createElement(GuestChatPane, {
+        t: tZh,
+        platform: fakePlatform,
+        target: SESSION_REF,
+        allowLiveStream: false,
+      }),
+    )
+    assert.match(guestHtmlZh, /只读分享/)
+    assert.doesNotMatch(guestHtmlZh, /cx-composer-dock/)
 
     const guestHtml = renderToStaticMarkup(
       React.createElement(GuestChatPane, {

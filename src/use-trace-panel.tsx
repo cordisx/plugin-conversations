@@ -1,12 +1,15 @@
 import type { CordisXSessionProjection } from 'cordisx/contracts'
-import { type RefObject, useEffect, useMemo, useRef, useState } from 'cordisx/react'
+import { lazy, type RefObject, Suspense, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import { type Copy, diagnostic } from './locales.js'
 import { writeTextToClipboard } from './session-menu-actions.js'
 import { analyzeSessionTrace } from './trace-analytics.js'
-import { TraceAnalyticsPanel, type TracePanelTab } from './trace-analytics-panel.js'
+import type { TracePanelTab } from './trace-analytics-panel.js'
 import type { TraceTurnFocusRequest } from './trace-turn-focus.js'
-import { buildTraceWaterfall } from './trace-waterfall-model.js'
 import { useTraceScrollRestore } from './use-trace-scroll-restore.js'
+
+const LazyTraceAnalyticsPanel = lazy(async () => ({
+  default: (await import('./trace-analytics-panel.js')).TraceAnalyticsPanel,
+}))
 
 /** Manage Trace Analytics panel state, step/turn cross-highlighting, and summary/JSON export. */
 export function useTracePanel(input: {
@@ -56,19 +59,6 @@ export function useTracePanel(input: {
   const analytics = useMemo(
     () => (chat ? analyzeSessionTrace(chat, customTitle) : undefined),
     [chat, customTitle],
-  )
-  const waterfall = useMemo(
-    () =>
-      chat
-        ? buildTraceWaterfall(chat, {
-          userMessage: t('trace.waterfall.msg.user'),
-          assistantMessage: t('trace.waterfall.msg.assistant'),
-          reasoning: t('reasoning.event'),
-          compaction: t('trace.compaction.badge'),
-          error: t('activity.error.event'),
-        })
-        : undefined,
-    [chat, t],
   )
 
   const openPanel = () => {
@@ -192,28 +182,39 @@ export function useTracePanel(input: {
   }
 
   const renderPanel = (narrow: boolean) =>
-    open && analytics && waterfall
+    open && analytics
       ? (
-        <TraceAnalyticsPanel
-          t={t}
-          session={chat}
-          analytics={analytics}
-          waterfall={waterfall}
-          narrow={narrow}
-          activeTab={activeTab}
-          selectedTurnId={selectedTurnId}
-          selectedStepId={selectedStepId}
-          turnFocusRequest={turnFocusRequest}
-          selectedToolFilter={selectedToolFilter}
-          onConsumeTurnFocus={consumeTurnFocus}
-          onTabChange={setActiveTab}
-          onToolFilterChange={setSelectedToolFilter}
-          onSelectTurn={selectTurnInChat}
-          onInspectStepInTimeline={locateStepInTrace}
-          onLocateStepInChat={locateStepInChat}
-          onCopyText={copyTraceText}
-          onExportJson={exportTraceJson}
-        />
+        <Suspense
+          fallback={
+            <section className='cx-trace-panel cx-trace-panel-loading' role='status' aria-busy='true'>
+              <div className='cx-list-skeleton' aria-hidden='true'>
+                <div className='cx-list-skeleton-row' />
+                <div className='cx-list-skeleton-row' />
+                <div className='cx-list-skeleton-row' />
+              </div>
+            </section>
+          }
+        >
+          <LazyTraceAnalyticsPanel
+            t={t}
+            session={chat}
+            analytics={analytics}
+            narrow={narrow}
+            activeTab={activeTab}
+            selectedTurnId={selectedTurnId}
+            selectedStepId={selectedStepId}
+            turnFocusRequest={turnFocusRequest}
+            selectedToolFilter={selectedToolFilter}
+            onConsumeTurnFocus={consumeTurnFocus}
+            onTabChange={setActiveTab}
+            onToolFilterChange={setSelectedToolFilter}
+            onSelectTurn={selectTurnInChat}
+            onInspectStepInTimeline={locateStepInTrace}
+            onLocateStepInChat={locateStepInChat}
+            onCopyText={copyTraceText}
+            onExportJson={exportTraceJson}
+          />
+        </Suspense>
       )
       : null
 

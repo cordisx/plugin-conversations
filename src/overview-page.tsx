@@ -1,5 +1,5 @@
 import { type Copy, diagnostic } from './locales.js'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { CordisXPlatform, CordisXSessionProjection } from 'cordisx/contracts'
 import {
@@ -9,9 +9,7 @@ import {
   initialRouteViewState,
   transitionRouteViewState,
 } from './conversation-route.js'
-import { ChatPane } from './chat-pane.js'
-import { GuestChatPane } from './guest-chat-pane.js'
-import { isGuestReadOnlyPrincipal, readSessionPrincipal, resolveGuestScopeRef } from './session-principal.js'
+import { isGuestReadOnlyPrincipal, readSessionPrincipal } from './session-principal.js'
 import { buildLiveTurnHandoff, type InitialLiveTurnHandoff } from './chat-pane-types.js'
 import {
   type Draft,
@@ -23,7 +21,7 @@ import {
   type ViewMode,
 } from './session.js'
 import { defaults } from './create-settings.js'
-import { modelSelectionKey } from './create-composer.js'
+import { modelSelectionKey } from './model-display.js'
 import {
   CREATE_DRAFT_FILE_SCOPE,
   reconcilePendingDraftFileDeletes,
@@ -36,7 +34,8 @@ import {
   type PendingFileHandoffStore,
   selectSessionPendingFiles,
 } from './file-handoff-store.js'
-import { hydrateInlineQuoteTokens, type QuoteChip } from './use-composer-quotes.js'
+import { hydrateInlineQuoteTokens } from './inline-quote-tokens.js'
+import type { QuoteChip } from './quote-attachment.js'
 import type { WorkspaceFileReference } from './workspace-mentions.js'
 import {
   ArchivedMutationTracker,
@@ -85,8 +84,8 @@ import {
   type FailedCreateAttempt,
   isOptimisticSessionRef,
   type OptimisticCreateSession,
-} from './optimistic-create.js'
-import { OverviewCreatePane, resolveCreateHydrationDefaults } from './overview-create-pane.js'
+} from './optimistic-create-state.js'
+import { resolveCreateHydrationDefaults } from './create-hydration.js'
 import { OverviewEmptyPane } from './overview-empty-pane.js'
 import { OverviewWorkspaceLayout } from './overview-workspace-layout.js'
 import { useProviderIcons, useWebChatHeaderBridge } from './overview-header-bridge.js'
@@ -100,16 +99,16 @@ import {
 import './conversation.css'
 import './conversation-list.css'
 import './conversation-menus.css'
-import './composer.css'
-import './composer-top-status-bar.css'
-import './composer-settings.css'
-import './model-picker-actions.css'
-import './message-history.css'
-import './session-timeline.css'
-import './message-interactions.css'
-import './optimistic-create.css'
-import './session-share-popover.css'
 import './mesh-peer.css'
+
+import {
+  ChatPaneLoadingSkeleton,
+  GuestReadOnlyOverviewPage,
+  LazyChatPane,
+  LazyOverviewCreatePane,
+  loadChatPane,
+  loadOverviewCreatePane,
+} from './overview-lazy-panes.js'
 
 type Props = {
   t: Copy
@@ -130,45 +129,6 @@ export function OverviewPage(props: Props) {
     return <GuestReadOnlyOverviewPage {...props} principal={principal} />
   }
   return <OwnerOverviewPage {...props} />
-}
-
-function GuestReadOnlyOverviewPage({
-  t,
-  platform,
-  embedded = false,
-  modelProviders,
-  route,
-  principal,
-}: Props & { readonly principal: ReturnType<typeof readSessionPrincipal> }) {
-  const providerIcons = useProviderIcons(modelProviders)
-  const target = resolveGuestScopeRef(principal) ?? (route?.view.kind === 'session' ? route.view.ref : undefined)
-  const allowLiveStream = principal?.scope?.allowLiveStream === true
-  return (
-    <div
-      className='cx-conversations'
-      data-embedded={embedded ? 'true' : undefined}
-      data-guest-readonly='true'
-    >
-      <main className='cx-chat-main'>
-        {target
-          ? (
-            <GuestChatPane
-              t={t}
-              key={key(target)}
-              platform={platform}
-              target={target}
-              allowLiveStream={allowLiveStream}
-              providerIcons={providerIcons}
-            />
-          )
-          : (
-            <section className='cx-empty-pane' data-guest-readonly='true'>
-              <p className='cx-log-empty'>{t('guest.scope.missing')}</p>
-            </section>
-          )}
-      </main>
-    </div>
-  )
 }
 
 function OwnerOverviewPage({
@@ -811,144 +771,155 @@ function OwnerOverviewPage({
     },
   })
 
+  useEffect(() => {
+    if (creating) void loadOverviewCreatePane()
+    else if (resolvedSelected) void loadChatPane()
+  }, [creating, resolvedSelected])
+
   const mainPane = (
     <main className='cx-chat-main'>
       {useHostColumns && ((narrow && showingDetail) || (!narrow && org.listCollapsed)) ? notices : null}
       {creating
         ? (
-          <OverviewCreatePane
-            t={t}
-            platform={platform}
-            showExpandListButton={showExpandListButton}
-            models={models}
-            sessions={sessions}
-            runtimeTargets={runtimeTargets}
-            runtimeDefaultPolicies={catalog.runtimeDefaultPolicies}
-            providerIcons={providerIcons}
-            providerFilter={providerFilter}
-            setProviderFilter={setProviderFilter}
-            chosen={chosen}
-            setChosen={chooseModel}
-            selectedModel={selectedModel}
-            choices={choices}
-            setChoices={setChoices}
-            cwd={cwd}
-            setCwd={setCwd}
-            draft={createDraft}
-            onDraftChange={editCreateDraft}
-            quotes={createQuotes}
-            onQuotesChange={setCreateQuotes}
-            fileReferences={createFileRefs}
-            onFileReferencesChange={setCreateFileRefs}
-            filesController={createFiles}
-            busy={busy}
-            pending={pending}
-            canCreateAndSend={caps.includes('tasks.create') && caps.includes('turns.submit')}
-            optimisticSession={optimisticCreate}
-            createError={createError}
-            failedAttempt={failedCreateAttempt}
-            pendingDraft={pending ? journal.current?.data.receipt?.draft : undefined}
-            pendingCreateMigrations={pendingCreateMigrations}
-            onDismissCreateError={() => {
-              setCreateError('')
-              setFailedCreateAttempt(undefined)
-            }}
-            onRefreshPendingCreation={() => void work(() => catalog.refresh(false, { forceRuntimeCatalog: true }))}
-            onAckPendingCreation={handleAckPendingCreation}
-            onOpenPendingMigration={handleOpenPendingMigration}
-            onExpandList={expandList}
-            onReturnToList={returnToList}
-            onSend={() => void create()}
-          />
+          <Suspense fallback={<ChatPaneLoadingSkeleton />}>
+            <LazyOverviewCreatePane
+              t={t}
+              platform={platform}
+              showExpandListButton={showExpandListButton}
+              models={models}
+              sessions={sessions}
+              runtimeTargets={runtimeTargets}
+              runtimeDefaultPolicies={catalog.runtimeDefaultPolicies}
+              providerIcons={providerIcons}
+              providerFilter={providerFilter}
+              setProviderFilter={setProviderFilter}
+              chosen={chosen}
+              setChosen={chooseModel}
+              selectedModel={selectedModel}
+              choices={choices}
+              setChoices={setChoices}
+              cwd={cwd}
+              setCwd={setCwd}
+              draft={createDraft}
+              onDraftChange={editCreateDraft}
+              quotes={createQuotes}
+              onQuotesChange={setCreateQuotes}
+              fileReferences={createFileRefs}
+              onFileReferencesChange={setCreateFileRefs}
+              filesController={createFiles}
+              busy={busy}
+              pending={pending}
+              canCreateAndSend={caps.includes('tasks.create') && caps.includes('turns.submit')}
+              optimisticSession={optimisticCreate}
+              createError={createError}
+              failedAttempt={failedCreateAttempt}
+              pendingDraft={pending ? journal.current?.data.receipt?.draft : undefined}
+              pendingCreateMigrations={pendingCreateMigrations}
+              onDismissCreateError={() => {
+                setCreateError('')
+                setFailedCreateAttempt(undefined)
+              }}
+              onRefreshPendingCreation={() => void work(() => catalog.refresh(false, { forceRuntimeCatalog: true }))}
+              onAckPendingCreation={handleAckPendingCreation}
+              onOpenPendingMigration={handleOpenPendingMigration}
+              onExpandList={expandList}
+              onReturnToList={returnToList}
+              onSend={() => void create()}
+            />
+          </Suspense>
         )
         : resolvedSelected
         ? (
-          <ChatPane
-            t={t}
-            key={key(resolvedSelected)}
-            target={resolvedSelected}
-            narrow={narrow}
-            initialNotice={continuedNotice && continuedNotice.targetKey === selectedKey
-              ? continuedNotice.text
-              : undefined}
-            initialLiveTurn={recentLiveTurn?.targetKey === selectedKey ? recentLiveTurn : undefined}
-            initialMemoryFiles={selectedMemoryFiles}
-            pendingFileBatches={selectedFileBatches}
-            fileHandoffCallbacks={fileHandoffCallbacks}
-            externalSyncSeq={chatSyncSeq}
-            onBack={returnToList}
-            onExpandList={showExpandListButton ? expandList : undefined}
-            resolveSessionLink={effectiveResolveSessionLink}
-            org={chainIndex.org}
-            onTogglePin={ref => {
-              const matched = findSessionSummary(ref)
-              const nativePinned = (matched ? readNativeSessionMetadata(matched).pinned : false)
-                || chainIndexRef.current.inheritedPinnedHeadKeys.has(key(ref))
-              mutateOrg(state => toggleSessionPin(state, ref, nativePinned))
-            }}
-            onSetCustomTitle={(ref, title) => mutateOrg(state => setSessionCustomTitle(state, ref, title))}
-            onSetSessionGroup={(ref, groupId) => {
-              const matched = findSessionSummary(ref)
-              const hasNative = (matched ? hasNativeBucketMetadata(matched) : false)
-                || chainIndexRef.current.inheritedGroupHeadKeys.has(key(ref))
-              mutateOrg(state => setSessionGroup(state, ref, groupId, hasNative))
-            }}
-            onCreateGroupAndMove={(name, ref) =>
-              mutateOrg(state => {
-                const created = createGroup(state, name)
+          <Suspense fallback={<ChatPaneLoadingSkeleton />}>
+            <LazyChatPane
+              t={t}
+              key={key(resolvedSelected)}
+              target={resolvedSelected}
+              narrow={narrow}
+              initialNotice={continuedNotice && continuedNotice.targetKey === selectedKey
+                ? continuedNotice.text
+                : undefined}
+              initialLiveTurn={recentLiveTurn?.targetKey === selectedKey ? recentLiveTurn : undefined}
+              initialMemoryFiles={selectedMemoryFiles}
+              pendingFileBatches={selectedFileBatches}
+              fileHandoffCallbacks={fileHandoffCallbacks}
+              externalSyncSeq={chatSyncSeq}
+              onBack={returnToList}
+              onExpandList={showExpandListButton ? expandList : undefined}
+              resolveSessionLink={effectiveResolveSessionLink}
+              org={chainIndex.org}
+              onTogglePin={ref => {
                 const matched = findSessionSummary(ref)
-                const hasNative = matched ? hasNativeBucketMetadata(matched) : false
-                return created.group ? setSessionGroup(created.state, ref, created.group.id, hasNative) : created.state
-              })}
-            onSetSessionTags={(ref, tags) => mutateOrg(state => setSessionTags(state, ref, tags))}
-            archiveGuard={archiveGuardRef.current}
-            onArchiveSession={chat => lifecycle.executeTwoPhaseArchiveOrRestore(projectionToSummary(chat), 'archive')}
-            onRestoreSession={chat => lifecycle.executeTwoPhaseArchiveOrRestore(projectionToSummary(chat), 'restore')}
-            onForkedSession={lifecycle.handleForkedSession}
-            onDeletedSession={lifecycle.handleDeletedSession}
-            onContinuedSession={(destination, notice) => {
-              const summary = projectionToSummary(destination)
-              const discovered = [
-                ...extractLinkedEdgesFromSession(destination),
-                ...(resolvedSelected && key(resolvedSelected) !== key(destination.ref)
-                  ? [{
-                    source: normalizeSessionRef(resolvedSelected),
-                    destination: normalizeSessionRef(destination.ref),
-                  }]
-                  : []),
-              ]
-              observeContinuationLinks(discovered)
-              setSessions(old => [summary, ...old.filter(v => key(v.ref) !== key(summary.ref))])
-              if (notice === undefined) {
-                setRecentLiveTurn(
-                  buildLiveTurnHandoff(key(destination.ref), {
-                    baselineTurnCount: destination.turns.length,
-                    initialProjection: destination,
-                  }),
-                )
-              }
-              activateSession(destination.ref, notice)
-            }}
-            onOpenLinkedSession={openLinkedSession}
-            onObserveContinuationLinks={observeContinuationLinks}
-            knownContinuationLinks={knownContinuationLinks}
-            onStartNewChatWithQuotes={startNewChatWithQuotes}
-            updateSummary={lifecycle.handleObservedChatSummary}
-            onLiveProjectionChange={(ref, projection) => {
-              setActiveSessionProjection(prev => {
-                if (projection) return projection
-                return prev && key(prev.ref) === key(ref) ? undefined : prev
-              })
-              if (projection) lifecycle.handleObservedChatSummary(projection)
-            }}
-            models={models}
-            catalogSessions={sessions}
-            runtimeTargets={runtimeTargets}
-            runtimeDefaultPolicies={catalog.runtimeDefaultPolicies}
-            providerIcons={providerIcons}
-            platform={platform}
-            documents={documents}
-          />
+                const nativePinned = (matched ? readNativeSessionMetadata(matched).pinned : false)
+                  || chainIndexRef.current.inheritedPinnedHeadKeys.has(key(ref))
+                mutateOrg(state => toggleSessionPin(state, ref, nativePinned))
+              }}
+              onSetCustomTitle={(ref, title) => mutateOrg(state => setSessionCustomTitle(state, ref, title))}
+              onSetSessionGroup={(ref, groupId) => {
+                const matched = findSessionSummary(ref)
+                const hasNative = (matched ? hasNativeBucketMetadata(matched) : false)
+                  || chainIndexRef.current.inheritedGroupHeadKeys.has(key(ref))
+                mutateOrg(state => setSessionGroup(state, ref, groupId, hasNative))
+              }}
+              onCreateGroupAndMove={(name, ref) =>
+                mutateOrg(state => {
+                  const created = createGroup(state, name)
+                  const matched = findSessionSummary(ref)
+                  const hasNative = matched ? hasNativeBucketMetadata(matched) : false
+                  return created.group
+                    ? setSessionGroup(created.state, ref, created.group.id, hasNative)
+                    : created.state
+                })}
+              onSetSessionTags={(ref, tags) => mutateOrg(state => setSessionTags(state, ref, tags))}
+              archiveGuard={archiveGuardRef.current}
+              onArchiveSession={chat => lifecycle.executeTwoPhaseArchiveOrRestore(projectionToSummary(chat), 'archive')}
+              onRestoreSession={chat => lifecycle.executeTwoPhaseArchiveOrRestore(projectionToSummary(chat), 'restore')}
+              onForkedSession={lifecycle.handleForkedSession}
+              onDeletedSession={lifecycle.handleDeletedSession}
+              onContinuedSession={(destination, notice) => {
+                const summary = projectionToSummary(destination)
+                const discovered = [
+                  ...extractLinkedEdgesFromSession(destination),
+                  ...(resolvedSelected && key(resolvedSelected) !== key(destination.ref)
+                    ? [{
+                      source: normalizeSessionRef(resolvedSelected),
+                      destination: normalizeSessionRef(destination.ref),
+                    }]
+                    : []),
+                ]
+                observeContinuationLinks(discovered)
+                setSessions(old => [summary, ...old.filter(v => key(v.ref) !== key(summary.ref))])
+                if (notice === undefined) {
+                  setRecentLiveTurn(
+                    buildLiveTurnHandoff(key(destination.ref), {
+                      baselineTurnCount: destination.turns.length,
+                      initialProjection: destination,
+                    }),
+                  )
+                }
+                activateSession(destination.ref, notice)
+              }}
+              onOpenLinkedSession={openLinkedSession}
+              onObserveContinuationLinks={observeContinuationLinks}
+              knownContinuationLinks={knownContinuationLinks}
+              onStartNewChatWithQuotes={startNewChatWithQuotes}
+              updateSummary={lifecycle.handleObservedChatSummary}
+              onLiveProjectionChange={(ref, projection) => {
+                setActiveSessionProjection(prev => {
+                  if (projection) return projection
+                  return prev && key(prev.ref) === key(ref) ? undefined : prev
+                })
+                if (projection) lifecycle.handleObservedChatSummary(projection)
+              }}
+              models={models}
+              catalogSessions={sessions}
+              runtimeTargets={runtimeTargets}
+              runtimeDefaultPolicies={catalog.runtimeDefaultPolicies}
+              providerIcons={providerIcons}
+              platform={platform}
+              documents={documents}
+            />
+          </Suspense>
         )
         : (
           <OverviewEmptyPane

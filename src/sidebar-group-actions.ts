@@ -1,6 +1,6 @@
 import type { CordisXModelDescriptor, CordisXPlatform, CordisXSessionSummary } from 'cordisx/contracts'
 import type { SessionWithOptionalRuntime } from './archived-sessions.js'
-import { modelSelectionKey } from './create-composer.js'
+import { modelSelectionKey } from './model-display.js'
 import type { Copy } from './locales.js'
 import {
   type ConversationSection,
