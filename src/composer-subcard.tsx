@@ -25,6 +25,7 @@ import { StatusDetailCard, StatusDetailCopyablePath, StatusDetailRow } from './c
 import { ComposerWorkspaceBadge, resolveComposerWorkspace } from './composer-workspace-badge.js'
 import './composer.css'
 import './composer-settings.css'
+import './composer-top-status-bar.css'
 import './model-picker-actions.css'
 import { ExecutionPermissionMenu, readObservedExecutionPolicy } from './execution-permission-menu.js'
 import {

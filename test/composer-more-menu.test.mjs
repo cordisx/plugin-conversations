@@ -69,8 +69,9 @@ function extractRuleBody(css, selector) {
 }
 
 test('composer + More menu CSS enforces clean single-line icon rows without !important or sidebar collisions', async () => {
-  const [composerCss, messageHistoryCss, listToolbarCss] = await Promise.all([
+  const [composerCss, conversationMenusCss, messageHistoryCss, listToolbarCss] = await Promise.all([
     readFile(path.join(PROJECT_ROOT, 'src/composer.css'), 'utf8'),
+    readFile(path.join(PROJECT_ROOT, 'src/conversation-menus.css'), 'utf8'),
     readFile(path.join(PROJECT_ROOT, 'src/message-history.css'), 'utf8'),
     readFile(path.join(PROJECT_ROOT, 'src/list-toolbar.css'), 'utf8'),
   ])
@@ -78,6 +79,7 @@ test('composer + More menu CSS enforces clean single-line icon rows without !imp
   for (
     const [name, css] of [
       ['composer.css', composerCss],
+      ['conversation-menus.css', conversationMenusCss],
       ['message-history.css', messageHistoryCss],
     ]
   ) {
@@ -91,7 +93,7 @@ test('composer + More menu CSS enforces clean single-line icon rows without !imp
     'removed verbose stacked style from message-history.css',
   )
 
-  const menuItemRule = extractRuleBody(composerCss, '.cx-composer-menu-item')
+  const menuItemRule = extractRuleBody(conversationMenusCss, '.cx-composer-menu-item')
   assert.match(menuItemRule, /display:\s*flex;/u)
   assert.match(menuItemRule, /align-items:\s*center;/u)
   assert.match(menuItemRule, /min-height:\s*32px;/u)
@@ -102,15 +104,15 @@ test('composer + More menu CSS enforces clean single-line icon rows without !imp
     'keep gap in :where(.cx-composer-menu-item) so .cx-sidebar-more-item gap wins regardless of import order',
   )
 
-  const whereGapRule = extractRuleBody(composerCss, ':where(.cx-composer-menu-item)')
+  const whereGapRule = extractRuleBody(conversationMenusCss, ':where(.cx-composer-menu-item)')
   assert.match(whereGapRule, /gap:\s*8px;/u)
 
-  const iconRule = extractRuleBody(composerCss, '.cx-composer-menu-icon')
+  const iconRule = extractRuleBody(conversationMenusCss, '.cx-composer-menu-icon')
   assert.match(iconRule, /width:\s*16px;/u)
   assert.match(iconRule, /height:\s*16px;/u)
   assert.match(iconRule, /flex:\s*0\s+0\s+16px;/u)
 
-  const labelRule = extractRuleBody(composerCss, '.cx-composer-menu-label')
+  const labelRule = extractRuleBody(conversationMenusCss, '.cx-composer-menu-label')
   assert.match(labelRule, /white-space:\s*nowrap;/u)
 
   assert.match(listToolbarCss, /\.cx-sidebar-more-item\s*\{[\s\S]*?gap:\s*10px;/u)
@@ -232,6 +234,7 @@ import { createRoot } from 'react-dom/client'
 import ${p('src/conversation.css')}
 import ${p('src/composer.css')}
 import ${p('src/composer-settings.css')}
+import ${p('src/conversation-menus.css')}
 import ${p('src/message-history.css')}
 import { HOST_ICON_STYLES } from ${JSON.stringify(uiShimPath)}
 import { ChatToolbar } from ${p('src/chat-toolbar.tsx')}
