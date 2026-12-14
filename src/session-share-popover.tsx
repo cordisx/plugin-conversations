@@ -3,16 +3,24 @@ import { Button, Icon } from 'cordisx/ui'
 import { SelectedCheck } from './brand-icons.js'
 import { ComposerPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
-import { CopyIcon } from './message-action-icons.js'
+import { CopyIcon, DeleteTrashIcon, JsonBracesIcon } from './message-action-icons.js'
 import {
+  buildShareSessionCacheKey,
+  cacheShareUrl,
   createSessionShare,
+  deriveShareJsonUrl,
   isActiveShareRecord,
   isLoopbackOrigin,
   listSessionShares,
+  pruneCachedShareUrlsForSession,
+  readCachedShareUrlMap,
+  removeCachedShareUrl,
+  resolveShareRecordJsonUrl,
+  resolveShareRecordUrl,
   revokeSessionShare,
   type ShareRecordPublic,
 } from './session-principal.js'
-import { writeTextToClipboard } from './session-menu-actions.js'
+import { writeTextPromiseToClipboard, writeTextToClipboard } from './session-menu-actions.js'
 import type { Ref } from './session.js'
 import './session-share-popover.css'
 
@@ -82,11 +90,19 @@ export function SessionSharePopover({
   const [listLoaded, setListLoaded] = useState(false)
   const [creating, setCreating] = useState(false)
   const [revokingId, setRevokingId] = useState<string | undefined>(undefined)
+  const [copiedShareId, setCopiedShareId] = useState<string | undefined>(undefined)
+  const [copiedJsonShareId, setCopiedJsonShareId] = useState<string | undefined>(undefined)
+  const [cachedUrls, setCachedUrls] = useState<Record<string, string>>(() => readCachedShareUrlMap())
   const [internalCopied, setInternalCopied] = useState(false)
-  const [generated, setGenerated] = useState<{ readonly shareId: string; readonly url: string } | undefined>(undefined)
+  const [generated, setGenerated] = useState<
+    { readonly shareId: string; readonly url: string; readonly jsonUrl?: string } | undefined
+  >(undefined)
   const [generatedCopied, setGeneratedCopied] = useState(false)
+  const [generatedJsonCopied, setGeneratedJsonCopied] = useState(false)
+  const [manualCopyHint, setManualCopyHint] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
   const mountedRef = useRef(true)
+  const loadSeqRef = useRef(0)
   const timersRef = useRef<Array<ReturnType<typeof setTimeout>>>([])
 
   const scheduleTimer = (fn: () => void, ms: number) => {
@@ -108,38 +124,66 @@ export function SessionSharePopover({
 
   // Reset per-session state when switching conversations.
   useEffect(() => {
+    loadSeqRef.current += 1
     setOpen(false)
     setShares([])
     setPublicOrigin(null)
     setListLoaded(false)
     setGenerated(undefined)
     setGeneratedCopied(false)
+    setGeneratedJsonCopied(false)
+    setManualCopyHint(false)
+    setCopiedShareId(undefined)
+    setCopiedJsonShareId(undefined)
     setInternalCopied(false)
     setErrorMessage('')
   }, [sessionRef.providerId, sessionRef.remoteSessionId])
 
-  useEffect(() => {
-    if (!open) return
-    let active = true
-    setLoadingList(true)
-    setErrorMessage('')
+  const loadShares = (opts?: { readonly silent?: boolean }) => {
+    const seq = ++loadSeqRef.current
+    if (!opts?.silent) {
+      setLoadingList(true)
+      setErrorMessage('')
+    }
     void listSessionShares(sessionRef, fetchFn)
       .then(result => {
-        if (!active || !mountedRef.current) return
-        setShares(result.shares.filter(item => isActiveShareRecord(item)))
+        if (seq !== loadSeqRef.current || !mountedRef.current || !live()) return
+        const activeShares = result.shares.filter(item => isActiveShareRecord(item))
+        setShares(activeShares)
+        setCachedUrls(
+          pruneCachedShareUrlsForSession(
+            buildShareSessionCacheKey(sessionRef),
+            new Set(activeShares.map(item => item.shareId)),
+          ),
+        )
         setPublicOrigin(result.publicOrigin)
+        setErrorMessage('')
         setListLoaded(true)
       })
       .catch(() => {
-        if (!active || !mountedRef.current) return
-        setErrorMessage(t('share.error.load'))
+        if (seq !== loadSeqRef.current || !mountedRef.current || !live()) return
+        if (!opts?.silent) setErrorMessage(t('share.error.load'))
         setListLoaded(true)
       })
       .finally(() => {
-        if (active && mountedRef.current) setLoadingList(false)
+        if (seq === loadSeqRef.current && mountedRef.current) setLoadingList(false)
       })
+  }
+
+  useEffect(() => {
+    if (!open) return
+    loadShares()
+    const onReconnected = () => {
+      if (mountedRef.current && live()) loadShares({ silent: true })
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('cordisx:reconnected', onReconnected)
+    }
     return () => {
-      active = false
+      loadSeqRef.current += 1
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('cordisx:reconnected', onReconnected)
+      }
     }
   }, [open, sessionRef.providerId, sessionRef.remoteSessionId, fetchFn])
 
@@ -153,30 +197,54 @@ export function SessionSharePopover({
 
   const handleCreateShare = async () => {
     if (creating) return
+    // Invalidate any earlier in-flight GET /api/shares so a slow/failing load cannot
+    // overwrite the newly created share or stamp a stale load error on top of it.
+    loadSeqRef.current += 1
     setCreating(true)
     setErrorMessage('')
+    setManualCopyHint(false)
+    const createPromise = createSessionShare(
+      {
+        providerId: sessionRef.providerId,
+        remoteSessionId: sessionRef.remoteSessionId,
+        ...(sessionTitle?.trim() ? { title: sessionTitle.trim() } : {}),
+        ttlSeconds,
+        allowLiveStream,
+      },
+      fetchFn,
+    )
+    const copyPromise = writeClipboard === writeTextToClipboard
+      ? writeTextPromiseToClipboard(createPromise.then(created => created.url))
+      : createPromise.then(created => writeClipboard(created.url))
+    void copyPromise.catch(() => {})
     try {
-      const created = await createSessionShare(
-        {
-          providerId: sessionRef.providerId,
-          remoteSessionId: sessionRef.remoteSessionId,
-          ...(sessionTitle?.trim() ? { title: sessionTitle.trim() } : {}),
-          ttlSeconds,
-          allowLiveStream,
-        },
-        fetchFn,
-      )
+      const created = await createPromise
       if (!mountedRef.current || !live()) return
-      setShares(prev => [created.share, ...prev.filter(item => item.shareId !== created.share.shareId)])
-      setGenerated({ shareId: created.share.shareId, url: created.url })
+      setErrorMessage('')
+      const resolvedJsonUrl = created.jsonUrl ?? created.share.jsonUrl ?? deriveShareJsonUrl(created.url)
+      const createdWithUrl: ShareRecordPublic = {
+        ...created.share,
+        url: created.share.url ?? created.url,
+        ...(resolvedJsonUrl ? { jsonUrl: resolvedJsonUrl } : {}),
+      }
+      setShares(prev => [createdWithUrl, ...prev.filter(item => item.shareId !== created.share.shareId)])
+      setCachedUrls(cacheShareUrl(created.share.shareId, created.url, buildShareSessionCacheKey(sessionRef)))
+      setGenerated({
+        shareId: created.share.shareId,
+        url: created.url,
+        ...(resolvedJsonUrl ? { jsonUrl: resolvedJsonUrl } : {}),
+      })
+      setGeneratedJsonCopied(false)
       try {
-        await writeClipboard(created.url)
+        await copyPromise
         if (!mountedRef.current || !live()) return
         setGeneratedCopied(true)
+        setManualCopyHint(false)
         onFeedback(t('share.created.copied'))
       } catch {
         if (!mountedRef.current || !live()) return
         setGeneratedCopied(false)
+        setManualCopyHint(true)
         onFeedback(t('share.created.manual'))
       }
     } catch {
@@ -188,25 +256,84 @@ export function SessionSharePopover({
 
   const handleRecopyGenerated = async () => {
     if (!generated) return
+    setErrorMessage('')
     try {
       await writeClipboard(generated.url)
       if (!mountedRef.current || !live()) return
       setGeneratedCopied(true)
+      setManualCopyHint(false)
       onFeedback(t('share.created.copied'))
     } catch {
-      if (mountedRef.current && live()) setErrorMessage(t('share.created.manual'))
+      if (mountedRef.current && live()) {
+        setGeneratedCopied(false)
+        setManualCopyHint(true)
+      }
+    }
+  }
+
+  const handleRecopyGeneratedJson = async () => {
+    const jsonUrl = generated?.jsonUrl ?? deriveShareJsonUrl(generated?.url)
+    if (!jsonUrl) return
+    setErrorMessage('')
+    try {
+      await writeClipboard(jsonUrl)
+      if (!mountedRef.current || !live()) return
+      setGeneratedJsonCopied(true)
+      setManualCopyHint(false)
+      scheduleTimer(() => setGeneratedJsonCopied(false), 1800)
+      onFeedback(t('share.copied.json'))
+    } catch {
+      if (mountedRef.current && live()) onFeedback(t('clipboard.unavailable'))
+    }
+  }
+
+  const handleCopyRowShare = async (shareId: string, url: string) => {
+    setErrorMessage('')
+    try {
+      await writeClipboard(url)
+      if (!mountedRef.current || !live()) return
+      setCopiedShareId(shareId)
+      scheduleTimer(() => setCopiedShareId(cur => (cur === shareId ? undefined : cur)), 1800)
+      onFeedback(t('share.copied.link'))
+    } catch {
+      if (mountedRef.current && live()) onFeedback(t('clipboard.unavailable'))
+    }
+  }
+
+  const handleCopyRowShareJson = async (shareId: string, jsonUrl: string) => {
+    setErrorMessage('')
+    try {
+      await writeClipboard(jsonUrl)
+      if (!mountedRef.current || !live()) return
+      setCopiedJsonShareId(shareId)
+      scheduleTimer(() => setCopiedJsonShareId(cur => (cur === shareId ? undefined : cur)), 1800)
+      onFeedback(t('share.copied.json'))
+    } catch {
+      if (mountedRef.current && live()) onFeedback(t('clipboard.unavailable'))
     }
   }
 
   const handleRevoke = async (shareId: string) => {
     if (revokingId) return
+    loadSeqRef.current += 1
     setRevokingId(shareId)
     setErrorMessage('')
     try {
       await revokeSessionShare(shareId, fetchFn)
       if (!mountedRef.current || !live()) return
       setShares(prev => prev.filter(item => item.shareId !== shareId))
-      setGenerated(prev => (prev?.shareId === shareId ? undefined : prev))
+      setCachedUrls(removeCachedShareUrl(shareId))
+      setCopiedShareId(cur => (cur === shareId ? undefined : cur))
+      setCopiedJsonShareId(cur => (cur === shareId ? undefined : cur))
+      setGenerated(prev => {
+        if (prev?.shareId === shareId) {
+          setGeneratedCopied(false)
+          setGeneratedJsonCopied(false)
+          setManualCopyHint(false)
+          return undefined
+        }
+        return prev
+      })
       onFeedback(t('share.revoked'))
     } catch {
       if (mountedRef.current && live()) setErrorMessage(t('share.error.revoke'))
@@ -321,16 +448,30 @@ export function SessionSharePopover({
               <div className='cx-share-generated-box' data-share-generated='true'>
                 <div className='cx-share-generated-head'>
                   <code className='cx-share-url-text' title={generated.url}>{generated.url}</code>
-                  <button
-                    type='button'
-                    className='cx-share-copy-mini-btn'
-                    data-share-action='recopy-generated'
-                    aria-label={t('share.copy.url')}
-                    title={t('share.copy.url')}
-                    onClick={() => void handleRecopyGenerated()}
-                  >
-                    {generatedCopied ? <SelectedCheck /> : <CopyIcon />}
-                  </button>
+                  <div className='cx-share-item-actions'>
+                    <button
+                      type='button'
+                      className='cx-share-row-icon-btn'
+                      data-share-action='recopy-generated'
+                      data-share-row-copied={generatedCopied ? 'true' : undefined}
+                      aria-label={t('share.copy.url')}
+                      title={generatedCopied ? t('share.copied') : t('share.copy.url')}
+                      onClick={() => void handleRecopyGenerated()}
+                    >
+                      {generatedCopied ? <SelectedCheck /> : <CopyIcon className='cx-share-row-icon' />}
+                    </button>
+                    <button
+                      type='button'
+                      className='cx-share-row-icon-btn'
+                      data-share-action='recopy-generated-json'
+                      data-share-json-copied={generatedJsonCopied ? 'true' : undefined}
+                      aria-label={t('share.copy.json')}
+                      title={generatedJsonCopied ? t('share.copied.json') : t('share.copy.json')}
+                      onClick={() => void handleRecopyGeneratedJson()}
+                    >
+                      {generatedJsonCopied ? <SelectedCheck /> : <JsonBracesIcon className='cx-share-row-icon' />}
+                    </button>
+                  </div>
                 </div>
                 {generatedCopied && (
                   <div className='cx-share-generated-status' data-share-copied-badge='true'>
@@ -339,6 +480,12 @@ export function SessionSharePopover({
                   </div>
                 )}
               </div>
+            )}
+
+            {manualCopyHint && generated && (
+              <p className='cx-share-manual-hint' role='status' data-share-manual-hint='true'>
+                {t('share.created.manual')}
+              </p>
             )}
 
             {showLoopbackHint && (
@@ -366,6 +513,10 @@ export function SessionSharePopover({
                 <ul className='cx-share-list' data-share-list='true'>
                   {shares.map(item => {
                     const isRevoking = revokingId === item.shareId
+                    const isRowCopied = copiedShareId === item.shareId
+                    const isRowJsonCopied = copiedJsonShareId === item.shareId
+                    const rowUrl = resolveShareRecordUrl(item, cachedUrls)
+                    const rowJsonUrl = resolveShareRecordJsonUrl(item, cachedUrls)
                     return (
                       <li key={item.shareId} className='cx-share-item' data-share-id={item.shareId}>
                         <div className='cx-share-item-meta'>
@@ -379,16 +530,54 @@ export function SessionSharePopover({
                             {item.allowLiveStream ? t('share.tag.live') : t('share.tag.static')}
                           </span>
                         </div>
-                        <button
-                          type='button'
-                          className='cx-share-revoke-btn'
-                          data-share-action='revoke'
-                          data-share-id={item.shareId}
-                          disabled={isRevoking}
-                          onClick={() => void handleRevoke(item.shareId)}
-                        >
-                          {isRevoking ? t('share.revoking') : t('share.revoke')}
-                        </button>
+                        <div className='cx-share-item-actions'>
+                          <button
+                            type='button'
+                            className='cx-share-row-icon-btn'
+                            data-share-action='copy-row'
+                            data-share-id={item.shareId}
+                            data-share-row-copied={isRowCopied ? 'true' : undefined}
+                            disabled={!rowUrl}
+                            aria-label={t('share.copy.link.aria')}
+                            title={rowUrl
+                              ? (isRowCopied ? t('share.copied') : t('share.copy.url'))
+                              : t('share.copy.legacy.unavailable')}
+                            onClick={() => {
+                              if (rowUrl) void handleCopyRowShare(item.shareId, rowUrl)
+                            }}
+                          >
+                            {isRowCopied ? <SelectedCheck /> : <CopyIcon className='cx-share-row-icon' />}
+                          </button>
+                          <button
+                            type='button'
+                            className='cx-share-row-icon-btn'
+                            data-share-action='copy-row-json'
+                            data-share-id={item.shareId}
+                            data-share-json-copied={isRowJsonCopied ? 'true' : undefined}
+                            disabled={!rowJsonUrl}
+                            aria-label={t('share.copy.json')}
+                            title={rowJsonUrl
+                              ? (isRowJsonCopied ? t('share.copied.json') : t('share.copy.json'))
+                              : t('share.copy.legacy.unavailable')}
+                            onClick={() => {
+                              if (rowJsonUrl) void handleCopyRowShareJson(item.shareId, rowJsonUrl)
+                            }}
+                          >
+                            {isRowJsonCopied ? <SelectedCheck /> : <JsonBracesIcon className='cx-share-row-icon' />}
+                          </button>
+                          <button
+                            type='button'
+                            className='cx-share-row-icon-btn cx-share-row-revoke-btn'
+                            data-share-action='revoke'
+                            data-share-id={item.shareId}
+                            disabled={isRevoking}
+                            aria-label={t('share.revoke.aria')}
+                            title={isRevoking ? t('share.revoking') : t('share.revoke.tooltip')}
+                            onClick={() => void handleRevoke(item.shareId)}
+                          >
+                            <DeleteTrashIcon className='cx-share-row-icon' />
+                          </button>
+                        </div>
                       </li>
                     )
                   })}

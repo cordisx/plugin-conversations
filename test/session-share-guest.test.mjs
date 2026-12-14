@@ -43,14 +43,22 @@ const { shareStrings } = await import('../src/locales-share.ts')
 const {
   buildGuestContinueToChatUrl,
   buildInteractiveConversationPath,
+  buildShareSessionCacheKey,
+  cacheShareUrl,
   canManageSessionShares,
   createSessionShare,
+  deriveShareJsonUrl,
   isActiveShareRecord,
   isGuestReadOnlyPrincipal,
   isLoopbackOrigin,
   listSessionShares,
+  pruneCachedShareUrlsForSession,
+  readCachedShareUrlMap,
   readSessionPrincipal,
+  removeCachedShareUrl,
   resolveGuestScopeRef,
+  resolveShareRecordJsonUrl,
+  resolveShareRecordUrl,
   revokeSessionShare,
 } = await import('../src/session-principal.ts')
 const { formatShareExpiry } = await import('../src/session-share-popover.tsx')
@@ -174,6 +182,8 @@ test('share API helpers call GET / POST / DELETE /api/shares with exact Host con
             expiresAt: '2026-12-20T08:00:00Z',
             revokedAt: null,
             allowLiveStream: true,
+            url: 'http://127.0.0.1:4310/s/existing-token',
+            jsonUrl: 'http://127.0.0.1:4310/s/existing-token.json',
           }],
           publicOrigin: 'http://127.0.0.1:4310',
         }),
@@ -210,6 +220,8 @@ test('share API helpers call GET / POST / DELETE /api/shares with exact Host con
   const listed = await listSessionShares(SESSION_REF, fakeFetch)
   assert.equal(listed.shares.length, 1)
   assert.equal(listed.shares[0].shareId, 'sh-existing')
+  assert.equal(listed.shares[0].url, 'http://127.0.0.1:4310/s/existing-token')
+  assert.equal(listed.shares[0].jsonUrl, 'http://127.0.0.1:4310/s/existing-token.json')
   assert.equal(listed.publicOrigin, 'http://127.0.0.1:4310')
 
   const created = await createSessionShare(
@@ -695,4 +707,58 @@ test('share & guest i18n keys resolve cleanly under strict ICU formatting in bot
       else globalThis.__cordisxSessionPrincipalV1 = prevPrincipal
     }
   }
+})
+
+test('share URL localStorage cache prefers server item.url, falls back cleanly, and prunes only the active session', () => {
+  const store = new Map()
+  const fakeStorage = {
+    getItem: key => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, value),
+  }
+  const keyA = buildShareSessionCacheKey({ providerId: 'openai', remoteSessionId: 'sess-A' })
+  const keyB = buildShareSessionCacheKey({ providerId: 'openai', remoteSessionId: 'sess-B' })
+
+  cacheShareUrl('sh-a1', 'http://10.37.51.228:19646/s/a1', keyA, fakeStorage, 100)
+  cacheShareUrl('sh-a2', 'http://10.37.51.228:19646/s/a2', keyA, fakeStorage, 200)
+  cacheShareUrl('sh-b1', 'http://10.37.51.228:19646/s/b1', keyB, fakeStorage, 300)
+
+  const map1 = readCachedShareUrlMap(fakeStorage)
+  assert.equal(map1['sh-a1'], 'http://10.37.51.228:19646/s/a1')
+  assert.equal(map1['sh-a2'], 'http://10.37.51.228:19646/s/a2')
+  assert.equal(map1['sh-b1'], 'http://10.37.51.228:19646/s/b1')
+
+  // Prefer server item.url when present; fall back to cache when absent
+  assert.equal(
+    resolveShareRecordUrl({ shareId: 'sh-a1', url: 'https://public.example/s/a1-server' }, map1),
+    'https://public.example/s/a1-server',
+  )
+  assert.equal(resolveShareRecordUrl({ shareId: 'sh-a2' }, map1), 'http://10.37.51.228:19646/s/a2')
+  assert.equal(resolveShareRecordUrl({ shareId: 'sh-unknown' }, map1), undefined)
+
+  // JSON URL resolution: prefer explicit item.jsonUrl, else derive `${url}.json`, else undefined
+  assert.equal(
+    resolveShareRecordJsonUrl({
+      shareId: 'sh-a1',
+      url: 'https://public.example/s/a1-server',
+      jsonUrl: 'https://public.example/s/a1-explicit.json',
+    }, map1),
+    'https://public.example/s/a1-explicit.json',
+  )
+  assert.equal(
+    resolveShareRecordJsonUrl({ shareId: 'sh-a2' }, map1),
+    'http://10.37.51.228:19646/s/a2.json',
+  )
+  assert.equal(deriveShareJsonUrl('http://10.37.51.228:19646/s/a2.json'), 'http://10.37.51.228:19646/s/a2.json')
+  assert.equal(resolveShareRecordJsonUrl({ shareId: 'sh-unknown' }, map1), undefined)
+
+  // Pruning session A removes missing sh-a2 while preserving sh-a1 AND session B's sh-b1
+  const pruned = pruneCachedShareUrlsForSession(keyA, new Set(['sh-a1']), fakeStorage)
+  assert.equal(pruned['sh-a1'], 'http://10.37.51.228:19646/s/a1')
+  assert.equal(pruned['sh-a2'], undefined)
+  assert.equal(pruned['sh-b1'], 'http://10.37.51.228:19646/s/b1')
+
+  // Revoking sh-a1 removes it immediately
+  const afterRevoke = removeCachedShareUrl('sh-a1', fakeStorage)
+  assert.equal(afterRevoke['sh-a1'], undefined)
+  assert.equal(afterRevoke['sh-b1'], 'http://10.37.51.228:19646/s/b1')
 })
