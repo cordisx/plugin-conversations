@@ -1,5 +1,5 @@
 export const settingsStrings = {
-  'settings.nav.group': ['插件设置', 'Plugin settings'],
+  'settings.nav.group': ['界面', 'Interface'],
   'settings.page.title': ['对话界面', 'Conversations UI'],
   'settings.page.description': [
     '配置输入框状态栏默认状态、指标布局及对话界面偏好，修改实时生效。',

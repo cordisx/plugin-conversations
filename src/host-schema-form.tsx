@@ -1,6 +1,7 @@
 import type { SchemaFormSnapshotV1 } from '@cordisx/protocol/schema-form/v1'
-import type { ReactElement } from 'cordisx/react'
+import type { ComponentType, ReactElement } from 'cordisx/react'
 import * as cordisxUi from 'cordisx/ui'
+import type { ButtonProps, EmptyStateProps, SelectProps, StatusBadgeProps } from 'cordisx/ui'
 
 export type { SchemaFormSnapshotV1 }
 
@@ -91,6 +92,26 @@ export function resolveDeclarativeSchemaForm(
     && (candidate as DeclarativeSchemaFormComponent).supportsDeclarativeFields === true
   ) {
     return candidate as DeclarativeSchemaFormComponent
+  }
+  return undefined
+}
+
+export interface SettingsHostUiPrimitives {
+  readonly Button?: ComponentType<ButtonProps>
+  readonly Select?: ComponentType<SelectProps>
+  readonly StatusBadge?: ComponentType<StatusBadgeProps>
+  readonly EmptyState?: ComponentType<EmptyStateProps>
+}
+
+export function resolveSettingsHostUiComponent<P>(
+  override: ComponentType<P> | undefined,
+  key: 'Button' | 'Select' | 'StatusBadge' | 'EmptyState',
+  uiModule: Record<string, unknown> = cordisxUi,
+): ComponentType<P> | undefined {
+  if (typeof override === 'function') return override
+  const candidate = Reflect.get(uiModule, key)
+  if (typeof candidate === 'function' && candidate.name !== 'UnavailableHostComponent') {
+    return candidate as ComponentType<P>
   }
   return undefined
 }

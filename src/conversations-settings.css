@@ -4,6 +4,8 @@
   gap: 1.35rem;
   width: 100%;
   min-width: 0;
+  max-width: var(--cx-settings-max-width, 1000px);
+  margin-inline: auto;
   color: var(--cx-text);
 }
 
@@ -71,7 +73,6 @@
 .cx-settings-grid {
   display: grid;
   min-width: 0;
-  overflow: clip;
   border: 1px solid var(--cx-border);
   border-radius: 12px;
   background: color-mix(
@@ -146,6 +147,10 @@
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.cx-settings-zone-select {
+  min-width: 112px;
 }
 
 .cx-settings-zone-group {
@@ -252,18 +257,17 @@
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  width: 38px;
+  width: 40px;
   height: 22px;
-  padding: 2px;
-  border: 1px solid var(--cx-border);
+  padding: 3px;
+  border: 0;
   border-radius: 999px;
-  background: var(--cx-surface);
+  background: color-mix(in srgb, var(--cx-text) 22%, var(--cx-surface));
   cursor: pointer;
-  transition: background-color 0.16s ease, border-color 0.16s ease;
+  transition: background-color 0.16s ease;
 }
 
 .cx-settings-switch[aria-checked="true"] {
-  border-color: var(--cx-primary, #3b82f6);
   background: var(--cx-primary, #3b82f6);
 }
 
@@ -282,14 +286,14 @@
   width: 16px;
   height: 16px;
   border-radius: 999px;
-  background: var(--cx-text);
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 24%);
   transform: translateX(0);
-  transition: transform 0.16s ease, background-color 0.16s ease;
+  transition: transform 0.16s ease;
 }
 
 .cx-settings-switch[aria-checked="true"] .cx-settings-switch-thumb {
-  background: #fff;
-  transform: translateX(16px);
+  transform: translateX(18px);
 }
 
 .cx-settings-empty,

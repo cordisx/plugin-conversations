@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 import React from 'react'
@@ -230,6 +231,7 @@ test('ConversationsSettingsPage renders zh-CN & en with 0 missing keys, built-in
       )
       assert.ok(html.includes('data-testid="reset-dock-layout-btn"'))
       assert.ok(html.includes('data-testid="toggle-show-session-timeline"'))
+      assert.ok(html.includes('class="cx-settings-page cxr-settings-column"'))
       assert.ok(html.includes('data-schema-form-mode="fallback"'))
     }
 
@@ -318,6 +320,7 @@ test('ConversationsSettingsPage delegates all 6 standard fields to Host declarat
       )
 
       assert.ok(!html.includes('[['), `raw i18n key leaked in locale ${expectedLocale}: ${html}`)
+      assert.ok(html.includes('class="cx-settings-page cxr-settings-column"'))
       assert.ok(html.includes('data-schema-form-mode="host"'))
       assert.ok(html.includes('data-testid="mock-host-schema-form"'))
       assert.ok(html.includes('data-testid="dock-items-list"'))
@@ -354,6 +357,10 @@ test('ConversationsSettingsPage delegates all 6 standard fields to Host declarat
           'conversation-layout',
         ],
       )
+      // Per-field prefix icons must be omitted so SchemaForm rows remain uncluttered.
+      for (const field of props.fields) {
+        assert.equal(field.icon, undefined, `unexpected decorative icon on field ${field.key}`)
+      }
       // Per-field disabled: org fields disabled when documents is absent; local fields remain enabled.
       const byKey = new Map(props.fields.map(field => [field.key, field]))
       assert.equal(byKey.get('defaultTopCollapsed')?.disabled, undefined)
@@ -416,6 +423,107 @@ test('ConversationsSettingsPage delegates all 6 standard fields to Host declarat
     assert.equal(persistedLayout.defaultTopCollapsed, false)
     assert.equal(persistedLayout.defaultBottomCollapsed, true)
     assert.equal(readConversationsUiPreferences(storage).showSessionTimeline, false)
+  } finally {
+    if (prevStorage === undefined) {
+      delete globalThis.localStorage
+    } else {
+      Object.defineProperty(globalThis, 'localStorage', { value: prevStorage, configurable: true })
+    }
+  }
+})
+
+test('ConversationsSettingsPage delegates dock controls to Host cordisx/ui primitives and matches unified 1000px width', async () => {
+  const storage = makeMemoryStorage()
+  const prevStorage = globalThis.localStorage
+  Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true })
+
+  try {
+    const capturedButtons = []
+    const capturedSelects = []
+    const capturedBadges = []
+
+    const MockButton = props => {
+      capturedButtons.push(props)
+      return React.createElement('button', {
+        type: 'button',
+        'data-host-ui': 'Button',
+        'data-variant': props.variant,
+        'data-testid': props['data-testid'],
+      }, props.children)
+    }
+    const MockSelect = props => {
+      capturedSelects.push(props)
+      return React.createElement('div', {
+        'data-host-ui': 'Select',
+        'data-density': props.density,
+        'data-value': props.value,
+      })
+    }
+    const MockStatusBadge = props => {
+      capturedBadges.push(props)
+      return React.createElement('span', {
+        'data-host-ui': 'StatusBadge',
+        'data-tone': props.tone,
+      }, props.children)
+    }
+
+    const registry = createComposerStatusBarRegistry({
+      initialItems: [
+        ...BUILTIN_COMPOSER_STATUS_ITEMS,
+        {
+          id: 'plugin:git-branch',
+          label: 'Git branch',
+          defaultZone: 'bottom-left',
+          defaultOrder: 30,
+          render: () => null,
+        },
+      ],
+    })
+
+    const html = renderToStaticMarkup(
+      React.createElement(ConversationsSettingsPage, {
+        t: makeTranslator(0),
+        registry,
+        uiPrimitives: {
+          Button: MockButton,
+          Select: MockSelect,
+          StatusBadge: MockStatusBadge,
+        },
+      }),
+    )
+
+    assert.ok(html.includes('data-host-ui="Button" data-variant="secondary" data-testid="reset-dock-layout-btn"'))
+    assert.ok(html.includes('data-host-ui="StatusBadge" data-tone="info"'))
+    assert.equal(capturedButtons.length, 1)
+    assert.equal(capturedBadges.length, 1)
+    assert.equal(capturedSelects.length, 7)
+    for (const selectProps of capturedSelects) {
+      assert.equal(selectProps.density, 'compact')
+      assert.equal(selectProps.options.length, 4)
+    }
+
+    // Invoking Host Select onChange persists the new dock zone cleanly.
+    const runtimeSelect = capturedSelects.find(props => props['aria-label']?.includes('运行时'))
+    assert.ok(runtimeSelect)
+    runtimeSelect.onChange('top-left')
+    const descriptors = [
+      ...BUILTIN_COMPOSER_STATUS_ITEMS.map(item => ({
+        id: item.id,
+        defaultZone: item.defaultZone,
+        defaultOrder: item.defaultOrder ?? 100,
+      })),
+      { id: 'workspace', defaultZone: 'bottom-left', defaultOrder: 10 },
+      { id: 'runtime', defaultZone: 'bottom-right', defaultOrder: 10 },
+      { id: 'plugin:git-branch', defaultZone: 'bottom-left', defaultOrder: 30 },
+    ]
+    const persisted = readPersistedStatusLayout(storage)
+    assert.equal(reconcileStatusLayout(descriptors, persisted).zoneById.get('runtime'), 'top-left')
+
+    // CSS contract: unified 1000px settings column with no horizontal double-padding and no overflow: clip on Select rows.
+    const css = await readFile(new URL('../src/conversations-settings.css', import.meta.url), 'utf8')
+    assert.ok(css.includes('max-width: var(--cx-settings-max-width, 1000px);'))
+    const gridRule = css.match(/\.cx-settings-grid\s*\{[^}]*\}/u)?.[0] ?? ''
+    assert.equal(gridRule.includes('overflow: clip'), false)
   } finally {
     if (prevStorage === undefined) {
       delete globalThis.localStorage

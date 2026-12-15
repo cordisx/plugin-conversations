@@ -76,10 +76,40 @@ test('registers a Manager destination alongside the native chat route with seria
       && options.group === 'after-settings'
       && item.route.id === 'conversations-settings'
       && item.placement === 'settings'
-      && item.settingsGroup?.key === 'settings.nav.group'
+      && item.settingsGroup === 'interface'
     ),
   )
   assert.ok(routes.some(route => route.id === 'chat' && route.outlet === 'main'))
+
+  // Intermediate Hosts (<= 1.2.0) accept `placement: 'settings'` but require `CordisXLocalizedText` on `settingsGroup`.
+  const localizedGroupHostSlots = []
+  assert.doesNotThrow(() => {
+    apply({
+      i18n: { define() {} },
+      pages: { register() {} },
+      routes: { register() {} },
+      slots: {
+        register(options, item) {
+          if (
+            options.name === 'manager.settings.navigation-items'
+            && typeof item.settingsGroup === 'string'
+          ) {
+            throw new Error('manager settings navigation item settingsGroup must be localized text')
+          }
+          localizedGroupHostSlots.push({ options, item })
+        },
+      },
+    })
+  })
+  assert.ok(
+    localizedGroupHostSlots.some(({ options, item }) =>
+      options.name === 'manager.settings.navigation-items'
+      && item.route.id === 'conversations-settings'
+      && item.placement === 'settings'
+      && item.settingsGroup?.key === 'settings.nav.group'
+      && item.settingsGroup?.fallback === 'Interface'
+    ),
+  )
 
   // Older Hosts strictly reject unknown `placement` / `settingsGroup` keys on `manager.settings.navigation-items`.
   const legacyHostSlots = []
