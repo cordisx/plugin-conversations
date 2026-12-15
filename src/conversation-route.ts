@@ -91,6 +91,15 @@ export function transitionRouteViewState(
   }
 }
 
+export function shouldDefaultToCreatePane(input: {
+  readonly creating: boolean
+  readonly selected: Ref | undefined
+  readonly unavailable: boolean
+  readonly canCreate: boolean
+}): boolean {
+  return input.creating || (!input.selected && !input.unavailable && input.canCreate)
+}
+
 export function shouldApplyStartupRestore(input: {
   readonly live: boolean
   readonly userInteracted: boolean

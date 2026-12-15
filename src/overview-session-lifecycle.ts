@@ -25,11 +25,18 @@ import type { Copy } from './locales.js'
 import { readNativeSessionMetadata } from './native-session-metadata.js'
 import {
   createGroup,
+  deleteGroup,
   hasNativeBucketMetadata,
+  moveSession,
+  moveSessionByDelta,
   type OrganizationState,
+  renameGroup,
+  setAllSectionsCollapsed,
+  setGroupMode,
   setSessionCustomTitle,
   setSessionGroup,
   setSessionTags,
+  toggleSectionCollapsed,
   toggleSessionPin,
 } from './organization.js'
 import type { OrganizationStore } from './organization-store.js'
@@ -133,6 +140,13 @@ export function useOverviewSessionLifecycle({
     if (outcome.action === 'archive') {
       setSessions(old => old.filter(row => !same(row.ref, updated.ref)))
       setSearchHits(old => old.filter(row => !same(row.ref, updated.ref)))
+      if (selected && same(selected, updated.ref)) {
+        if (navigateTo({ kind: 'list' })) return outcome
+        select(undefined)
+        persistViewState({ selectedSession: null, activeView: null })
+        setMobileList(true)
+        return outcome
+      }
     } else {
       setSessions(old => [updated, ...old.filter(row => !same(row.ref, updated.ref))])
       setSearchHits(old =>
@@ -293,5 +307,49 @@ export function buildOverviewChatOrgHandlers(input: {
         return created.group ? setSessionGroup(created.state, ref, created.group.id, hasNative) : created.state
       }),
     onSetSessionTags: (ref: Ref, tags: readonly string[]) => input.mutateOrg(state => setSessionTags(state, ref, tags)),
+  }
+}
+
+export function buildOverviewListOrgHandlers(input: {
+  readonly findSessionSummary: (ref: Ref) => CordisXSessionSummary | undefined
+  readonly getInheritedPinnedHeadKeys: () => ReadonlySet<string>
+  readonly getInheritedGroupHeadKeys: () => ReadonlySet<string>
+  readonly mutateOrg: (edit: (state: OrganizationState) => OrganizationState) => void
+}) {
+  return {
+    onSetSessionCustomTitle: (ref: Ref, title: string) =>
+      input.mutateOrg(state => setSessionCustomTitle(state, ref, title)),
+    onGroupModeChange: (mode: OrganizationState['groupMode']) => input.mutateOrg(state => setGroupMode(state, mode)),
+    onCreateGroup: (name: string) => input.mutateOrg(state => createGroup(state, name).state),
+    onCreateGroupAndMove: (name: string, ref: Ref) =>
+      input.mutateOrg(state => {
+        const created = createGroup(state, name)
+        const matched = input.findSessionSummary(ref)
+        const hasNative = matched ? hasNativeBucketMetadata(matched) : false
+        return created.group ? setSessionGroup(created.state, ref, created.group.id, hasNative) : created.state
+      }),
+    onRenameGroup: (groupId: string, name: string) => input.mutateOrg(state => renameGroup(state, groupId, name)),
+    onDeleteGroup: (groupId: string) => input.mutateOrg(state => deleteGroup(state, groupId)),
+    onToggleSectionCollapsed: (sectionId: string) => input.mutateOrg(state => toggleSectionCollapsed(state, sectionId)),
+    onSetAllSectionsCollapsed: (ids: readonly string[], collapsed: boolean) =>
+      input.mutateOrg(state => setAllSectionsCollapsed(state, ids, collapsed)),
+    onTogglePin: (ref: Ref, nativePinned: boolean) =>
+      input.mutateOrg(state =>
+        toggleSessionPin(state, ref, nativePinned || input.getInheritedPinnedHeadKeys().has(key(ref)))
+      ),
+    onSetSessionGroup: (ref: Ref, groupId: string | null, hasNativeBucket: boolean) =>
+      input.mutateOrg(state =>
+        setSessionGroup(
+          state,
+          ref,
+          groupId,
+          hasNativeBucket || input.getInheritedGroupHeadKeys().has(key(ref)),
+        )
+      ),
+    onSetSessionTags: (ref: Ref, tags: readonly string[]) => input.mutateOrg(state => setSessionTags(state, ref, tags)),
+    onMoveSession: (move: Omit<Parameters<typeof moveSession>[1], 'mode'>) =>
+      input.mutateOrg(state => moveSession(state, { ...move, mode: state.groupMode })),
+    onMoveSessionByDelta: (move: Parameters<typeof moveSessionByDelta>[1]) =>
+      input.mutateOrg(state => moveSessionByDelta(state, move)),
   }
 }

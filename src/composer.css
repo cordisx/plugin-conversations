@@ -83,6 +83,9 @@
   box-shadow: 0 2px 10px
     color-mix(in srgb, var(--cx-shadow, #000) 12%, transparent);
 }
+.cx-composer-file-input {
+  display: none;
+}
 .cx-composer-textarea {
   width: 100%;
   min-height: 2.25rem;

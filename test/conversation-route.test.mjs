@@ -168,6 +168,36 @@ test('startup restore guard never overwrites user navigation or same-page route 
   )
 })
 
+test('shouldDefaultToCreatePane lands on New Conversation whenever no valid thread is selected and creation is allowed', async () => {
+  const { shouldDefaultToCreatePane } = await loadConversationRoute()
+  const active = { providerId: 'codex', remoteSessionId: 's-1' }
+
+  // Initial visit / list route / after archiving or deleting the open thread
+  assert.equal(
+    shouldDefaultToCreatePane({ creating: false, selected: undefined, unavailable: false, canCreate: true }),
+    true,
+  )
+  // Explicit create route always shows create pane
+  assert.equal(
+    shouldDefaultToCreatePane({ creating: true, selected: active, unavailable: false, canCreate: true }),
+    true,
+  )
+  // Explicit thread route / clicked thread shows ChatPane
+  assert.equal(
+    shouldDefaultToCreatePane({ creating: false, selected: active, unavailable: false, canCreate: true }),
+    false,
+  )
+  // Disconnected or read-only without tasks.create falls back to OverviewEmptyPane
+  assert.equal(
+    shouldDefaultToCreatePane({ creating: false, selected: undefined, unavailable: true, canCreate: true }),
+    false,
+  )
+  assert.equal(
+    shouldDefaultToCreatePane({ creating: false, selected: undefined, unavailable: false, canCreate: false }),
+    false,
+  )
+})
+
 test('plugin opts into same-page/v1 route updates without remounting list or reopening documents on route change', async () => {
   const pluginSource = await readFile(new URL('../src/plugin-conversations.tsx', import.meta.url), 'utf8')
   const overviewSource = await readFile(new URL('../src/overview-page.tsx', import.meta.url), 'utf8')

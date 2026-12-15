@@ -857,8 +857,9 @@ export function ChatPane(
                                 ref={composerFiles.inputRef}
                                 type='file'
                                 multiple
+                                hidden
                                 accept={composerFiles.capability.acceptAttr}
-                                className='cx-visually-hidden'
+                                className='cx-composer-file-input'
                                 tabIndex={-1}
                                 aria-hidden='true'
                                 onChange={composerFiles.handleFileInputChange}

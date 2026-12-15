@@ -157,13 +157,17 @@ export function useOverviewStartup({
         }
         const fetched = await refreshCatalog()
         if (!liveRef.current) return
-        if (latestRef.current.route?.view.kind === 'create' || (persistedView === 'create' && canRestore())) {
+        const hydrateDefaultCwd = () => {
           const inheritedCwd = pickInitialLocalCwd(
             fetched?.sessions ?? [],
             persisted,
             latestRef.current.runtimeTargets,
           )
           if (inheritedCwd) setCwd(current => current.trim() ? current : inheritedCwd)
+        }
+        const routeKind = latestRef.current.route?.view.kind
+        if (routeKind === 'create' || routeKind === 'list' || (persistedView === 'create' && canRestore())) {
+          hydrateDefaultCwd()
           return
         }
         if (!canRestore()) return
@@ -183,10 +187,13 @@ export function useOverviewStartup({
             select(resolution.session)
             createMode(false)
             setMobileList(false)
-          } else if (resolution.clearPersisted) {
+            return
+          }
+          if (resolution.clearPersisted) {
             persistViewState({ selectedSession: null, activeView: null })
           }
         }
+        if (!latestRef.current.route) hydrateDefaultCwd()
       } catch (e) {
         if (liveRef.current) setError(diagnostic(e, t))
       }
