@@ -73,6 +73,7 @@ import {
   ensureDefaultConversationPaneProviders,
 } from ${p('src/conversation-pane-contract.ts')}
 import { applyReviewCommentToComposer } from ${p('src/conversation-pane-review.ts')}
+import { notifyCreatedConversationHandoff } from ${p('src/conversation-pane-state.ts')}
 import { useRightPaneDock } from ${p('src/use-right-pane-dock.ts')}
 import { BUILTIN_CONVERSATION_PANE_PROVIDERS } from ${p('src/side-conversation-pane.tsx')}
 import { addQuoteChip } from ${p('src/quote-attachment.ts')}
@@ -199,12 +200,52 @@ ensureDefaultConversationPaneProviders(BUILTIN_CONVERSATION_PANE_PROVIDERS, regi
 attachGlobalConversationPaneBridge(registry)
 
 function MockBrowserCdpPane({ ctx }) {
+  const initialUrl = typeof ctx.pane.params?.url === 'string' && ctx.pane.params.url
+    ? ctx.pane.params.url
+    : 'https://localhost:3100/manager/settings'
+  const initialMode = typeof ctx.pane.params?.mode === 'string' && ctx.pane.params.mode
+    ? ctx.pane.params.mode
+    : 'inspect'
+  const [urlInput, setUrlInput] = useState(initialUrl)
+  const [mode, setMode] = useState(initialMode)
   const [note, setNote] = useState('请把工具栏操作按钮统一为 8px 圆角并保持单色对比度')
   const [counter, setCounter] = useState(0)
+
+  const commitNavigation = (nextUrl, nextMode = mode) => {
+    setUrlInput(nextUrl)
+    setMode(nextMode)
+    ctx.updatePane({
+      params: {
+        url: nextUrl,
+        mode: nextMode,
+        profileId: ctx.pane.params?.profileId ?? 'work',
+      },
+    })
+  }
+
   return (
-    <div className='demo-browser-pane' data-demo-browser-pane='true'>
+    <div
+      className='demo-browser-pane'
+      data-demo-browser-pane='true'
+      data-browser-url={urlInput}
+      data-browser-mode={mode}
+    >
       <div className='demo-browser-bar'>
-        <span className='demo-browser-url'>https://localhost:3100/manager/settings</span>
+        <input
+          type='text'
+          className='demo-browser-url'
+          data-browser-url-input='true'
+          value={urlInput}
+          onChange={e => commitNavigation(e.target.value, mode)}
+        />
+        <button
+          type='button'
+          className='demo-browser-state-btn'
+          data-browser-mode-toggle='true'
+          onClick={() => commitNavigation(urlInput, mode === 'inspect' ? 'annotate' : 'inspect')}
+        >
+          {mode}
+        </button>
         <span className='demo-browser-node'>MacBook-Pro · CDP</span>
       </div>
       <div className='demo-browser-canvas'>
@@ -240,7 +281,7 @@ function MockBrowserCdpPane({ ctx }) {
                   void ctx.submitReviewComment({
                     paneType: 'browser-cdp',
                     paneTitle: ctx.pane.title,
-                    sourceUrl: 'https://localhost:3100/manager/settings',
+                    sourceUrl: urlInput,
                     targetNodeId: 'macbook-pro',
                     targetLabel: 'button.primary',
                     selector: 'header .cx-toolbar-actions > button.primary',
@@ -262,19 +303,37 @@ function MockBrowserCdpPane({ ctx }) {
   )
 }
 
+const searchParams = new URLSearchParams(window.location.search)
+const delayBrowserMs = Number(searchParams.get('delayBrowserMs') || '0')
+const omitBrowser = searchParams.get('omitBrowser') === '1'
+const graceMsParam = searchParams.has('graceMs') ? Number(searchParams.get('graceMs')) : undefined
+const initialConvParam = searchParams.get('conv')
+
+const registerBrowserCdpNow = () =>
+  globalThis.__CORDISX_CONVERSATION_PANE_REGISTRY_V1__.register({
+    type: 'browser-cdp',
+    title: 'CDP 浏览器',
+    description: '通过 Chrome DevTools Protocol 实时查看页面并进行 DOM 批注。',
+    icon: 'browser',
+    group: 'browser',
+    order: 20,
+    keepAlive: true,
+    supportsRemoteNode: true,
+    supportsReviewComments: true,
+    defaultParams: { url: 'https://localhost:3100/manager/settings', profileId: 'work', mode: 'inspect' },
+    render: ctx => <MockBrowserCdpPane ctx={ctx} />,
+  })
+
 // Register mock third-party external plugins through the global runtime hook!
-globalThis.__CORDISX_CONVERSATION_PANE_REGISTRY_V1__.register({
-  type: 'browser-cdp',
-  title: 'CDP 浏览器',
-  description: '通过 Chrome DevTools Protocol 实时查看页面并进行 DOM 批注。',
-  icon: 'browser',
-  group: 'browser',
-  order: 20,
-  keepAlive: true,
-  supportsRemoteNode: true,
-  supportsReviewComments: true,
-  render: ctx => <MockBrowserCdpPane ctx={ctx} />,
-})
+if (!omitBrowser) {
+  if (delayBrowserMs > 0) {
+    setTimeout(() => {
+      registerBrowserCdpNow()
+    }, delayBrowserMs)
+  } else {
+    registerBrowserCdpNow()
+  }
+}
 
 globalThis.__CORDISX_CONVERSATION_PANE_REGISTRY_V1__.register({
   type: 'terminal',
@@ -294,7 +353,9 @@ globalThis.__CORDISX_CONVERSATION_PANE_REGISTRY_V1__.register({
 })
 
 function DemoApp() {
-  const [activeConvKey, setActiveConvKey] = useState('codex:conv-main')
+  const [activeConvKey, setActiveConvKey] = useState(
+    initialConvParam === 'draft' ? null : (initialConvParam || 'codex:conv-main'),
+  )
   const [draftText, setDraftText] = useState('')
   const draftRef = useRef('')
   draftRef.current = draftText
@@ -319,6 +380,9 @@ function DemoApp() {
     activeConversationId: activeConvKey,
     narrow: false,
     registry,
+    ...(typeof graceMsParam === 'number' && Number.isFinite(graceMsParam)
+      ? { providerHydrationGraceMs: graceMsParam }
+      : {}),
   })
 
   const activeSession = DEMO_SESSIONS.find(s => s.ref.providerId + ':' + s.ref.remoteSessionId === activeConvKey) ?? DEMO_SESSIONS[0]
@@ -380,11 +444,26 @@ function DemoApp() {
 
   window.__RIGHT_DOCK_DEMO__ = {
     switchConversation: key => setActiveConvKey(key),
+    enterDraftMode: () => setActiveConvKey(null),
+    submitDraftAsConversation: newConvKey => {
+      notifyCreatedConversationHandoff('demo-host', newConvKey)
+      setActiveConvKey(newConvKey)
+    },
+    registerBrowserCdpNow,
     getState: () => ({
       activeConvKey,
       dockOpen: dock.open,
       dockWidth: dock.widthPx,
+      awaitingProviders: Boolean(dock.awaitingProviders),
       visiblePaneIds: dock.visiblePanes.map(p => p.paneId),
+      visiblePanes: dock.visiblePanes.map(p => ({
+        paneId: p.paneId,
+        type: p.type,
+        title: p.title,
+        scope: p.scope,
+        conversationId: p.conversationId ?? null,
+        params: p.params,
+      })),
       activePaneId: dock.activePaneId,
       draftText: draftRef.current,
       quoteCount: quotesRef.current.length,

@@ -13,16 +13,22 @@ import {
   type ConversationPaneDockState,
   type DockStorageLike,
   getVisiblePanesForConversation,
+  migrateDraftPanesToConversation,
   openPaneTab,
   readPersistedRightDockState,
   resolveActivePaneId,
+  resolveRightDockOpen,
   selectPaneTab,
   setRightDockOpen,
   setRightDockWidth,
+  subscribeCreatedConversationHandoff,
   togglePanePinScope,
+  touchConversationDock,
   updatePaneTab,
   writePersistedRightDockState,
 } from './conversation-pane-state.js'
+import { emitPaneObservabilityEvent } from './pane-observability-telemetry.js'
+import { DEFAULT_PLUGIN_HYDRATION_GRACE_MS, HOST_PLUGINS_SETTLED_EVENT } from './plugin-renderer-pending.js'
 
 export type RightPaneDockController = {
   readonly providers: readonly ConversationPaneProvider[]
@@ -32,6 +38,7 @@ export type RightPaneDockController = {
   readonly activePaneId: string | null
   readonly open: boolean
   readonly widthPx: number
+  readonly awaitingProviders?: boolean
   readonly openProvider: (
     type: string,
     options?: {
@@ -48,6 +55,12 @@ export type RightPaneDockController = {
   readonly setOpen: (open: boolean) => void
   readonly toggleOpen: () => void
   readonly setWidth: (widthPx: number, containerWidthPx?: number) => void
+  readonly migrateDraftPanes?: (targetConversationId: string) => void
+}
+
+function readPaneUrl(pane: ConversationPaneInstance | undefined): string | undefined {
+  const url = pane?.params?.url
+  return typeof url === 'string' && url.trim() ? url.trim() : undefined
 }
 
 export function useRightPaneDock(input: {
@@ -56,13 +69,19 @@ export function useRightPaneDock(input: {
   readonly narrow: boolean
   readonly registry?: ConversationsPaneRegistryService
   readonly storage?: DockStorageLike
+  readonly providerHydrationGraceMs?: number
 }): RightPaneDockController {
   const registry = input.registry ?? getDefaultConversationPaneRegistry()
   const storageKey = useMemo(() => buildRightDockStorageKey(input.hostId), [input.hostId])
+  const graceMs = Math.max(0, Math.min(input.providerHydrationGraceMs ?? DEFAULT_PLUGIN_HYDRATION_GRACE_MS, 15_000))
+
   const [providers, setProviders] = useState<readonly ConversationPaneProvider[]>(() => registry.list())
   const [state, setState] = useState<ConversationPaneDockState>(() =>
     readPersistedRightDockState(storageKey, input.storage)
   )
+  const [narrowCollapsed, setNarrowCollapsed] = useState(input.narrow)
+  const [startupGraceActive, setStartupGraceActive] = useState(() => graceMs > 0)
+
   const prevStorageKeyRef = useRef(storageKey)
   const prevNarrowRef = useRef(input.narrow)
   const activeConversationIdRef = useRef(input.activeConversationId)
@@ -76,15 +95,39 @@ export function useRightPaneDock(input: {
   }, [registry])
 
   useEffect(() => {
+    if (graceMs <= 0) {
+      setStartupGraceActive(false)
+      return
+    }
+    setStartupGraceActive(true)
+    const timer = setTimeout(() => {
+      setStartupGraceActive(false)
+    }, graceMs)
+    const onSettled = () => setStartupGraceActive(false)
+    if (typeof globalThis.addEventListener === 'function') {
+      globalThis.addEventListener(HOST_PLUGINS_SETTLED_EVENT, onSettled)
+    }
+    return () => {
+      clearTimeout(timer)
+      if (typeof globalThis.removeEventListener === 'function') {
+        globalThis.removeEventListener(HOST_PLUGINS_SETTLED_EVENT, onSettled)
+      }
+    }
+  }, [graceMs, storageKey])
+
+  useEffect(() => {
     if (prevStorageKeyRef.current === storageKey) return
     prevStorageKeyRef.current = storageKey
     setState(readPersistedRightDockState(storageKey, input.storage))
   }, [storageKey, input.storage])
 
-  // Gracefully collapse the right dock when entering narrow/mobile viewport mode.
+  // Gracefully collapse the right dock visually when entering narrow/mobile viewport mode
+  // without clobbering the user's persisted per-conversation open state.
   useEffect(() => {
     if (!prevNarrowRef.current && input.narrow) {
-      setState(current => setRightDockOpen(current, false))
+      setNarrowCollapsed(true)
+    } else if (prevNarrowRef.current && !input.narrow) {
+      setNarrowCollapsed(false)
     }
     prevNarrowRef.current = input.narrow
   }, [input.narrow])
@@ -102,6 +145,12 @@ export function useRightPaneDock(input: {
     [storageKey, input.storage],
   )
 
+  // Keep recently visited conversations fresh in LRU without creating entries for unused chats.
+  useEffect(() => {
+    if (!input.activeConversationId) return
+    updateAndPersist(current => touchConversationDock(current, input.activeConversationId))
+  }, [input.activeConversationId, updateAndPersist])
+
   const providerByType = useMemo(() => {
     const map = new Map<string, ConversationPaneProvider>()
     for (const provider of providers) map.set(provider.type, provider)
@@ -118,6 +167,18 @@ export function useRightPaneDock(input: {
     [state, input.activeConversationId],
   )
 
+  const resolvedOpen = useMemo(
+    () => resolveRightDockOpen(state, input.activeConversationId),
+    [state, input.activeConversationId],
+  )
+  const open = input.narrow && narrowCollapsed ? false : resolvedOpen
+
+  const hasMissingVisibleProvider = useMemo(
+    () => visiblePanes.some(pane => !providerByType.has(pane.type)),
+    [visiblePanes, providerByType],
+  )
+  const awaitingProviders = startupGraceActive && hasMissingVisibleProvider
+
   const openProvider = useCallback(
     (
       type: string,
@@ -130,16 +191,30 @@ export function useRightPaneDock(input: {
     ): ConversationPaneInstance | undefined => {
       const provider = registry.get(type)
       if (!provider) return undefined
+      setNarrowCollapsed(false)
       let created: ConversationPaneInstance | undefined
+      const convId = activeConversationIdRef.current
       updateAndPersist(current => {
         const result = openPaneTab(current, {
           provider,
-          activeConversationId: activeConversationIdRef.current,
+          activeConversationId: convId,
           ...options,
         })
         created = result.pane
         return result.state
       })
+      if (created) {
+        emitPaneObservabilityEvent({
+          conversationId: convId,
+          paneId: created.paneId,
+          paneType: created.type,
+          ...(created.targetNodeId ? { targetNodeId: created.targetNodeId } : {}),
+          action: 'pane.open',
+          summary: `Opened right pane: ${created.title}`,
+          ...(readPaneUrl(created) ? { url: readPaneUrl(created) } : {}),
+          metadata: { scope: created.scope, title: created.title },
+        })
+      }
       return created
     },
     [registry, updateAndPersist],
@@ -147,7 +222,25 @@ export function useRightPaneDock(input: {
 
   const selectPane = useCallback(
     (paneId: string) => {
-      updateAndPersist(current => selectPaneTab(current, paneId, activeConversationIdRef.current))
+      setNarrowCollapsed(false)
+      const convId = activeConversationIdRef.current
+      let selected: ConversationPaneInstance | undefined
+      updateAndPersist(current => {
+        selected = current.panes.find(pane => pane.paneId === paneId)
+        return selectPaneTab(current, paneId, convId)
+      })
+      if (selected) {
+        emitPaneObservabilityEvent({
+          conversationId: convId,
+          paneId: selected.paneId,
+          paneType: selected.type,
+          ...(selected.targetNodeId ? { targetNodeId: selected.targetNodeId } : {}),
+          action: 'pane.select',
+          summary: `Switched to right pane: ${selected.title}`,
+          ...(readPaneUrl(selected) ? { url: readPaneUrl(selected) } : {}),
+          metadata: { scope: selected.scope, title: selected.title },
+        })
+      }
     },
     [updateAndPersist],
   )
@@ -161,7 +254,24 @@ export function useRightPaneDock(input: {
 
   const closePane = useCallback(
     (paneId: string) => {
-      updateAndPersist(current => closePaneTab(current, paneId, activeConversationIdRef.current))
+      const convId = activeConversationIdRef.current
+      let closed: ConversationPaneInstance | undefined
+      updateAndPersist(current => {
+        closed = current.panes.find(pane => pane.paneId === paneId)
+        return closePaneTab(current, paneId, convId)
+      })
+      if (closed) {
+        emitPaneObservabilityEvent({
+          conversationId: convId,
+          paneId: closed.paneId,
+          paneType: closed.type,
+          ...(closed.targetNodeId ? { targetNodeId: closed.targetNodeId } : {}),
+          action: 'pane.close',
+          summary: `Closed right pane: ${closed.title}`,
+          ...(readPaneUrl(closed) ? { url: readPaneUrl(closed) } : {}),
+          metadata: { scope: closed.scope, title: closed.title },
+        })
+      }
     },
     [updateAndPersist],
   )
@@ -174,15 +284,25 @@ export function useRightPaneDock(input: {
   )
 
   const setOpen = useCallback(
-    (open: boolean) => {
-      updateAndPersist(current => setRightDockOpen(current, open))
+    (nextOpen: boolean) => {
+      if (nextOpen) setNarrowCollapsed(false)
+      updateAndPersist(current => setRightDockOpen(current, nextOpen, activeConversationIdRef.current))
     },
     [updateAndPersist],
   )
 
   const toggleOpen = useCallback(() => {
-    updateAndPersist(current => setRightDockOpen(current, !current.open))
-  }, [updateAndPersist])
+    const convId = activeConversationIdRef.current
+    if (input.narrow && narrowCollapsed) {
+      setNarrowCollapsed(false)
+      updateAndPersist(current => setRightDockOpen(current, true, convId))
+      return
+    }
+    updateAndPersist(current => {
+      const currentlyOpen = resolveRightDockOpen(current, convId)
+      return setRightDockOpen(current, !currentlyOpen, convId)
+    })
+  }, [input.narrow, narrowCollapsed, updateAndPersist])
 
   const setWidth = useCallback(
     (widthPx: number, containerWidthPx?: number) => {
@@ -191,14 +311,27 @@ export function useRightPaneDock(input: {
     [updateAndPersist],
   )
 
+  const migrateDraftPanes = useCallback(
+    (targetConversationId: string) => {
+      updateAndPersist(current => migrateDraftPanesToConversation(current, targetConversationId))
+    },
+    [updateAndPersist],
+  )
+
+  useEffect(
+    () => subscribeCreatedConversationHandoff(input.hostId, targetId => migrateDraftPanes(targetId)),
+    [input.hostId, migrateDraftPanes],
+  )
+
   return {
     providers,
     providerByType,
     state,
     visiblePanes,
     activePaneId,
-    open: state.open,
+    open,
     widthPx: state.widthPx,
+    awaitingProviders,
     openProvider,
     selectPane,
     updatePane,
@@ -207,5 +340,6 @@ export function useRightPaneDock(input: {
     setOpen,
     toggleOpen,
     setWidth,
+    migrateDraftPanes,
   }
 }

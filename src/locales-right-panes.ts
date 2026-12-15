@@ -22,10 +22,15 @@ export const rightPaneStrings = {
     '选择一个窗口类型在对话旁并行查看，并可直接将批注与上下文送回左侧输入框。',
     'Open a side window beside your conversation and send structured review comments directly to the composer.',
   ],
-  'right.dock.provider.missing': [
-    '此窗口对应的插件当前未加载或已停用。',
-    'The plugin providing this window is currently unavailable.',
+  'right.dock.provider.waiting': [
+    '正在等待插件加载…',
+    'Waiting for plugin to load…',
   ],
+  'right.dock.provider.missing': [
+    '未安装对应插件，或该插件当前未启用。',
+    'The plugin providing this window is not installed or currently disabled.',
+  ],
+  'right.dock.provider.close': ['关闭此卡片', 'Close card'],
   'right.dock.provider.error': ['右侧窗口渲染发生异常。', 'This right-side window encountered a rendering error.'],
   'right.dock.provider.retry': ['重试渲染', 'Retry'],
   'right.dock.review.added': ['已将批注与上下文插入左侧输入框', 'Inserted review comment into the composer'],

@@ -443,6 +443,15 @@
   opacity: 0.78;
 }
 
+.cx-right-dock-tab[data-provider-status="loading"] .cx-right-dock-tab-main,
+.cx-right-dock-tab[data-provider-status="missing"] .cx-right-dock-tab-main {
+  opacity: 0.72;
+}
+
+.cx-right-dock-fallback-close {
+  border-radius: var(--cx-right-dock-radius);
+}
+
 .cx-right-dock-launcher-list {
   display: flex;
   flex-direction: column;

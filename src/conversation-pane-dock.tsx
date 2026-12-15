@@ -27,8 +27,10 @@ import {
   RightDockPlusIcon,
 } from './conversation-pane-runtime-context.js'
 import { RIGHT_DOCK_DEFAULT_WIDTH_PX } from './conversation-pane-state.js'
+import { HostLoadingState } from './host-loading-state.js'
 import { ComposerPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
+import { emitPaneObservabilityEvent } from './pane-observability-telemetry.js'
 import type { RightPaneDockController } from './use-right-pane-dock.js'
 import './conversation-pane-dock.css'
 
@@ -226,10 +228,29 @@ export function ConversationPaneDock({
     const provider = controller.providerByType.get(pane.type)
     if (!provider) {
       if (!isActive) return null
+      const waiting = Boolean(controller.awaitingProviders)
       return (
-        <div className='cx-right-dock-pane-host' key={pane.paneId} data-pane-id={pane.paneId} data-pane-active='true'>
+        <div
+          className='cx-right-dock-pane-host'
+          key={pane.paneId}
+          role='tabpanel'
+          data-pane-id={pane.paneId}
+          data-pane-type={pane.type}
+          data-pane-active='true'
+          data-pane-state={waiting ? 'loading' : 'missing'}
+        >
           <div className='cx-right-dock-fallback'>
-            <p className='cx-right-dock-fallback-text'>{t('right.dock.provider.missing')}</p>
+            {waiting
+              ? <HostLoadingState variant='inline' label={t('right.dock.provider.waiting')} />
+              : <p className='cx-right-dock-fallback-text'>{t('right.dock.provider.missing')}</p>}
+            <Button
+              variant='secondary'
+              className='cx-right-dock-fallback-close'
+              data-pane-missing-close='true'
+              onClick={() => controller.closePane(pane.paneId)}
+            >
+              {t('right.dock.provider.close')}
+            </Button>
           </div>
         </div>
       )
@@ -242,7 +263,28 @@ export function ConversationPaneDock({
       locale,
       updatePane: patch => controller.updatePane(pane.paneId, patch),
       closePane: () => controller.closePane(pane.paneId),
-      submitReviewComment: onSubmitReviewComment,
+      submitReviewComment: async payload => {
+        await onSubmitReviewComment(payload)
+        emitPaneObservabilityEvent({
+          conversationId: activeConversationId,
+          paneId: pane.paneId,
+          paneType: payload.paneType || pane.type,
+          ...(payload.targetNodeId ?? pane.targetNodeId
+            ? { targetNodeId: payload.targetNodeId ?? pane.targetNodeId }
+            : {}),
+          action: 'pane.review_comment',
+          summary: `Submitted review comment (${payload.mode ?? 'draft'}) from ${payload.paneTitle || pane.title}`,
+          ...(payload.sourceUrl ? { url: payload.sourceUrl } : {}),
+          ...(payload.targetLabel ? { targetLabel: payload.targetLabel } : {}),
+          ...(payload.selector ? { selector: payload.selector } : {}),
+          ...(payload.bounds ? { bounds: payload.bounds } : {}),
+          metadata: {
+            mode: payload.mode ?? 'draft',
+            hasScreenshot: Boolean(payload.screenshotDataUrl),
+            paneTitle: payload.paneTitle || pane.title,
+          },
+        })
+      },
     }
     return (
       <div
@@ -252,6 +294,7 @@ export function ConversationPaneDock({
         data-pane-id={pane.paneId}
         data-pane-type={pane.type}
         data-pane-active={isActive ? 'true' : 'false'}
+        data-pane-state='ready'
         hidden={!isActive}
       >
         <ConversationPaneErrorBoundary paneId={pane.paneId} paneType={pane.type} t={t}>
@@ -310,6 +353,7 @@ export function ConversationPaneDock({
                     data-scope={pane.scope}
                     data-pane-id={pane.paneId}
                     data-pane-type={pane.type}
+                    data-provider-status={provider ? 'ready' : controller.awaitingProviders ? 'loading' : 'missing'}
                   >
                     <button
                       type='button'
