@@ -1,0 +1,193 @@
+import type { CordisXModelDescriptor, CordisXPlatform, CordisXSessionSummary } from 'cordisx/contracts'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef } from 'cordisx/react'
+import type { ProviderIconMap } from './brand-icons.js'
+import {
+  type ConversationPaneReviewComment,
+  ensureDefaultConversationPaneProviders,
+} from './conversation-pane-contract.js'
+import { ConversationPaneDock } from './conversation-pane-dock.js'
+import {
+  ConversationDockRuntimeContext,
+  type ConversationDockRuntimeValue,
+} from './conversation-pane-runtime-context.js'
+import type { Copy } from './locales.js'
+import type { OrganizationState } from './organization.js'
+import type { QuoteChip } from './quote-attachment.js'
+import type { RuntimeTarget } from './runtime-targets.js'
+import type { Draft, Ref } from './session.js'
+import { BUILTIN_CONVERSATION_PANE_PROVIDERS } from './side-conversation-pane.js'
+import { pushToast } from './toast-notifications.js'
+import { applyReviewCommentToCreateComposer, type ReviewCommentBridgeRef } from './use-chat-review-bridge.js'
+import type { ComposerFilesController } from './use-composer-files.js'
+import { useRightPaneDock } from './use-right-pane-dock.js'
+
+export type OverviewRightDockControls = {
+  readonly rightDockOpen: boolean
+  readonly rightDockHasTabs: boolean
+  readonly onToggleRightDock: () => void
+  readonly reviewCommentBridgeRef: ReviewCommentBridgeRef
+}
+
+type Props = {
+  readonly t: Copy
+  readonly platform: CordisXPlatform
+  readonly hostId: string
+  readonly activeConversationId: string | null
+  readonly activeSessionRef?: Ref
+  readonly creating: boolean
+  readonly narrow: boolean
+  readonly sessions: readonly CordisXSessionSummary[]
+  readonly models: readonly CordisXModelDescriptor[]
+  readonly runtimeTargets: readonly RuntimeTarget[]
+  readonly org?: OrganizationState
+  readonly providerIcons?: ProviderIconMap
+  readonly createDraft: Draft
+  readonly createQuotes: readonly QuoteChip[]
+  readonly createFiles: Pick<ComposerFilesController, 'enqueueExternalFiles'>
+  readonly canCreateAndSend: boolean
+  readonly onEditCreateDraft: (next: Draft) => void
+  readonly onSetCreateQuotes: (next: readonly QuoteChip[]) => void
+  readonly onOpenCreate: () => void
+  readonly onSendCreate: () => Promise<void>
+  readonly onOpenSessionInMain: (ref: Ref) => void
+  readonly children: (controls: OverviewRightDockControls) => ReactNode
+}
+
+export function OverviewRightDockShell({
+  t,
+  platform,
+  hostId,
+  activeConversationId,
+  activeSessionRef,
+  creating,
+  narrow,
+  sessions,
+  models,
+  runtimeTargets,
+  org,
+  providerIcons,
+  createDraft,
+  createQuotes,
+  createFiles,
+  canCreateAndSend,
+  onEditCreateDraft,
+  onSetCreateQuotes,
+  onOpenCreate,
+  onSendCreate,
+  onOpenSessionInMain,
+  children,
+}: Props) {
+  ensureDefaultConversationPaneProviders(BUILTIN_CONVERSATION_PANE_PROVIDERS)
+
+  const splitContainerRef = useRef<HTMLDivElement>(null)
+  const reviewCommentBridgeRef = useRef<((payload: ConversationPaneReviewComment) => Promise<void>) | undefined>(
+    undefined,
+  )
+  const latestCreateRef = useRef({
+    creating,
+    createDraft,
+    createQuotes,
+    createFiles,
+    canCreateAndSend,
+    onEditCreateDraft,
+    onSetCreateQuotes,
+    onOpenCreate,
+    onSendCreate,
+  })
+  latestCreateRef.current = {
+    creating,
+    createDraft,
+    createQuotes,
+    createFiles,
+    canCreateAndSend,
+    onEditCreateDraft,
+    onSetCreateQuotes,
+    onOpenCreate,
+    onSendCreate,
+  }
+
+  const dock = useRightPaneDock({
+    hostId,
+    activeConversationId,
+    narrow,
+  })
+
+  const runtimeValue = useMemo<ConversationDockRuntimeValue>(
+    () => ({
+      t,
+      platform,
+      hostId,
+      sessions,
+      models,
+      runtimeTargets,
+      org,
+      providerIcons,
+      activeSessionRef,
+      onOpenSessionInMain,
+    }),
+    [t, platform, hostId, sessions, models, runtimeTargets, org, providerIcons, activeSessionRef, onOpenSessionInMain],
+  )
+
+  const handleSubmitReviewComment = useCallback(
+    async (payload: ConversationPaneReviewComment) => {
+      if (reviewCommentBridgeRef.current) {
+        await reviewCommentBridgeRef.current(payload)
+        return
+      }
+      const cfg = latestCreateRef.current
+      if (!cfg.creating) {
+        if (payload.mode === 'send') {
+          void pushToast({ tone: 'error', message: t('right.dock.review.no.session') })
+        }
+        cfg.onOpenCreate()
+      }
+      await applyReviewCommentToCreateComposer(
+        cfg.creating ? payload : { ...payload, mode: 'draft' },
+        {
+          t,
+          getDraft: () => latestCreateRef.current.createDraft,
+          setDraft: next => latestCreateRef.current.onEditCreateDraft(next),
+          getQuotes: () => latestCreateRef.current.createQuotes,
+          setQuotes: next => latestCreateRef.current.onSetCreateQuotes(next),
+          filesController: latestCreateRef.current.createFiles,
+          canSend: latestCreateRef.current.canCreateAndSend,
+          onSend: () => latestCreateRef.current.onSendCreate(),
+        },
+      )
+    },
+    [t],
+  )
+
+  useEffect(() => {
+    if (dock.open && dock.visiblePanes.length === 0 && dock.providers.length === 0) {
+      ensureDefaultConversationPaneProviders(BUILTIN_CONVERSATION_PANE_PROVIDERS)
+    }
+  }, [dock.open, dock.visiblePanes.length, dock.providers.length])
+
+  const controls: OverviewRightDockControls = {
+    rightDockOpen: dock.open,
+    rightDockHasTabs: dock.visiblePanes.length > 0,
+    onToggleRightDock: dock.toggleOpen,
+    reviewCommentBridgeRef,
+  }
+
+  return (
+    <ConversationDockRuntimeContext.Provider value={runtimeValue}>
+      <div
+        ref={splitContainerRef}
+        className='cx-chat-split-body'
+        data-right-dock-open={dock.open ? 'true' : undefined}
+      >
+        <div className='cx-chat-split-primary'>{children(controls)}</div>
+        <ConversationPaneDock
+          t={t}
+          controller={dock}
+          activeConversationId={activeConversationId}
+          narrow={narrow}
+          splitContainerRef={splitContainerRef}
+          onSubmitReviewComment={handleSubmitReviewComment}
+        />
+      </div>
+    </ConversationDockRuntimeContext.Provider>
+  )
+}

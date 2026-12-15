@@ -1,0 +1,278 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import http from 'node:http'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+import { buildRightPaneDockHarness } from './helpers/right-pane-dock-harness.mjs'
+
+const CHROME_CANDIDATES = [
+  process.env.CHROME_BIN,
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+].filter(Boolean)
+
+const findChromeBinary = () => CHROME_CANDIDATES.find(candidate => existsSync(candidate))
+
+test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split resize persistence, keepAlive, pinning, and review comment injection in Light & Dark', async t => {
+  const chromePath = findChromeBinary()
+  if (!chromePath) {
+    t.skip('No Chrome/Chromium binary available')
+    return
+  }
+
+  const workDir = await mkdtemp(path.join(tmpdir(), 'cordisx-right-dock-chrome-'))
+  const userDataDir = path.join(workDir, 'chrome-profile')
+  await mkdir(userDataDir, { recursive: true })
+  const outDir = await buildRightPaneDockHarness(workDir)
+
+  const server = http.createServer(async (req, res) => {
+    const reqPath = req.url === '/' ? '/index.html' : req.url
+    const target = path.join(outDir, path.basename(reqPath))
+    try {
+      const data = await readFile(target)
+      const mime = target.endsWith('.js')
+        ? 'text/javascript; charset=utf-8'
+        : target.endsWith('.css')
+        ? 'text/css; charset=utf-8'
+        : 'text/html; charset=utf-8'
+      res.writeHead(200, { 'content-type': mime })
+      res.end(data)
+    } catch {
+      res.writeHead(404)
+      res.end('not found')
+    }
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const port = server.address().port
+
+  const chrome = spawn(
+    chromePath,
+    [
+      '--headless=new',
+      '--disable-gpu',
+      '--disable-dev-shm-usage',
+      '--no-sandbox',
+      '--remote-debugging-port=0',
+      `--user-data-dir=${userDataDir}`,
+      'about:blank',
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] },
+  )
+
+  try {
+    const wsUrl = await new Promise((resolve, reject) => {
+      let stderr = ''
+      const timer = setTimeout(() => reject(new Error(`Chrome startup timeout: ${stderr}`)), 30_000)
+      chrome.stderr.on('data', chunk => {
+        stderr += String(chunk)
+        const match = /DevTools listening on (ws:\/\/[^\s]+)/u.exec(stderr)
+        if (match) {
+          clearTimeout(timer)
+          resolve(match[1])
+        }
+      })
+      chrome.once('exit', code => {
+        clearTimeout(timer)
+        reject(new Error(`Chrome exited early (${code}): ${stderr}`))
+      })
+    })
+
+    const debugPort = new URL(wsUrl).port
+    const targets = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json()
+    const pageTarget = targets.find(item => item.type === 'page' && item.webSocketDebuggerUrl)
+    assert.ok(pageTarget)
+
+    const ws = new WebSocket(pageTarget.webSocketDebuggerUrl)
+    await new Promise((resolve, reject) => {
+      ws.addEventListener('open', resolve, { once: true })
+      ws.addEventListener('error', reject, { once: true })
+    })
+
+    let nextId = 1
+    const cdp = (method, params = {}) =>
+      new Promise((resolve, reject) => {
+        const id = nextId++
+        const onMsg = event => {
+          const msg = JSON.parse(String(event.data))
+          if (msg.id !== id) return
+          ws.removeEventListener('message', onMsg)
+          if (msg.error) reject(new Error(msg.error.message))
+          else resolve(msg.result)
+        }
+        ws.addEventListener('message', onMsg)
+        ws.send(JSON.stringify({ id, method, params }))
+      })
+
+    const evalJson = async expression => {
+      const res = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
+      if (res.exceptionDetails) throw new Error(JSON.stringify(res.exceptionDetails))
+      return res.result.value
+    }
+
+    const shotDir = process.env.RIGHT_DOCK_SHOT_DIR
+    const saveShot = async name => {
+      if (!shotDir) return
+      await mkdir(shotDir, { recursive: true })
+      const { data } = await cdp('Page.captureScreenshot', { format: 'png' })
+      await writeFile(path.join(shotDir, name), Buffer.from(data, 'base64'))
+    }
+
+    await cdp('Page.enable')
+    await cdp('Emulation.setDeviceMetricsOverride', {
+      width: 1440,
+      height: 860,
+      deviceScaleFactor: 2,
+      mobile: false,
+    })
+    await cdp('Page.navigate', { url: `http://127.0.0.1:${port}/` })
+    await new Promise(resolve => setTimeout(resolve, 600))
+
+    // 1. Open right dock via ChatHeader toggle button
+    await evalJson(`(() => {
+      const btn = document.querySelector('[data-header-action="right-dock"]')
+      if (!btn) throw new Error('Missing ChatHeader right-dock toggle button')
+      btn.click()
+      return true
+    })()`)
+    await new Promise(resolve => setTimeout(resolve, 150))
+
+    // 2. Open built-in Side Conversation from empty launcher & pick a thread
+    await evalJson(`(() => {
+      const item = document.querySelector('[data-launcher-type="side-conversation"]')
+      if (!item) throw new Error('Missing side-conversation launcher')
+      item.click()
+      return true
+    })()`)
+    await new Promise(resolve => setTimeout(resolve, 150))
+
+    await evalJson(`(() => {
+      const quick = document.querySelector('[data-quick-session-id="conv-side-review"]')
+      if (!quick) throw new Error('Missing quick side-conversation session')
+      quick.click()
+      return true
+    })()`)
+    await new Promise(resolve => setTimeout(resolve, 250))
+
+    // Verify header hairline alignment between ChatHeader and Right Dock Tab Bar (both 53px)
+    const alignment = await evalJson(`(() => {
+      const leftHeader = document.querySelector('.cx-pane-header').getBoundingClientRect()
+      const rightBar = document.querySelector('.cx-right-dock-bar').getBoundingClientRect()
+      return {
+        leftHeight: Math.round(leftHeader.height),
+        rightHeight: Math.round(rightBar.height),
+        bottomDelta: Math.abs(leftHeader.bottom - rightBar.bottom),
+      }
+    })()`)
+    assert.equal(alignment.leftHeight, 53)
+    assert.equal(alignment.rightHeight, 53)
+    assert.ok(alignment.bottomDelta <= 1, `Header hairline mismatch: ${alignment.bottomDelta}`)
+
+    // 3. Open + provider menu and capture Light screenshot showing built-in + external plugin providers
+    await evalJson(`document.querySelector('[data-right-dock-action="add"]').click()`)
+    await new Promise(resolve => setTimeout(resolve, 150))
+    const providerMenuVisible = await evalJson(
+      `Boolean(document.querySelector('[data-right-dock-provider-menu="true"]') && document.querySelector('[data-provider-type="browser-cdp"]'))`,
+    )
+    assert.equal(providerMenuVisible, true)
+    await saveShot('right-dock-light-provider-menu.png')
+
+    // 4. Open external mock CDP Browser pane, increment its state counter, switch tabs, and verify keepAlive preserves counter!
+    await evalJson(`document.querySelector('[data-provider-type="browser-cdp"]').click()`)
+    await new Promise(resolve => setTimeout(resolve, 150))
+    await evalJson(`document.querySelector('[data-browser-counter="true"]').click()`)
+    await evalJson(`document.querySelector('[data-browser-counter="true"]').click()`)
+
+    // Switch back to Side Conversation tab, submit a review comment into left draft
+    await evalJson(
+      `document.querySelector('.cx-right-dock-tab[data-pane-type="side-conversation"] .cx-right-dock-tab-main').click()`,
+    )
+    await new Promise(resolve => setTimeout(resolve, 150))
+    await evalJson(`document.querySelector('[data-side-comment-trigger="s-a1"]').click()`)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    await evalJson(`(() => {
+      const textarea = document.querySelector('.cx-side-conv-comment-input')
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+      setter.call(textarea, '请按单色基线标准复用这个 53px 顶栏对齐方案。')
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+    await evalJson(`document.querySelector('[data-side-comment-submit="draft"]').click()`)
+    await new Promise(resolve => setTimeout(resolve, 150))
+
+    // Switch back to CDP Browser tab -> verify keepAlive kept counter at 2, then send browser review comment + PNG screenshot!
+    await evalJson(
+      `document.querySelector('.cx-right-dock-tab[data-pane-type="browser-cdp"] .cx-right-dock-tab-main').click()`,
+    )
+    await new Promise(resolve => setTimeout(resolve, 150))
+    const counterText = await evalJson(`document.querySelector('[data-browser-counter="true"]').textContent`)
+    assert.ok(counterText.includes('2'), `Expected keepAlive counter 2, got: ${counterText}`)
+
+    await evalJson(`document.querySelector('[data-browser-send-review="true"]').click()`)
+    await new Promise(resolve => setTimeout(resolve, 250))
+
+    // Verify left composer now holds BOTH review quotes + comment text + attached PNG screenshot!
+    const composerState = await evalJson(`window.__RIGHT_DOCK_DEMO__.getState()`)
+    assert.equal(composerState.quoteCount, 2)
+    assert.equal(composerState.fileCount, 1)
+    assert.ok(composerState.draftText.includes('请按单色基线标准复用这个 53px 顶栏对齐方案。'))
+    assert.ok(composerState.draftText.includes('请把工具栏操作按钮统一为 8px 圆角'))
+
+    // Pin CDP Browser tab globally & verify keyboard split-pane resize persists width
+    await evalJson(
+      `document.querySelector('.cx-right-dock-tab[data-pane-type="browser-cdp"] .cx-right-dock-tab-pin').click()`,
+    )
+    await evalJson(`(() => {
+      const resizer = document.querySelector('.cx-right-dock-resizer')
+      resizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', shiftKey: true, bubbles: true }))
+    })()`)
+    await new Promise(resolve => setTimeout(resolve, 150))
+
+    const afterResize = await evalJson(`window.__RIGHT_DOCK_DEMO__.getState()`)
+    assert.equal(afterResize.dockWidth, 504) // 440 + 64
+
+    // Capture Light 2x Retina screenshot showing tabs + browser pane + injected review quotes & screenshot in left composer
+    await saveShot('right-dock-light-review-injected.png')
+
+    // Switch to Dark theme and capture Dark 2x Retina screenshot
+    await evalJson(`document.documentElement.setAttribute('data-theme', 'dark')`)
+    await new Promise(resolve => setTimeout(resolve, 150))
+    await saveShot('right-dock-dark-review-injected.png')
+
+    // Switch back to Side Conversation tab in Dark theme and capture Dark tabs screenshot
+    await evalJson(
+      `document.querySelector('.cx-right-dock-tab[data-pane-type="side-conversation"] .cx-right-dock-tab-main').click()`,
+    )
+    await new Promise(resolve => setTimeout(resolve, 150))
+    await saveShot('right-dock-dark-side-conversation.png')
+
+    // Switch active conversation -> verify global pinned CDP Browser stays visible while conversation-bound Side Conversation scopes cleanly!
+    await evalJson(`window.__RIGHT_DOCK_DEMO__.switchConversation('claude:conv-cdp-notes')`)
+    await new Promise(resolve => setTimeout(resolve, 150))
+    const switchedState = await evalJson(`window.__RIGHT_DOCK_DEMO__.getState()`)
+    assert.equal(switchedState.visiblePaneIds.length, 1)
+
+    // Verify zero TDesign #0052d9 blue leakage anywhere in computed styles
+    const blueLeakCount = await evalJson(`(() => {
+      let leaks = 0
+      for (const el of document.querySelectorAll('.cx-right-dock, .cx-right-dock *, .cx-header-dock-btn')) {
+        const st = getComputedStyle(el)
+        if (st.color === 'rgb(0, 82, 217)' || st.backgroundColor === 'rgb(0, 82, 217)' || st.borderColor === 'rgb(0, 82, 217)') {
+          leaks += 1
+        }
+      }
+      return leaks
+    })()`)
+    assert.equal(blueLeakCount, 0)
+
+    ws.close()
+  } finally {
+    chrome.kill('SIGKILL')
+    server.close()
+    await rm(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {})
+  }
+})

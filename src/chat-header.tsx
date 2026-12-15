@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'cordisx/react'
 import { Button, Icon } from 'cordisx/ui'
 import { isLocalArchivedRecord } from './archived-sessions.js'
 import { SelectedCheck } from './brand-icons.js'
+import { RightDockToggleIcon } from './conversation-pane-runtime-context.js'
 import { resolveSessionArchiveSupport } from './local-archive.js'
 import { type Copy, diagnostic } from './locales.js'
 import type { MeshPeerDescriptor } from './mesh-peer-meta.js'
@@ -72,6 +73,9 @@ type Props = {
   readonly canManageShares?: boolean
   readonly shareFetchFn?: typeof fetch
   readonly shareWriteClipboard?: (text: string) => Promise<void>
+  readonly rightDockOpen?: boolean
+  readonly rightDockHasTabs?: boolean
+  readonly onToggleRightDock?: () => void
 }
 
 export function ChatHeader({
@@ -114,6 +118,9 @@ export function ChatHeader({
   canManageShares,
   shareFetchFn,
   shareWriteClipboard,
+  rightDockOpen = false,
+  rightDockHasTabs = false,
+  onToggleRightDock,
 }: Props) {
   const effectiveCanManageShares = !readOnly && (canManageShares ?? canManageSessionShares(readSessionPrincipal()))
   const [safeSessionUrl, setSafeSessionUrl] = useState<string | undefined>(undefined)
@@ -338,7 +345,7 @@ export function ChatHeader({
             )}
           </div>
         </div>
-        {(chat || (readOnly && onOpenInteractiveChat)) && (
+        {(chat || (!readOnly && onToggleRightDock) || (readOnly && onOpenInteractiveChat)) && (
           <div className='cx-header-actions'>
             {chat && !readOnly && archiveSupport.canRestore && (
               <Button
@@ -419,6 +426,26 @@ export function ChatHeader({
                 </span>
               </Button>
             )}
+            {!readOnly && onToggleRightDock && (
+              <Button
+                variant='ghost'
+                presentation='icon'
+                className='cx-header-quick-btn cx-header-dock-btn'
+                data-header-action='right-dock'
+                data-active={rightDockOpen ? 'true' : undefined}
+                aria-label={rightDockOpen ? t('right.dock.toggle.close') : t('right.dock.toggle.open')}
+                title={rightDockOpen ? t('right.dock.toggle.close') : t('right.dock.toggle.open')}
+                aria-pressed={rightDockOpen}
+                onClick={onToggleRightDock}
+              >
+                <span className='cx-header-trace-icon-wrap'>
+                  <RightDockToggleIcon className='cx-btn-icon' />
+                  {!rightDockOpen && rightDockHasTabs && (
+                    <span className='cx-header-dock-indicator' aria-hidden='true' />
+                  )}
+                </span>
+              </Button>
+            )}
             {readOnly && onOpenInteractiveChat && (
               <Button
                 variant='ghost'
@@ -444,7 +471,9 @@ export function ChatHeader({
                 tags={targetOrg?.tags ?? []}
                 allTags={allTags}
                 busy={busy}
-                onSetCustomTitle={onSetCustomTitle ? next => onSetCustomTitle(chat.ref, next) : undefined}
+                onSetCustomTitle={onSetCustomTitle
+                  ? next => onSetCustomTitle(chat.ref, next)
+                  : undefined}
                 onSetGroup={onSetSessionGroup ? groupId => onSetSessionGroup(chat.ref, groupId) : undefined}
                 onCreateGroupAndMove={onCreateGroupAndMove
                   ? name => onCreateGroupAndMove(name, chat.ref)

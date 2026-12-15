@@ -6,11 +6,10 @@ import {
   ChatComposerNotePanel,
   ChatComposerPrimaryAction,
   computeChatComposerGuards,
-  copyChatMessageText,
+  createChatMessageActionHandlers,
+  createChatTurnControlCallbacks,
   type FastOpState,
   findSelectedTargetModel,
-  runInterruptChatTurn,
-  runToggleChatFastMode,
   triggerSubmitShortcut,
   useTransientFeedback,
 } from './chat-composer-controls.js'
@@ -29,15 +28,14 @@ import { pushToast } from './toast-notifications.js'
 import { useExecutionPolicyRecovery } from './use-execution-policy-recovery.js'
 import { readNativeFastMode } from './reasoning-effort.js'
 import { streamScrollSignature, useLiveSessionTurnWithStream } from './live-session-stream.js'
+import { useChatExternalComposerBridges } from './use-chat-review-bridge.js'
 import { useChatHistory, useChatPaneMount } from './use-chat-history.js'
 import { ChatStage } from './chat-stage.js'
 import { buildDelegatedSessionLookup } from './delegated-session-target.js'
 import { resolveContinuationService } from './continuation.js'
-import { createMcpAppChatHandlers } from './mcp-app-composer.js'
 import { ComposerAnnotationsBar } from './message-action-bar.js'
 import { extractUserMessageHistory, type MessageCommentTarget } from './message-interactions.js'
 import { MessageMultiSelectBar } from './message-multiselect-bar.js'
-import type { SelectableChatMessage } from './message-batch-export.js'
 import { ChatComposerQuoteSurface, useInlineQuotePreview } from './composer-quote-chips.js'
 import {
   buildNewChatQuotesFromSelected,
@@ -110,6 +108,7 @@ export function ChatPane(
     onObserveContinuationLinks,
     onStartNewChatWithQuotes,
     knownContinuationLinks,
+    rightDock,
   }: ChatPaneProps,
 ) {
   const [book, setBook] = useState<Notebook>()
@@ -309,16 +308,6 @@ export function ChatPane(
   const mentionComposer = { draft, edit, busy, focusComposer, editorRef, textareaRef }
   const workspaceMentions = useSessionWorkspaceMentions(mentionCtx, mentionComposer)
   const composerSkills = useSessionComposerSkills(workspaceMentions, mentionComposer, mentionCtx)
-  const handleCopyMessage = (text: string) =>
-    copyChatMessageText({
-      text,
-      t,
-      live: () => alive.current,
-      writeClipboard: writeTextToClipboard,
-      onCopied: setTransientFeedback,
-      onError: pushUtilityError,
-      formatError: diagnostic,
-    })
   const handleCommentMessage = (nextTarget: MessageCommentTarget) => messageAnnotations.openForTarget(nextTarget)
   const questions = chat ? questionCatalog(chat) : undefined
   const resumeNeeded = !!(chat && 'connectionState' in chat && chat.connectionState === 'resume-required')
@@ -589,27 +578,47 @@ export function ChatPane(
       runtimeLabel: resolvedRuntime?.runtimeLabel,
       modelLabel: displayedChat?.model.modelId,
     }), [sessionDisplayTitle, resolvedRuntime?.runtimeLabel, displayedChat?.model.modelId])
-  const handleQuoteSelectedMessages = (picked: readonly SelectableChatMessage[]) => {
-    const outcome = composerQuotes.quoteSelectedMessages(picked)
-    multiSelect.exit()
-    if (outcome === 'capped' || outcome === 'added') setTransientFeedback(t(`multiselect.quote.${outcome}`))
-  }
-  const handleNewChatFromSelectedMessages = onStartNewChatWithQuotes
-    ? (picked: readonly SelectableChatMessage[]) => {
-      const chips = buildNewChatQuotesFromSelected(picked, sessionDisplayTitle, t)
-      multiSelect.exit()
-      if (chips.length > 0) onStartNewChatWithQuotes(chips)
-    }
-    : undefined
-  const mcpAppHandlers = createMcpAppChatHandlers({
+  const { handleCopyMessage, handleQuoteSelectedMessages, handleNewChatFromSelectedMessages } =
+    createChatMessageActionHandlers({
+      t,
+      live: () => alive.current,
+      writeClipboard: writeTextToClipboard,
+      formatError: diagnostic,
+      quoteSelectedMessages: composerQuotes.quoteSelectedMessages,
+      buildNewChatQuotes: picked => buildNewChatQuotesFromSelected(picked, sessionDisplayTitle, t),
+      exitMultiSelect: multiSelect.exit,
+      onStartNewChatWithQuotes,
+      onFeedback: setTransientFeedback,
+      onError: pushUtilityError,
+    })
+  const mcpAppHandlers = useChatExternalComposerBridges({
+    bridgeRef: rightDock?.reviewCommentBridgeRef,
     t,
     draft,
-    canSendDirect: caps.includes('turns.submit') && canSendMcpDirect,
-    sendDirect: text => send('send', undefined, text),
+    draftRef,
     editDraft: edit,
-    focusComposer,
+    saveDraftState,
+    addQuote: composerQuotes.addQuote,
     replaceAppContextChip: composerQuotes.replaceAppContextChip,
+    composerFiles,
+    canSubmitTurn: caps.includes('turns.submit'),
+    canSendDirect: canSendMcpDirect,
+    isRunning: !!run,
+    send,
+    focusComposer,
     onFeedback: setTransientFeedback,
+  })
+  const turnControls = createChatTurnControlCallbacks({
+    chat,
+    runId: run?.id,
+    target,
+    platform,
+    t,
+    read,
+    work,
+    isAlive: isLive,
+    setFastOp,
+    showError,
   })
   return (
     <section className='cx-chat-pane'>
@@ -648,6 +657,9 @@ export function ChatPane(
         traceIssueCount={tracePanel.issueCount}
         onToggleTrace={tracePanel.toggleOpen}
         onCloseTrace={tracePanel.close}
+        rightDockOpen={rightDock?.rightDockOpen}
+        rightDockHasTabs={rightDock?.rightDockHasTabs}
+        onToggleRightDock={rightDock?.onToggleRightDock}
       />
       {showTraceStage
         ? (
@@ -915,18 +927,7 @@ export function ChatPane(
                                 fastOpStatus={chat && fastOp?.targetKey === `${key(chat.ref)}:${chat.model.modelId}`
                                   ? fastOp.status
                                   : undefined}
-                                onToggleFastMode={nextFast =>
-                                  runToggleChatFastMode({
-                                    chat,
-                                    nextFast,
-                                    platform,
-                                    t,
-                                    read,
-                                    work,
-                                    isAlive: () => alive.current,
-                                    setFastOp,
-                                    showError,
-                                  })}
+                                onToggleFastMode={turnControls.onToggleFastMode}
                                 onSelectionChange={targetState.handleSelectionChange}
                                 canControl={caps.includes('tasks.control')}
                                 running={!!run}
@@ -972,15 +973,7 @@ export function ChatPane(
                                   onSend={() => void send('send')}
                                   onSteer={() => void send('steer', run?.id)}
                                   onQueue={() => void send('queue')}
-                                  onStop={() =>
-                                    runInterruptChatTurn({
-                                      runId: run?.id,
-                                      target,
-                                      platform,
-                                      read,
-                                      work,
-                                      isAlive: () => alive.current,
-                                    })}
+                                  onStop={turnControls.onStop}
                                 />
                               </ChatToolbar>
                             </div>

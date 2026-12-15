@@ -2,6 +2,8 @@ import type { CordisXModelDescriptor, CordisXPlatform, CordisXSessionSummary } f
 import * as cordisxUi from 'cordisx/ui'
 import type { ProviderIconMap } from './brand-icons.js'
 import { type ChatHistoryNoticeEntry, ChatHistoryNoticeList, type HistoryNoticeAction } from './chat-history-error.js'
+import type { ChatPaneRightDockBinding } from './chat-pane-types.js'
+import { RightDockToggleIcon } from './conversation-pane-runtime-context.js'
 import { CreateComposer, modelSelectionKey } from './create-composer.js'
 export { resolveCreateHydrationDefaults } from './create-hydration.js'
 import type { Choices } from './create-settings.js'
@@ -62,6 +64,7 @@ type Props = {
   readonly onExpandList: () => void
   readonly onReturnToList: () => void
   readonly onSend: () => void
+  readonly rightDock?: ChatPaneRightDockBinding
 }
 
 function buildCreateHistoryNotices(input: {
@@ -191,6 +194,7 @@ export function OverviewCreatePane({
   onExpandList,
   onReturnToList,
   onSend,
+  rightDock,
 }: Props) {
   if (optimisticSession) {
     return (
@@ -263,6 +267,28 @@ export function OverviewCreatePane({
             <h2 className='cx-pane-title' title={t('new.chat')}>{t('new.chat')}</h2>
           </div>
         </div>
+        {rightDock && (
+          <div className='cx-header-actions'>
+            <Button
+              variant='ghost'
+              presentation='icon'
+              className='cx-header-quick-btn cx-header-dock-btn'
+              data-header-action='right-dock'
+              data-active={rightDock.rightDockOpen ? 'true' : undefined}
+              aria-label={rightDock.rightDockOpen ? t('right.dock.toggle.close') : t('right.dock.toggle.open')}
+              title={rightDock.rightDockOpen ? t('right.dock.toggle.close') : t('right.dock.toggle.open')}
+              aria-pressed={rightDock.rightDockOpen}
+              onClick={rightDock.onToggleRightDock}
+            >
+              <span className='cx-header-trace-icon-wrap'>
+                <RightDockToggleIcon className='cx-btn-icon' />
+                {!rightDock.rightDockOpen && rightDock.rightDockHasTabs && (
+                  <span className='cx-header-dock-indicator' aria-hidden='true' />
+                )}
+              </span>
+            </Button>
+          </div>
+        )}
       </header>
       {showHistoryCanvas && (
         <div className='cx-chat-stage'>

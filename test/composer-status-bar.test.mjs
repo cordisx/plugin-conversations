@@ -592,7 +592,10 @@ test('plugin-conversations provides conversationsComposerStatusBar on Cordis Con
 
   // Cordis reflect.provide + reflect.notify + disposal contract
   assert.match(pluginSrc, /reflect\.provide\('conversationsComposerStatusBar',\s*composerStatusBar\)/u)
-  assert.match(pluginSrc, /reflect\.notify\(\['conversationsToolRenderers',\s*'conversationsComposerStatusBar'\]\)/u)
+  assert.match(
+    pluginSrc,
+    /reflect\.notify\(\['conversationsToolRenderers',\s*'conversationsComposerStatusBar'[^\]]*\]\)/u,
+  )
   assert.match(pluginSrc, /composerStatusBar\.dispose\(\)/u)
 
   // ChatPane keeps <= 1000 lines and renders ComposerTopStatusBar inside cx-composer-stack before cx-composer-box

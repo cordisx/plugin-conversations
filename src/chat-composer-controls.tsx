@@ -5,6 +5,8 @@ import type { CordisXPlatform, CordisXSessionProjection } from 'cordisx/contract
 import { SendArrow } from './brand-icons.js'
 import { reconcileConversationContinuation } from './continuation.js'
 import type { Copy } from './locales.js'
+import type { SelectableChatMessage } from './message-batch-export.js'
+import type { QuoteChip } from './quote-attachment.js'
 import { configureSessionFastMode, type FastModeControlPlatform } from './reasoning-effort.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import { active, type Draft, key, type Notebook, type Ref } from './session.js'
@@ -460,4 +462,79 @@ export function ChatComposerPrimaryAction({
       </Button>
     </span>
   )
+}
+
+export function createChatMessageActionHandlers(input: {
+  readonly t: Copy
+  readonly live: () => boolean
+  readonly writeClipboard: (text: string) => Promise<void>
+  readonly formatError: (err: unknown, t: Copy) => string
+  readonly quoteSelectedMessages: (picked: readonly SelectableChatMessage[]) => 'added' | 'capped' | 'none'
+  readonly buildNewChatQuotes: (picked: readonly SelectableChatMessage[]) => readonly QuoteChip[]
+  readonly exitMultiSelect: () => void
+  readonly onStartNewChatWithQuotes?: (quotes: readonly QuoteChip[]) => void
+  readonly onFeedback: (message: string) => void
+  readonly onError: (message: string) => void
+}) {
+  return {
+    handleCopyMessage: (text: string) =>
+      copyChatMessageText({
+        text,
+        t: input.t,
+        live: input.live,
+        writeClipboard: input.writeClipboard,
+        onCopied: input.onFeedback,
+        onError: input.onError,
+        formatError: input.formatError,
+      }),
+    handleQuoteSelectedMessages: (picked: readonly SelectableChatMessage[]) => {
+      const outcome = input.quoteSelectedMessages(picked)
+      input.exitMultiSelect()
+      if (outcome === 'capped' || outcome === 'added') input.onFeedback(input.t(`multiselect.quote.${outcome}`))
+    },
+    handleNewChatFromSelectedMessages: input.onStartNewChatWithQuotes
+      ? (picked: readonly SelectableChatMessage[]) => {
+        const chips = input.buildNewChatQuotes(picked)
+        input.exitMultiSelect()
+        if (chips.length > 0) input.onStartNewChatWithQuotes?.(chips)
+      }
+      : undefined,
+  }
+}
+
+export function createChatTurnControlCallbacks(input: {
+  readonly chat: CordisXSessionProjection | undefined
+  readonly runId: string | undefined
+  readonly target: Ref
+  readonly platform: CordisXPlatform
+  readonly t: Copy
+  readonly read: () => Promise<CordisXSessionProjection>
+  readonly work: (run: () => Promise<void>) => Promise<void>
+  readonly isAlive: () => boolean
+  readonly setFastOp: (next: FastOpState | undefined) => void
+  readonly showError: (message: string) => void
+}) {
+  return {
+    onToggleFastMode: (nextFast: boolean) =>
+      runToggleChatFastMode({
+        chat: input.chat,
+        nextFast,
+        platform: input.platform,
+        t: input.t,
+        read: input.read,
+        work: input.work,
+        isAlive: input.isAlive,
+        setFastOp: input.setFastOp,
+        showError: input.showError,
+      }),
+    onStop: () =>
+      runInterruptChatTurn({
+        runId: input.runId,
+        target: input.target,
+        platform: input.platform,
+        read: input.read,
+        work: input.work,
+        isAlive: input.isAlive,
+      }),
+  }
 }
