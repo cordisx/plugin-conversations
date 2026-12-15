@@ -4,48 +4,54 @@ import type {
   ConversationPaneProvider,
   ConversationPaneScope,
 } from './conversation-pane-contract.js'
+import {
+  buildRightDockStorageKey,
+  clampRightDockWidth,
+  type ConversationPaneDockState,
+  DRAFT_CONVERSATION_STORAGE_KEY,
+  enforcePerBucketPaneLimits,
+  pruneConversationsByLru,
+  RIGHT_DOCK_MAX_CONVERSATIONS,
+  sanitizePersistedParams,
+  toConversationBucketKey,
+} from './conversation-pane-storage.js'
 
-export const RIGHT_DOCK_DEFAULT_WIDTH_PX = 440
-export const RIGHT_DOCK_MIN_WIDTH_PX = 300
-export const RIGHT_DOCK_MAX_WIDTH_PX = 900
-export const RIGHT_DOCK_MIN_CHAT_WIDTH_PX = 340
-export const RIGHT_DOCK_MAX_TABS = 16
-export const RIGHT_DOCK_STORAGE_KEY_PREFIX = 'cordisx.conversations.right-pane-dock.v1' as const
+export {
+  buildLegacyRightDockStorageKey,
+  buildRightDockStorageKey,
+  clampRightDockWidth,
+  type ConversationPaneDockState,
+  type DockStorageLike,
+  DRAFT_CONVERSATION_STORAGE_KEY,
+  enforcePerBucketPaneLimits,
+  INITIAL_RIGHT_DOCK_STATE,
+  normalizeRightDockState,
+  type PersistedRightDockPayloadV2,
+  pruneConversationsByLru,
+  readPersistedRightDockState,
+  RIGHT_DOCK_DEFAULT_WIDTH_PX,
+  RIGHT_DOCK_LEGACY_STORAGE_KEY_PREFIX,
+  RIGHT_DOCK_MAX_CONVERSATIONS,
+  RIGHT_DOCK_MAX_GLOBAL_TABS,
+  RIGHT_DOCK_MAX_TABS,
+  RIGHT_DOCK_MAX_TABS_PER_CONVERSATION,
+  RIGHT_DOCK_MAX_WIDTH_PX,
+  RIGHT_DOCK_MIN_CHAT_WIDTH_PX,
+  RIGHT_DOCK_MIN_WIDTH_PX,
+  RIGHT_DOCK_STORAGE_KEY_PREFIX,
+  RIGHT_DOCK_STORAGE_SCHEMA_VERSION,
+  sanitizePersistedParams,
+  toConversationBucketKey,
+  writePersistedRightDockState,
+} from './conversation-pane-storage.js'
 
-export type ConversationPaneDockState = {
+export type ConversationDockSnapshot = {
+  readonly conversationId: string | null
   readonly open: boolean
-  readonly widthPx: number
+  readonly activePaneId: string | null
   readonly panes: readonly ConversationPaneInstance[]
-  readonly activePaneIdByConversation: Readonly<Record<string, string>>
-  readonly activeGlobalPaneId: string | null
-}
-
-export const INITIAL_RIGHT_DOCK_STATE: ConversationPaneDockState = {
-  open: false,
-  widthPx: RIGHT_DOCK_DEFAULT_WIDTH_PX,
-  panes: [],
-  activePaneIdByConversation: {},
-  activeGlobalPaneId: null,
-}
-
-export type DockStorageLike = {
-  getItem(key: string): string | null
-  setItem(key: string, value: string): void
-}
-
-export function buildRightDockStorageKey(hostId?: string): string {
-  const normalized = typeof hostId === 'string' && hostId.trim() ? hostId.trim() : 'default'
-  return `${RIGHT_DOCK_STORAGE_KEY_PREFIX}:${normalized}`
-}
-
-export function clampRightDockWidth(widthPx: number, containerWidthPx?: number): number {
-  const numeric = Number.isFinite(widthPx) ? Math.round(widthPx) : RIGHT_DOCK_DEFAULT_WIDTH_PX
-  const maxByContainer = typeof containerWidthPx === 'number' && Number.isFinite(containerWidthPx)
-      && containerWidthPx > RIGHT_DOCK_MIN_WIDTH_PX + RIGHT_DOCK_MIN_CHAT_WIDTH_PX
-    ? Math.floor(containerWidthPx - RIGHT_DOCK_MIN_CHAT_WIDTH_PX)
-    : RIGHT_DOCK_MAX_WIDTH_PX
-  const effectiveMax = Math.max(RIGHT_DOCK_MIN_WIDTH_PX, Math.min(RIGHT_DOCK_MAX_WIDTH_PX, maxByContainer))
-  return Math.max(RIGHT_DOCK_MIN_WIDTH_PX, Math.min(effectiveMax, numeric))
+  readonly visiblePanes: readonly ConversationPaneInstance[]
+  readonly lastTouchedAt?: number
 }
 
 export function isPaneVisibleForConversation(
@@ -71,14 +77,48 @@ export function resolveActivePaneId(
   const visible = getVisiblePanesForConversation(state.panes, activeConversationId)
   if (visible.length === 0) return null
   const visibleIds = new Set(visible.map(pane => pane.paneId))
-  if (activeConversationId) {
-    const convActive = state.activePaneIdByConversation[activeConversationId]
-    if (convActive && visibleIds.has(convActive)) return convActive
-  }
+  const bucketKey = toConversationBucketKey(activeConversationId)
+  const convActive = state.activePaneIdByConversation[bucketKey]
+  if (convActive && visibleIds.has(convActive)) return convActive
   if (state.activeGlobalPaneId && visibleIds.has(state.activeGlobalPaneId)) {
     return state.activeGlobalPaneId
   }
   return visible[visible.length - 1]!.paneId
+}
+
+/**
+ * Resolve whether the right dock should be open for `activeConversationId`.
+ * Honors explicit per-conversation `openByConversation[bucketKey]` first; falls back to
+ * legacy `state.open` only when visible panes exist for an unvisited conversation.
+ */
+export function resolveRightDockOpen(
+  state: ConversationPaneDockState,
+  activeConversationId: string | null,
+): boolean {
+  const bucketKey = toConversationBucketKey(activeConversationId)
+  const explicit = state.openByConversation?.[bucketKey]
+  if (typeof explicit === 'boolean') return explicit
+  const visible = getVisiblePanesForConversation(state.panes, activeConversationId)
+  if (visible.length === 0) return false
+  return Boolean(state.open)
+}
+
+export function getConversationDockSnapshot(
+  state: ConversationPaneDockState,
+  activeConversationId: string | null,
+): ConversationDockSnapshot {
+  const bucketKey = toConversationBucketKey(activeConversationId)
+  const visiblePanes = getVisiblePanesForConversation(state.panes, activeConversationId)
+  const panes = visiblePanes.filter(pane => pane.scope === 'conversation')
+  const lastTouchedAt = state.lastTouchedAtByConversation?.[bucketKey]
+  return {
+    conversationId: activeConversationId,
+    open: resolveRightDockOpen(state, activeConversationId),
+    activePaneId: resolveActivePaneId(state, activeConversationId),
+    panes,
+    visiblePanes,
+    ...(typeof lastTouchedAt === 'number' ? { lastTouchedAt } : {}),
+  }
 }
 
 function makePaneId(): string {
@@ -93,28 +133,62 @@ function recordActiveSelection(
   paneId: string | null,
   activeConversationId: string | null,
 ): Pick<ConversationPaneDockState, 'activePaneIdByConversation' | 'activeGlobalPaneId'> {
+  const bucketKey = toConversationBucketKey(activeConversationId)
   if (!paneId) {
-    if (!activeConversationId) {
-      return {
-        activePaneIdByConversation: state.activePaneIdByConversation,
-        activeGlobalPaneId: null,
-      }
-    }
     const nextByConv = { ...state.activePaneIdByConversation }
-    delete nextByConv[activeConversationId]
+    delete nextByConv[bucketKey]
     return {
       activePaneIdByConversation: nextByConv,
-      activeGlobalPaneId: state.activeGlobalPaneId,
+      activeGlobalPaneId: activeConversationId === null ? null : state.activeGlobalPaneId,
     }
   }
   const pane = state.panes.find(item => item.paneId === paneId)
-  const nextByConv = activeConversationId
-    ? { ...state.activePaneIdByConversation, [activeConversationId]: paneId }
-    : state.activePaneIdByConversation
-  const nextGlobal = pane?.scope === 'global' || !activeConversationId ? paneId : state.activeGlobalPaneId
+  const nextByConv = { ...state.activePaneIdByConversation, [bucketKey]: paneId }
+  const nextGlobal = pane?.scope === 'global' ? paneId : state.activeGlobalPaneId
   return {
     activePaneIdByConversation: nextByConv,
     activeGlobalPaneId: nextGlobal,
+  }
+}
+
+function withTouchedConversation(
+  state: ConversationPaneDockState,
+  bucketKey: string,
+  now = Date.now(),
+): Readonly<Record<string, number>> {
+  return {
+    ...(state.lastTouchedAtByConversation ?? {}),
+    [bucketKey]: now,
+  }
+}
+
+function mergePaneParams(
+  existing: Readonly<Record<string, unknown>>,
+  patch: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> {
+  const merged: Record<string, unknown> = { ...existing }
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) delete merged[k]
+    else merged[k] = v
+  }
+  return sanitizePersistedParams(merged)
+}
+
+function arePanesEqual(a: ConversationPaneInstance, b: ConversationPaneInstance): boolean {
+  if (
+    a.paneId !== b.paneId
+    || a.type !== b.type
+    || a.title !== b.title
+    || a.scope !== b.scope
+    || a.conversationId !== b.conversationId
+    || a.targetNodeId !== b.targetNodeId
+  ) {
+    return false
+  }
+  try {
+    return JSON.stringify(a.params) === JSON.stringify(b.params)
+  } catch {
+    return false
   }
 }
 
@@ -128,39 +202,49 @@ export function openPaneTab(
     readonly targetNodeId?: string
     readonly params?: Readonly<Record<string, unknown>>
     readonly scope?: ConversationPaneScope
+    readonly now?: number
   },
 ): { readonly state: ConversationPaneDockState; readonly pane: ConversationPaneInstance } {
+  const now = input.now ?? Date.now()
   const scope: ConversationPaneScope = input.scope ?? input.provider.defaultScope ?? 'conversation'
   const paneId = input.paneId?.trim() || makePaneId()
   const title = (input.title?.trim() || input.provider.title).slice(0, 120)
-  const params: Readonly<Record<string, unknown>> = {
+  const targetNodeId = typeof input.targetNodeId === 'string' && input.targetNodeId.trim()
+    ? input.targetNodeId.trim().slice(0, 128)
+    : undefined
+  const params = sanitizePersistedParams({
     ...(input.provider.defaultParams ?? {}),
     ...(input.params ?? {}),
-  }
+  })
   const pane: ConversationPaneInstance = {
     paneId,
     type: input.provider.type,
     title,
-    ...(input.targetNodeId ? { targetNodeId: input.targetNodeId } : {}),
+    ...(targetNodeId ? { targetNodeId } : {}),
     params,
     scope,
     conversationId: scope === 'global' ? null : input.activeConversationId,
-    createdAt: Date.now(),
+    createdAt: now,
   }
-  const boundedPanes = state.panes.length >= RIGHT_DOCK_MAX_TABS
-    ? [...state.panes.slice(state.panes.length - RIGHT_DOCK_MAX_TABS + 1), pane]
-    : [...state.panes, pane]
+  const boundedPanes = enforcePerBucketPaneLimits([...state.panes, pane])
+  const bucketKey = toConversationBucketKey(input.activeConversationId)
   const intermediate: ConversationPaneDockState = {
     ...state,
     open: true,
     panes: boundedPanes,
+    openByConversation: {
+      ...(state.openByConversation ?? {}),
+      [bucketKey]: true,
+    },
+    lastTouchedAtByConversation: withTouchedConversation(state, bucketKey, now),
+  }
+  const withActive: ConversationPaneDockState = {
+    ...intermediate,
+    ...recordActiveSelection(intermediate, pane.paneId, input.activeConversationId),
   }
   return {
     pane,
-    state: {
-      ...intermediate,
-      ...recordActiveSelection(intermediate, pane.paneId, input.activeConversationId),
-    },
+    state: pruneConversationsByLru(withActive, RIGHT_DOCK_MAX_CONVERSATIONS, input.activeConversationId),
   }
 }
 
@@ -168,13 +252,21 @@ export function selectPaneTab(
   state: ConversationPaneDockState,
   paneId: string,
   activeConversationId: string | null,
+  now = Date.now(),
 ): ConversationPaneDockState {
   if (!state.panes.some(pane => pane.paneId === paneId)) return state
-  return {
+  const bucketKey = toConversationBucketKey(activeConversationId)
+  const next: ConversationPaneDockState = {
     ...state,
     open: true,
+    openByConversation: {
+      ...(state.openByConversation ?? {}),
+      [bucketKey]: true,
+    },
+    lastTouchedAtByConversation: withTouchedConversation(state, bucketKey, now),
     ...recordActiveSelection(state, paneId, activeConversationId),
   }
+  return pruneConversationsByLru(next, RIGHT_DOCK_MAX_CONVERSATIONS, activeConversationId)
 }
 
 export function updatePaneTab(
@@ -182,11 +274,13 @@ export function updatePaneTab(
   paneId: string,
   patch: ConversationPaneInstancePatch,
   activeConversationId: string | null,
+  now = Date.now(),
 ): ConversationPaneDockState {
   let changed = false
+  let scopeChanged = false
+  let touchedBucketKey: string | undefined
   const nextPanes = state.panes.map(pane => {
     if (pane.paneId !== paneId) return pane
-    changed = true
     const nextScope = patch.scope ?? pane.scope
     const nextConversationId = nextScope === 'global'
       ? null
@@ -197,47 +291,69 @@ export function updatePaneTab(
       ? patch.title.trim().slice(0, 120)
       : pane.title
     const nextTargetNodeId = 'targetNodeId' in patch
-      ? (typeof patch.targetNodeId === 'string' && patch.targetNodeId.trim() ? patch.targetNodeId.trim() : undefined)
+      ? (typeof patch.targetNodeId === 'string' && patch.targetNodeId.trim()
+        ? patch.targetNodeId.trim().slice(0, 128)
+        : undefined)
       : pane.targetNodeId
     const nextParams = patch.params && typeof patch.params === 'object' && !Array.isArray(patch.params)
-      ? { ...pane.params, ...patch.params }
+      ? mergePaneParams(pane.params, patch.params)
       : pane.params
-    return {
-      ...pane,
+    const nextPane: ConversationPaneInstance = {
+      paneId: pane.paneId,
+      type: pane.type,
       title: nextTitle,
       scope: nextScope,
       conversationId: nextConversationId,
       params: nextParams,
       ...(nextTargetNodeId ? { targetNodeId: nextTargetNodeId } : {}),
+      ...(typeof pane.createdAt === 'number' ? { createdAt: pane.createdAt } : {}),
     }
+    if (arePanesEqual(pane, nextPane)) return pane
+    changed = true
+    if (nextScope !== pane.scope) scopeChanged = true
+    touchedBucketKey = nextScope === 'conversation'
+      ? toConversationBucketKey(nextConversationId)
+      : toConversationBucketKey(activeConversationId)
+    return nextPane
   })
   if (!changed) return state
+  const boundedPanes = scopeChanged ? enforcePerBucketPaneLimits(nextPanes) : nextPanes
   const updated: ConversationPaneDockState = {
     ...state,
-    panes: nextPanes,
+    panes: boundedPanes,
+    ...(touchedBucketKey
+      ? { lastTouchedAtByConversation: withTouchedConversation(state, touchedBucketKey, now) }
+      : {}),
   }
+  if (!scopeChanged) return updated
   const activeId = resolveActivePaneId(updated, activeConversationId)
-  return {
-    ...updated,
-    ...recordActiveSelection(updated, activeId, activeConversationId),
-  }
+  return pruneConversationsByLru(
+    {
+      ...updated,
+      ...recordActiveSelection(updated, activeId, activeConversationId),
+    },
+    RIGHT_DOCK_MAX_CONVERSATIONS,
+    activeConversationId,
+  )
 }
 
 export function togglePanePinScope(
   state: ConversationPaneDockState,
   paneId: string,
   activeConversationId: string | null,
+  now = Date.now(),
 ): ConversationPaneDockState {
   const pane = state.panes.find(item => item.paneId === paneId)
   if (!pane) return state
   const nextScope: ConversationPaneScope = pane.scope === 'global' ? 'conversation' : 'global'
-  return updatePaneTab(state, paneId, { scope: nextScope }, activeConversationId)
+  return updatePaneTab(state, paneId, { scope: nextScope }, activeConversationId, now)
 }
 
 export function closePaneTab(
   state: ConversationPaneDockState,
   paneId: string,
   activeConversationId: string | null,
+  now = Date.now(),
 ): ConversationPaneDockState {
   const visibleBefore = getVisiblePanesForConversation(state.panes, activeConversationId)
   const closedVisibleIndex = visibleBefore.findIndex(pane => pane.paneId === paneId)
@@ -267,12 +383,22 @@ export function closePaneTab(
     }
   }
 
+  const bucketKey = toConversationBucketKey(activeConversationId)
+  const currentOpen = resolveRightDockOpen(state, activeConversationId)
+  const nextConvOpen = visibleAfter.length > 0 ? currentOpen : false
+  const nextOpenByConv: Record<string, boolean> = {
+    ...(state.openByConversation ?? {}),
+    [bucketKey]: nextConvOpen,
+  }
+
   const nextState: ConversationPaneDockState = {
     ...state,
-    open: visibleAfter.length > 0 ? state.open : false,
+    open: nextConvOpen,
     panes: nextPanes,
     activePaneIdByConversation: nextByConv,
     activeGlobalPaneId: nextGlobal,
+    openByConversation: nextOpenByConv,
+    lastTouchedAtByConversation: withTouchedConversation(state, bucketKey, now),
   }
   return {
     ...nextState,
@@ -280,8 +406,29 @@ export function closePaneTab(
   }
 }
 
-export function setRightDockOpen(state: ConversationPaneDockState, open: boolean): ConversationPaneDockState {
-  return state.open === open ? state : { ...state, open }
+export function setRightDockOpen(
+  state: ConversationPaneDockState,
+  open: boolean,
+  activeConversationId?: string | null,
+  now = Date.now(),
+): ConversationPaneDockState {
+  if (activeConversationId === undefined) {
+    return state.open === open ? state : { ...state, open }
+  }
+  const bucketKey = toConversationBucketKey(activeConversationId)
+  const prevExplicit = state.openByConversation?.[bucketKey]
+  if (prevExplicit === open && state.open === open) return state
+  const nextOpenByConv: Record<string, boolean> = {
+    ...(state.openByConversation ?? {}),
+    [bucketKey]: open,
+  }
+  const next: ConversationPaneDockState = {
+    ...state,
+    open,
+    openByConversation: nextOpenByConv,
+    lastTouchedAtByConversation: withTouchedConversation(state, bucketKey, now),
+  }
+  return pruneConversationsByLru(next, RIGHT_DOCK_MAX_CONVERSATIONS, activeConversationId)
 }
 
 export function setRightDockWidth(
@@ -293,114 +440,126 @@ export function setRightDockWidth(
   return state.widthPx === clamped ? state : { ...state, widthPx: clamped }
 }
 
-function sanitizePersistedParams(raw: unknown): Readonly<Record<string, unknown>> {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
-  try {
-    const serialized = JSON.stringify(raw)
-    if (!serialized || serialized.length > 16_384) return {}
-    const parsed = JSON.parse(serialized) as unknown
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>
-    }
-  } catch { /* Drop non-serializable params. */ }
-  return {}
-}
-
-function sanitizePersistedPane(raw: unknown): ConversationPaneInstance | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
-  const candidate = raw as Partial<ConversationPaneInstance>
-  const paneId = typeof candidate.paneId === 'string' ? candidate.paneId.trim() : ''
-  const type = typeof candidate.type === 'string' ? candidate.type.trim() : ''
-  const title = typeof candidate.title === 'string' ? candidate.title.trim() : ''
-  if (!paneId || !type || !title) return undefined
-  const scope: ConversationPaneScope = candidate.scope === 'global' ? 'global' : 'conversation'
-  const conversationId = scope === 'global'
-    ? null
-    : typeof candidate.conversationId === 'string' && candidate.conversationId.trim()
-    ? candidate.conversationId.trim()
-    : null
-  const targetNodeId = typeof candidate.targetNodeId === 'string' && candidate.targetNodeId.trim()
-    ? candidate.targetNodeId.trim()
-    : undefined
-  return {
-    paneId: paneId.slice(0, 128),
-    type: type.slice(0, 80),
-    title: title.slice(0, 120),
-    scope,
-    conversationId,
-    params: sanitizePersistedParams(candidate.params),
-    ...(targetNodeId ? { targetNodeId: targetNodeId.slice(0, 128) } : {}),
-    ...(typeof candidate.createdAt === 'number' && Number.isFinite(candidate.createdAt)
-      ? { createdAt: candidate.createdAt }
-      : {}),
-  }
-}
-
-export function normalizeRightDockState(raw: unknown): ConversationPaneDockState {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return INITIAL_RIGHT_DOCK_STATE
-  const obj = raw as Partial<ConversationPaneDockState>
-  const seenIds = new Set<string>()
-  const panes: ConversationPaneInstance[] = []
-  if (Array.isArray(obj.panes)) {
-    for (const item of obj.panes) {
-      const normalized = sanitizePersistedPane(item)
-      if (!normalized || seenIds.has(normalized.paneId)) continue
-      seenIds.add(normalized.paneId)
-      panes.push(normalized)
-      if (panes.length >= RIGHT_DOCK_MAX_TABS) break
-    }
-  }
-  const activePaneIdByConversation: Record<string, string> = {}
-  if (obj.activePaneIdByConversation && typeof obj.activePaneIdByConversation === 'object') {
-    for (const [convId, paneId] of Object.entries(obj.activePaneIdByConversation)) {
-      if (convId && typeof paneId === 'string' && seenIds.has(paneId)) {
-        activePaneIdByConversation[convId] = paneId
-      }
-    }
-  }
-  const activeGlobalPaneId = typeof obj.activeGlobalPaneId === 'string' && seenIds.has(obj.activeGlobalPaneId)
-    ? obj.activeGlobalPaneId
-    : null
-  const widthPx = clampRightDockWidth(typeof obj.widthPx === 'number' ? obj.widthPx : RIGHT_DOCK_DEFAULT_WIDTH_PX)
-  return {
-    open: Boolean(obj.open) && panes.length > 0,
-    widthPx,
-    panes,
-    activePaneIdByConversation,
-    activeGlobalPaneId,
-  }
-}
-
-function resolveDefaultStorage(): DockStorageLike | undefined {
-  try {
-    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis && globalThis.localStorage) {
-      return globalThis.localStorage
-    }
-  } catch { /* Storage unavailable in restricted/private environments. */ }
-  return undefined
-}
-
-export function readPersistedRightDockState(
-  storageKey: string,
-  storage: DockStorageLike | undefined = resolveDefaultStorage(),
-): ConversationPaneDockState {
-  if (!storage) return INITIAL_RIGHT_DOCK_STATE
-  try {
-    const raw = storage.getItem(storageKey)
-    if (!raw) return INITIAL_RIGHT_DOCK_STATE
-    return normalizeRightDockState(JSON.parse(raw) as unknown)
-  } catch {
-    return INITIAL_RIGHT_DOCK_STATE
-  }
-}
-
-export function writePersistedRightDockState(
-  storageKey: string,
+/**
+ * Refresh LRU recency timestamp when visiting a conversation that already has persisted dock state.
+ * Never pollutes state for conversations that have no panes and no explicit dock preference.
+ */
+export function touchConversationDock(
   state: ConversationPaneDockState,
-  storage: DockStorageLike | undefined = resolveDefaultStorage(),
-): void {
-  if (!storage) return
-  try {
-    storage.setItem(storageKey, JSON.stringify(normalizeRightDockState(state)))
-  } catch { /* Best-effort persistence. */ }
+  activeConversationId: string | null,
+  now = Date.now(),
+): ConversationPaneDockState {
+  if (!activeConversationId) return state
+  const bucketKey = toConversationBucketKey(activeConversationId)
+  const hasState = state.panes.some(p => p.scope === 'conversation' && p.conversationId === bucketKey)
+    || bucketKey in (state.openByConversation ?? {})
+    || bucketKey in state.activePaneIdByConversation
+  if (!hasState) return state
+  const prevTs = state.lastTouchedAtByConversation?.[bucketKey] ?? 0
+  if (now <= prevTs) return state
+  return {
+    ...state,
+    lastTouchedAtByConversation: withTouchedConversation(state, bucketKey, now),
+  }
+}
+
+/**
+ * Seamlessly hand off any right panes opened while drafting a new conversation (`conversationId === null`)
+ * to the newly created `targetConversationId`, preserving tab order, params, active card, and open state.
+ */
+export function migrateDraftPanesToConversation(
+  state: ConversationPaneDockState,
+  targetConversationId: string,
+  now = Date.now(),
+): ConversationPaneDockState {
+  const targetKey = typeof targetConversationId === 'string' ? targetConversationId.trim() : ''
+  if (!targetKey || targetKey === DRAFT_CONVERSATION_STORAGE_KEY) return state
+
+  const draftPanes = state.panes.filter(
+    pane => pane.scope === 'conversation' && (pane.conversationId === null || pane.conversationId === undefined),
+  )
+  const openByConv = state.openByConversation ?? {}
+  const draftOpen = openByConv[DRAFT_CONVERSATION_STORAGE_KEY]
+  const draftActive = state.activePaneIdByConversation[DRAFT_CONVERSATION_STORAGE_KEY]
+
+  if (draftPanes.length === 0 && draftOpen === undefined && draftActive === undefined) {
+    return state
+  }
+
+  const migratedPanes = enforcePerBucketPaneLimits(
+    state.panes.map(pane =>
+      pane.scope === 'conversation' && (pane.conversationId === null || pane.conversationId === undefined)
+        ? { ...pane, conversationId: targetKey }
+        : pane
+    ),
+  )
+  const migratedPaneIds = new Set(migratedPanes.map(pane => pane.paneId))
+
+  const nextActiveByConv: Record<string, string> = { ...state.activePaneIdByConversation }
+  delete nextActiveByConv[DRAFT_CONVERSATION_STORAGE_KEY]
+  if (draftActive && migratedPaneIds.has(draftActive)) {
+    nextActiveByConv[targetKey] = draftActive
+  } else if (draftPanes.length > 0 && !nextActiveByConv[targetKey]) {
+    const lastDraftPane = draftPanes[draftPanes.length - 1]
+    if (lastDraftPane && migratedPaneIds.has(lastDraftPane.paneId)) {
+      nextActiveByConv[targetKey] = lastDraftPane.paneId
+    }
+  }
+
+  const nextOpenByConv: Record<string, boolean> = { ...openByConv }
+  delete nextOpenByConv[DRAFT_CONVERSATION_STORAGE_KEY]
+  if (typeof draftOpen === 'boolean') {
+    nextOpenByConv[targetKey] = draftOpen
+  } else if (draftPanes.length > 0 && state.open) {
+    nextOpenByConv[targetKey] = true
+  }
+
+  const nextTouchedByConv: Record<string, number> = { ...(state.lastTouchedAtByConversation ?? {}) }
+  delete nextTouchedByConv[DRAFT_CONVERSATION_STORAGE_KEY]
+  nextTouchedByConv[targetKey] = now
+
+  const nextState: ConversationPaneDockState = {
+    ...state,
+    open: typeof nextOpenByConv[targetKey] === 'boolean' ? nextOpenByConv[targetKey]! : state.open,
+    panes: migratedPanes,
+    activePaneIdByConversation: nextActiveByConv,
+    openByConversation: nextOpenByConv,
+    lastTouchedAtByConversation: nextTouchedByConv,
+  }
+  return pruneConversationsByLru(nextState, RIGHT_DOCK_MAX_CONVERSATIONS, targetKey)
+}
+
+type CreatedConversationHandoffListener = (conversationId: string) => void
+
+const createdHandoffListenersByStorageKey = new Map<string, Set<CreatedConversationHandoffListener>>()
+
+/** Notify active right-dock controllers for `hostId` to migrate draft (`null`) panes to a newly created conversation. */
+export function notifyCreatedConversationHandoff(hostId: string | undefined, conversationId: string): void {
+  const storageKey = buildRightDockStorageKey(hostId)
+  const listeners = createdHandoffListenersByStorageKey.get(storageKey)
+  if (!listeners || listeners.size === 0) return
+  for (const listener of [...listeners]) {
+    try {
+      listener(conversationId)
+    } catch { /* Isolate subscriber failures. */ }
+  }
+}
+
+export function subscribeCreatedConversationHandoff(
+  hostId: string | undefined,
+  listener: CreatedConversationHandoffListener,
+): () => void {
+  const storageKey = buildRightDockStorageKey(hostId)
+  let set = createdHandoffListenersByStorageKey.get(storageKey)
+  if (!set) {
+    set = new Set()
+    createdHandoffListenersByStorageKey.set(storageKey, set)
+  }
+  set.add(listener)
+  return () => {
+    const current = createdHandoffListenersByStorageKey.get(storageKey)
+    if (!current) return
+    current.delete(listener)
+    if (current.size === 0) createdHandoffListenersByStorageKey.delete(storageKey)
+  }
 }

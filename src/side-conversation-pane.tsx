@@ -34,17 +34,56 @@ function fallbackCopy(locale?: 'zh-CN' | 'en'): Copy {
   return ((name: string) => dict[name as keyof typeof dict] ?? name) as Copy
 }
 
-function readParamSessionRef(params: Readonly<Record<string, unknown>>): Ref | undefined {
+function parseThreadIdRef(
+  threadId: string,
+  sessions?: readonly CordisXSessionSummary[],
+): Ref | undefined {
+  const trimmed = threadId.trim()
+  if (!trimmed) return undefined
+  if (trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown
+      if (
+        Array.isArray(parsed)
+        && parsed.length === 2
+        && typeof parsed[0] === 'string'
+        && typeof parsed[1] === 'string'
+        && parsed[0].trim()
+        && parsed[1].trim()
+      ) {
+        return { providerId: parsed[0].trim(), remoteSessionId: parsed[1].trim() }
+      }
+    } catch { /* Fall through to delimiter / session lookup. */ }
+  }
+  const sepIndex = trimmed.indexOf(':')
+  if (sepIndex > 0 && sepIndex < trimmed.length - 1) {
+    const providerId = trimmed.slice(0, sepIndex).trim()
+    const remoteSessionId = trimmed.slice(sepIndex + 1).trim()
+    if (providerId && remoteSessionId) return { providerId, remoteSessionId }
+  }
+  const matched = sessions?.find(s => s.ref.remoteSessionId === trimmed || key(s.ref) === trimmed)
+  if (matched) return matched.ref
+  return undefined
+}
+
+function readParamSessionRef(
+  params: Readonly<Record<string, unknown>>,
+  sessions?: readonly CordisXSessionSummary[],
+): Ref | undefined {
   const raw = params.sessionRef
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
-  const providerId = typeof Reflect.get(raw, 'providerId') === 'string'
-    ? (Reflect.get(raw, 'providerId') as string).trim()
-    : ''
-  const remoteSessionId = typeof Reflect.get(raw, 'remoteSessionId') === 'string'
-    ? (Reflect.get(raw, 'remoteSessionId') as string).trim()
-    : ''
-  if (!providerId || !remoteSessionId) return undefined
-  return { providerId, remoteSessionId }
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const providerId = typeof Reflect.get(raw, 'providerId') === 'string'
+      ? (Reflect.get(raw, 'providerId') as string).trim()
+      : ''
+    const remoteSessionId = typeof Reflect.get(raw, 'remoteSessionId') === 'string'
+      ? (Reflect.get(raw, 'remoteSessionId') as string).trim()
+      : ''
+    if (providerId && remoteSessionId) return { providerId, remoteSessionId }
+  }
+  if (typeof params.threadId === 'string' && params.threadId.trim()) {
+    return parseThreadIdRef(params.threadId, sessions)
+  }
+  return undefined
 }
 
 function extractItemText(item: CordisXTaskContentItem): string {
@@ -136,7 +175,8 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
   const runtime = runtimeOverride ?? contextRuntime
   const t: Copy = runtime?.t ?? fallbackCopy(ctx.locale)
 
-  const selectedRef = useMemo(() => readParamSessionRef(ctx.pane.params), [ctx.pane.params])
+  const sessions = runtime?.sessions ?? []
+  const selectedRef = useMemo(() => readParamSessionRef(ctx.pane.params, sessions), [ctx.pane.params, sessions])
   const selectedKey = selectedRef ? key(selectedRef) : undefined
 
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -163,8 +203,8 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
       if (!runtime) return
       if (!background) {
         const cached = readCachedSessionProjection(runtime.hostId, target)
-        if (cached) setProjection(cached)
-        else setLoading(true)
+        setProjection(cached)
+        if (!cached) setLoading(true)
         setError('')
       }
       try {
@@ -213,7 +253,6 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
     }
   }, [selectedKey, runtime, loadSession])
 
-  const sessions = runtime?.sessions ?? []
   const filteredSessions = useMemo(() => {
     const q = searchTerm.trim().toLowerCase()
     if (!q) return sessions
@@ -233,6 +272,8 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
     ? resolveSessionLabel(selectedSummary, runtime)
     : projection
     ? resolveSessionDisplayTitle(projection).trim() || selectedRef?.remoteSessionId || t('side.conv.title')
+    : selectedRef
+    ? (ctx.pane.title?.trim() || selectedRef.remoteSessionId)
     : t('side.conv.pick.placeholder')
 
   const handlePickSession = (summary: CordisXSessionSummary) => {
@@ -245,6 +286,7 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
       title,
       params: {
         ...ctx.pane.params,
+        threadId: key(summary.ref),
         sessionRef: {
           providerId: summary.ref.providerId,
           remoteSessionId: summary.ref.remoteSessionId,

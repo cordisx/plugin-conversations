@@ -5,6 +5,7 @@ import type {
   CordisXSessionSummary,
 } from 'cordisx/contracts'
 import { buildLiveTurnHandoff, type InitialLiveTurnHandoff } from './chat-pane-types.js'
+import { notifyCreatedConversationHandoff } from './conversation-pane-state.js'
 import type { ConversationRoute } from './conversation-route.js'
 import { createFirstMessage } from './create-first-message.js'
 import { type Choices, creationSettings } from './create-settings.js'
@@ -268,6 +269,7 @@ export type ExecuteOptimisticCreateInput = {
   readonly updatePendingFileHandoffs: (fn: (cur: PendingFileHandoffStore) => PendingFileHandoffStore) => void
   readonly setRecentLiveTurn: (next: InitialLiveTurnHandoff) => void
   readonly activateSession: (ref: Ref, notice?: string) => void
+  readonly onSessionCreated?: (sessionKey: string) => void
 }
 
 /**
@@ -311,6 +313,7 @@ export async function executeOptimisticCreate(input: ExecuteOptimisticCreateInpu
     updatePendingFileHandoffs,
     setRecentLiveTurn,
     activateSession,
+    onSessionCreated,
   } = input
   const model = models.find(m => selectionKeyForModel(m) === chosen)
     ?? models.find(m => JSON.stringify(m.ref) === chosen)
@@ -423,6 +426,8 @@ export async function executeOptimisticCreate(input: ExecuteOptimisticCreateInpu
     }
 
     const targetKey = key(outcome.session.ref)
+    notifyCreatedConversationHandoff(hostId, targetKey)
+    onSessionCreated?.(targetKey)
     registerCreatedSessionTarget({
       sessionKey: targetKey,
       bookId: outcome.destinationBookId,
