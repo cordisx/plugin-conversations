@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
+import type { ButtonProps, EmptyStateProps, SelectOption, SelectProps, StatusBadgeProps } from 'cordisx/ui'
 import {
   type ComposerStatusBarLocale,
   type ConversationsComposerStatusBarService,
@@ -32,9 +33,11 @@ import {
 import {
   type DeclarativeSchemaFormComponent,
   resolveDeclarativeSchemaForm,
+  resolveSettingsHostUiComponent,
   type SchemaFormFieldGroupV1,
   type SchemaFormFieldV1,
   type SchemaFormSnapshotV1,
+  type SettingsHostUiPrimitives,
 } from './host-schema-form.js'
 import type { Copy } from './locales.js'
 import {
@@ -371,12 +374,16 @@ function LegacyConversationsSettingsForm({
   )
 }
 
+export type { SettingsHostUiPrimitives }
+
 export type ConversationsSettingsPageProps = {
   readonly t: Copy
   readonly documents?: Context['documents']
   readonly registry?: ConversationsComposerStatusBarService
   /** Optional override for unit tests; defaults to Host `cordisx/ui` declarative `SchemaForm`. */
   readonly schemaFormComponent?: DeclarativeSchemaFormComponent | null
+  /** Optional override for unit tests; defaults to Host `cordisx/ui` primitives. */
+  readonly uiPrimitives?: SettingsHostUiPrimitives
 }
 
 export function ConversationsSettingsPage({
@@ -384,6 +391,7 @@ export function ConversationsSettingsPage({
   documents,
   registry,
   schemaFormComponent,
+  uiPrimitives,
 }: ConversationsSettingsPageProps) {
   const locale: ComposerStatusBarLocale = resolveStatusLocale(t)
   const registeredItems = useComposerStatusRegistry(registry)
@@ -612,6 +620,19 @@ export function ConversationsSettingsPage({
   }, [mutateOrg, orgDisabled, updateLayout])
 
   const schemaMode = DeclarativeSchemaForm ? 'host' : 'fallback'
+  const HostButton = resolveSettingsHostUiComponent<ButtonProps>(uiPrimitives?.Button, 'Button')
+  const HostSelect = resolveSettingsHostUiComponent<SelectProps>(uiPrimitives?.Select, 'Select')
+  const HostStatusBadge = resolveSettingsHostUiComponent<StatusBadgeProps>(uiPrimitives?.StatusBadge, 'StatusBadge')
+  const HostEmptyState = resolveSettingsHostUiComponent<EmptyStateProps>(uiPrimitives?.EmptyState, 'EmptyState')
+
+  const zoneSelectOptions = useMemo<readonly SelectOption[]>(
+    () =>
+      COMPOSER_STATUS_ZONES.map(zone => ({
+        value: zone,
+        label: zoneLabel(zone, t),
+      })),
+    [t],
+  )
 
   return (
     <div
@@ -660,23 +681,44 @@ export function ConversationsSettingsPage({
             </h3>
             <p className='cx-settings-section-desc'>{t('settings.dock.items.description')}</p>
           </div>
-          <button
-            type='button'
-            className='cx-settings-reset-btn'
-            data-testid='reset-dock-layout-btn'
-            onClick={() => updateLayout(() => resetStatusLayout())}
-          >
-            {t('settings.dock.items.reset')}
-          </button>
+          {HostButton
+            ? (
+              <HostButton
+                variant='secondary'
+                data-testid='reset-dock-layout-btn'
+                onClick={() => updateLayout(() => resetStatusLayout())}
+              >
+                {t('settings.dock.items.reset')}
+              </HostButton>
+            )
+            : (
+              <button
+                type='button'
+                className='cx-settings-reset-btn'
+                data-testid='reset-dock-layout-btn'
+                onClick={() => updateLayout(() => resetStatusLayout())}
+              >
+                {t('settings.dock.items.reset')}
+              </button>
+            )}
         </header>
 
         {dockItems.length === 0
-          ? <p className='cx-settings-empty'>{t('settings.dock.items.empty')}</p>
+          ? HostEmptyState
+            ? <HostEmptyState title={t('settings.dock.items.empty')} />
+            : <p className='cx-settings-note'>{t('settings.dock.items.empty')}</p>
           : (
             <div className='cx-settings-grid' data-testid='dock-items-list'>
               {dockItems.map(item => {
                 const activeZone = reconciled.zoneById.get(item.id) ?? item.defaultZone
                 const visible = !reconciled.hiddenSet.has(item.id)
+                const zoneAriaLabel = `${item.label} · ${t('settings.dock.items.zone.label')}`
+                const handleZoneChange = (next: string) => {
+                  const normalized = normalizeStatusZone(next)
+                  if (normalized) {
+                    updateLayout(cur => moveStatusItem(descriptors, cur, item.id, normalized))
+                  }
+                }
                 return (
                   <div
                     key={item.id}
@@ -689,30 +731,53 @@ export function ConversationsSettingsPage({
                       <div className='cx-settings-row-title-line'>
                         <span className='cx-settings-row-title'>{item.label}</span>
                         {item.isExtension && (
-                          <span className='cx-settings-badge'>{t('settings.dock.items.extension.badge')}</span>
+                          HostStatusBadge
+                            ? (
+                              <HostStatusBadge tone='info'>
+                                {t('settings.dock.items.extension.badge')}
+                              </HostStatusBadge>
+                            )
+                            : (
+                              <span className='cx-settings-badge'>
+                                {t('settings.dock.items.extension.badge')}
+                              </span>
+                            )
                         )}
                       </div>
                     </div>
 
                     <div className='cx-settings-row-controls'>
-                      <div
-                        className='cx-settings-zone-group'
-                        role='group'
-                        aria-label={`${item.label} · ${t('settings.dock.items.zone.label')}`}
-                      >
-                        {COMPOSER_STATUS_ZONES.map(zone => (
-                          <button
-                            key={zone}
-                            type='button'
-                            className='cx-settings-zone-btn'
-                            aria-pressed={activeZone === zone}
-                            data-zone-option={zone}
-                            onClick={() => updateLayout(cur => moveStatusItem(descriptors, cur, item.id, zone))}
+                      {HostSelect
+                        ? (
+                          <HostSelect
+                            className='cx-settings-zone-select'
+                            density='compact'
+                            aria-label={zoneAriaLabel}
+                            value={activeZone}
+                            options={zoneSelectOptions}
+                            onChange={handleZoneChange}
+                          />
+                        )
+                        : (
+                          <div
+                            className='cx-settings-zone-group'
+                            role='group'
+                            aria-label={zoneAriaLabel}
                           >
-                            {zoneLabel(zone, t)}
-                          </button>
-                        ))}
-                      </div>
+                            {COMPOSER_STATUS_ZONES.map(zone => (
+                              <button
+                                key={zone}
+                                type='button'
+                                className='cx-settings-zone-btn'
+                                aria-pressed={activeZone === zone}
+                                data-zone-option={zone}
+                                onClick={() => handleZoneChange(zone)}
+                              >
+                                {zoneLabel(zone, t)}
+                              </button>
+                            ))}
+                          </div>
+                        )}
 
                       <ToggleSwitch
                         checked={visible}
