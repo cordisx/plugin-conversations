@@ -39,6 +39,7 @@ export type ChatStageProps = {
   readonly loadingOlder: boolean
   readonly hasNewerTurns: boolean
   readonly loadingNewer: boolean
+  readonly loadingDelayed?: boolean
   readonly jumpingEntryId?: string
   readonly continuationView: ResolvedContinuationView
   readonly stitchedSegments: readonly StitchedContinuationSegment[]
@@ -99,6 +100,7 @@ export function ChatStage(props: ChatStageProps) {
     loadingOlder,
     hasNewerTurns,
     loadingNewer,
+    loadingDelayed = true,
     jumpingEntryId,
     continuationView,
     stitchedSegments,
@@ -209,6 +211,7 @@ export function ChatStage(props: ChatStageProps) {
         loadingOlder={loadingOlder}
         hasNewerTurns={hasNewerTurns}
         loadingNewer={loadingNewer}
+        loadingDelayed={loadingDelayed}
         continuationView={continuationView}
         stitchedSegments={stitchedSegments}
         providerIcons={providerIcons}

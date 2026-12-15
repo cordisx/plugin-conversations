@@ -1,4 +1,5 @@
 import { type KeyboardEvent, useEffect, useRef } from 'cordisx/react'
+import { HostLoadingState } from './host-loading-state.js'
 import type { Copy } from './locales.js'
 import { CloseSmallIcon } from './message-action-icons.js'
 import type { WorkspaceMentionsController } from './use-workspace-mentions.js'
@@ -209,7 +210,16 @@ export function WorkspaceMentionPopover({
 
       <div className='cx-mention-list' role='listbox' aria-label={t('mentions.popover.label')}>
         {controller.loading && controller.entries.length === 0
-          ? <div className='cx-mention-state' role='status'>{t('mentions.loading')}</div>
+          ? (
+            <HostLoadingState
+              variant='inline'
+              size='sm'
+              label={t('mentions.loading')}
+              delayed
+              className='cx-mention-state'
+              fallback={<div className='cx-mention-state' role='status'>{t('mentions.loading')}</div>}
+            />
+          )
           : controller.errorReason === 'unsupported'
           ? <div className='cx-mention-state' role='status'>{t('mentions.unavailable')}</div>
           : controller.errorReason === 'failed'

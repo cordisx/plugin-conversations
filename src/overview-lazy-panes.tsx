@@ -2,6 +2,7 @@ import type { CordisXPlatform } from 'cordisx/contracts'
 import { lazy, Suspense, useEffect } from 'cordisx/react'
 import type { ModelProvidersFacade } from './brand-icons.js'
 import type { ConversationRoute } from './conversation-route.js'
+import { HostLoadingState } from './host-loading-state.js'
 import type { Copy } from './locales.js'
 import { useProviderIcons } from './overview-header-bridge.js'
 import { key } from './session.js'
@@ -17,20 +18,34 @@ export const loadOverviewCreatePane = () =>
   import('./overview-create-pane.js').then(m => ({ default: m.OverviewCreatePane }))
 export const LazyOverviewCreatePane = lazy(loadOverviewCreatePane)
 
-export function ChatPaneLoadingSkeleton({ guestReadOnly = false }: { readonly guestReadOnly?: boolean }) {
+export function ChatPaneLoadingSkeleton({
+  guestReadOnly = false,
+  label,
+  delayed = true,
+}: {
+  readonly guestReadOnly?: boolean
+  readonly label?: string
+  readonly delayed?: boolean
+}) {
   return (
     <section
       className='cx-chat-pane cx-chat-pane-skeleton'
       data-guest-readonly={guestReadOnly ? 'true' : undefined}
-      role='status'
-      aria-busy='true'
     >
       <div className='cx-pane-header' aria-hidden='true' />
-      <div className='cx-list-skeleton' aria-hidden='true'>
-        <div className='cx-list-skeleton-row' />
-        <div className='cx-list-skeleton-row' />
-        <div className='cx-list-skeleton-row' />
-      </div>
+      <HostLoadingState
+        variant='panel'
+        label={label}
+        delayed={delayed}
+        style={{ flex: 1 }}
+        fallback={
+          <div className='cx-list-skeleton' role='status' aria-busy='true' aria-label={label}>
+            <div className='cx-list-skeleton-row' />
+            <div className='cx-list-skeleton-row' />
+            <div className='cx-list-skeleton-row' />
+          </div>
+        }
+      />
     </section>
   )
 }
@@ -65,7 +80,7 @@ export function GuestReadOnlyOverviewPage({
       <main className='cx-chat-main'>
         {target
           ? (
-            <Suspense fallback={<ChatPaneLoadingSkeleton guestReadOnly />}>
+            <Suspense fallback={<ChatPaneLoadingSkeleton guestReadOnly label={t('chat.loading')} />}>
               <LazyGuestChatPane
                 t={t}
                 key={key(target)}

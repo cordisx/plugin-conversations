@@ -246,6 +246,7 @@ export function GuestChatPane({
             loadingOlder={history.loadingOlder}
             hasNewerTurns={history.hasNewerTurns}
             loadingNewer={history.loadingNewer}
+            loadingDelayed={false}
             jumpingEntryId={history.jumpingEntryId}
             continuationView={EMPTY_CONTINUATION_VIEW}
             stitchedSegments={stitchedSegments}

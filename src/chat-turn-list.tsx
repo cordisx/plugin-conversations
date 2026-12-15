@@ -21,6 +21,7 @@ import { DisplayRulesDialog } from './display-rules-dialog.js'
 import type { DelegatedSessionLookup } from './delegated-session-target.js'
 import type { HistoricalDraftCandidate } from './edit-as-draft.js'
 import { type CapturedMessageSelection, FloatingSelectionBar } from './floating-selection-bar.js'
+import { HostLoadingState } from './host-loading-state.js'
 import type { Copy } from './locales.js'
 import {
   type McpAppModelContextUpdateRequest,
@@ -78,6 +79,7 @@ type Props = {
   readonly loadingOlder?: boolean
   readonly hasNewerTurns?: boolean
   readonly loadingNewer?: boolean
+  readonly loadingDelayed?: boolean
   readonly continuationView?: ResolvedContinuationView
   readonly stitchedSegments?: readonly StitchedContinuationSegment[]
   readonly providerIcons?: ProviderIconMap
@@ -127,6 +129,7 @@ export const ChatTurnList = memo(function ChatTurnList({
   loadingOlder = false,
   hasNewerTurns = false,
   loadingNewer = false,
+  loadingDelayed = true,
   continuationView,
   stitchedSegments,
   providerIcons,
@@ -707,7 +710,14 @@ export const ChatTurnList = memo(function ChatTurnList({
         )}
         <div className='cx-log-inner'>
           {!chat
-            ? (resolvedHistoryNotices.length === 0 && <p className='cx-log-empty'>{t('chat.loading')}</p>)
+            ? (resolvedHistoryNotices.length === 0 && (
+              <HostLoadingState
+                variant='panel'
+                label={t('chat.loading')}
+                delayed={loadingDelayed}
+                fallback={<p className='cx-log-empty'>{t('chat.loading')}</p>}
+              />
+            ))
             : !hasAnyContent
             ? (resolvedHistoryNotices.length === 0 && <p className='cx-log-empty'>{t('no.messages')}</p>)
             : (

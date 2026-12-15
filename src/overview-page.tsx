@@ -830,7 +830,7 @@ function OwnerOverviewPage({
         )
         : resolvedSelected
         ? (
-          <Suspense fallback={<ChatPaneLoadingSkeleton />}>
+          <Suspense fallback={<ChatPaneLoadingSkeleton label={t('chat.loading')} />}>
             <LazyChatPane
               t={t}
               key={key(resolvedSelected)}
