@@ -13,7 +13,11 @@ import {
   type TurnFilesSendEvaluation,
   type TurnSteerFilesCapabilityState,
 } from './composer-attachments.js'
-import { type ComposerFileIntakeQueue, createComposerFileIntakeQueue } from './composer-file-queue.js'
+import {
+  type ComposerFileIntakeQueue,
+  createComposerFileIntakeQueue,
+  type ReadableUserFile,
+} from './composer-file-queue.js'
 import { executeComposerPaste } from './composer-paste.js'
 import {
   draftFileScopeKey,
@@ -70,6 +74,9 @@ export type ComposerFilesController = {
   }
   readonly removeFile: (id: string) => void
   readonly removeFiles: (ids: readonly string[]) => void
+  readonly enqueueExternalFiles: (
+    rawFiles: readonly (File | ReadableUserFile)[],
+  ) => Promise<{ readonly attached: boolean }>
   readonly removeStagedAttachment: (localId: string) => void
   readonly consumeStagedAttachments: (attachmentIds?: readonly string[]) => void
   readonly dismissStagedErrors: () => void
@@ -453,6 +460,20 @@ export function useComposerFiles({
       onDrop: handleDrop,
     },
     removeStagedAttachment: staged.removeItem,
+    enqueueExternalFiles: async rawFiles => {
+      if (disabled || rawFiles.length === 0) return { attached: false }
+      if (pathBasedSupported) {
+        if (!pathBasedCanSelect) return { attached: false }
+        await staged.enqueueFiles(rawFiles, { allowGeneratedName: true })
+        return { attached: true }
+      }
+      if (!capability.canSelectText) return { attached: false }
+      const result = await queueRef.current?.enqueue(rawFiles, {
+        allowGeneratedName: true,
+        allowImages: capability.canSelectImages,
+      })
+      return { attached: Boolean(result && !result.stale && result.rejected.length < rawFiles.length) }
+    },
     consumeStagedAttachments: staged.consumeAttachments,
     dismissStagedErrors: staged.dismissErrors,
     removeFile: id => {

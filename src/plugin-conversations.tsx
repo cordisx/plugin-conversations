@@ -15,6 +15,31 @@ import {
 import { BUILTIN_COMPOSER_STATUS_ITEMS } from './composer-status-builtins.js'
 import type { ComposerStatusZone } from './composer-status-layout.js'
 import type { ComposerStatusMetrics, ComposerStatusMetricSource } from './composer-status-metrics.js'
+import {
+  attachGlobalConversationPaneBridge,
+  bindSlotConversationPaneDiscovery,
+  CONVERSATION_PANE_CONTRACT_V1,
+  CONVERSATION_PANE_GLOBAL_REGISTRY_KEY,
+  CONVERSATION_PANE_PREINIT_QUEUE_KEY,
+  CONVERSATION_PANE_REGISTER_EVENT,
+  CONVERSATION_PANE_SLOT_NAME,
+  type ConversationPaneGroup,
+  type ConversationPaneInstance,
+  type ConversationPaneInstancePatch,
+  type ConversationPaneProvider,
+  type ConversationPaneRenderContext,
+  type ConversationPaneReviewBounds,
+  type ConversationPaneReviewComment,
+  type ConversationPaneScope,
+  type ConversationsPaneRegistryService,
+  createConversationPaneRegistry,
+  createScopedConversationPaneService,
+  ensureDefaultConversationPaneProviders,
+  getDefaultConversationPaneRegistry,
+  registerConversationPaneProvider,
+  unregisterConversationPaneProvider,
+} from './conversation-pane-contract.js'
+import { LAZY_SIDE_CONVERSATION_PANE_PROVIDER } from './side-conversation-pane-builtin.js'
 import { HostLoadingState } from './host-loading-state.js'
 import { createWebChatHeaderBridge, type WebChatHeaderBridge } from './host-workspace.js'
 import { getDefaultPluginHydrationTracker } from './plugin-renderer-pending.js'
@@ -49,6 +74,27 @@ export {
   type ToolRendererPlacement,
   type ToolRendererProps,
   type ToolRendererRegistration,
+}
+export {
+  CONVERSATION_PANE_CONTRACT_V1,
+  CONVERSATION_PANE_GLOBAL_REGISTRY_KEY,
+  CONVERSATION_PANE_PREINIT_QUEUE_KEY,
+  CONVERSATION_PANE_REGISTER_EVENT,
+  CONVERSATION_PANE_SLOT_NAME,
+  type ConversationPaneGroup,
+  type ConversationPaneInstance,
+  type ConversationPaneInstancePatch,
+  type ConversationPaneProvider,
+  type ConversationPaneRenderContext,
+  type ConversationPaneReviewBounds,
+  type ConversationPaneReviewComment,
+  type ConversationPaneScope,
+  type ConversationsPaneRegistryService,
+  createConversationPaneRegistry,
+  createScopedConversationPaneService,
+  getDefaultConversationPaneRegistry,
+  registerConversationPaneProvider,
+  unregisterConversationPaneProvider,
 }
 export {
   TOOL_PRESENTATION_CONTRACT_V1,
@@ -283,6 +329,11 @@ export function apply(ctx: Context) {
   const statusBarBacking = getDefaultComposerStatusBarRegistry()
   ensureDefaultComposerStatusBarItems(BUILTIN_COMPOSER_STATUS_ITEMS, statusBarBacking)
   const composerStatusBar = createScopedComposerStatusBarService(statusBarBacking)
+  const paneBacking = getDefaultConversationPaneRegistry()
+  ensureDefaultConversationPaneProviders([LAZY_SIDE_CONVERSATION_PANE_PROVIDER], paneBacking)
+  const stopGlobalPaneBridge = attachGlobalConversationPaneBridge(paneBacking)
+  const stopSlotPaneBridge = bindSlotConversationPaneDiscovery(ctx.slots, paneBacking)
+  const conversationsPanes = createScopedConversationPaneService(paneBacking)
   try {
     const reflect = Reflect.get(ctx, 'reflect') as
       | {
@@ -293,14 +344,18 @@ export function apply(ctx: Context) {
     if (reflect && typeof reflect.provide === 'function') {
       reflect.provide('conversationsToolRenderers', toolRenderers)
       reflect.provide('conversationsComposerStatusBar', composerStatusBar)
+      reflect.provide('conversationsPanes', conversationsPanes)
       if (typeof reflect.notify === 'function') {
-        reflect.notify(['conversationsToolRenderers', 'conversationsComposerStatusBar'])
+        reflect.notify(['conversationsToolRenderers', 'conversationsComposerStatusBar', 'conversationsPanes'])
       }
     }
     ctx.effect?.(() => () => {
       stopHydrationWindow()
+      stopGlobalPaneBridge()
+      stopSlotPaneBridge()
       toolRenderers.dispose()
       composerStatusBar.dispose()
+      conversationsPanes.dispose()
     })
   } catch { /* Minimal test contexts may omit Cordis reflect/lifecycle hooks. */ }
   ctx.i18n.define({

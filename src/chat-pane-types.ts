@@ -16,6 +16,14 @@ import type { OrganizationState } from './organization.js'
 import type { QuoteChip } from './quote-attachment.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import type { Draft, Ref } from './session.js'
+import type { ReviewCommentBridgeRef } from './use-chat-review-bridge.js'
+
+export type ChatPaneRightDockBinding = {
+  readonly rightDockOpen: boolean
+  readonly rightDockHasTabs: boolean
+  readonly onToggleRightDock: () => void
+  readonly reviewCommentBridgeRef: ReviewCommentBridgeRef
+}
 
 export type InitialLiveTurnHandoff = {
   readonly targetKey: string
@@ -77,4 +85,5 @@ export type ChatPaneProps = {
   onObserveContinuationLinks?: (edges: readonly LinkedContinuationEdge[]) => void
   onStartNewChatWithQuotes?: (quotes: readonly QuoteChip[]) => void
   knownContinuationLinks?: readonly LinkedContinuationEdge[]
+  rightDock?: ChatPaneRightDockBinding
 }

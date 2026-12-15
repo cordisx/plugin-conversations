@@ -22,7 +22,16 @@ import {
 import { executeArchiveOrRestoreWithFallback } from './local-archive.js'
 import type { ConversationView } from './conversation-route.js'
 import type { Copy } from './locales.js'
-import { type OrganizationState, setSessionCustomTitle } from './organization.js'
+import { readNativeSessionMetadata } from './native-session-metadata.js'
+import {
+  createGroup,
+  hasNativeBucketMetadata,
+  type OrganizationState,
+  setSessionCustomTitle,
+  setSessionGroup,
+  setSessionTags,
+  toggleSessionPin,
+} from './organization.js'
 import type { OrganizationStore } from './organization-store.js'
 import {
   createActionCooldownGate,
@@ -253,5 +262,36 @@ export function useOverviewSessionLifecycle({
     forkSessionFromList,
     deleteSessionFromList,
     handleObservedChatSummary,
+  }
+}
+
+export function buildOverviewChatOrgHandlers(input: {
+  readonly findSessionSummary: (ref: Ref) => CordisXSessionSummary | undefined
+  readonly getInheritedPinnedHeadKeys: () => ReadonlySet<string>
+  readonly getInheritedGroupHeadKeys: () => ReadonlySet<string>
+  readonly mutateOrg: (edit: (state: OrganizationState) => OrganizationState) => void
+}) {
+  return {
+    onTogglePin: (ref: Ref) => {
+      const matched = input.findSessionSummary(ref)
+      const nativePinned = (matched ? readNativeSessionMetadata(matched).pinned : false)
+        || input.getInheritedPinnedHeadKeys().has(key(ref))
+      input.mutateOrg(state => toggleSessionPin(state, ref, nativePinned))
+    },
+    onSetCustomTitle: (ref: Ref, title: string) => input.mutateOrg(state => setSessionCustomTitle(state, ref, title)),
+    onSetSessionGroup: (ref: Ref, groupId: string | null) => {
+      const matched = input.findSessionSummary(ref)
+      const hasNative = (matched ? hasNativeBucketMetadata(matched) : false)
+        || input.getInheritedGroupHeadKeys().has(key(ref))
+      input.mutateOrg(state => setSessionGroup(state, ref, groupId, hasNative))
+    },
+    onCreateGroupAndMove: (name: string, ref: Ref) =>
+      input.mutateOrg(state => {
+        const created = createGroup(state, name)
+        const matched = input.findSessionSummary(ref)
+        const hasNative = matched ? hasNativeBucketMetadata(matched) : false
+        return created.group ? setSessionGroup(created.state, ref, created.group.id, hasNative) : created.state
+      }),
+    onSetSessionTags: (ref: Ref, tags: readonly string[]) => input.mutateOrg(state => setSessionTags(state, ref, tags)),
   }
 }
