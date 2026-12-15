@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'cordisx/react'
 import { Button, Icon } from 'cordisx/ui'
 import { SelectedCheck } from './brand-icons.js'
+import { HostLoadingState } from './host-loading-state.js'
 import { ComposerPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
 import { CopyIcon, DeleteTrashIcon, JsonBracesIcon } from './message-action-icons.js'
@@ -506,7 +507,15 @@ export function SessionSharePopover({
           <div className='cx-share-section'>
             <div className='cx-share-section-title'>{t('share.active.section')}</div>
             {loadingList && !listLoaded
-              ? <p className='cx-share-empty'>{t('share.active.loading')}</p>
+              ? (
+                <HostLoadingState
+                  variant='inline'
+                  size='sm'
+                  label={t('share.active.loading')}
+                  delayed
+                  fallback={<p className='cx-share-empty'>{t('share.active.loading')}</p>}
+                />
+              )
               : shares.length === 0
               ? <p className='cx-share-empty' data-share-empty='true'>{t('share.active.empty')}</p>
               : (

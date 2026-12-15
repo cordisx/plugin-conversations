@@ -7,6 +7,7 @@ import { ConversationCard } from './conversation-card.js'
 import { type CardMenuAnchor, ConversationCardMenu } from './conversation-card-menu.js'
 import { DeleteSessionDialog } from './delete-session-dialog.js'
 import { DisplayRulesActiveBar, DisplayRulesDialog } from './display-rules-dialog.js'
+import { HostLoadingState } from './host-loading-state.js'
 import { ListToolbar } from './list-toolbar.js'
 import { resolveSessionArchiveSupport } from './local-archive.js'
 import type { Copy } from './locales.js'
@@ -646,12 +647,20 @@ export function ConversationList({
           >
             {showInitialLoading
               ? (
-                <div className='cx-list-skeleton' role='status' aria-label={t('list.loading')}>
-                  <span className='cx-list-skeleton-row' />
-                  <span className='cx-list-skeleton-row' />
-                  <span className='cx-list-skeleton-row' />
-                  <span className='cx-list-skeleton-row' />
-                </div>
+                <HostLoadingState
+                  variant='panel'
+                  size='sm'
+                  label={t('list.loading')}
+                  delayed
+                  fallback={
+                    <div className='cx-list-skeleton' role='status' aria-label={t('list.loading')}>
+                      <span className='cx-list-skeleton-row' />
+                      <span className='cx-list-skeleton-row' />
+                      <span className='cx-list-skeleton-row' />
+                      <span className='cx-list-skeleton-row' />
+                    </div>
+                  }
+                />
               )
               : sections.length === 0
                   || (totalVisibleSessions === 0 && org.groups.length === 0 && !hasMetadataBackedSections)

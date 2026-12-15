@@ -1,5 +1,6 @@
 import type { CordisXTaskContentItem } from 'cordisx/contracts'
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'cordisx/react'
+import { HostLoadingState } from './host-loading-state.js'
 import type { Copy } from './locales.js'
 import {
   formatMcpAppRawOutput,
@@ -460,10 +461,18 @@ export function McpAppCard({
       {!collapsed && (
         <div className='cx-mcp-app-stage'>
           {!initialized && (
-            <div className='cx-mcp-app-loading' role='status'>
-              <span className='cx-mcp-app-loading-dot' aria-hidden='true' />
-              <span>{t('mcp.app.loading')}</span>
-            </div>
+            <HostLoadingState
+              variant='inline'
+              size='sm'
+              label={t('mcp.app.loading')}
+              className='cx-mcp-app-loading'
+              fallback={
+                <div className='cx-mcp-app-loading' role='status'>
+                  <span className='cx-mcp-app-loading-dot' aria-hidden='true' />
+                  <span>{t('mcp.app.loading')}</span>
+                </div>
+              }
+            />
           )}
           <iframe
             key={reloadSeq}

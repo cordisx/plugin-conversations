@@ -15,6 +15,7 @@ import {
 import { BUILTIN_COMPOSER_STATUS_ITEMS } from './composer-status-builtins.js'
 import type { ComposerStatusZone } from './composer-status-layout.js'
 import type { ComposerStatusMetrics, ComposerStatusMetricSource } from './composer-status-metrics.js'
+import { HostLoadingState } from './host-loading-state.js'
 import { createWebChatHeaderBridge, type WebChatHeaderBridge } from './host-workspace.js'
 import { getDefaultPluginHydrationTracker } from './plugin-renderer-pending.js'
 import { isGuestReadOnlyPrincipal, readSessionPrincipal } from './session-principal.js'
@@ -244,7 +245,7 @@ function renderConversationsPage(
   const principal = readSessionPrincipal()
   if (isGuestReadOnlyPrincipal(principal)) {
     return (
-      <Suspense fallback={null}>
+      <Suspense fallback={<HostLoadingState variant='page' delayed fallback={null} />}>
         <GuestPage
           route={nav.route}
           t={mount.t}
@@ -258,7 +259,7 @@ function renderConversationsPage(
     )
   }
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<HostLoadingState variant='page' delayed fallback={null} />}>
       <Page
         {...nav}
         t={mount.t}
@@ -398,7 +399,7 @@ export function apply(ctx: Context) {
       contentInset: 'standard',
     },
     defineReactPage(mount => (
-      <Suspense fallback={null}>
+      <Suspense fallback={<HostLoadingState variant='page' delayed fallback={null} />}>
         <SettingsPage t={mount.t} documents={ctx.documents} />
       </Suspense>
     )),

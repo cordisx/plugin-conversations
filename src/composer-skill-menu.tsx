@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'cordisx/react'
 import { highlightSkillNameMatch } from './composer-skills.js'
+import { HostLoadingState } from './host-loading-state.js'
 import type { Copy } from './locales.js'
 import type { ComposerSkillsController } from './use-composer-skills.js'
 import './composer-skill-menu.css'
@@ -80,7 +81,16 @@ export function ComposerSkillMenu({
 
       <div ref={listRef} className='cx-skill-list' role='listbox' aria-label={t('skills.popover.label')}>
         {controller.loading && controller.skills.length === 0
-          ? <div className='cx-skill-state' role='status'>{t('skills.loading')}</div>
+          ? (
+            <HostLoadingState
+              variant='inline'
+              size='sm'
+              label={t('skills.loading')}
+              delayed
+              className='cx-skill-state'
+              fallback={<div className='cx-skill-state' role='status'>{t('skills.loading')}</div>}
+            />
+          )
           : controller.error && controller.skills.length === 0
           ? <div className='cx-skill-state' role='status'>{t('skills.error')}</div>
           : controller.skills.length === 0

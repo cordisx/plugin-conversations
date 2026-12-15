@@ -13,6 +13,7 @@ export const traceStrings = {
   'session.copied.link.short': ['已复制链接', 'Link copied'],
   'trace.toggle': ['Trace 分析', 'Trace analytics'],
   'trace.title': ['Trace 分析', 'Trace Analytics'],
+  'trace.loading': ['正在加载 Trace 分析…', 'Loading Trace analytics…'],
   'trace.close': ['关闭 Trace 面板', 'Close Trace panel'],
   'trace.breadcrumb.nav': ['会话导航', 'Session navigation'],
   'trace.back.chat': ['返回对话视图', 'Back to chat view'],

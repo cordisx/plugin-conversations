@@ -1,5 +1,6 @@
 import type { CordisXSessionProjection } from 'cordisx/contracts'
 import { lazy, type RefObject, Suspense, useEffect, useMemo, useRef, useState } from 'cordisx/react'
+import { HostLoadingState } from './host-loading-state.js'
 import { type Copy, diagnostic } from './locales.js'
 import { writeTextToClipboard } from './session-menu-actions.js'
 import { analyzeSessionTrace } from './trace-analytics.js'
@@ -186,12 +187,20 @@ export function useTracePanel(input: {
       ? (
         <Suspense
           fallback={
-            <section className='cx-trace-panel cx-trace-panel-loading' role='status' aria-busy='true'>
-              <div className='cx-list-skeleton' aria-hidden='true'>
-                <div className='cx-list-skeleton-row' />
-                <div className='cx-list-skeleton-row' />
-                <div className='cx-list-skeleton-row' />
-              </div>
+            <section className='cx-trace-panel cx-trace-panel-loading'>
+              <HostLoadingState
+                variant='panel'
+                label={t('trace.loading')}
+                delayed
+                style={{ flex: 1 }}
+                fallback={
+                  <div className='cx-list-skeleton' role='status' aria-busy='true' aria-label={t('trace.loading')}>
+                    <div className='cx-list-skeleton-row' />
+                    <div className='cx-list-skeleton-row' />
+                    <div className='cx-list-skeleton-row' />
+                  </div>
+                }
+              />
             </section>
           }
         >

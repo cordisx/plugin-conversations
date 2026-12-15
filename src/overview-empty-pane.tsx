@@ -1,4 +1,5 @@
 import * as cordisxUi from 'cordisx/ui'
+import { HostLoadingState } from './host-loading-state.js'
 import type { Copy } from './locales.js'
 
 const { Button, EmptyState, Icon } = cordisxUi
@@ -48,9 +49,16 @@ export function OverviewEmptyPane({
       <div className='cx-empty-state'>
         {!unavailable && !catalogLoaded && !hasSessions
           ? (
-            <p className='cx-empty-text' role='status'>
-              {t('list.loading')}
-            </p>
+            <HostLoadingState
+              variant='page'
+              label={t('list.loading')}
+              delayed
+              fallback={
+                <p className='cx-empty-text' role='status'>
+                  {t('list.loading')}
+                </p>
+              }
+            />
           )
           : (
             <EmptyState
