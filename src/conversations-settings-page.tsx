@@ -126,7 +126,6 @@ export function buildConversationsSettingsFields(t: Copy, orgDisabled: boolean):
       label: t('settings.dock.default.top.collapsed'),
       description: t('settings.dock.default.top.collapsed.desc'),
       defaultValue: false,
-      icon: 'host:settings',
       group: dockDefaultsGroup,
     },
     {
@@ -135,7 +134,6 @@ export function buildConversationsSettingsFields(t: Copy, orgDisabled: boolean):
       label: t('settings.dock.default.bottom.collapsed'),
       description: t('settings.dock.default.bottom.collapsed.desc'),
       defaultValue: false,
-      icon: 'host:folder',
       group: dockDefaultsGroup,
     },
     {
@@ -145,7 +143,6 @@ export function buildConversationsSettingsFields(t: Copy, orgDisabled: boolean):
       description: t('settings.layout.group.mode.desc'),
       defaultValue: 'custom',
       disabled: orgDisabled,
-      icon: 'host:tags',
       options: GROUP_MODE_OPTIONS.map(option => ({
         value: option.mode,
         label: t(option.labelKey),
@@ -159,7 +156,6 @@ export function buildConversationsSettingsFields(t: Copy, orgDisabled: boolean):
       description: t('settings.layout.groups.collapsed.desc'),
       defaultValue: false,
       disabled: orgDisabled,
-      icon: 'host:folder',
       group: layoutGroup,
     },
     {
@@ -169,7 +165,6 @@ export function buildConversationsSettingsFields(t: Copy, orgDisabled: boolean):
       description: t('settings.layout.list.collapsed.desc'),
       defaultValue: false,
       disabled: orgDisabled,
-      icon: 'host:files',
       group: layoutGroup,
     },
     {
@@ -178,7 +173,6 @@ export function buildConversationsSettingsFields(t: Copy, orgDisabled: boolean):
       label: t('settings.layout.timeline.show'),
       description: t('settings.layout.timeline.show.desc'),
       defaultValue: true,
-      icon: 'host:clock',
       group: layoutGroup,
     },
   ]
@@ -621,7 +615,7 @@ export function ConversationsSettingsPage({
 
   return (
     <div
-      className='cx-settings-page'
+      className='cx-settings-page cxr-settings-column'
       data-testid='conversations-settings-page'
       data-schema-form-mode={schemaMode}
     >

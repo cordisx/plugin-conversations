@@ -103,7 +103,8 @@ const settingsDescription = {
   key: 'settings.page.description',
   fallback: 'Configure default composer status bar behavior, indicator layout, and conversation interface preferences.',
 }
-const settingsGroup = { key: 'settings.nav.group', fallback: 'Plugin settings' }
+const settingsGroupId = 'interface' as const
+const legacySettingsGroup = { key: 'settings.nav.group', fallback: 'Interface' }
 const webChatHeaderActions: readonly CordisXPageHeaderActionV4[] = [
   {
     id: 'search',
@@ -414,25 +415,38 @@ export function apply(ctx: Context) {
     title: settingsTitle,
     description: settingsDescription,
   })
+  const settingsContribution = {
+    $schema: CORDISX_SURFACE_CONTRIBUTION_SCHEMA_V9,
+    schemaVersion: 9,
+    name: 'manager.settings.navigation-items',
+    id: 'conversations-settings',
+    group: 'after-settings',
+    order: 15,
+  } as const
   try {
     const settingsNavigationItem = {
       route: { id: 'conversations-settings' },
       placement: 'settings' as const,
-      settingsGroup,
+      settingsGroup: settingsGroupId,
     }
     ctx.slots.register(
-      {
-        $schema: CORDISX_SURFACE_CONTRIBUTION_SCHEMA_V9,
-        schemaVersion: 9,
-        name: 'manager.settings.navigation-items',
-        id: 'conversations-settings',
-        group: 'after-settings',
-        order: 15,
-      },
-      settingsNavigationItem as CordisXManagerSettingsNavigationItem,
+      settingsContribution,
+      settingsNavigationItem as unknown as CordisXManagerSettingsNavigationItem,
     )
   } catch {
-    // Older Hosts strictly reject `placement` / `settingsGroup` on `manager.settings.navigation-items`;
-    // skip gracefully so conversations remains 100% compatible with older Hosts.
+    try {
+      const legacySettingsNavigationItem = {
+        route: { id: 'conversations-settings' },
+        placement: 'settings' as const,
+        settingsGroup: legacySettingsGroup,
+      }
+      ctx.slots.register(
+        settingsContribution,
+        legacySettingsNavigationItem as unknown as CordisXManagerSettingsNavigationItem,
+      )
+    } catch {
+      // Older Hosts strictly reject `placement` / `settingsGroup` on `manager.settings.navigation-items`;
+      // skip gracefully so conversations remains 100% compatible with older Hosts.
+    }
   }
 }

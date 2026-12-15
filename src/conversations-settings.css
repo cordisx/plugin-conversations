@@ -4,6 +4,8 @@
   gap: 1.35rem;
   width: 100%;
   min-width: 0;
+  max-width: var(--cx-settings-max-width, 860px);
+  margin-inline: auto;
   color: var(--cx-text);
 }
 

@@ -230,6 +230,7 @@ test('ConversationsSettingsPage renders zh-CN & en with 0 missing keys, built-in
       )
       assert.ok(html.includes('data-testid="reset-dock-layout-btn"'))
       assert.ok(html.includes('data-testid="toggle-show-session-timeline"'))
+      assert.ok(html.includes('class="cx-settings-page cxr-settings-column"'))
       assert.ok(html.includes('data-schema-form-mode="fallback"'))
     }
 
@@ -318,6 +319,7 @@ test('ConversationsSettingsPage delegates all 6 standard fields to Host declarat
       )
 
       assert.ok(!html.includes('[['), `raw i18n key leaked in locale ${expectedLocale}: ${html}`)
+      assert.ok(html.includes('class="cx-settings-page cxr-settings-column"'))
       assert.ok(html.includes('data-schema-form-mode="host"'))
       assert.ok(html.includes('data-testid="mock-host-schema-form"'))
       assert.ok(html.includes('data-testid="dock-items-list"'))
@@ -354,6 +356,10 @@ test('ConversationsSettingsPage delegates all 6 standard fields to Host declarat
           'conversation-layout',
         ],
       )
+      // Per-field prefix icons must be omitted so SchemaForm rows remain uncluttered.
+      for (const field of props.fields) {
+        assert.equal(field.icon, undefined, `unexpected decorative icon on field ${field.key}`)
+      }
       // Per-field disabled: org fields disabled when documents is absent; local fields remain enabled.
       const byKey = new Map(props.fields.map(field => [field.key, field]))
       assert.equal(byKey.get('defaultTopCollapsed')?.disabled, undefined)
