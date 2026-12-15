@@ -45,6 +45,13 @@ import {
 } from './archived-sessions.js'
 import type { ModelProvidersFacade } from './brand-icons.js'
 import { resolveWorkspaceColumns, type WebChatHeaderBridge } from './host-workspace.js'
+import {
+  getLayeredConversationsPrefsSnapshot,
+  guardLayeredOrgMutation,
+  reconcileOrgWithLayeredPrefs,
+  saveLayeredConversationsPrefs,
+  useLayeredConversationsPrefs,
+} from './layered-user-prefs.js'
 import { readNativeSessionMetadata } from './native-session-metadata.js'
 import {
   buildConversationSections,
@@ -188,18 +195,27 @@ function OwnerOverviewPage({
     })
   }
 
+  const layeredPrefs = useLayeredConversationsPrefs()
+
   const mutateOrg = (edit: (state: OrganizationState) => OrganizationState) => {
     const store = orgStoreRef.current
+    let layeredPatch: Parameters<typeof saveLayeredConversationsPrefs>[0] | undefined
+    const guardedEdit = (current: OrganizationState): OrganizationState => {
+      const result = guardLayeredOrgMutation(current, edit(current), getLayeredConversationsPrefsSnapshot())
+      if (result.patch) layeredPatch = result.patch
+      return result.next
+    }
     setOrg(current => {
-      const updated = edit(current)
+      const updated = guardedEdit(current)
       writeCachedCatalogSnapshot(status.hostId, { org: updated })
       return updated
     })
+    if (layeredPatch) void saveLayeredConversationsPrefs(layeredPatch)
     if (!store) {
-      pendingOrgEditsRef.current.push(edit)
+      pendingOrgEditsRef.current.push(guardedEdit)
       return
     }
-    persistOrgEdit(store, edit)
+    persistOrgEdit(store, guardedEdit)
   }
 
   const catalog = useOverviewCatalog({
@@ -218,6 +234,14 @@ function OwnerOverviewPage({
   })
   const { models, runtimeTargets, sessions, setSessions } = catalog
   const [org, setOrg] = useState<OrganizationState>(() => catalog.initialCachedOrg ?? emptyOrganizationState())
+  useEffect(() => {
+    if (!layeredPrefs.synced) return
+    setOrg(current => {
+      const next = reconcileOrgWithLayeredPrefs(current, layeredPrefs)
+      if (next !== current) writeCachedCatalogSnapshot(status.hostId, { org: next })
+      return next
+    })
+  }, [layeredPrefs, status.hostId])
   const [knownContinuationLinks, setKnownContinuationLinks] = useState<readonly LinkedContinuationEdge[]>(
     () => catalog.initialCachedKnownLinks ?? [],
   )

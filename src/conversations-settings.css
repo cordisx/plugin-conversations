@@ -65,6 +65,11 @@
   border-color: color-mix(in srgb, var(--cx-text) 24%, var(--cx-border));
 }
 
+.cx-settings-reset-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
 .cx-settings-reset-btn:focus-visible {
   outline: 2px solid var(--cx-focus);
   outline-offset: 2px;
@@ -142,6 +147,37 @@
   line-height: 1.4;
 }
 
+.cx-settings-badge--locked {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-warning, #f59e0b) 44%,
+    var(--cx-border)
+  );
+  background: color-mix(in srgb, var(--cx-warning, #f59e0b) 12%, transparent);
+  color: var(--cx-warning, #f59e0b);
+}
+
+.cx-settings-layered-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--cx-border);
+  border-radius: 10px;
+  background: color-mix(
+    in srgb,
+    var(--cx-surface-raised) 86%,
+    var(--cx-surface)
+  );
+}
+
+.cx-settings-layered-hint {
+  color: var(--cx-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .cx-settings-row-controls {
   flex: 0 0 auto;
   display: flex;
@@ -193,6 +229,11 @@
     var(--cx-surface-raised)
   );
   color: var(--cx-text);
+}
+
+.cx-settings-zone-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
 }
 
 .cx-settings-zone-btn:focus-visible {

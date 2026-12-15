@@ -52,6 +52,11 @@ import {
   STATUS_POPOVER_CLOSE_DELAY_MS,
   STATUS_POPOVER_OPEN_DELAY_MS,
 } from './composer-status-popover.js'
+import {
+  extractStatusDockLayoutPref,
+  getLayeredConversationsPrefsSnapshot,
+  saveLayeredConversationsPrefs,
+} from './layered-user-prefs.js'
 import type { Copy } from './locales.js'
 import type { Ref } from './session.js'
 
@@ -309,6 +314,12 @@ export function ComposerStatusDock({
     setLayout(next)
     writePersistedStatusLayout(next)
     broadcastComposerStatusLayout(next)
+    const layered = getLayeredConversationsPrefsSnapshot()
+    if (layered.synced && !layered.locked.statusDockLayout) {
+      void saveLayeredConversationsPrefs({
+        statusDockLayout: extractStatusDockLayoutPref(next),
+      })
+    }
   }, [])
 
   const entries = useMemo<readonly DockEntry[]>(() => {
