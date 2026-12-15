@@ -794,6 +794,9 @@ function OwnerOverviewPage({
         hostId={status.hostId}
         activeConversationId={!effectiveCreating && selectedKey ? selectedKey : null}
         activeSessionRef={!effectiveCreating ? resolvedSelected : undefined}
+        activeSessionProjection={!effectiveCreating && resolvedSelected ? activeSessionProjection : undefined}
+        activeDraftCwd={cwd}
+        activeDraftModel={selectedModel?.ref}
         creating={effectiveCreating}
         narrow={narrow}
         sessions={chainIndex.sessions}
@@ -810,6 +813,8 @@ function OwnerOverviewPage({
         onOpenCreate={() => openCreate()}
         onSendCreate={create}
         onOpenSessionInMain={ref => activateSession(ref)}
+        onCreatedSideSession={summary =>
+          setSessions(old => [summary, ...old.filter(v => key(v.ref) !== key(summary.ref))])}
       >
         {rightDock =>
           effectiveCreating

@@ -1,0 +1,609 @@
+import {
+  type ComponentProps,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'cordisx/react'
+
+type DivDragEvent = Parameters<NonNullable<ComponentProps<'div'>['onDragStart']>>[0]
+type DivWheelEvent = Parameters<NonNullable<ComponentProps<'div'>['onWheel']>>[0]
+import { Button, SearchField } from 'cordisx/ui'
+import type { ConversationPaneInstance } from './conversation-pane-contract.js'
+import {
+  PaneProviderIcon,
+  RightDockCheckIcon,
+  RightDockChevronIcon,
+  RightDockCloseIcon,
+  RightDockPinIcon,
+} from './conversation-pane-runtime-context.js'
+import { ComposerPopover } from './host-popover.js'
+import type { Copy } from './locales.js'
+import { clampContextMenuPosition } from './message-ui-geometry.js'
+import type { RightPaneDockController } from './use-right-pane-dock.js'
+import './conversation-pane-tab-bar.css'
+
+type TabContextMenuState = {
+  readonly paneId: string
+  readonly x: number
+  readonly y: number
+}
+
+export type ConversationPaneTabBarProps = {
+  readonly t: Copy
+  readonly controller: RightPaneDockController
+}
+
+const CONTEXT_MENU_ESTIMATED_WIDTH = 204
+const CONTEXT_MENU_ESTIMATED_HEIGHT = 232
+const SCROLL_STEP_PX = 180
+
+export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBarProps) {
+  const stripRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const renameInputRef = useRef<HTMLInputElement>(null)
+
+  const [overflowState, setOverflowState] = useState({
+    overflowing: false,
+    canScrollLeft: false,
+    canScrollRight: false,
+  })
+  const [allTabsOpen, setAllTabsOpen] = useState(false)
+  const [tabSearch, setTabSearch] = useState('')
+  const [contextMenu, setContextMenu] = useState<TabContextMenuState | null>(null)
+  const [renamingPaneId, setRenamingPaneId] = useState<string | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
+  const [draggingPaneId, setDraggingPaneId] = useState<string | null>(null)
+  const [dragOverPaneId, setDragOverPaneId] = useState<string | null>(null)
+
+  const measureOverflow = useCallback(() => {
+    const el = stripRef.current
+    if (!el) return
+    const overflowing = el.scrollWidth - el.clientWidth > 2
+    const canScrollLeft = overflowing && el.scrollLeft > 2
+    const canScrollRight = overflowing && el.scrollLeft + el.clientWidth < el.scrollWidth - 2
+    setOverflowState(prev =>
+      prev.overflowing === overflowing
+        && prev.canScrollLeft === canScrollLeft
+        && prev.canScrollRight === canScrollRight
+        ? prev
+        : { overflowing, canScrollLeft, canScrollRight }
+    )
+  }, [])
+
+  useEffect(() => {
+    measureOverflow()
+    const el = stripRef.current
+    if (!el) return
+    const onScroll = () => measureOverflow()
+    el.addEventListener('scroll', onScroll, { passive: true })
+    let observer: ResizeObserver | undefined
+    if (typeof ResizeObserver === 'function') {
+      observer = new ResizeObserver(() => measureOverflow())
+      observer.observe(el)
+    }
+    return () => {
+      el.removeEventListener('scroll', onScroll)
+      observer?.disconnect()
+    }
+  }, [measureOverflow, controller.visiblePanes.length, controller.widthPx])
+
+  // Auto-scroll active tab into view whenever selection changes.
+  useEffect(() => {
+    const el = stripRef.current
+    if (!el || !controller.activePaneId) return
+    const escapedId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(controller.activePaneId)
+      : controller.activePaneId.replace(/["\\]/gu, '\\$&')
+    const activeTab = el.querySelector<HTMLElement>(`[data-pane-id="${escapedId}"]`)
+    if (activeTab && typeof activeTab.scrollIntoView === 'function') {
+      try {
+        activeTab.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' })
+      } catch {
+        activeTab.scrollIntoView()
+      }
+    }
+    const timer = setTimeout(measureOverflow, 180)
+    return () => clearTimeout(timer)
+  }, [controller.activePaneId, controller.visiblePanes.length, measureOverflow])
+
+  useEffect(() => {
+    if (!renamingPaneId) return
+    const input = renameInputRef.current
+    if (input) {
+      input.focus()
+      input.select()
+    }
+  }, [renamingPaneId])
+
+  useEffect(() => {
+    if (!contextMenu) return
+    const handleDismiss = (event: Event) => {
+      if (event.type === 'keydown') {
+        if ((event as KeyboardEvent).key === 'Escape') setContextMenu(null)
+        return
+      }
+      const target = event.target as Node | null
+      if (target && menuRef.current?.contains(target)) return
+      setContextMenu(null)
+    }
+    window.addEventListener('pointerdown', handleDismiss, true)
+    window.addEventListener('keydown', handleDismiss, true)
+    window.addEventListener('resize', handleDismiss)
+    return () => {
+      window.removeEventListener('pointerdown', handleDismiss, true)
+      window.removeEventListener('keydown', handleDismiss, true)
+      window.removeEventListener('resize', handleDismiss)
+    }
+  }, [contextMenu])
+
+  const scrollStripBy = (delta: number) => {
+    const el = stripRef.current
+    if (!el) return
+    if (typeof el.scrollBy === 'function') {
+      el.scrollBy({ left: delta, behavior: 'smooth' })
+    } else {
+      el.scrollLeft += delta
+    }
+    setTimeout(measureOverflow, 160)
+  }
+
+  const handleStripWheel = (event: DivWheelEvent) => {
+    const el = stripRef.current
+    if (!el || el.scrollWidth <= el.clientWidth + 2) return
+    if (Math.abs(event.deltaY) > Math.abs(event.deltaX) && event.deltaY !== 0) {
+      el.scrollLeft += event.deltaY
+      measureOverflow()
+    }
+  }
+
+  const startRename = (pane: ConversationPaneInstance) => {
+    setContextMenu(null)
+    setRenamingPaneId(pane.paneId)
+    setRenameDraft(pane.title)
+  }
+
+  const commitRename = () => {
+    if (renamingPaneId && renameDraft.trim()) {
+      controller.renamePane(renamingPaneId, renameDraft.trim())
+    }
+    setRenamingPaneId(null)
+    setRenameDraft('')
+  }
+
+  const handleTabKeyDown = (
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    pane: ConversationPaneInstance,
+    index: number,
+  ) => {
+    if (event.altKey && event.shiftKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      const targetIndex = event.key === 'ArrowLeft' ? index - 1 : index + 1
+      const targetPane = controller.visiblePanes[targetIndex]
+      if (targetPane) {
+        event.preventDefault()
+        controller.reorderPane(pane.paneId, targetPane.paneId)
+      }
+      return
+    }
+    if (event.key === 'F2') {
+      event.preventDefault()
+      startRename(pane)
+    }
+  }
+
+  const handleTabMiddleMouseDown = (event: ReactMouseEvent<HTMLElement>) => {
+    if (event.button === 1) {
+      event.preventDefault()
+    }
+  }
+
+  const handleTabAuxClick = (event: ReactMouseEvent<HTMLElement>, paneId: string) => {
+    if (event.button === 1) {
+      event.preventDefault()
+      event.stopPropagation()
+      controller.closePane(paneId)
+    }
+  }
+
+  const handleTabContextMenu = (event: ReactMouseEvent<HTMLElement>, paneId: string) => {
+    event.preventDefault()
+    event.stopPropagation()
+    setContextMenu({ paneId, x: event.clientX, y: event.clientY })
+  }
+
+  const handleDragStart = (event: DivDragEvent, paneId: string) => {
+    setDraggingPaneId(paneId)
+    try {
+      event.dataTransfer.effectAllowed = 'move'
+      event.dataTransfer.setData('text/plain', paneId)
+    } catch { /* DataTransfer may be restricted in synthetic environments. */ }
+  }
+
+  const handleDragOver = (event: DivDragEvent, paneId: string) => {
+    if (!draggingPaneId || draggingPaneId === paneId) return
+    event.preventDefault()
+    try {
+      event.dataTransfer.dropEffect = 'move'
+    } catch { /* Ignore */ }
+    if (dragOverPaneId !== paneId) setDragOverPaneId(paneId)
+  }
+
+  const handleDrop = (event: DivDragEvent, targetPaneId: string) => {
+    event.preventDefault()
+    const sourcePaneId = draggingPaneId || event.dataTransfer?.getData('text/plain')
+    setDraggingPaneId(null)
+    setDragOverPaneId(null)
+    if (sourcePaneId && sourcePaneId !== targetPaneId) {
+      controller.reorderPane(sourcePaneId, targetPaneId)
+    }
+  }
+
+  const handleDragEnd = () => {
+    setDraggingPaneId(null)
+    setDragOverPaneId(null)
+  }
+
+  const filteredTabs = useMemo(() => {
+    const q = tabSearch.trim().toLowerCase()
+    if (!q) return controller.visiblePanes
+    return controller.visiblePanes.filter(pane => {
+      const providerTitle = controller.providerByType.get(pane.type)?.title ?? pane.type
+      return pane.title.toLowerCase().includes(q)
+        || providerTitle.toLowerCase().includes(q)
+        || pane.type.toLowerCase().includes(q)
+    })
+  }, [controller.visiblePanes, controller.providerByType, tabSearch])
+
+  const showAllTabsTrigger = controller.visiblePanes.length > 3 || overflowState.overflowing
+  const menuPane = contextMenu
+    ? controller.visiblePanes.find(pane => pane.paneId === contextMenu.paneId)
+    : undefined
+  const menuPaneIndex = menuPane
+    ? controller.visiblePanes.findIndex(pane => pane.paneId === menuPane.paneId)
+    : -1
+  const menuPosition = contextMenu && typeof window !== 'undefined'
+    ? clampContextMenuPosition({
+      x: contextMenu.x,
+      y: contextMenu.y,
+      width: CONTEXT_MENU_ESTIMATED_WIDTH,
+      height: CONTEXT_MENU_ESTIMATED_HEIGHT,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+    })
+    : contextMenu
+    ? { left: contextMenu.x, top: contextMenu.y }
+    : undefined
+
+  return (
+    <div className='cx-right-dock-tabstrip-wrap'>
+      {overflowState.canScrollLeft && (
+        <button
+          type='button'
+          className='cx-right-dock-scroll-btn'
+          data-right-dock-scroll='left'
+          aria-label={t('right.dock.tabs.scroll.left')}
+          title={t('right.dock.tabs.scroll.left')}
+          onClick={() => scrollStripBy(-SCROLL_STEP_PX)}
+        >
+          <RightDockChevronIcon direction='left' />
+        </button>
+      )}
+      <div
+        className='cx-right-dock-tabs-viewport'
+        data-overflow-left={overflowState.canScrollLeft ? 'true' : undefined}
+        data-overflow-right={overflowState.canScrollRight ? 'true' : undefined}
+      >
+        <div
+          ref={stripRef}
+          className='cx-right-dock-tabs'
+          role='tablist'
+          aria-label={t('right.dock.tabs.label')}
+          onWheel={handleStripWheel}
+        >
+          {controller.visiblePanes.length === 0
+            ? <span className='cx-right-dock-bar-placeholder'>{t('right.dock.title')}</span>
+            : controller.visiblePanes.map((pane, index) => {
+              const isActive = pane.paneId === controller.activePaneId
+              const provider = controller.providerByType.get(pane.type)
+              const isGlobal = pane.scope === 'global'
+              const isRenaming = renamingPaneId === pane.paneId
+              return (
+                <div
+                  key={pane.paneId}
+                  className='cx-right-dock-tab'
+                  role='tab'
+                  aria-selected={isActive}
+                  draggable={!isRenaming}
+                  data-active={isActive ? 'true' : undefined}
+                  data-scope={pane.scope}
+                  data-pane-id={pane.paneId}
+                  data-pane-type={pane.type}
+                  data-dragging={draggingPaneId === pane.paneId ? 'true' : undefined}
+                  data-drag-over={dragOverPaneId === pane.paneId ? 'true' : undefined}
+                  data-provider-status={provider ? 'ready' : controller.awaitingProviders ? 'loading' : 'missing'}
+                  onMouseDown={handleTabMiddleMouseDown}
+                  onAuxClick={event => handleTabAuxClick(event, pane.paneId)}
+                  onContextMenu={event => handleTabContextMenu(event, pane.paneId)}
+                  onDragStart={event => handleDragStart(event, pane.paneId)}
+                  onDragOver={event => handleDragOver(event, pane.paneId)}
+                  onDrop={event => handleDrop(event, pane.paneId)}
+                  onDragEnd={handleDragEnd}
+                >
+                  {isRenaming
+                    ? (
+                      <div className='cx-right-dock-tab-rename-wrap'>
+                        <PaneProviderIcon
+                          icon={provider?.icon}
+                          paneType={pane.type}
+                          className='cx-right-dock-tab-icon'
+                        />
+                        <input
+                          ref={renameInputRef}
+                          type='text'
+                          className='cx-right-dock-tab-rename-input'
+                          data-tab-rename-input='true'
+                          value={renameDraft}
+                          placeholder={t('right.dock.rename.placeholder')}
+                          aria-label={t('right.dock.menu.rename')}
+                          onChange={e => setRenameDraft(e.target.value)}
+                          onBlur={commitRename}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault()
+                              commitRename()
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault()
+                              setRenamingPaneId(null)
+                              setRenameDraft('')
+                            }
+                          }}
+                        />
+                      </div>
+                    )
+                    : (
+                      <button
+                        type='button'
+                        className='cx-right-dock-tab-main'
+                        title={pane.title}
+                        onClick={() => controller.selectPane(pane.paneId)}
+                        onDoubleClick={() => startRename(pane)}
+                        onKeyDown={event => handleTabKeyDown(event, pane, index)}
+                      >
+                        <PaneProviderIcon
+                          icon={provider?.icon}
+                          paneType={pane.type}
+                          className='cx-right-dock-tab-icon'
+                        />
+                        <span className='cx-right-dock-tab-title'>{pane.title}</span>
+                      </button>
+                    )}
+                  <button
+                    type='button'
+                    className='cx-right-dock-tab-pin'
+                    data-pinned={isGlobal ? 'true' : undefined}
+                    aria-label={isGlobal ? t('right.dock.tab.unpin') : t('right.dock.tab.pin')}
+                    title={isGlobal ? t('right.dock.tab.unpin') : t('right.dock.tab.pin')}
+                    aria-pressed={isGlobal}
+                    onClick={() => controller.togglePinPane(pane.paneId)}
+                  >
+                    <RightDockPinIcon pinned={isGlobal} />
+                  </button>
+                  <button
+                    type='button'
+                    className='cx-right-dock-tab-close'
+                    aria-label={t('right.dock.tab.close')}
+                    title={t('right.dock.tab.close')}
+                    onClick={() => controller.closePane(pane.paneId)}
+                  >
+                    <RightDockCloseIcon />
+                  </button>
+                </div>
+              )
+            })}
+        </div>
+      </div>
+      {overflowState.canScrollRight && (
+        <button
+          type='button'
+          className='cx-right-dock-scroll-btn'
+          data-right-dock-scroll='right'
+          aria-label={t('right.dock.tabs.scroll.right')}
+          title={t('right.dock.tabs.scroll.right')}
+          onClick={() => scrollStripBy(SCROLL_STEP_PX)}
+        >
+          <RightDockChevronIcon direction='right' />
+        </button>
+      )}
+      {showAllTabsTrigger && (
+        <ComposerPopover
+          open={allTabsOpen}
+          onOpenChange={next => {
+            setAllTabsOpen(next)
+            if (!next) setTabSearch('')
+          }}
+          placement='bottom'
+          align='end'
+          role='menu'
+          aria-label={t('right.dock.tabs.all')}
+          className='cx-right-dock-all-tabs-popover'
+          trigger={
+            <Button
+              variant='ghost'
+              className='cx-right-dock-all-tabs-btn'
+              data-right-dock-action='all-tabs'
+              data-tab-count={controller.visiblePanes.length}
+              aria-label={t('right.dock.tabs.all')}
+              title={t('right.dock.tabs.all')}
+              aria-expanded={allTabsOpen}
+              onClick={() => setAllTabsOpen(open => !open)}
+            >
+              <span className='cx-right-dock-all-tabs-count'>{controller.visiblePanes.length}</span>
+              <RightDockChevronIcon direction='down' className='cx-right-dock-all-tabs-caret' />
+            </Button>
+          }
+          content={
+            <div className='cx-right-dock-all-tabs-panel' data-right-dock-all-tabs-menu='true'>
+              <SearchField
+                value={tabSearch}
+                onChange={setTabSearch}
+                placeholder={t('right.dock.tabs.search')}
+                aria-label={t('right.dock.tabs.search')}
+                className='cx-right-dock-all-tabs-search'
+              />
+              <div className='cx-right-dock-all-tabs-list'>
+                {filteredTabs.length === 0
+                  ? <div className='cx-right-dock-all-tabs-empty'>{t('right.dock.tabs.empty.search')}</div>
+                  : filteredTabs.map(pane => {
+                    const isActive = pane.paneId === controller.activePaneId
+                    const provider = controller.providerByType.get(pane.type)
+                    const typeLabel = provider?.title ?? pane.type
+                    const isGlobal = pane.scope === 'global'
+                    return (
+                      <div
+                        key={pane.paneId}
+                        className='cx-right-dock-all-tabs-row'
+                        data-active={isActive ? 'true' : undefined}
+                        data-all-tabs-item={pane.paneId}
+                      >
+                        <button
+                          type='button'
+                          role='menuitem'
+                          className='cx-right-dock-all-tabs-item'
+                          onClick={() => {
+                            controller.selectPane(pane.paneId)
+                            setAllTabsOpen(false)
+                            setTabSearch('')
+                          }}
+                        >
+                          <PaneProviderIcon
+                            icon={provider?.icon}
+                            paneType={pane.type}
+                            className='cx-right-dock-tab-icon'
+                          />
+                          <span className='cx-right-dock-all-tabs-item-text'>
+                            <span className='cx-right-dock-all-tabs-item-title'>{pane.title}</span>
+                            <span className='cx-right-dock-all-tabs-item-meta'>
+                              {isGlobal ? `${typeLabel} · ${t('right.dock.tab.global.badge')}` : typeLabel}
+                            </span>
+                          </span>
+                          {isGlobal && (
+                            <span className='cx-right-dock-all-tabs-pin' aria-hidden='true'>
+                              <RightDockPinIcon pinned />
+                            </span>
+                          )}
+                          {isActive && (
+                            <span className='cx-right-dock-all-tabs-check' aria-hidden='true'>
+                              <RightDockCheckIcon />
+                            </span>
+                          )}
+                        </button>
+                        <button
+                          type='button'
+                          className='cx-right-dock-all-tabs-close'
+                          data-all-tabs-close={pane.paneId}
+                          aria-label={t('right.dock.tab.close')}
+                          title={t('right.dock.tab.close')}
+                          onClick={event => {
+                            event.stopPropagation()
+                            controller.closePane(pane.paneId)
+                          }}
+                        >
+                          <RightDockCloseIcon />
+                        </button>
+                      </div>
+                    )
+                  })}
+              </div>
+            </div>
+          }
+        />
+      )}
+      {contextMenu && menuPane && menuPosition && (
+        <div
+          ref={menuRef}
+          className='cx-right-dock-tab-context-menu'
+          role='menu'
+          data-right-dock-tab-menu='true'
+          data-context-pane-id={menuPane.paneId}
+          style={{ left: `${menuPosition.left}px`, top: `${menuPosition.top}px` }}
+        >
+          <button
+            type='button'
+            role='menuitem'
+            className='cx-right-dock-context-item'
+            data-tab-menu-action='toggle-pin'
+            onClick={() => {
+              controller.togglePinPane(menuPane.paneId)
+              setContextMenu(null)
+            }}
+          >
+            {menuPane.scope === 'global' ? t('right.dock.menu.unpin') : t('right.dock.menu.pin')}
+          </button>
+          <button
+            type='button'
+            role='menuitem'
+            className='cx-right-dock-context-item'
+            data-tab-menu-action='rename'
+            onClick={() => startRename(menuPane)}
+          >
+            {t('right.dock.menu.rename')}
+          </button>
+          <div className='cx-right-dock-context-divider' role='separator' />
+          <button
+            type='button'
+            role='menuitem'
+            className='cx-right-dock-context-item'
+            data-tab-menu-action='close'
+            onClick={() => {
+              controller.closePane(menuPane.paneId)
+              setContextMenu(null)
+            }}
+          >
+            {t('right.dock.menu.close')}
+          </button>
+          <button
+            type='button'
+            role='menuitem'
+            className='cx-right-dock-context-item'
+            data-tab-menu-action='close-others'
+            disabled={controller.visiblePanes.length <= 1}
+            onClick={() => {
+              controller.closeOtherPanes(menuPane.paneId)
+              setContextMenu(null)
+            }}
+          >
+            {t('right.dock.menu.close.others')}
+          </button>
+          <button
+            type='button'
+            role='menuitem'
+            className='cx-right-dock-context-item'
+            data-tab-menu-action='close-right'
+            disabled={menuPaneIndex < 0 || menuPaneIndex >= controller.visiblePanes.length - 1}
+            onClick={() => {
+              controller.closePanesToRight(menuPane.paneId)
+              setContextMenu(null)
+            }}
+          >
+            {t('right.dock.menu.close.right')}
+          </button>
+          <button
+            type='button'
+            role='menuitem'
+            className='cx-right-dock-context-item'
+            data-tab-menu-action='close-all'
+            onClick={() => {
+              controller.closeAllVisiblePanes()
+              setContextMenu(null)
+            }}
+          >
+            {t('right.dock.menu.close.all')}
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}

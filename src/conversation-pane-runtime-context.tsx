@@ -1,4 +1,9 @@
-import type { CordisXModelDescriptor, CordisXPlatform, CordisXSessionSummary } from 'cordisx/contracts'
+import type {
+  CordisXModelDescriptor,
+  CordisXPlatform,
+  CordisXSessionProjection,
+  CordisXSessionSummary,
+} from 'cordisx/contracts'
 import { createContext, useContext } from 'cordisx/react'
 import { Icon } from 'cordisx/ui'
 import type { ProviderIconMap } from './brand-icons.js'
@@ -6,6 +11,13 @@ import type { Copy } from './locales.js'
 import type { OrganizationState } from './organization.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import type { Ref } from './session.js'
+import type { SideConversationFocusedMessage } from './side-conversation-context.js'
+
+export type OpenSideConversationOptions = {
+  readonly mode?: 'new-inherited' | 'browse'
+  readonly focusedMessage?: SideConversationFocusedMessage
+  readonly title?: string
+}
 
 export type ConversationDockRuntimeValue = {
   readonly t: Copy
@@ -17,7 +29,12 @@ export type ConversationDockRuntimeValue = {
   readonly org?: OrganizationState
   readonly providerIcons?: ProviderIconMap
   readonly activeSessionRef?: Ref
+  readonly activeSessionProjection?: CordisXSessionProjection
+  readonly activeDraftCwd?: string
+  readonly activeDraftModel?: CordisXModelDescriptor['ref']
   readonly onOpenSessionInMain?: (ref: Ref) => void
+  readonly onOpenSideConversation?: (options?: OpenSideConversationOptions) => void
+  readonly onCreatedSideSession?: (session: CordisXSessionSummary) => void
 }
 
 export const ConversationDockRuntimeContext = createContext<ConversationDockRuntimeValue | undefined>(undefined)
@@ -88,6 +105,70 @@ export function RightDockCloseIcon({ className = 'cx-right-dock-tab-action-icon'
         stroke='currentColor'
         strokeWidth='1.45'
         strokeLinecap='round'
+      />
+    </svg>
+  )
+}
+
+export function RightDockChevronIcon({
+  direction,
+  className = 'cx-right-dock-tab-action-icon',
+}: {
+  readonly direction: 'left' | 'right' | 'down'
+  readonly className?: string
+}) {
+  const path = direction === 'left'
+    ? 'M9.75 3.75L5.5 8L9.75 12.25'
+    : direction === 'right'
+    ? 'M6.25 3.75L10.5 8L6.25 12.25'
+    : 'M3.75 6.25L8 10.5L12.25 6.25'
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path d={path} stroke='currentColor' strokeWidth='1.45' strokeLinecap='round' strokeLinejoin='round' />
+    </svg>
+  )
+}
+
+export function RightDockCheckIcon({ className = 'cx-right-dock-tab-action-icon' }: { readonly className?: string }) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M3.5 8.5L6.5 11.5L12.5 4.75'
+        stroke='currentColor'
+        strokeWidth='1.5'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}
+
+export function RightDockContextLinkIcon({
+  className = 'cx-side-conv-context-icon',
+}: {
+  readonly className?: string
+}) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M6.25 9.75L9.75 6.25M5.25 6.75L3.75 8.25C2.65 9.35 2.65 11.15 3.75 12.25C4.85 13.35 6.65 13.35 7.75 12.25L9.25 10.75M6.75 5.25L8.25 3.75C9.35 2.65 11.15 2.65 12.25 3.75C13.35 4.85 13.35 6.65 12.25 7.75L10.75 9.25'
+        stroke='currentColor'
+        strokeWidth='1.3'
+        strokeLinecap='round'
+      />
+    </svg>
+  )
+}
+
+export function RightDockSendIcon({ className = 'cx-side-conv-send-icon' }: { readonly className?: string }) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M8 12.5V3.5M4.5 7L8 3.5L11.5 7'
+        stroke='currentColor'
+        strokeWidth='1.55'
+        strokeLinecap='round'
+        strokeLinejoin='round'
       />
     </svg>
   )

@@ -1,32 +1,49 @@
-import type { CordisXSessionProjection, CordisXSessionSummary, CordisXTaskContentItem } from 'cordisx/contracts'
+import type {
+  CordisXPlatform,
+  CordisXSessionProjection,
+  CordisXSessionSummary,
+  CordisXTaskContentItem,
+} from 'cordisx/contracts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
-import { Button, Icon, MarkdownViewer, SearchField } from 'cordisx/ui'
+import { Button, Icon, SearchField } from 'cordisx/ui'
 import type { ConversationPaneProvider, ConversationPaneRenderContext } from './conversation-pane-contract.js'
-import { type ConversationDockRuntimeValue, useConversationDockRuntime } from './conversation-pane-runtime-context.js'
-import { ComposerPopover } from './host-popover.js'
+import {
+  type ConversationDockRuntimeValue,
+  RightDockPlusIcon,
+  useConversationDockRuntime,
+} from './conversation-pane-runtime-context.js'
 import { HostLoadingState } from './host-loading-state.js'
+import { ComposerPopover } from './host-popover.js'
 import { type Copy, diagnostic, messages } from './locales.js'
 import { readTaskPaginated } from './native-session-metadata.js'
 import { resolveSessionDisplayTitle } from './prefix.js'
 import { readCachedSessionProjection, writeCachedSessionProjection } from './session-cache.js'
 import { key, type Ref, same } from './session.js'
+import {
+  buildSideConversationInheritedContext,
+  formatSideConversationFirstTurnPrompt,
+  readSideConversationParams,
+  resolveSideConversationTargetModel,
+  type SideConversationMode,
+} from './side-conversation-context.js'
+import {
+  SideConversationComposer,
+  SideConversationInheritedBar,
+  SideConversationTurnsList,
+  type SideMessageItem,
+  type SideTurnError,
+  type SideTurnView,
+} from './side-conversation-views.js'
 import { INITIAL_CHAT_TURNS_LIMIT } from './timeline-index.js'
 import './side-conversation-pane.css'
 
 export const SIDE_CONVERSATION_PANE_TYPE = 'side-conversation' as const
 
-type SideMessageItem = {
-  readonly id: string
-  readonly turnId: string
-  readonly kind: 'user-message' | 'assistant-message'
-  readonly text: string
-}
-
-type SideTurnView = {
-  readonly turnId: string
-  readonly state: string
-  readonly messages: readonly SideMessageItem[]
-  readonly toolCount: number
+type CreateTaskCompat = {
+  create(input: {
+    readonly model: { readonly providerId: string; readonly modelId: string }
+    readonly cwd?: string
+  }): ReturnType<CordisXPlatform['tasks']['create']>
 }
 
 function fallbackCopy(locale?: 'zh-CN' | 'en'): Copy {
@@ -116,12 +133,7 @@ function extractSideTurns(projection: CordisXSessionProjection | undefined): rea
       }
     }
     if (msgs.length > 0 || toolCount > 0) {
-      result.push({
-        turnId: turn.id,
-        state: turn.state,
-        messages: msgs,
-        toolCount,
-      })
+      result.push({ turnId: turn.id, state: turn.state, messages: msgs, toolCount })
     }
   }
   return result
@@ -137,18 +149,10 @@ function resolveSessionLabel(
   return resolved || summary.ref.remoteSessionId
 }
 
-function SideCommentGlyph() {
-  return (
-    <svg className='cx-side-conv-action-icon' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-      <path
-        d='M2.75 4.25C2.75 3.42 3.42 2.75 4.25 2.75H11.75C12.58 2.75 13.25 3.42 13.25 4.25V9.25C13.25 10.08 12.58 10.75 11.75 10.75H6.5L3.75 13V10.75H4.25C3.42 10.75 2.75 10.08 2.75 9.25V4.25Z'
-        stroke='currentColor'
-        strokeWidth='1.25'
-        strokeLinejoin='round'
-      />
-      <path d='M5.5 6.5H10.5M5.5 8.5H8.5' stroke='currentColor' strokeWidth='1.2' strokeLinecap='round' />
-    </svg>
-  )
+function buildCompactSideTitle(userPrompt: string, fallbackPrefix: string): string {
+  const cleaned = userPrompt.replace(/\s+/gu, ' ').trim()
+  if (!cleaned) return fallbackPrefix
+  return cleaned.length > 28 ? `${cleaned.slice(0, 27).trimEnd()}…` : cleaned
 }
 
 function ChevronDownGlyph() {
@@ -178,6 +182,50 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
   const sessions = runtime?.sessions ?? []
   const selectedRef = useMemo(() => readParamSessionRef(ctx.pane.params, sessions), [ctx.pane.params, sessions])
   const selectedKey = selectedRef ? key(selectedRef) : undefined
+  const parsedParams = useMemo(() => readSideConversationParams(ctx.pane.params), [ctx.pane.params])
+
+  const liveInherited = useMemo(() => {
+    if (selectedRef && !parsedParams.parentConversationId) return undefined
+    if (parsedParams.mode === 'browse') return undefined
+    return buildSideConversationInheritedContext({
+      hostId: runtime?.hostId,
+      activeConversationId: ctx.activeConversationId,
+      activeSessionRef: runtime?.activeSessionRef,
+      activeSessionProjection: runtime?.activeSessionProjection,
+      sessions,
+      org: runtime?.org,
+      fallbackCwd: runtime?.activeDraftCwd,
+      fallbackModel: runtime?.activeDraftModel,
+    })
+  }, [
+    selectedRef,
+    parsedParams.parentConversationId,
+    parsedParams.mode,
+    runtime?.hostId,
+    runtime?.activeSessionRef,
+    runtime?.activeSessionProjection,
+    runtime?.org,
+    runtime?.activeDraftCwd,
+    runtime?.activeDraftModel,
+    ctx.activeConversationId,
+    sessions,
+  ])
+
+  const parentConversationId = parsedParams.parentConversationId ?? liveInherited?.parentConversationId
+  const parentTitle = parsedParams.parentTitle ?? liveInherited?.parentTitle
+  const parentCwd = parsedParams.parentCwd ?? liveInherited?.parentCwd
+  const parentModel = parsedParams.parentModel ?? liveInherited?.parentModel
+  const inheritedContextSummary = parsedParams.inheritedContextSummary ?? liveInherited?.inheritedContextSummary
+  const focusedExcerpt = parsedParams.focusedExcerpt ?? liveInherited?.focusedExcerpt
+  const contextApplied = parsedParams.contextApplied
+
+  const effectiveMode: SideConversationMode = selectedRef
+    ? 'chat'
+    : parsedParams.mode === 'browse'
+    ? 'browse'
+    : parentConversationId
+    ? 'new-inherited'
+    : 'new'
 
   const [pickerOpen, setPickerOpen] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
@@ -189,18 +237,27 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
   const [activeCommentMsgId, setActiveCommentMsgId] = useState<string | null>(null)
   const [commentText, setCommentText] = useState('')
   const [submittingComment, setSubmittingComment] = useState(false)
+  const [contextExpanded, setContextExpanded] = useState(Boolean(focusedExcerpt))
+  const [attachInheritedContext, setAttachInheritedContext] = useState(true)
+  const [composerText, setComposerText] = useState('')
+  const [sending, setSending] = useState(false)
+  const [optimisticMessages, setOptimisticMessages] = useState<readonly SideMessageItem[]>([])
+  const [turnError, setTurnError] = useState<SideTurnError | null>(null)
   const aliveRef = useRef(true)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   useEffect(() => {
     aliveRef.current = true
     return () => {
       aliveRef.current = false
+      if (pollTimerRef.current !== undefined) clearTimeout(pollTimerRef.current)
     }
   }, [])
 
   const loadSession = useCallback(
-    async (target: Ref, background = false) => {
-      if (!runtime) return
+    async (target: Ref, background = false): Promise<CordisXSessionProjection | undefined> => {
+      if (!runtime) return undefined
       if (!background) {
         const cached = readCachedSessionProjection(runtime.hostId, target)
         setProjection(cached)
@@ -212,18 +269,20 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
           session: target,
           limit: INITIAL_CHAT_TURNS_LIMIT,
         })
-        if (!aliveRef.current) return
+        if (!aliveRef.current) return undefined
         if (!res.ok) {
           if (!background) setError(diagnostic(Error(res.error.code), t))
-          return
+          return undefined
         }
-        if (!same(target, res.value.ref)) return
+        if (!same(target, res.value.ref)) return undefined
         setProjection(res.value)
         setError('')
         writeCachedSessionProjection(runtime.hostId, res.value)
+        return res.value
       } catch (err) {
-        if (!aliveRef.current) return
+        if (!aliveRef.current) return undefined
         if (!background) setError(diagnostic(err, t))
+        return undefined
       } finally {
         if (aliveRef.current && !background) setLoading(false)
       }
@@ -231,8 +290,9 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
     [runtime, t],
   )
 
-  // Initial load + SWR revalidation on window focus / visibilitychange (no manual refresh button).
   useEffect(() => {
+    setOptimisticMessages([])
+    setTurnError(null)
     if (!selectedRef || !runtime) {
       setProjection(undefined)
       setLoading(false)
@@ -267,6 +327,10 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
     () => (selectedRef ? sessions.find(s => same(s.ref, selectedRef)) : undefined),
     [sessions, selectedRef],
   )
+  const activeParentSummary = useMemo(
+    () => (runtime?.activeSessionRef ? sessions.find(s => same(s.ref, runtime.activeSessionRef!)) : undefined),
+    [sessions, runtime?.activeSessionRef],
+  )
 
   const selectedTitle = selectedSummary
     ? resolveSessionLabel(selectedSummary, runtime)
@@ -274,7 +338,9 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
     ? resolveSessionDisplayTitle(projection).trim() || selectedRef?.remoteSessionId || t('side.conv.title')
     : selectedRef
     ? (ctx.pane.title?.trim() || selectedRef.remoteSessionId)
-    : t('side.conv.pick.placeholder')
+    : effectiveMode === 'browse'
+    ? t('side.conv.pick.placeholder')
+    : t('side.conv.new.label')
 
   const handlePickSession = (summary: CordisXSessionSummary) => {
     const title = resolveSessionLabel(summary, runtime)
@@ -282,20 +348,225 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
     setSearchTerm('')
     setActiveCommentMsgId(null)
     setCommentText('')
+    setTurnError(null)
+    setOptimisticMessages([])
     ctx.updatePane({
       title,
       params: {
         ...ctx.pane.params,
+        mode: 'chat',
         threadId: key(summary.ref),
         sessionRef: {
           providerId: summary.ref.providerId,
           remoteSessionId: summary.ref.remoteSessionId,
         },
+        parentConversationId: undefined,
+        parentTitle: undefined,
+        parentCwd: undefined,
+        parentModel: undefined,
+        inheritedContextSummary: undefined,
+        focusedExcerpt: undefined,
+        contextApplied: undefined,
+      },
+    })
+  }
+
+  const handleSwitchToNewInherited = () => {
+    const freshInherited = buildSideConversationInheritedContext({
+      hostId: runtime?.hostId,
+      activeConversationId: ctx.activeConversationId,
+      activeSessionRef: runtime?.activeSessionRef,
+      activeSessionProjection: runtime?.activeSessionProjection,
+      sessions,
+      org: runtime?.org,
+      fallbackCwd: runtime?.activeDraftCwd,
+      fallbackModel: runtime?.activeDraftModel,
+    })
+    setPickerOpen(false)
+    setSearchTerm('')
+    setActiveCommentMsgId(null)
+    setCommentText('')
+    setTurnError(null)
+    setOptimisticMessages([])
+    setProjection(undefined)
+    setAttachInheritedContext(true)
+    ctx.updatePane({
+      title: freshInherited
+        ? `${t('side.conv.title')} · ${freshInherited.parentTitle.slice(0, 18)}`
+        : t('side.conv.new.label'),
+      params: {
+        mode: freshInherited ? 'new-inherited' : 'new',
+        threadId: undefined,
+        sessionRef: undefined,
+        ...(freshInherited
+          ? {
+            parentConversationId: freshInherited.parentConversationId,
+            parentTitle: freshInherited.parentTitle,
+            ...(freshInherited.parentCwd ? { parentCwd: freshInherited.parentCwd } : {}),
+            ...(freshInherited.parentModel ? { parentModel: freshInherited.parentModel } : {}),
+            inheritedContextSummary: freshInherited.inheritedContextSummary,
+          }
+          : {
+            parentConversationId: undefined,
+            parentTitle: undefined,
+            parentCwd: undefined,
+            parentModel: undefined,
+            inheritedContextSummary: undefined,
+          }),
+        focusedExcerpt: undefined,
+        contextApplied: false,
       },
     })
   }
 
   const turns = useMemo(() => extractSideTurns(projection), [projection])
+
+  const platformCaps = runtime?.platform.status().supportedCapabilities ?? []
+  const platformMode = runtime?.platform.status().mode ?? 'read-only'
+  const targetModel = useMemo(
+    () =>
+      resolveSideConversationTargetModel({
+        parentModel,
+        models: runtime?.models,
+        activeSessionSummary: activeParentSummary,
+        sessions,
+      }),
+    [parentModel, runtime?.models, activeParentSummary, sessions],
+  )
+  const canCreateSideChat = Boolean(
+    runtime
+      && platformMode !== 'read-only'
+      && typeof runtime.platform.tasks?.create === 'function'
+      && typeof runtime.platform.turns?.submit === 'function'
+      && targetModel
+      && (platformCaps.length === 0
+        || (platformCaps.includes('tasks.create') && platformCaps.includes('turns.submit'))),
+  )
+  const canSendInExisting = Boolean(
+    runtime
+      && selectedRef
+      && platformMode !== 'read-only'
+      && typeof runtime.platform.turns?.submit === 'function'
+      && (platformCaps.length === 0 || platformCaps.includes('turns.submit')),
+  )
+  const canCompose = selectedRef ? canSendInExisting : canCreateSideChat
+  const showComposer = effectiveMode !== 'browse' || Boolean(selectedRef)
+
+  const scheduleFollowupPoll = useCallback(
+    (target: Ref, attempt = 0) => {
+      if (pollTimerRef.current !== undefined) clearTimeout(pollTimerRef.current)
+      if (attempt >= 8) return
+      pollTimerRef.current = setTimeout(async () => {
+        if (!aliveRef.current) return
+        const latest = await loadSession(target, true)
+        if (!aliveRef.current || !latest) return
+        setOptimisticMessages([])
+        const lastTurn = latest.turns[latest.turns.length - 1]
+        if (lastTurn && lastTurn.state === 'in-progress') {
+          scheduleFollowupPoll(target, attempt + 1)
+        }
+      }, attempt === 0 ? 450 : 1200)
+    },
+    [loadSession],
+  )
+
+  const handleSendSideMessage = async (overrideText?: string) => {
+    const rawText = (overrideText ?? composerText).trim()
+    if (!rawText || sending || !runtime) return
+    setTurnError(null)
+    setSending(true)
+    if (overrideText === undefined) setComposerText('')
+
+    const optimisticId = `optimistic-${Date.now()}`
+    setOptimisticMessages(prev => [
+      ...prev,
+      { id: optimisticId, turnId: optimisticId, kind: 'user-message', text: rawText },
+    ])
+
+    try {
+      let targetRef = selectedRef
+      let messageToSend = rawText
+      const shouldPrependContext = !targetRef && attachInheritedContext && Boolean(inheritedContextSummary)
+
+      if (!targetRef) {
+        if (!targetModel || typeof runtime.platform.tasks?.create !== 'function') {
+          throw Error('target.unavailable')
+        }
+        const tasksCompat = runtime.platform.tasks as unknown as CreateTaskCompat
+        const created = await tasksCompat.create({
+          model: targetModel,
+          ...(parentCwd ? { cwd: parentCwd } : {}),
+        })
+        if (!created.ok) throw Error(created.error.code)
+        targetRef = created.value.session.ref
+        runtime.onCreatedSideSession?.(created.value.session)
+        messageToSend = formatSideConversationFirstTurnPrompt({
+          userMessage: rawText,
+          includeInheritedContext: shouldPrependContext,
+          parentTitle,
+          parentConversationId,
+          inheritedContextSummary,
+          focusedExcerpt,
+        })
+      }
+
+      if (typeof runtime.platform.turns?.submit !== 'function') {
+        throw Error('turns.unavailable')
+      }
+      const submitted = await runtime.platform.turns.submit({
+        session: targetRef,
+        message: messageToSend,
+      })
+      if (!submitted.ok) throw Error(submitted.error.code)
+
+      if (!selectedRef && targetRef) {
+        ctx.updatePane({
+          title: buildCompactSideTitle(rawText, t('side.conv.title')),
+          params: {
+            ...ctx.pane.params,
+            mode: 'chat',
+            threadId: key(targetRef),
+            sessionRef: {
+              providerId: targetRef.providerId,
+              remoteSessionId: targetRef.remoteSessionId,
+            },
+            ...(parentConversationId ? { parentConversationId } : {}),
+            ...(parentTitle ? { parentTitle } : {}),
+            ...(parentCwd ? { parentCwd } : {}),
+            ...(parentModel ? { parentModel } : {}),
+            ...(inheritedContextSummary ? { inheritedContextSummary } : {}),
+            ...(focusedExcerpt ? { focusedExcerpt } : {}),
+            contextApplied: shouldPrependContext,
+          },
+        })
+      }
+
+      const refreshed = await loadSession(targetRef, true)
+      if (aliveRef.current) {
+        if (refreshed && extractSideTurns(refreshed).length > 0) {
+          setOptimisticMessages([])
+        }
+        scheduleFollowupPoll(targetRef, 0)
+      }
+    } catch (err) {
+      if (aliveRef.current) {
+        setOptimisticMessages(prev => prev.filter(item => item.id !== optimisticId))
+        setTurnError({
+          id: `err-${Date.now()}`,
+          failedText: rawText,
+          message: diagnostic(err, t),
+        })
+        if (overrideText === undefined) setComposerText(rawText)
+      }
+    } finally {
+      if (aliveRef.current) {
+        setSending(false)
+        requestAnimationFrame(() => {
+          if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight
+        })
+      }
+    }
+  }
 
   const handleSubmitComment = async (msg: SideMessageItem, mode: 'draft' | 'send') => {
     if (submittingComment) return
@@ -319,15 +590,15 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
     }
   }
 
-  const renderMarkdown = (source: string) => {
-    if (typeof MarkdownViewer === 'function') {
-      return <MarkdownViewer source={source} />
-    }
-    return <p className='cx-side-conv-plain-text'>{source}</p>
-  }
+  const showInheritedBanner = Boolean(parentConversationId && parentTitle)
 
   return (
-    <div className='cx-side-conv' data-side-conversation-pane='true'>
+    <div
+      className='cx-side-conv'
+      data-side-conversation-pane='true'
+      data-side-conv-mode={effectiveMode}
+      data-has-inherited-context={showInheritedBanner ? 'true' : undefined}
+    >
       <div className='cx-side-conv-toolbar'>
         <ComposerPopover
           open={pickerOpen}
@@ -351,6 +622,17 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
           }
           content={
             <div className='cx-side-conv-picker-panel'>
+              <button
+                type='button'
+                className='cx-side-conv-new-option'
+                data-side-conv-new='true'
+                onClick={handleSwitchToNewInherited}
+              >
+                <RightDockPlusIcon className='cx-side-conv-new-icon' />
+                <span>
+                  {ctx.activeConversationId ? t('side.conv.new.action') : t('side.conv.new.action.plain')}
+                </span>
+              </button>
               <SearchField
                 value={searchTerm}
                 onChange={setSearchTerm}
@@ -407,29 +689,62 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
         )}
       </div>
 
-      <div className='cx-side-conv-body'>
-        {!selectedRef
+      {showInheritedBanner && parentConversationId && parentTitle && (
+        <SideConversationInheritedBar
+          t={t}
+          parentConversationId={parentConversationId}
+          parentTitle={parentTitle}
+          parentCwd={parentCwd}
+          modelId={targetModel?.modelId}
+          inheritedContextSummary={inheritedContextSummary}
+          focusedExcerpt={focusedExcerpt}
+          contextApplied={contextApplied}
+          hasSelectedSession={Boolean(selectedRef)}
+          contextExpanded={contextExpanded}
+          attachInheritedContext={attachInheritedContext}
+          onToggleExpand={() => setContextExpanded(prev => !prev)}
+          onToggleAttach={setAttachInheritedContext}
+        />
+      )}
+
+      <div ref={bodyRef} className='cx-side-conv-body'>
+        {!selectedRef && optimisticMessages.length === 0
           ? (
             <div className='cx-side-conv-empty'>
-              <p className='cx-side-conv-empty-text'>{t('side.conv.empty.pick')}</p>
+              <p className='cx-side-conv-empty-text'>
+                {effectiveMode === 'browse' ? t('side.conv.empty.pick') : t('side.conv.empty.new.desc')}
+              </p>
               {sessions.length > 0 && (
-                <div className='cx-side-conv-quick-list'>
-                  {sessions.slice(0, 5).map(summary => {
-                    const sKey = key(summary.ref)
-                    const title = resolveSessionLabel(summary, runtime)
-                    return (
-                      <button
-                        key={sKey}
-                        type='button'
-                        className='cx-side-conv-quick-item'
-                        data-quick-session-id={summary.ref.remoteSessionId}
-                        onClick={() => handlePickSession(summary)}
-                      >
-                        <span className='cx-side-conv-quick-title'>{title}</span>
-                        <span className='cx-side-conv-quick-meta'>{summary.model.modelId}</span>
-                      </button>
-                    )
-                  })}
+                <div className='cx-side-conv-quick-section'>
+                  {effectiveMode !== 'browse' && (
+                    <div className='cx-side-conv-quick-heading'>{t('side.conv.quick.existing.heading')}</div>
+                  )}
+                  <div className='cx-side-conv-quick-list'>
+                    {sessions.slice(0, 5).map(summary => {
+                      const sKey = key(summary.ref)
+                      const title = resolveSessionLabel(summary, runtime)
+                      return (
+                        <button
+                          key={sKey}
+                          type='button'
+                          className='cx-side-conv-quick-item'
+                          data-quick-session-id={summary.ref.remoteSessionId}
+                          onClick={() => handlePickSession(summary)}
+                        >
+                          <span className='cx-side-conv-quick-title'>{title}</span>
+                          <span className='cx-side-conv-quick-meta'>{summary.model.modelId}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+              {turnError && (
+                <div className='cx-side-conv-turn-error' role='alert' data-side-turn-error='true'>
+                  <p className='cx-side-conv-turn-error-text'>{turnError.message}</p>
+                  <Button variant='secondary' onClick={() => void handleSendSideMessage(turnError.failedText)}>
+                    {t('side.conv.error.retry')}
+                  </Button>
                 </div>
               )}
             </div>
@@ -438,114 +753,66 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
           ? (
             <div className='cx-side-conv-empty' role='alert'>
               <p className='cx-side-conv-empty-text'>{error}</p>
-              <Button variant='secondary' onClick={() => void loadSession(selectedRef, false)}>
-                {t('side.conv.retry')}
-              </Button>
+              {selectedRef && (
+                <Button variant='secondary' onClick={() => void loadSession(selectedRef, false)}>
+                  {t('side.conv.retry')}
+                </Button>
+              )}
             </div>
           )
-          : loading && !projection
+          : loading && !projection && optimisticMessages.length === 0
           ? (
             <div className='cx-side-conv-empty'>
               <HostLoadingState variant='inline' label={t('side.conv.loading')} />
             </div>
           )
-          : turns.length === 0
+          : turns.length === 0 && optimisticMessages.length === 0
           ? (
             <div className='cx-side-conv-empty'>
               <p className='cx-side-conv-empty-text'>{t('side.conv.empty.turns')}</p>
             </div>
           )
           : (
-            <div className='cx-side-conv-turns'>
-              {turns.map(turn => (
-                <div key={turn.turnId} className='cx-side-conv-turn'>
-                  {turn.toolCount > 0 && (
-                    <div className='cx-side-conv-tool-pill'>
-                      {`${turn.toolCount} ${t('side.conv.tools.summary')}`}
-                    </div>
-                  )}
-                  {turn.messages.map(msg => {
-                    const isCommentOpen = activeCommentMsgId === msg.id
-                    const roleLabel = msg.kind === 'user-message' ? t('user') : t('assistant')
-                    return (
-                      <article
-                        key={msg.id}
-                        className='cx-side-conv-msg'
-                        data-role={msg.kind}
-                        data-message-id={msg.id}
-                      >
-                        <div className='cx-side-conv-msg-head'>
-                          <span className='cx-side-conv-msg-role'>{roleLabel}</span>
-                          <button
-                            type='button'
-                            className='cx-side-conv-comment-btn'
-                            data-side-comment-trigger={msg.id}
-                            aria-expanded={isCommentOpen}
-                            title={t('side.conv.comment.action')}
-                            onClick={() => {
-                              if (isCommentOpen) {
-                                setActiveCommentMsgId(null)
-                                setCommentText('')
-                              } else {
-                                setActiveCommentMsgId(msg.id)
-                                setCommentText('')
-                              }
-                            }}
-                          >
-                            <SideCommentGlyph />
-                            <span>{t('side.conv.comment.action')}</span>
-                          </button>
-                        </div>
-                        <div className='cx-side-conv-msg-body'>{renderMarkdown(msg.text)}</div>
-                        {isCommentOpen && (
-                          <div className='cx-side-conv-comment-box' data-side-comment-box={msg.id}>
-                            <textarea
-                              className='cx-side-conv-comment-input'
-                              rows={2}
-                              value={commentText}
-                              placeholder={t('side.conv.comment.placeholder')}
-                              aria-label={t('side.conv.comment.action')}
-                              disabled={submittingComment}
-                              onChange={e => setCommentText(e.target.value)}
-                            />
-                            <div className='cx-side-conv-comment-actions'>
-                              <Button
-                                variant='ghost'
-                                disabled={submittingComment}
-                                onClick={() => {
-                                  setActiveCommentMsgId(null)
-                                  setCommentText('')
-                                }}
-                              >
-                                {t('side.conv.comment.cancel')}
-                              </Button>
-                              <Button
-                                variant='secondary'
-                                data-side-comment-submit='send'
-                                disabled={submittingComment}
-                                onClick={() => void handleSubmitComment(msg, 'send')}
-                              >
-                                {t('side.conv.comment.send')}
-                              </Button>
-                              <Button
-                                variant='primary'
-                                data-side-comment-submit='draft'
-                                disabled={submittingComment}
-                                onClick={() => void handleSubmitComment(msg, 'draft')}
-                              >
-                                {t('side.conv.comment.draft')}
-                              </Button>
-                            </div>
-                          </div>
-                        )}
-                      </article>
-                    )
-                  })}
-                </div>
-              ))}
-            </div>
+            <SideConversationTurnsList
+              t={t}
+              turns={turns}
+              optimisticMessages={optimisticMessages}
+              sending={sending}
+              turnError={turnError}
+              activeCommentMsgId={activeCommentMsgId}
+              commentText={commentText}
+              submittingComment={submittingComment}
+              onToggleComment={msgId => {
+                if (activeCommentMsgId === msgId) {
+                  setActiveCommentMsgId(null)
+                  setCommentText('')
+                } else {
+                  setActiveCommentMsgId(msgId)
+                  setCommentText('')
+                }
+              }}
+              onChangeCommentText={setCommentText}
+              onCancelComment={() => {
+                setActiveCommentMsgId(null)
+                setCommentText('')
+              }}
+              onSubmitComment={(msg, mode) => void handleSubmitComment(msg, mode)}
+              onRetryError={failedText => void handleSendSideMessage(failedText)}
+            />
           )}
       </div>
+
+      {showComposer && (
+        <SideConversationComposer
+          t={t}
+          value={composerText}
+          canCompose={canCompose}
+          sending={sending}
+          modelHint={selectedSummary?.model.modelId ?? projection?.model.modelId ?? targetModel?.modelId ?? ''}
+          onChange={setComposerText}
+          onSend={() => void handleSendSideMessage()}
+        />
+      )}
     </div>
   )
 }

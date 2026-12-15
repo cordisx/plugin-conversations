@@ -9,13 +9,18 @@ import {
 } from './conversation-pane-contract.js'
 import {
   buildRightDockStorageKey,
+  closeAllVisiblePaneTabs,
+  closeOtherPaneTabs,
   closePaneTab,
+  closePaneTabsToRight,
   type ConversationPaneDockState,
   type DockStorageLike,
   getVisiblePanesForConversation,
   migrateDraftPanesToConversation,
   openPaneTab,
   readPersistedRightDockState,
+  renamePaneTab,
+  reorderPaneTabs,
   resolveActivePaneId,
   resolveRightDockOpen,
   selectPaneTab,
@@ -27,6 +32,11 @@ import {
   updatePaneTab,
   writePersistedRightDockState,
 } from './conversation-pane-state.js'
+import {
+  buildPaneCommandSnapshot,
+  subscribePaneCommands,
+  syncPaneControlStateSnapshot,
+} from './pane-command-receiver.js'
 import { emitPaneObservabilityEvent } from './pane-observability-telemetry.js'
 import { DEFAULT_PLUGIN_HYDRATION_GRACE_MS, HOST_PLUGINS_SETTLED_EVENT } from './plugin-renderer-pending.js'
 
@@ -42,6 +52,7 @@ export type RightPaneDockController = {
   readonly openProvider: (
     type: string,
     options?: {
+      readonly paneId?: string
       readonly title?: string
       readonly targetNodeId?: string
       readonly params?: Readonly<Record<string, unknown>>
@@ -50,7 +61,12 @@ export type RightPaneDockController = {
   ) => ConversationPaneInstance | undefined
   readonly selectPane: (paneId: string) => void
   readonly updatePane: (paneId: string, patch: ConversationPaneInstancePatch) => void
+  readonly renamePane: (paneId: string, nextTitle: string) => void
+  readonly reorderPane: (fromPaneId: string, toPaneId: string) => void
   readonly closePane: (paneId: string) => void
+  readonly closeOtherPanes: (keepPaneId: string) => void
+  readonly closePanesToRight: (pivotPaneId: string) => void
+  readonly closeAllVisiblePanes: () => void
   readonly togglePinPane: (paneId: string) => void
   readonly setOpen: (open: boolean) => void
   readonly toggleOpen: () => void
@@ -70,6 +86,8 @@ export function useRightPaneDock(input: {
   readonly registry?: ConversationsPaneRegistryService
   readonly storage?: DockStorageLike
   readonly providerHydrationGraceMs?: number
+  readonly enablePaneCommands?: boolean
+  readonly enablePaneCommandSse?: boolean
 }): RightPaneDockController {
   const registry = input.registry ?? getDefaultConversationPaneRegistry()
   const storageKey = useMemo(() => buildRightDockStorageKey(input.hostId), [input.hostId])
@@ -79,7 +97,11 @@ export function useRightPaneDock(input: {
   const [state, setState] = useState<ConversationPaneDockState>(() =>
     readPersistedRightDockState(storageKey, input.storage)
   )
+  const latestStateRef = useRef(state)
+  latestStateRef.current = state
   const [narrowCollapsed, setNarrowCollapsed] = useState(input.narrow)
+  const narrowCollapsedRef = useRef(narrowCollapsed)
+  narrowCollapsedRef.current = narrowCollapsed
   const [startupGraceActive, setStartupGraceActive] = useState(() => graceMs > 0)
 
   const prevStorageKeyRef = useRef(storageKey)
@@ -118,7 +140,9 @@ export function useRightPaneDock(input: {
   useEffect(() => {
     if (prevStorageKeyRef.current === storageKey) return
     prevStorageKeyRef.current = storageKey
-    setState(readPersistedRightDockState(storageKey, input.storage))
+    const restored = readPersistedRightDockState(storageKey, input.storage)
+    latestStateRef.current = restored
+    setState(restored)
   }, [storageKey, input.storage])
 
   // Gracefully collapse the right dock visually when entering narrow/mobile viewport mode
@@ -134,13 +158,13 @@ export function useRightPaneDock(input: {
 
   const updateAndPersist = useCallback(
     (updater: (current: ConversationPaneDockState) => ConversationPaneDockState) => {
-      setState(current => {
-        const next = updater(current)
-        if (next !== current) {
-          writePersistedRightDockState(storageKey, next, input.storage)
-        }
-        return next
-      })
+      const current = latestStateRef.current
+      const next = updater(current)
+      if (next !== current) {
+        latestStateRef.current = next
+        writePersistedRightDockState(storageKey, next, input.storage)
+        setState(next)
+      }
     },
     [storageKey, input.storage],
   )
@@ -183,6 +207,7 @@ export function useRightPaneDock(input: {
     (
       type: string,
       options?: {
+        readonly paneId?: string
         readonly title?: string
         readonly targetNodeId?: string
         readonly params?: Readonly<Record<string, unknown>>
@@ -252,6 +277,20 @@ export function useRightPaneDock(input: {
     [updateAndPersist],
   )
 
+  const renamePane = useCallback(
+    (paneId: string, nextTitle: string) => {
+      updateAndPersist(current => renamePaneTab(current, paneId, nextTitle, activeConversationIdRef.current))
+    },
+    [updateAndPersist],
+  )
+
+  const reorderPane = useCallback(
+    (fromPaneId: string, toPaneId: string) => {
+      updateAndPersist(current => reorderPaneTabs(current, fromPaneId, toPaneId, activeConversationIdRef.current))
+    },
+    [updateAndPersist],
+  )
+
   const closePane = useCallback(
     (paneId: string) => {
       const convId = activeConversationIdRef.current
@@ -275,6 +314,24 @@ export function useRightPaneDock(input: {
     },
     [updateAndPersist],
   )
+
+  const closeOtherPanes = useCallback(
+    (keepPaneId: string) => {
+      updateAndPersist(current => closeOtherPaneTabs(current, keepPaneId, activeConversationIdRef.current))
+    },
+    [updateAndPersist],
+  )
+
+  const closePanesToRight = useCallback(
+    (pivotPaneId: string) => {
+      updateAndPersist(current => closePaneTabsToRight(current, pivotPaneId, activeConversationIdRef.current))
+    },
+    [updateAndPersist],
+  )
+
+  const closeAllVisiblePanes = useCallback(() => {
+    updateAndPersist(current => closeAllVisiblePaneTabs(current, activeConversationIdRef.current))
+  }, [updateAndPersist])
 
   const togglePinPane = useCallback(
     (paneId: string) => {
@@ -323,6 +380,54 @@ export function useRightPaneDock(input: {
     [input.hostId, migrateDraftPanes],
   )
 
+  const latestNarrowRef = useRef(input.narrow)
+  latestNarrowRef.current = input.narrow
+
+  const readLiveSnapshot = useCallback(() => {
+    const convId = activeConversationIdRef.current
+    const current = latestStateRef.current
+    const liveVisible = getVisiblePanesForConversation(current.panes, convId)
+    const liveActive = resolveActivePaneId(current, convId)
+    const liveResolvedOpen = resolveRightDockOpen(current, convId)
+    const liveOpen = latestNarrowRef.current && narrowCollapsedRef.current ? false : liveResolvedOpen
+    return buildPaneCommandSnapshot({
+      activeConversationId: convId,
+      open: liveOpen,
+      activePaneId: liveActive,
+      visiblePanes: liveVisible,
+    })
+  }, [])
+
+  useEffect(() => {
+    if (input.enablePaneCommands === false) return
+    return subscribePaneCommands({
+      enableSse: input.enablePaneCommandSse !== false,
+      target: {
+        getActiveConversationId: () => activeConversationIdRef.current,
+        getVisiblePanes: () =>
+          getVisiblePanesForConversation(latestStateRef.current.panes, activeConversationIdRef.current),
+        getSnapshot: readLiveSnapshot,
+        openProvider,
+        selectPane,
+        updatePane,
+        closePane,
+      },
+    })
+  }, [
+    input.enablePaneCommands,
+    input.enablePaneCommandSse,
+    readLiveSnapshot,
+    openProvider,
+    selectPane,
+    updatePane,
+    closePane,
+  ])
+
+  useEffect(() => {
+    if (input.enablePaneCommands === false) return
+    syncPaneControlStateSnapshot(readLiveSnapshot())
+  }, [input.enablePaneCommands, readLiveSnapshot, input.activeConversationId, open, activePaneId, visiblePanes])
+
   return {
     providers,
     providerByType,
@@ -335,7 +440,12 @@ export function useRightPaneDock(input: {
     openProvider,
     selectPane,
     updatePane,
+    renamePane,
+    reorderPane,
     closePane,
+    closeOtherPanes,
+    closePanesToRight,
+    closeAllVisiblePanes,
     togglePinPane,
     setOpen,
     toggleOpen,

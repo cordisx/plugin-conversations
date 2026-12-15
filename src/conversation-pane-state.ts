@@ -38,6 +38,7 @@ export {
   RIGHT_DOCK_MAX_WIDTH_PX,
   RIGHT_DOCK_MIN_CHAT_WIDTH_PX,
   RIGHT_DOCK_MIN_WIDTH_PX,
+  RIGHT_DOCK_NARROW_BREAKPOINT_PX,
   RIGHT_DOCK_STORAGE_KEY_PREFIX,
   RIGHT_DOCK_STORAGE_SCHEMA_VERSION,
   sanitizePersistedParams,
@@ -347,6 +348,149 @@ export function togglePanePinScope(
   if (!pane) return state
   const nextScope: ConversationPaneScope = pane.scope === 'global' ? 'conversation' : 'global'
   return updatePaneTab(state, paneId, { scope: nextScope }, activeConversationId, now)
+}
+
+export function renamePaneTab(
+  state: ConversationPaneDockState,
+  paneId: string,
+  nextTitle: string,
+  activeConversationId: string | null,
+  now = Date.now(),
+): ConversationPaneDockState {
+  const trimmed = typeof nextTitle === 'string' ? nextTitle.trim().slice(0, 120) : ''
+  if (!trimmed) return state
+  return updatePaneTab(state, paneId, { title: trimmed }, activeConversationId, now)
+}
+
+/**
+ * Reorder visible right-dock tabs (`fromPaneId` moved to `toPaneId`'s visible slot),
+ * preserving hidden tabs belonging to other conversations in their original indices.
+ */
+export function reorderPaneTabs(
+  state: ConversationPaneDockState,
+  fromPaneId: string,
+  toPaneId: string,
+  activeConversationId: string | null,
+  now = Date.now(),
+): ConversationPaneDockState {
+  if (!fromPaneId || !toPaneId || fromPaneId === toPaneId) return state
+  const visibleIndices: number[] = []
+  for (let i = 0; i < state.panes.length; i += 1) {
+    if (isPaneVisibleForConversation(state.panes[i]!, activeConversationId)) {
+      visibleIndices.push(i)
+    }
+  }
+  const fromVisiblePos = visibleIndices.findIndex(idx => state.panes[idx]!.paneId === fromPaneId)
+  const toVisiblePos = visibleIndices.findIndex(idx => state.panes[idx]!.paneId === toPaneId)
+  if (fromVisiblePos < 0 || toVisiblePos < 0 || fromVisiblePos === toVisiblePos) return state
+
+  const reorderedVisible = visibleIndices.map(idx => state.panes[idx]!)
+  const [moved] = reorderedVisible.splice(fromVisiblePos, 1)
+  reorderedVisible.splice(toVisiblePos, 0, moved!)
+
+  const nextPanes = [...state.panes]
+  for (let pos = 0; pos < visibleIndices.length; pos += 1) {
+    nextPanes[visibleIndices[pos]!] = reorderedVisible[pos]!
+  }
+  const bucketKey = toConversationBucketKey(activeConversationId)
+  return {
+    ...state,
+    panes: nextPanes,
+    lastTouchedAtByConversation: withTouchedConversation(state, bucketKey, now),
+  }
+}
+
+function closeMultiplePaneIds(
+  state: ConversationPaneDockState,
+  removeIds: ReadonlySet<string>,
+  activeConversationId: string | null,
+  preferredActiveId?: string | null,
+  now = Date.now(),
+): ConversationPaneDockState {
+  if (removeIds.size === 0) return state
+  const nextPanes = state.panes.filter(pane => !removeIds.has(pane.paneId))
+  if (nextPanes.length === state.panes.length) return state
+
+  const nextByConv: Record<string, string> = {}
+  for (const [convId, selectedId] of Object.entries(state.activePaneIdByConversation)) {
+    if (!removeIds.has(selectedId)) nextByConv[convId] = selectedId
+  }
+  const nextGlobal = state.activeGlobalPaneId && !removeIds.has(state.activeGlobalPaneId)
+    ? state.activeGlobalPaneId
+    : null
+  const visibleAfter = getVisiblePanesForConversation(nextPanes, activeConversationId)
+
+  let nextActiveId: string | null = null
+  if (visibleAfter.length > 0) {
+    if (preferredActiveId && visibleAfter.some(pane => pane.paneId === preferredActiveId)) {
+      nextActiveId = preferredActiveId
+    } else {
+      const resolved = resolveActivePaneId(
+        { ...state, panes: nextPanes, activePaneIdByConversation: nextByConv, activeGlobalPaneId: nextGlobal },
+        activeConversationId,
+      )
+      nextActiveId = resolved ?? visibleAfter[visibleAfter.length - 1]!.paneId
+    }
+  }
+
+  const bucketKey = toConversationBucketKey(activeConversationId)
+  const currentOpen = resolveRightDockOpen(state, activeConversationId)
+  const nextConvOpen = visibleAfter.length > 0 ? currentOpen : false
+  const nextOpenByConv: Record<string, boolean> = {
+    ...(state.openByConversation ?? {}),
+    [bucketKey]: nextConvOpen,
+  }
+  const nextState: ConversationPaneDockState = {
+    ...state,
+    open: nextConvOpen,
+    panes: nextPanes,
+    activePaneIdByConversation: nextByConv,
+    activeGlobalPaneId: nextGlobal,
+    openByConversation: nextOpenByConv,
+    lastTouchedAtByConversation: withTouchedConversation(state, bucketKey, now),
+  }
+  return {
+    ...nextState,
+    ...recordActiveSelection(nextState, nextActiveId, activeConversationId),
+  }
+}
+
+export function closeOtherPaneTabs(
+  state: ConversationPaneDockState,
+  keepPaneId: string,
+  activeConversationId: string | null,
+  now = Date.now(),
+): ConversationPaneDockState {
+  const visible = getVisiblePanesForConversation(state.panes, activeConversationId)
+  if (!visible.some(pane => pane.paneId === keepPaneId)) return state
+  const removeIds = new Set(visible.filter(pane => pane.paneId !== keepPaneId).map(pane => pane.paneId))
+  return closeMultiplePaneIds(state, removeIds, activeConversationId, keepPaneId, now)
+}
+
+export function closePaneTabsToRight(
+  state: ConversationPaneDockState,
+  pivotPaneId: string,
+  activeConversationId: string | null,
+  now = Date.now(),
+): ConversationPaneDockState {
+  const visible = getVisiblePanesForConversation(state.panes, activeConversationId)
+  const pivotIndex = visible.findIndex(pane => pane.paneId === pivotPaneId)
+  if (pivotIndex < 0 || pivotIndex >= visible.length - 1) return state
+  const removeIds = new Set(visible.slice(pivotIndex + 1).map(pane => pane.paneId))
+  const currentActive = resolveActivePaneId(state, activeConversationId)
+  const preferredActive = currentActive && !removeIds.has(currentActive) ? currentActive : pivotPaneId
+  return closeMultiplePaneIds(state, removeIds, activeConversationId, preferredActive, now)
+}
+
+export function closeAllVisiblePaneTabs(
+  state: ConversationPaneDockState,
+  activeConversationId: string | null,
+  now = Date.now(),
+): ConversationPaneDockState {
+  const visible = getVisiblePanesForConversation(state.panes, activeConversationId)
+  if (visible.length === 0) return state
+  const removeIds = new Set(visible.map(pane => pane.paneId))
+  return closeMultiplePaneIds(state, removeIds, activeConversationId, null, now)
 }
 
 export function closePaneTab(

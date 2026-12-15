@@ -1,4 +1,9 @@
-import type { CordisXModelDescriptor, CordisXPlatform, CordisXSessionSummary } from 'cordisx/contracts'
+import type {
+  CordisXModelDescriptor,
+  CordisXPlatform,
+  CordisXSessionProjection,
+  CordisXSessionSummary,
+} from 'cordisx/contracts'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef } from 'cordisx/react'
 import type { ProviderIconMap } from './brand-icons.js'
 import {
@@ -9,13 +14,15 @@ import { ConversationPaneDock } from './conversation-pane-dock.js'
 import {
   ConversationDockRuntimeContext,
   type ConversationDockRuntimeValue,
+  type OpenSideConversationOptions,
 } from './conversation-pane-runtime-context.js'
 import type { Copy } from './locales.js'
 import type { OrganizationState } from './organization.js'
 import type { QuoteChip } from './quote-attachment.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import type { Draft, Ref } from './session.js'
-import { BUILTIN_CONVERSATION_PANE_PROVIDERS } from './side-conversation-pane.js'
+import { buildSideConversationInheritedContext } from './side-conversation-context.js'
+import { BUILTIN_CONVERSATION_PANE_PROVIDERS, SIDE_CONVERSATION_PANE_TYPE } from './side-conversation-pane.js'
 import { pushToast } from './toast-notifications.js'
 import { applyReviewCommentToCreateComposer, type ReviewCommentBridgeRef } from './use-chat-review-bridge.js'
 import type { ComposerFilesController } from './use-composer-files.js'
@@ -34,6 +41,9 @@ type Props = {
   readonly hostId: string
   readonly activeConversationId: string | null
   readonly activeSessionRef?: Ref
+  readonly activeSessionProjection?: CordisXSessionProjection
+  readonly activeDraftCwd?: string
+  readonly activeDraftModel?: CordisXModelDescriptor['ref']
   readonly creating: boolean
   readonly narrow: boolean
   readonly sessions: readonly CordisXSessionSummary[]
@@ -50,6 +60,7 @@ type Props = {
   readonly onOpenCreate: () => void
   readonly onSendCreate: () => Promise<void>
   readonly onOpenSessionInMain: (ref: Ref) => void
+  readonly onCreatedSideSession?: (session: CordisXSessionSummary) => void
   readonly children: (controls: OverviewRightDockControls) => ReactNode
 }
 
@@ -59,6 +70,9 @@ export function OverviewRightDockShell({
   hostId,
   activeConversationId,
   activeSessionRef,
+  activeSessionProjection,
+  activeDraftCwd,
+  activeDraftModel,
   creating,
   narrow,
   sessions,
@@ -75,6 +89,7 @@ export function OverviewRightDockShell({
   onOpenCreate,
   onSendCreate,
   onOpenSessionInMain,
+  onCreatedSideSession,
   children,
 }: Props) {
   ensureDefaultConversationPaneProviders(BUILTIN_CONVERSATION_PANE_PROVIDERS)
@@ -112,6 +127,57 @@ export function OverviewRightDockShell({
     narrow,
   })
 
+  const handleOpenSideConversation = useCallback(
+    (options?: OpenSideConversationOptions) => {
+      if (options?.mode === 'browse') {
+        dock.openProvider(SIDE_CONVERSATION_PANE_TYPE, {
+          title: options.title ?? t('side.conv.title'),
+          params: { mode: 'browse' },
+        })
+        return
+      }
+      const inherited = buildSideConversationInheritedContext({
+        hostId,
+        activeConversationId,
+        activeSessionRef,
+        activeSessionProjection,
+        sessions,
+        org,
+        fallbackCwd: activeDraftCwd,
+        fallbackModel: activeDraftModel,
+        focusedMessage: options?.focusedMessage,
+      })
+      dock.openProvider(SIDE_CONVERSATION_PANE_TYPE, {
+        title: options?.title
+          ?? (inherited ? `${t('side.conv.title')} · ${inherited.parentTitle.slice(0, 18)}` : t('side.conv.title')),
+        params: inherited
+          ? {
+            mode: 'new-inherited',
+            parentConversationId: inherited.parentConversationId,
+            parentTitle: inherited.parentTitle,
+            ...(inherited.parentCwd ? { parentCwd: inherited.parentCwd } : {}),
+            ...(inherited.parentModel ? { parentModel: inherited.parentModel } : {}),
+            inheritedContextSummary: inherited.inheritedContextSummary,
+            ...(inherited.focusedExcerpt ? { focusedExcerpt: inherited.focusedExcerpt } : {}),
+            contextApplied: false,
+          }
+          : { mode: 'new' },
+      })
+    },
+    [
+      dock.openProvider,
+      hostId,
+      activeConversationId,
+      activeSessionRef,
+      activeSessionProjection,
+      sessions,
+      org,
+      activeDraftCwd,
+      activeDraftModel,
+      t,
+    ],
+  )
+
   const runtimeValue = useMemo<ConversationDockRuntimeValue>(
     () => ({
       t,
@@ -123,9 +189,30 @@ export function OverviewRightDockShell({
       org,
       providerIcons,
       activeSessionRef,
+      activeSessionProjection,
+      activeDraftCwd,
+      activeDraftModel,
       onOpenSessionInMain,
+      onOpenSideConversation: handleOpenSideConversation,
+      onCreatedSideSession,
     }),
-    [t, platform, hostId, sessions, models, runtimeTargets, org, providerIcons, activeSessionRef, onOpenSessionInMain],
+    [
+      t,
+      platform,
+      hostId,
+      sessions,
+      models,
+      runtimeTargets,
+      org,
+      providerIcons,
+      activeSessionRef,
+      activeSessionProjection,
+      activeDraftCwd,
+      activeDraftModel,
+      onOpenSessionInMain,
+      handleOpenSideConversation,
+      onCreatedSideSession,
+    ],
   )
 
   const handleSubmitReviewComment = useCallback(
