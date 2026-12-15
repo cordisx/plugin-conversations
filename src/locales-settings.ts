@@ -63,4 +63,7 @@ export const settingsStrings = {
     '当前环境未启用会话组织存储，分组与列表偏好暂不可修改。',
     'Organization document storage is unavailable in this environment; sidebar grouping preferences are read-only.',
   ],
+  'settings.layered.locked.badge': ['平台已锁定', 'Locked by platform'],
+  'settings.layered.reset.platform': ['恢复平台默认', 'Reset to platform default'],
+  'settings.layered.personal.hint': ['已保存个人偏好覆盖', 'Personal overrides active'],
 } as const

@@ -521,7 +521,14 @@ test('ConversationsSettingsPage delegates dock controls to Host cordisx/ui primi
 
     // CSS contract: unified 1000px settings column with no horizontal double-padding and no overflow: clip on Select rows.
     const css = await readFile(new URL('../src/conversations-settings.css', import.meta.url), 'utf8')
-    assert.ok(css.includes('max-width: var(--cx-settings-max-width, 1000px);'))
+    const normalizedCss = css.replace(/\s+/gu, ' ')
+    assert.ok(
+      normalizedCss.includes(
+        'max-width: calc( var(--cx-settings-max-width, 1000px) + 2 * var(--cx-settings-column-padding-inline, 0px) );',
+      ) || normalizedCss.includes(
+        'max-width: calc(var(--cx-settings-max-width, 1000px) + 2 * var(--cx-settings-column-padding-inline, 0px));',
+      ),
+    )
     const gridRule = css.match(/\.cx-settings-grid\s*\{[^}]*\}/u)?.[0] ?? ''
     assert.equal(gridRule.includes('overflow: clip'), false)
   } finally {
