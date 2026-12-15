@@ -275,7 +275,7 @@ test('enforces per-conversation tab caps and bounded 200-conversation LRU evicti
   const convAPanes = getVisiblePanesForConversation(state.panes, 'conv-A')
   assert.equal(convAPanes.length, RIGHT_DOCK_MAX_TABS_PER_CONVERSATION)
   assert.equal(convAPanes[0].paneId, 'a-tab-3')
-  assert.equal(convAPanes[convAPanes.length - 1].paneId, 'a-tab-18')
+  assert.equal(convAPanes[convAPanes.length - 1].paneId, `a-tab-${RIGHT_DOCK_MAX_TABS_PER_CONVERSATION + 2}`)
   assert.equal(getVisiblePanesForConversation(state.panes, 'conv-B')[0].paneId, 'b-keep')
 
   // 2. Bounded LRU eviction caps tracked conversations at RIGHT_DOCK_MAX_CONVERSATIONS (200)

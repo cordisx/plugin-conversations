@@ -58,7 +58,7 @@
   flex-direction: column;
   flex: 0 0 var(--cx-right-dock-width, 440px);
   width: var(--cx-right-dock-width, 440px);
-  max-width: calc(100% - 280px);
+  max-width: calc(100% - 360px);
   min-width: 300px;
   min-height: 0;
   overflow: hidden;
@@ -68,6 +68,14 @@
   );
   color: inherit;
   box-sizing: border-box;
+}
+
+.cx-right-dock-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background: color-mix(in srgb, #000000 32%, transparent);
+  backdrop-filter: blur(2px);
 }
 
 .cx-right-dock[data-resizing="true"] {
@@ -117,6 +125,7 @@
   align-items: center;
   gap: 2px;
   height: 32px;
+  min-width: 112px;
   max-width: 196px;
   padding: 0 4px 0 8px;
   border: 1px solid transparent;
@@ -147,6 +156,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex: 1 1 auto;
   min-width: 0;
   height: 100%;
   padding: 0 2px 0 0;
@@ -302,7 +312,8 @@
   opacity: 0.68;
 }
 
-.cx-right-dock-provider-list {
+.cx-right-dock-provider-list,
+.cx-right-dock-provider-slot {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -481,6 +492,11 @@
   border-color: color-mix(in srgb, currentColor 20%, transparent);
 }
 
+.cx-right-dock-launcher-featured {
+  border-color: color-mix(in srgb, currentColor 20%, transparent);
+  background: color-mix(in srgb, currentColor 4.5%, transparent);
+}
+
 .cx-right-dock-launcher-icon {
   display: inline-flex;
   align-items: center;
@@ -522,30 +538,40 @@
   box-shadow: 0 0 0 1.5px var(--cx-surface, Canvas);
 }
 
+.cx-right-dock[data-slide-over="true"],
 .cx-right-dock[data-narrow="true"] {
   position: absolute;
-  inset: 0;
+  inset-block: 0;
+  inset-inline-end: 0;
+  inset-inline-start: auto;
   z-index: 6;
-  width: 100%;
+  width: min(460px, 100%);
   max-width: 100%;
   min-width: 0;
   background: var(--cx-surface, Canvas);
-  border-inline-start: 0;
+  border-inline-start: 1px solid
+    color-mix(in srgb, currentColor 12%, transparent);
+  box-shadow: -12px 0 36px rgba(0, 0, 0, 0.18);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 959px) {
   .cx-right-dock-resizer {
     display: none;
   }
 
   .cx-right-dock {
     position: absolute;
-    inset: 0;
+    inset-block: 0;
+    inset-inline-end: 0;
+    inset-inline-start: auto;
     z-index: 6;
-    width: 100%;
+    width: min(460px, 100%);
     max-width: 100%;
     min-width: 0;
     background: var(--cx-surface, Canvas);
+    border-inline-start: 1px solid
+      color-mix(in srgb, currentColor 12%, transparent);
+    box-shadow: -12px 0 36px rgba(0, 0, 0, 0.18);
   }
 }
 

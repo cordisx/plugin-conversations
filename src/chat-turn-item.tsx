@@ -5,6 +5,7 @@ import type { ActivityContextMenuRequest } from './activity-run-group.js'
 import type { ResolvedTurnCodexUserItem } from './codex-structured-comments.js'
 import { CodexStructuredCommentBadges } from './codex-structured-comments-ui.js'
 import { type PreparedStitchedTurn, scopedSegmentItemKey } from './continuation-timeline.js'
+import { useConversationDockRuntime } from './conversation-pane-runtime-context.js'
 import type { DelegatedSessionLookup } from './delegated-session-target.js'
 import { extractHistoricalDraftCandidate, type HistoricalDraftCandidate } from './edit-as-draft.js'
 import { parseUserAttachmentSummary } from './history-activity.js'
@@ -165,6 +166,7 @@ export const ChatTurnItem = memo(function ChatTurnItem({
   onMcpAppMessage,
   onMcpAppModelContext,
 }: ChatTurnItemProps) {
+  const dockRuntime = useConversationDockRuntime()
   const lastRunIndex = segments.findLastIndex(segment => segment.kind === 'activity-run')
   const lastTurnMessageId = resolveLastTurnMessageItemId(turn.items)
 
@@ -471,6 +473,18 @@ export const ChatTurnItem = memo(function ChatTurnItem({
                           ...(originSummary ? { originSummary } : {}),
                         }),
                       )
+                    : undefined}
+                  onDiscussInSideChat={dockRuntime?.onOpenSideConversation
+                    ? excerpt =>
+                      dockRuntime.onOpenSideConversation?.({
+                        mode: 'new-inherited',
+                        focusedMessage: {
+                          role: messageRole,
+                          body: excerpt,
+                          turnId: turn.id,
+                          messageId: item.id,
+                        },
+                      })
                     : undefined}
                   onEditAsDraft={draftCandidate && onEditAsDraft
                     ? () => onEditAsDraft(draftCandidate)

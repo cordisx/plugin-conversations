@@ -300,7 +300,7 @@ test('dock state engine manages tabs, conversation vs global pinning, closing ne
   // Width clamping respects min, max, and container chat-width budget
   assert.equal(clampRightDockWidth(120), RIGHT_DOCK_MIN_WIDTH_PX)
   assert.equal(clampRightDockWidth(1500), RIGHT_DOCK_MAX_WIDTH_PX)
-  assert.equal(clampRightDockWidth(700, 900), 560) // 900 - 340 min chat width
+  assert.equal(clampRightDockWidth(700, 900), 540) // 900 - 360 min chat width
 
   const resized = setRightDockWidth(selected, 520, 1280)
   assert.equal(resized.widthPx, 520)

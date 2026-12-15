@@ -12,6 +12,7 @@ import {
   EditDraftIcon,
   MoreDotsIcon,
   MultiSelectIcon,
+  NewChatBranchIcon,
   QuoteIcon,
   TraceAnalyticsIcon,
 } from './message-action-icons.js'
@@ -35,6 +36,7 @@ type Props = {
   readonly onCopyTimestampText?: (text: string) => Promise<void> | void
   readonly onQuote?: (excerpt: string) => void
   readonly onComment?: (excerpt: string) => void
+  readonly onDiscussInSideChat?: (excerpt: string) => void
   readonly onEditAsDraft?: () => void
   readonly onEnterMultiSelect?: () => void
   readonly onViewInTrace?: () => void
@@ -52,6 +54,7 @@ export function MessageActionBar({
   onCopyTimestampText,
   onQuote,
   onComment,
+  onDiscussInSideChat,
   onEditAsDraft,
   onEnterMultiSelect,
   onViewInTrace,
@@ -157,6 +160,19 @@ export function MessageActionBar({
             onClick={() => onComment(body)}
           >
             <CommentIcon />
+          </button>
+        )}
+        {onDiscussInSideChat && (
+          <button
+            type='button'
+            className='cx-msg-icon-btn'
+            data-msg-action='discuss-in-side'
+            disabled={disabled}
+            aria-label={`${t('side.conv.discuss.action')} (${roleLabel})`}
+            title={t('side.conv.discuss.action')}
+            onClick={() => onDiscussInSideChat(body)}
+          >
+            <NewChatBranchIcon />
           </button>
         )}
         {onEditAsDraft && (

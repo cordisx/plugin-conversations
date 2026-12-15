@@ -3,10 +3,11 @@ import type { ConversationPaneInstance, ConversationPaneScope } from './conversa
 export const RIGHT_DOCK_DEFAULT_WIDTH_PX = 440
 export const RIGHT_DOCK_MIN_WIDTH_PX = 300
 export const RIGHT_DOCK_MAX_WIDTH_PX = 900
-export const RIGHT_DOCK_MIN_CHAT_WIDTH_PX = 340
-export const RIGHT_DOCK_MAX_TABS = 16
-export const RIGHT_DOCK_MAX_TABS_PER_CONVERSATION = 16
-export const RIGHT_DOCK_MAX_GLOBAL_TABS = 16
+export const RIGHT_DOCK_MIN_CHAT_WIDTH_PX = 360
+export const RIGHT_DOCK_NARROW_BREAKPOINT_PX = 960
+export const RIGHT_DOCK_MAX_TABS = 24
+export const RIGHT_DOCK_MAX_TABS_PER_CONVERSATION = 24
+export const RIGHT_DOCK_MAX_GLOBAL_TABS = 24
 export const RIGHT_DOCK_MAX_CONVERSATIONS = 200
 export const RIGHT_DOCK_STORAGE_SCHEMA_VERSION = 2 as const
 export const RIGHT_DOCK_LEGACY_STORAGE_KEY_PREFIX = 'cordisx.conversations.right-pane-dock.v1' as const
@@ -27,6 +28,13 @@ const PRIORITY_PARAM_KEYS = new Set([
   'mode',
   'threadId',
   'sessionRef',
+  'parentConversationId',
+  'parentTitle',
+  'parentCwd',
+  'parentModel',
+  'inheritedContextSummary',
+  'focusedExcerpt',
+  'contextApplied',
   'appName',
   'windowTitle',
   'windowId',
