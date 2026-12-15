@@ -566,8 +566,9 @@ export function CreateComposer({
               ref={filesController.inputRef}
               type='file'
               multiple
+              hidden
               accept={filesController.capability.acceptAttr}
-              className='cx-visually-hidden'
+              className='cx-composer-file-input'
               tabIndex={-1}
               aria-hidden='true'
               onChange={filesController.handleFileInputChange}

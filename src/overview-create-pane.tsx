@@ -20,6 +20,7 @@ import type { RuntimeTarget } from './runtime-targets.js'
 import { type Draft, key, type PendingCreateFileMigrationRecord, type Ref } from './session.js'
 import type { ComposerFilesController } from './use-composer-files.js'
 import type { WorkspaceFileReference } from './workspace-mentions.js'
+import './chat-header.css'
 
 const { Button, Icon } = cordisxUi
 
@@ -206,6 +207,7 @@ export function OverviewCreatePane({
         showExpandListButton={showExpandListButton}
         onExpandList={onExpandList}
         onReturnToList={onReturnToList}
+        rightDock={rightDock}
       />
     )
   }

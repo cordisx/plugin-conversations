@@ -458,7 +458,8 @@ export async function executeOptimisticCreate(input: ExecuteOptimisticCreateInpu
 
     const latestView = getLatestView()
     const stillInCreate = latestView.route
-      ? latestView.routeKey === startRouteKey && latestView.route.view.kind === 'create'
+      ? latestView.routeKey === startRouteKey
+        && (latestView.route.view.kind === 'create' || latestView.route.view.kind === 'list')
       : latestView.creating
     const finishTransition = (notice?: string) => {
       if (getLatestView().route) {

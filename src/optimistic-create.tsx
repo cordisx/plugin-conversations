@@ -8,9 +8,11 @@ import {
   RuntimeGlyph,
   SendArrow,
 } from './brand-icons.js'
+import type { ChatPaneRightDockBinding } from './chat-pane-types.js'
 import { ComposerStatusDock } from './composer-status-dock.js'
 import { ComposerSubcard, renderRuntimeDetailCard, renderWorkspaceDetailCard } from './composer-subcard.js'
 import { ComposerWorkspaceBadge } from './composer-workspace-badge.js'
+import { RightDockToggleIcon } from './conversation-pane-runtime-context.js'
 import type { Copy } from './locales.js'
 import { MessageContent } from './message-content.js'
 import { formatDescriptorModelDisplay } from './model-display.js'
@@ -60,6 +62,7 @@ type OptimisticChatPaneProps = {
   readonly showExpandListButton: boolean
   readonly onExpandList: () => void
   readonly onReturnToList: () => void
+  readonly rightDock?: ChatPaneRightDockBinding
 }
 
 /**
@@ -74,6 +77,7 @@ export function OptimisticCreateChatPane({
   showExpandListButton,
   onExpandList,
   onReturnToList,
+  rightDock,
 }: OptimisticChatPaneProps) {
   const summary = buildOptimisticSessionSummary(optimistic)
   const runtime = optimistic.matchedTarget
@@ -136,6 +140,28 @@ export function OptimisticCreateChatPane({
               <h2 className='cx-pane-title' title={optimistic.title}>{optimistic.title}</h2>
             </div>
           </div>
+          {rightDock && (
+            <div className='cx-header-actions'>
+              <Button
+                variant='ghost'
+                presentation='icon'
+                className='cx-header-quick-btn cx-header-dock-btn'
+                data-header-action='right-dock'
+                data-active={rightDock.rightDockOpen ? 'true' : undefined}
+                aria-label={rightDock.rightDockOpen ? t('right.dock.toggle.close') : t('right.dock.toggle.open')}
+                title={rightDock.rightDockOpen ? t('right.dock.toggle.close') : t('right.dock.toggle.open')}
+                aria-pressed={rightDock.rightDockOpen}
+                onClick={rightDock.onToggleRightDock}
+              >
+                <span className='cx-header-trace-icon-wrap'>
+                  <RightDockToggleIcon className='cx-btn-icon' />
+                  {!rightDock.rightDockOpen && rightDock.rightDockHasTabs && (
+                    <span className='cx-header-dock-indicator' aria-hidden='true' />
+                  )}
+                </span>
+              </Button>
+            </div>
+          )}
         </header>
       </div>
 

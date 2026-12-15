@@ -7,6 +7,7 @@ import {
   type ConversationView,
   conversationViewKey,
   initialRouteViewState,
+  shouldDefaultToCreatePane,
   transitionRouteViewState,
 } from './conversation-route.js'
 import { isGuestReadOnlyPrincipal, readSessionPrincipal } from './session-principal.js'
@@ -55,22 +56,11 @@ import {
 import { readNativeSessionMetadata } from './native-session-metadata.js'
 import {
   buildConversationSections,
-  createGroup,
-  deleteGroup,
   emptyOrganizationState,
-  hasNativeBucketMetadata,
-  moveSession,
-  moveSessionByDelta,
   type OrganizationState,
-  renameGroup,
   setAllSectionsCollapsed,
   setGroupMode,
   setListCollapsed,
-  setSessionCustomTitle,
-  setSessionGroup,
-  setSessionTags,
-  toggleSectionCollapsed,
-  toggleSessionPin,
 } from './organization.js'
 import type { OrganizationStore } from './organization-store.js'
 import {
@@ -98,7 +88,11 @@ import { OverviewRightDockShell } from './overview-right-dock-shell.js'
 import { OverviewWorkspaceLayout } from './overview-workspace-layout.js'
 import { useProviderIcons, useWebChatHeaderBridge } from './overview-header-bridge.js'
 import { useOverviewSearch } from './overview-search.js'
-import { buildOverviewChatOrgHandlers, useOverviewSessionLifecycle } from './overview-session-lifecycle.js'
+import {
+  buildOverviewChatOrgHandlers,
+  buildOverviewListOrgHandlers,
+  useOverviewSessionLifecycle,
+} from './overview-session-lifecycle.js'
 import {
   type CreateChatIntent,
   normalizeCreateChatIntent,
@@ -281,9 +275,16 @@ function OwnerOverviewPage({
     select(nextView.selected)
     createMode(nextView.creating)
     setMobileList(nextView.mobileList)
-    if (route.view.kind !== 'create' && optimisticCreate) setOptimisticCreate(undefined)
+    if (route.view.kind === 'session' && optimisticCreate) setOptimisticCreate(undefined)
   }
 
+  const canCreate = caps.includes('tasks.create')
+  const effectiveCreating = shouldDefaultToCreatePane({
+    creating,
+    selected,
+    unavailable: status.mode === 'unavailable',
+    canCreate,
+  })
   const pendingFileHandoffsRef = useRef<PendingFileHandoffStore>({})
   const updatePendingFileHandoffs = (fn: (cur: PendingFileHandoffStore) => PendingFileHandoffStore) => {
     const next = fn(pendingFileHandoffsRef.current)
@@ -293,8 +294,9 @@ function OwnerOverviewPage({
   const latestSnapshot = {
     chosen,
     cwd,
-    creating,
+    creating: effectiveCreating,
     createDraft,
+    createQuotes,
     models,
     sessions,
     selected,
@@ -369,8 +371,8 @@ function OwnerOverviewPage({
     setError,
   })
 
-  const hydrateCreateMode = (replaceDraftFromJournal: boolean) => {
-    persistViewState({ activeView: 'create' })
+  const hydrateCreateMode = (replaceDraftFromJournal: boolean, persistActiveView: ViewMode | null = 'create') => {
+    if (persistActiveView !== null) persistViewState({ activeView: persistActiveView })
     const saved = journal.current?.data.draft
     if (replaceDraftFromJournal) {
       setCreateDraft(saved && (saved.text || saved.note) ? saved : { text: '', note: '' })
@@ -428,6 +430,7 @@ function OwnerOverviewPage({
     } else {
       createIntentRef.current = undefined
       setContinuedNotice(undefined)
+      hydrateCreateMode(false, null)
       persistViewState({ selectedSession: null, activeView: null })
     }
   }, [routeKey])
@@ -460,12 +463,17 @@ function OwnerOverviewPage({
   })
 
   const editCreateDraft = (next: Draft) => {
+    latestRef.current = { ...latestRef.current, createDraft: next }
     setCreateDraft(next)
     if (journal.current) {
       void journal.current.saveDraft(next).catch(e => {
         if (live.current) setError(diagnostic(e, t))
       })
     }
+  }
+  const updateCreateQuotes = (next: readonly QuoteChip[]) => {
+    latestRef.current = { ...latestRef.current, createQuotes: next }
+    setCreateQuotes(next)
   }
 
   const create = () => {
@@ -482,8 +490,8 @@ function OwnerOverviewPage({
         chosen,
         cwd,
         choices,
-        createDraft,
-        createQuotes,
+        createDraft: latestRef.current.createDraft,
+        createQuotes: latestRef.current.createQuotes,
         createFileRefs,
         createFiles,
         pending,
@@ -547,7 +555,7 @@ function OwnerOverviewPage({
   }
 
   const startNewChatWithQuotes = (quotes: readonly QuoteChip[]) => {
-    setCreateQuotes(quotes)
+    updateCreateQuotes(quotes)
     setCreateDraft(cur => ({ ...cur, text: hydrateInlineQuoteTokens(cur.text, quotes).text }))
     openCreate()
   }
@@ -612,14 +620,13 @@ function OwnerOverviewPage({
       searchTerm: search.filter,
     }).map(s => s.id)
 
-  const showingDetail = !mobileList && (creating || !!selected)
+  const showingDetail = !mobileList && (effectiveCreating || !!selected)
   const HostWorkspaceColumns = resolveWorkspaceColumns()
   const useHostColumns = HostWorkspaceColumns !== undefined
   const useHostHeaderActions = embedded && hasHostHeaderActions && useHostColumns && headerBridge !== undefined
   const showExpandListButton = !narrow && org.listCollapsed
   const expandList = () => mutateOrg(state => setListCollapsed(state, false))
   const collapseList = () => mutateOrg(state => setListCollapsed(state, true))
-  const canCreate = caps.includes('tasks.create')
 
   useWebChatHeaderBridge({
     enabled: useHostHeaderActions,
@@ -686,18 +693,20 @@ function OwnerOverviewPage({
     )
 
   const findSessionSummary = (ref: Ref) => effectiveSessions.find(s => key(s.ref) === key(ref))
-  const chatOrgHandlers = buildOverviewChatOrgHandlers({
+  const orgHandlerInput = {
     findSessionSummary,
     getInheritedPinnedHeadKeys: () => chainIndexRef.current.inheritedPinnedHeadKeys,
     getInheritedGroupHeadKeys: () => chainIndexRef.current.inheritedGroupHeadKeys,
     mutateOrg,
-  })
+  }
+  const chatOrgHandlers = buildOverviewChatOrgHandlers(orgHandlerInput)
+  const listOrgHandlers = buildOverviewListOrgHandlers(orgHandlerInput)
   const sidebarOverlay = buildSidebarOptimisticOverlay({
     optimistic: optimisticCreate,
     sessions: chainIndex.sessions,
     org: chainIndex.org,
     selected: resolvedSelected,
-    creating,
+    creating: effectiveCreating && (!narrow || showingDetail),
   })
 
   const middlePane = (
@@ -705,7 +714,7 @@ function OwnerOverviewPage({
       t={t}
       notices={useHostColumns && (!narrow || !showingDetail) ? notices : null}
       sessions={sidebarOverlay.sessions}
-      activeSessionProjection={!creating && resolvedSelected ? activeSessionProjection : undefined}
+      activeSessionProjection={!effectiveCreating && resolvedSelected ? activeSessionProjection : undefined}
       archivedCatalogSessions={catalog.archivedCatalogSessions}
       nativeGroups={catalog.nativeGroups}
       nativeProjects={catalog.nativeProjects}
@@ -751,41 +760,10 @@ function OwnerOverviewPage({
       onRenameSessionNative={lifecycle.renameSessionFromList}
       onForkSession={lifecycle.forkSessionFromList}
       onDeleteSession={lifecycle.deleteSessionFromList}
-      onSetSessionCustomTitle={(ref, title) => mutateOrg(state => setSessionCustomTitle(state, ref, title))}
       onMenuError={err => {
         if (live.current) setError(diagnostic(err, t))
       }}
-      onGroupModeChange={mode => mutateOrg(state => setGroupMode(state, mode))}
-      onCreateGroup={name => mutateOrg(state => createGroup(state, name).state)}
-      onCreateGroupAndMove={(name, ref) =>
-        mutateOrg(state => {
-          const created = createGroup(state, name)
-          const hasNative = (() => {
-            const matched = findSessionSummary(ref)
-            return matched ? hasNativeBucketMetadata(matched) : false
-          })()
-          return created.group ? setSessionGroup(created.state, ref, created.group.id, hasNative) : created.state
-        })}
-      onRenameGroup={(groupId, name) => mutateOrg(state => renameGroup(state, groupId, name))}
-      onDeleteGroup={groupId => mutateOrg(state => deleteGroup(state, groupId))}
-      onToggleSectionCollapsed={sectionId => mutateOrg(state => toggleSectionCollapsed(state, sectionId))}
-      onSetAllSectionsCollapsed={(ids, collapsed) => mutateOrg(state => setAllSectionsCollapsed(state, ids, collapsed))}
-      onTogglePin={(ref, nativePinned) =>
-        mutateOrg(state =>
-          toggleSessionPin(state, ref, nativePinned || chainIndexRef.current.inheritedPinnedHeadKeys.has(key(ref)))
-        )}
-      onSetSessionGroup={(ref, groupId, hasNativeBucket) =>
-        mutateOrg(state =>
-          setSessionGroup(
-            state,
-            ref,
-            groupId,
-            hasNativeBucket || chainIndexRef.current.inheritedGroupHeadKeys.has(key(ref)),
-          )
-        )}
-      onSetSessionTags={(ref, tags) => mutateOrg(state => setSessionTags(state, ref, tags))}
-      onMoveSession={input => mutateOrg(state => moveSession(state, { ...input, mode: state.groupMode }))}
-      onMoveSessionByDelta={input => mutateOrg(state => moveSessionByDelta(state, input))}
+      {...listOrgHandlers}
     />
   )
 
@@ -803,9 +781,9 @@ function OwnerOverviewPage({
   })
 
   useEffect(() => {
-    if (creating) void loadOverviewCreatePane()
+    if (effectiveCreating) void loadOverviewCreatePane()
     else if (resolvedSelected) void loadChatPane()
-  }, [creating, resolvedSelected])
+  }, [effectiveCreating, resolvedSelected])
 
   const mainPane = (
     <main className='cx-chat-main'>
@@ -814,9 +792,9 @@ function OwnerOverviewPage({
         t={t}
         platform={platform}
         hostId={status.hostId}
-        activeConversationId={!creating && selectedKey ? selectedKey : null}
-        activeSessionRef={!creating ? resolvedSelected : undefined}
-        creating={creating}
+        activeConversationId={!effectiveCreating && selectedKey ? selectedKey : null}
+        activeSessionRef={!effectiveCreating ? resolvedSelected : undefined}
+        creating={effectiveCreating}
         narrow={narrow}
         sessions={chainIndex.sessions}
         models={models}
@@ -828,13 +806,13 @@ function OwnerOverviewPage({
         createFiles={createFiles}
         canCreateAndSend={caps.includes('tasks.create') && caps.includes('turns.submit')}
         onEditCreateDraft={editCreateDraft}
-        onSetCreateQuotes={setCreateQuotes}
+        onSetCreateQuotes={updateCreateQuotes}
         onOpenCreate={() => openCreate()}
         onSendCreate={create}
         onOpenSessionInMain={ref => activateSession(ref)}
       >
         {rightDock =>
-          creating
+          effectiveCreating
             ? (
               <Suspense fallback={<ChatPaneLoadingSkeleton />}>
                 <LazyOverviewCreatePane
@@ -858,7 +836,7 @@ function OwnerOverviewPage({
                   draft={createDraft}
                   onDraftChange={editCreateDraft}
                   quotes={createQuotes}
-                  onQuotesChange={setCreateQuotes}
+                  onQuotesChange={updateCreateQuotes}
                   fileReferences={createFileRefs}
                   onFileReferencesChange={setCreateFileRefs}
                   filesController={createFiles}
