@@ -9,8 +9,9 @@ import {
 import { isPinnedSectionLabel, matchesSessionSearch, sortByManualOrder } from './organization-helpers.js'
 import { resolveSessionRuntime, type RuntimeTarget, workspaceDisplayName } from './runtime-targets.js'
 import { key, normalizeSessionRef, type PersistedSessionRef, type Ref } from './session.js'
+import type { SideConversationParentLink } from './side-conversation-relations.js'
 
-export { matchesSessionSearch }
+export { matchesSessionSearch, type SideConversationParentLink }
 
 export const ORGANIZATION_DOC_ID = 'conversations-org-v1'
 export const PINNED_SECTION_ID = '__pinned__'
@@ -43,6 +44,8 @@ export type SessionOrgRecord = {
   readonly tags?: readonly string[]
   /** Plugin-held display title for this view only; never mutates the native session title. */
   readonly customTitle?: string
+  /** Optional parent conversation relation for side conversations / attached right-dock tabs. */
+  readonly sideParent?: SideConversationParentLink
 }
 
 export type OrganizationState = {

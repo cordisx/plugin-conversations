@@ -66,6 +66,8 @@ type Props = {
   readonly onReturnToList: () => void
   readonly onSend: () => void
   readonly rightDock?: ChatPaneRightDockBinding
+  /** Omit outer pane header when mounted inside a Right Dock tab so the tab bar serves as the header. */
+  readonly embeddedInRightDock?: boolean
 }
 
 function buildCreateHistoryNotices(input: {
@@ -196,6 +198,7 @@ export function OverviewCreatePane({
   onReturnToList,
   onSend,
   rightDock,
+  embeddedInRightDock = false,
 }: Props) {
   if (optimisticSession) {
     return (
@@ -234,61 +237,66 @@ export function OverviewCreatePane({
   const showHistoryCanvas = historyNotices.length > 0
 
   return (
-    <section className='cx-create-pane'>
-      <header className='cx-pane-header'>
-        <div className='cx-header-main'>
-          {showExpandListButton && (
-            <Button
-              variant='ghost'
-              presentation='icon'
-              className='cx-expand-list-btn'
-              aria-label={t('expand.list')}
-              title={t('expand.list')}
-              aria-expanded={false}
-              onClick={onExpandList}
-            >
-              <Icon name='host:sidebar-expand' className='cx-btn-icon' aria-hidden='true' />
-            </Button>
-          )}
-          <span className='cx-back-wrap'>
-            <Button
-              variant='ghost'
-              presentation='icon'
-              className='cx-header-quick-btn cx-back-btn'
-              aria-label={t('back.sessions')}
-              title={t('back.sessions')}
-              onClick={onReturnToList}
-            >
-              <Icon name='host:back' className='cx-btn-icon' aria-hidden='true' />
-            </Button>
-          </span>
-          <div className='cx-header-identity'>
-            <span className='cx-header-title-icon' aria-hidden='true'>
-              <Icon name='create' className='cx-btn-icon' aria-hidden='true' />
+    <section
+      className='cx-create-pane'
+      data-embedded-right-dock={embeddedInRightDock ? 'true' : undefined}
+    >
+      {!embeddedInRightDock && (
+        <header className='cx-pane-header'>
+          <div className='cx-header-main'>
+            {showExpandListButton && (
+              <Button
+                variant='ghost'
+                presentation='icon'
+                className='cx-expand-list-btn'
+                aria-label={t('expand.list')}
+                title={t('expand.list')}
+                aria-expanded={false}
+                onClick={onExpandList}
+              >
+                <Icon name='host:sidebar-expand' className='cx-btn-icon' aria-hidden='true' />
+              </Button>
+            )}
+            <span className='cx-back-wrap'>
+              <Button
+                variant='ghost'
+                presentation='icon'
+                className='cx-header-quick-btn cx-back-btn'
+                aria-label={t('back.sessions')}
+                title={t('back.sessions')}
+                onClick={onReturnToList}
+              >
+                <Icon name='host:back' className='cx-btn-icon' aria-hidden='true' />
+              </Button>
             </span>
-            <h2 className='cx-pane-title' title={t('new.chat')}>{t('new.chat')}</h2>
-          </div>
-        </div>
-        {rightDock && !rightDock.rightDockOpen && (
-          <div className='cx-header-actions'>
-            <Button
-              variant='ghost'
-              presentation='icon'
-              className='cx-header-quick-btn cx-header-dock-btn'
-              data-header-action='right-dock'
-              aria-label={t('right.dock.toggle.open')}
-              title={t('right.dock.toggle.open')}
-              aria-pressed={false}
-              onClick={rightDock.onToggleRightDock}
-            >
-              <span className='cx-header-trace-icon-wrap'>
-                <RightDockToggleIcon className='cx-btn-icon' />
-                {rightDock.rightDockHasTabs && <span className='cx-header-dock-indicator' aria-hidden='true' />}
+            <div className='cx-header-identity'>
+              <span className='cx-header-title-icon' aria-hidden='true'>
+                <Icon name='create' className='cx-btn-icon' aria-hidden='true' />
               </span>
-            </Button>
+              <h2 className='cx-pane-title' title={t('new.chat')}>{t('new.chat')}</h2>
+            </div>
           </div>
-        )}
-      </header>
+          {rightDock && !rightDock.rightDockOpen && (
+            <div className='cx-header-actions'>
+              <Button
+                variant='ghost'
+                presentation='icon'
+                className='cx-header-quick-btn cx-header-dock-btn'
+                data-header-action='right-dock'
+                aria-label={t('right.dock.toggle.open')}
+                title={t('right.dock.toggle.open')}
+                aria-pressed={false}
+                onClick={rightDock.onToggleRightDock}
+              >
+                <span className='cx-header-trace-icon-wrap'>
+                  <RightDockToggleIcon className='cx-btn-icon' />
+                  {rightDock.rightDockHasTabs && <span className='cx-header-dock-indicator' aria-hidden='true' />}
+                </span>
+              </Button>
+            </div>
+          )}
+        </header>
+      )}
       {showHistoryCanvas && (
         <div className='cx-chat-stage'>
           <div className='cx-chat-log' role='log' aria-live='polite'>

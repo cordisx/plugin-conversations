@@ -23,6 +23,8 @@ import { resolveMessageTimestamp } from './message-timestamp.js'
 import { detectPluginTargetedMessageEnvelope } from './plugin-renderer-pending.js'
 import { PluginMessageRendererSkeleton } from './plugin-renderer-skeleton.js'
 import type { Ref } from './session.js'
+import { splitSideInheritedFirstTurn } from './side-conversation-context.js'
+import { SideInheritedContextFold } from './side-inherited-pill.js'
 import { resolveLastTurnMessageItemId } from './trace-analytics.js'
 import { TurnActivitySegment } from './turn-activity-segment.js'
 import { TurnRunningIndicator } from './turn-running-indicator.js'
@@ -246,13 +248,23 @@ export const ChatTurnItem = memo(function ChatTurnItem({
             )
           }
 
-          const { body, literal, originSummary } = extractMessageCopyBody(item.text)
+          const { body: rawBody, literal, originSummary } = extractMessageCopyBody(item.text)
           const codexStructured = codexUserView?.parsed
           const codexImagePreviews = codexUserView?.imagePreviews ?? []
           const envelopeBody = envelope.version === 'plain' ? envelope.raw : envelope.body
-          const displayBody = codexStructured ? codexStructured.requestText : envelopeBody
-          const markdownBody = literal ? envelope.raw : (envelopeBody || body)
-          const hasTextBody = body.trim().length > 0
+          const rawDisplayBody = codexStructured ? codexStructured.requestText : envelopeBody
+          const inheritedFold = item.kind === 'user-message' && !codexStructured
+            ? splitSideInheritedFirstTurn(rawDisplayBody)
+            : undefined
+          const hasInheritedFold = Boolean(inheritedFold?.contextHeader)
+          const displayBody = hasInheritedFold ? inheritedFold!.userMessage : rawDisplayBody
+          const body = hasInheritedFold ? inheritedFold!.userMessage : rawBody
+          const markdownBody = hasInheritedFold
+            ? inheritedFold!.userMessage
+            : literal
+            ? envelope.raw
+            : (envelopeBody || body)
+          const hasTextBody = body.trim().length > 0 || hasInheritedFold
           const hasDisplayBody = displayBody.trim().length > 0
           const attachmentSummary = parseUserAttachmentSummary(item)
           const imageCount = codexUserView?.imageCount ?? attachmentSummary?.images
@@ -391,6 +403,14 @@ export const ChatTurnItem = memo(function ChatTurnItem({
                         parsed={codexStructured}
                         imagePreviews={codexImagePreviews}
                         t={t}
+                      />
+                    )}
+                    {hasInheritedFold && inheritedFold?.contextHeader && (
+                      <SideInheritedContextFold
+                        header={inheritedFold.contextHeader}
+                        body={inheritedFold.contextBody ?? ''}
+                        t={t}
+                        onOpenParentSession={dockRuntime?.onOpenSessionInMain}
                       />
                     )}
                     {(!codexStructured || hasDisplayBody) && (() => {

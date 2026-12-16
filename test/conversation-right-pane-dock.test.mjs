@@ -22,8 +22,11 @@ registerHooks({
         source: `
           import React from 'react'
           export const Button = ({ children, ...rest }) => React.createElement('button', { type: 'button', ...rest }, children)
+          export const IconButton = ({ children, ...rest }) => React.createElement('button', { type: 'button', ...rest }, children)
+          export const StatusBadge = ({ children, ...rest }) => React.createElement('span', rest, children)
           export const Icon = ({ name, ...rest }) => React.createElement('span', { 'data-icon-name': name, ...rest })
           export const SearchField = ({ value, onChange, ...rest }) => React.createElement('input', { type: 'search', value, onChange: () => {}, ...rest })
+          export const MarkdownEditor = React.forwardRef(({ value, placeholder, ...rest }, ref) => React.createElement('textarea', { ref, value, placeholder, readOnly: true, ...rest }))
           export const MarkdownViewer = ({ source }) => React.createElement('div', null, source)
           export const LoadingState = ({ label }) => React.createElement('div', null, label ?? 'Loading')
         `,
@@ -596,7 +599,7 @@ test('ConversationPaneDock SSR renders tabs, keepAlive suspension, third-party m
   const sideHtml = renderToStaticMarkup(
     React.createElement(SideConversationPane, {
       ctx: {
-        pane: panes[0],
+        pane: { ...panes[0], params: { mode: 'browse' } },
         activeConversationId: 'conv-1',
         locale: 'zh-CN',
         updatePane: () => {},
@@ -621,7 +624,7 @@ test('ConversationPaneDock SSR renders tabs, keepAlive suspension, third-party m
     }),
   )
   assert.ok(sideHtml.includes('子代理：UI 审查记录'))
-  assert.ok(sideHtml.includes('data-quick-session-id="sub-agent-9"'))
+  assert.ok(sideHtml.includes('data-side-pick-session="sub-agent-9"'))
 
   // ErrorBoundary renders healthy child cleanly
   const boundaryHtml = renderToStaticMarkup(

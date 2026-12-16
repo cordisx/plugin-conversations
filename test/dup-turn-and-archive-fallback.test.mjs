@@ -492,7 +492,9 @@ test('Bug B: useOverviewSessionLifecycle falls back cleanly on adapter-failure, 
   }
   const fakeReactUrl = `data:text/javascript,${
     encodeURIComponent(
-      `const r = globalThis[${JSON.stringify(runtimeKey)}]; export const useRef = (...a) => r.useRef(...a);`,
+      `const r = globalThis[${
+        JSON.stringify(runtimeKey)
+      }]; export const useRef = (...a) => r.useRef(...a); export const useState = init => [typeof init === 'function' ? init() : init, () => {}];`,
     )
   }`
   try {

@@ -69,6 +69,29 @@ export type ConversationPaneRenderContext = {
   readonly submitReviewComment: (payload: ConversationPaneReviewComment) => Promise<void>
 }
 
+export type ConversationPaneLaunchTarget = {
+  readonly id: string
+  readonly paneType: string
+  readonly title: string
+  readonly subtitle?: string
+  readonly thumbnailDataUrl?: string
+  readonly faviconUrl?: string
+  readonly icon?: string
+  readonly browserBrand?: string
+  readonly accountAvatarUrl?: string
+  readonly accountInitials?: string
+  readonly paneTitle?: string
+  readonly params: Readonly<Record<string, unknown>>
+}
+
+export type ConversationPaneLaunchTargetGroup = {
+  readonly id: string
+  readonly title: string
+  readonly icon?: string
+  readonly order?: number
+  readonly items: readonly ConversationPaneLaunchTarget[]
+}
+
 export type ConversationPaneProvider = {
   readonly type: string
   readonly title: string
@@ -83,6 +106,9 @@ export type ConversationPaneProvider = {
   readonly canDetachHide?: (pane: ConversationPaneInstance) => boolean
   readonly defaultScope?: ConversationPaneScope
   readonly defaultParams?: Readonly<Record<string, unknown>>
+  readonly listLaunchTargets?: (
+    ctx: { readonly locale?: 'zh-CN' | 'en' },
+  ) => Promise<readonly ConversationPaneLaunchTargetGroup[]>
   readonly onClosePane?: (pane: ConversationPaneInstance, mode: ConversationPaneCloseMode) => void | Promise<void>
   readonly render: (ctx: ConversationPaneRenderContext) => ReactNode
 }
@@ -142,6 +168,7 @@ function normalizeProvider(raw: unknown): ConversationPaneProvider | undefined {
     supportsDetachHide: Boolean(candidate.supportsDetachHide),
     defaultScope,
     ...(typeof candidate.canDetachHide === 'function' ? { canDetachHide: candidate.canDetachHide } : {}),
+    ...(typeof candidate.listLaunchTargets === 'function' ? { listLaunchTargets: candidate.listLaunchTargets } : {}),
     ...(description ? { description } : {}),
     ...(defaultParams ? { defaultParams } : {}),
     ...(typeof candidate.onClosePane === 'function' ? { onClosePane: candidate.onClosePane } : {}),

@@ -805,12 +805,12 @@ test(
       assert.equal(headerGeometry.hasFullscreenBtn, true)
 
       // 4. Configure multiple right-side tabs directly on New Conversation:
-      //    Tab 1: Side Conversation (pick conv-ref-1)
+      //    Tab 1: Side Conversation (pick conv-ref-1 via existing-conversation browse picker)
       //    Tab 2: CDP Browser (custom URL)
       //    Tab 3: Desktop App (pinned globally)
-      await evalJson(`document.querySelector('[data-launcher-type="side-conversation"]').click()`)
-      await waitForSelector('[data-quick-session-id="conv-ref-1"]')
-      await evalJson(`document.querySelector('[data-quick-session-id="conv-ref-1"]').click()`)
+      await evalJson(`document.querySelector('[data-quick-launch="side-conversation-browse"]').click()`)
+      await waitForSelector('[data-side-pick-session="conv-ref-1"]')
+      await evalJson(`document.querySelector('[data-side-pick-session="conv-ref-1"]').click()`)
       await new Promise(r => setTimeout(r, 150))
 
       // Click [+] -> activates [+] and opens in-pane New Page (zero dropdown popover menu!), then open CDP Browser

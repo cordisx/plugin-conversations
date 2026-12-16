@@ -13,6 +13,7 @@ import {
 } from './organization.js'
 import { normalizeSupportedControlActions } from './session-menu-actions.js'
 import { key, normalizeSessionRef, type PersistedSessionRef } from './session.js'
+import { isValidSideParentLink } from './side-conversation-relations.js'
 
 const MAX_GROUPS = 64
 const MAX_CONFLICT_RETRIES = 4
@@ -107,6 +108,7 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
           && k !== 'pinned'
           && k !== 'tags'
           && k !== 'customTitle'
+          && k !== 'sideParent'
         ) {
           extras[k] = structuredClone(v)
         }
@@ -121,6 +123,13 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
       const customTitle = typeof rawEntry.customTitle === 'string'
         ? normalizeCustomTitle(rawEntry.customTitle)
         : ''
+      const sideParent = isValidSideParentLink(rawEntry.sideParent)
+        ? {
+          parentKey: rawEntry.sideParent.parentKey.trim(),
+          linkedAt: rawEntry.sideParent.linkedAt.trim(),
+          relation: rawEntry.sideParent.relation,
+        }
+        : undefined
       sessions[canonical] = {
         ref,
         ...(rawGroupId ? { groupId: rawGroupId } : {}),
@@ -128,6 +137,7 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
         ...(typeof rawEntry.pinned === 'boolean' ? { pinned: rawEntry.pinned } : {}),
         ...(tags.length > 0 ? { tags } : {}),
         ...(customTitle ? { customTitle } : {}),
+        ...(sideParent ? { sideParent } : {}),
       }
     }
   }
@@ -254,7 +264,8 @@ function serializeSnapshot(
         || entry.unassignedGroup
         || typeof entry.pinned === 'boolean'
         || (entry.tags && entry.tags.length > 0)
-        || entry.customTitle,
+        || entry.customTitle
+        || entry.sideParent,
     )
     if (!hasKnownData && (!entryExtras || Object.keys(entryExtras).length === 0)) continue
     sessions[canonical] = {
@@ -265,6 +276,7 @@ function serializeSnapshot(
       ...(typeof entry.pinned === 'boolean' ? { pinned: entry.pinned } : {}),
       ...(entry.tags && entry.tags.length > 0 ? { tags: [...entry.tags] } : {}),
       ...(entry.customTitle ? { customTitle: entry.customTitle } : {}),
+      ...(entry.sideParent ? { sideParent: { ...entry.sideParent } } : {}),
     }
   }
 

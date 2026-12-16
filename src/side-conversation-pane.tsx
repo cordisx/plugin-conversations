@@ -1,25 +1,32 @@
-import type { CordisXPlatform, CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/contracts'
+import type { Context } from '@deepseek-ai/cordis'
+import type {
+  CordisXCreationSettings,
+  CordisXPlatform,
+  CordisXSessionProjection,
+  CordisXSessionSummary,
+} from 'cordisx/contracts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
-import { Button, Icon, SearchField } from 'cordisx/ui'
+import { SearchField } from 'cordisx/ui'
+import { RuntimeGlyph } from './brand-icons.js'
+import { ChatPane } from './chat-pane.js'
+import { buildLiveTurnHandoff, type InitialLiveTurnHandoff } from './chat-pane-types.js'
 import type { ConversationPaneProvider, ConversationPaneRenderContext } from './conversation-pane-contract.js'
-import { RightDockChevronIcon, RightDockPlusIcon } from './conversation-pane-icons.js'
 import { type ConversationDockRuntimeValue, useConversationDockRuntime } from './conversation-pane-runtime-context.js'
-import { HostLoadingState } from './host-loading-state.js'
-import { ComposerPopover } from './host-popover.js'
-import {
-  applyStreamEventToProjection,
-  getPlatformTasksSubscribe,
-  isTerminalTurnStatus,
-} from './live-session-stream-reducer.js'
+import { resolveCreateHydrationDefaults } from './create-hydration.js'
+import { creationSettings, defaults } from './create-settings.js'
+import { CREATE_DRAFT_FILE_SCOPE } from './draft-files-client.js'
 import { type Copy, diagnostic, messages } from './locales.js'
+import { modelSelectionKey } from './model-display.js'
 import { readTaskPaginated } from './native-session-metadata.js'
+import type { FailedCreateAttempt } from './optimistic-create-state.js'
+import { OverviewCreatePane } from './overview-create-pane.js'
 import { resolveSessionDisplayTitle } from './prefix.js'
-import { readCachedSessionProjection, writeCachedSessionProjection } from './session-cache.js'
-import { key, type Ref, same } from './session.js'
+import type { QuoteChip } from './quote-attachment.js'
+import { resolveSessionRuntime } from './runtime-targets.js'
+import { type Draft, key, type Ref, same } from './session.js'
 import {
   buildCompactSideTitle,
   buildSideConversationInheritedContext,
-  extractSideItemText,
   formatSideConversationFirstTurnPrompt,
   isSideTurnStillPending,
   MAX_SIDE_POLL_ATTEMPTS,
@@ -29,15 +36,10 @@ import {
   type SideConversationMode,
   sidePollDelayMs,
 } from './side-conversation-context.js'
-import {
-  SideConversationComposer,
-  SideConversationInheritedBar,
-  SideConversationTurnsList,
-  type SideMessageItem,
-  type SideTurnError,
-  type SideTurnView,
-} from './side-conversation-views.js'
 import { INITIAL_CHAT_TURNS_LIMIT } from './timeline-index.js'
+import { useComposerFiles } from './use-composer-files.js'
+import { composeOutgoingDraftForSend } from './use-composer-quotes.js'
+import type { WorkspaceFileReference } from './workspace-mentions.js'
 import './side-conversation-pane.css'
 
 export const SIDE_CONVERSATION_PANE_TYPE = 'side-conversation' as const
@@ -48,13 +50,14 @@ type CreateTaskCompat = {
     readonly model: { readonly providerId: string; readonly modelId: string }
     readonly cwd?: string
     readonly initialMessage?: string
+    readonly settings?: CordisXCreationSettings
   }): Promise<
     | {
       readonly ok: true
       readonly value: {
         readonly status?: 'created' | 'created-initial-turn-failed'
         readonly session: CordisXSessionSummary
-        readonly initialTurn?: unknown
+        readonly initialTurn?: { readonly turnId?: string } | unknown
         readonly error?: { readonly code: string; readonly message?: string }
       }
     }
@@ -67,13 +70,19 @@ export async function dispatchSideConversationMessage(input: {
   readonly existingTargetRef?: Ref
   readonly targetModel?: { readonly providerId: string; readonly modelId: string }
   readonly cwd?: string
+  readonly settings?: CordisXCreationSettings
   readonly rawText: string
   readonly firstTurnMessage: string
   readonly onCreatedSideSession?: (session: CordisXSessionSummary) => void
-}): Promise<{ readonly targetRef: Ref; readonly submittedByCreate: boolean }> {
+}): Promise<{
+  readonly targetRef: Ref
+  readonly submittedByCreate: boolean
+  readonly turnId?: string
+}> {
   let targetRef = input.existingTargetRef
   let messageToSend = input.rawText
   let submittedByCreate = false
+  let turnId: string | undefined
 
   if (!targetRef) {
     if (!input.targetModel || typeof input.platform.tasks?.create !== 'function') {
@@ -84,6 +93,7 @@ export async function dispatchSideConversationMessage(input: {
     const created = await tasksCompat.create({
       model: input.targetModel,
       ...(input.cwd ? { cwd: input.cwd } : {}),
+      ...(input.settings ? { settings: input.settings } : {}),
       initialMessage: messageToSend,
     })
     if (!created.ok) throw Error(created.error.code)
@@ -93,6 +103,10 @@ export async function dispatchSideConversationMessage(input: {
     targetRef = created.value.session.ref
     input.onCreatedSideSession?.(created.value.session)
     submittedByCreate = Boolean(created.value.initialTurn)
+    const rawTurnId = created.value.initialTurn && typeof created.value.initialTurn === 'object'
+      ? Reflect.get(created.value.initialTurn, 'turnId')
+      : undefined
+    if (typeof rawTurnId === 'string' && rawTurnId) turnId = rawTurnId
   }
 
   if (!submittedByCreate) {
@@ -104,9 +118,36 @@ export async function dispatchSideConversationMessage(input: {
       message: messageToSend,
     })
     if (!submitted.ok) throw Error(submitted.error.code)
+    const rawTurnId = submitted.value && typeof submitted.value === 'object'
+      ? Reflect.get(submitted.value, 'turnId')
+      : undefined
+    if (typeof rawTurnId === 'string' && rawTurnId) turnId = rawTurnId
   }
 
-  return { targetRef, submittedByCreate }
+  return { targetRef, submittedByCreate, ...(turnId ? { turnId } : {}) }
+}
+
+function createEphemeralDocuments(): Context['documents'] {
+  const store = new Map<string, { revision: number; schemaVersion: number; value: unknown }>()
+  return {
+    load: async (id: string) => {
+      const hit = store.get(id)
+      return hit
+        ? {
+          status: 'loaded',
+          snapshot: { revision: hit.revision, schemaVersion: hit.schemaVersion, value: structuredClone(hit.value) },
+        }
+        : { status: 'missing' }
+    },
+    replace: async (
+      input: { documentId: string; schemaVersion: number; expectedRevision?: number; value: unknown },
+    ) => {
+      const nextRev = (store.get(input.documentId)?.revision ?? 0) + 1
+      const entry = { revision: nextRev, schemaVersion: input.schemaVersion, value: structuredClone(input.value) }
+      store.set(input.documentId, entry)
+      return { status: 'accepted', snapshot: entry }
+    },
+  } as unknown as Context['documents']
 }
 
 function fallbackCopy(locale?: 'zh-CN' | 'en'): Copy {
@@ -114,863 +155,550 @@ function fallbackCopy(locale?: 'zh-CN' | 'en'): Copy {
   return ((name: string) => dict[name as keyof typeof dict] ?? name) as Copy
 }
 
-function extractSideTurns(projection: CordisXSessionProjection | undefined): readonly SideTurnView[] {
-  if (!projection) return []
-  const result: SideTurnView[] = []
-  for (const turn of projection.turns) {
-    const msgs: SideMessageItem[] = []
-    let toolCount = 0
-    for (let idx = 0; idx < turn.items.length; idx += 1) {
-      const item = turn.items[idx]!
-      if (item.kind === 'user-message' || item.kind === 'assistant-message') {
-        const text = extractSideItemText(item)
-        if (!text) continue
-        msgs.push({
-          id: item.id || `${turn.id}-${idx}`,
-          turnId: turn.id,
-          kind: item.kind,
-          text,
-        })
-      } else if (item.kind === 'tool') {
-        toolCount += 1
-      }
-    }
-    if (msgs.length > 0 || toolCount > 0) {
-      result.push({ turnId: turn.id, state: turn.state, messages: msgs, toolCount })
-    }
-  }
-  return result
-}
-
 function resolveSessionLabel(
   summary: CordisXSessionSummary,
   runtime?: ConversationDockRuntimeValue,
 ): string {
   const custom = runtime?.org?.sessions[key(summary.ref)]?.customTitle?.trim()
-  if (custom) return custom
-  const resolved = resolveSessionDisplayTitle(summary).trim()
-  return resolved || summary.ref.remoteSessionId
+  return custom || resolveSessionDisplayTitle(summary) || summary.ref.remoteSessionId
 }
 
-export type SideConversationPaneProps = {
+export function SideConversationPane({
+  ctx,
+  runtimeOverride,
+}: {
   readonly ctx: ConversationPaneRenderContext
   readonly runtimeOverride?: ConversationDockRuntimeValue
-}
-
-export function SideConversationPane({ ctx, runtimeOverride }: SideConversationPaneProps) {
+}) {
   const contextRuntime = useConversationDockRuntime()
   const runtime = runtimeOverride ?? contextRuntime
-  const t: Copy = runtime?.t ?? fallbackCopy(ctx.locale)
+  const t = runtime?.t ?? fallbackCopy(ctx.locale)
+  const fallbackDocsRef = useRef<Context['documents'] | undefined>(undefined)
+  const effectiveDocuments = useMemo(() => {
+    if (runtime?.documents) return runtime.documents
+    if (!fallbackDocsRef.current) fallbackDocsRef.current = createEphemeralDocuments()
+    return fallbackDocsRef.current
+  }, [runtime?.documents])
 
   const sessions = runtime?.sessions ?? []
-  const selectedRef = useMemo(() => readSideParamSessionRef(ctx.pane.params, sessions), [ctx.pane.params, sessions])
-  const selectedKey = selectedRef ? key(selectedRef) : undefined
+  const models = runtime?.models ?? []
+  const runtimeTargets = runtime?.runtimeTargets ?? []
+  const status = runtime?.platform.status()
+  const caps = status?.supportedCapabilities ?? []
+
   const parsedParams = useMemo(() => readSideConversationParams(ctx.pane.params), [ctx.pane.params])
-
-  const liveInherited = useMemo(() => {
-    if (selectedRef && !parsedParams.parentConversationId) return undefined
-    if (parsedParams.mode === 'browse') return undefined
-    return buildSideConversationInheritedContext({
-      hostId: runtime?.hostId,
-      activeConversationId: ctx.activeConversationId,
-      activeSessionRef: runtime?.activeSessionRef,
-      activeSessionProjection: runtime?.activeSessionProjection,
-      sessions,
-      org: runtime?.org,
-      fallbackCwd: runtime?.activeDraftCwd,
-      fallbackModel: runtime?.activeDraftModel,
-    })
-  }, [
-    selectedRef,
-    parsedParams.parentConversationId,
-    parsedParams.mode,
-    runtime?.hostId,
-    runtime?.activeSessionRef,
-    runtime?.activeSessionProjection,
-    runtime?.org,
-    runtime?.activeDraftCwd,
-    runtime?.activeDraftModel,
-    ctx.activeConversationId,
-    sessions,
-  ])
-
-  // Before the first message is sent (!selectedRef), always prefer fresh liveInherited from the latest
-  // main conversation projection over a potentially stale persisted snapshot.
-  const parentConversationId = !selectedRef
-    ? (liveInherited?.parentConversationId ?? parsedParams.parentConversationId)
-    : (parsedParams.parentConversationId ?? liveInherited?.parentConversationId)
-  const parentTitle = !selectedRef
-    ? (liveInherited?.parentTitle ?? parsedParams.parentTitle)
-    : (parsedParams.parentTitle ?? liveInherited?.parentTitle)
-  const parentUrl = !selectedRef
-    ? (liveInherited?.parentUrl ?? parsedParams.parentUrl)
-    : (parsedParams.parentUrl ?? liveInherited?.parentUrl)
-  const parentJsonCliCommand = !selectedRef
-    ? (liveInherited?.parentJsonCliCommand ?? parsedParams.parentJsonCliCommand)
-    : (parsedParams.parentJsonCliCommand ?? liveInherited?.parentJsonCliCommand)
-  const parentJsonApiPath = !selectedRef
-    ? (liveInherited?.parentJsonApiPath ?? parsedParams.parentJsonApiPath)
-    : (parsedParams.parentJsonApiPath ?? liveInherited?.parentJsonApiPath)
-  const parentControlPlaneDiscovery = !selectedRef
-    ? (liveInherited?.parentControlPlaneDiscovery ?? parsedParams.parentControlPlaneDiscovery)
-    : (parsedParams.parentControlPlaneDiscovery ?? liveInherited?.parentControlPlaneDiscovery)
-  const parentCwd = !selectedRef
-    ? (liveInherited?.parentCwd ?? parsedParams.parentCwd)
-    : (parsedParams.parentCwd ?? liveInherited?.parentCwd)
-  const parentModel = !selectedRef
-    ? (liveInherited?.parentModel ?? parsedParams.parentModel)
-    : (parsedParams.parentModel ?? liveInherited?.parentModel)
-  const inheritedContextSummary = !selectedRef
-    ? (liveInherited?.inheritedContextSummary ?? parsedParams.inheritedContextSummary)
-    : (parsedParams.inheritedContextSummary ?? liveInherited?.inheritedContextSummary)
-  const focusedExcerpt = parsedParams.focusedExcerpt ?? liveInherited?.focusedExcerpt
-  const contextApplied = parsedParams.contextApplied
-
+  const selectedRef = useMemo(() => readSideParamSessionRef(ctx.pane.params, sessions), [ctx.pane.params, sessions])
   const effectiveMode: SideConversationMode = selectedRef
     ? 'chat'
-    : parsedParams.mode === 'browse'
-    ? 'browse'
-    : parentConversationId
-    ? 'new-inherited'
-    : 'new'
+    : parsedParams.mode ?? (parsedParams.parentConversationId ? 'new-inherited' : 'new')
 
-  const [pickerOpen, setPickerOpen] = useState(false)
-  const [searchTerm, setSearchTerm] = useState('')
-  const [projection, setProjection] = useState<CordisXSessionProjection | undefined>(() =>
-    selectedRef && runtime ? readCachedSessionProjection(runtime.hostId, selectedRef) : undefined
-  )
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
-  const [activeCommentMsgId, setActiveCommentMsgId] = useState<string | null>(null)
-  const [commentText, setCommentText] = useState('')
-  const [submittingComment, setSubmittingComment] = useState(false)
-  const [contextExpanded, setContextExpanded] = useState(Boolean(focusedExcerpt))
-  const [attachInheritedContext, setAttachInheritedContext] = useState(true)
-  const [composerText, setComposerText] = useState('')
+  const liveInherited = useMemo(() => {
+    if (!runtime) return undefined
+    return buildSideConversationInheritedContext({
+      hostId: runtime.hostId,
+      activeConversationId: ctx.activeConversationId,
+      activeSessionRef: runtime.activeSessionRef,
+      activeSessionProjection: runtime.activeSessionProjection,
+      sessions: runtime.sessions,
+      org: runtime.org,
+      fallbackCwd: runtime.activeDraftCwd,
+      fallbackModel: runtime.activeDraftModel,
+      ...(parsedParams.focusedExcerpt
+        ? { focusedMessage: { role: 'assistant-message' as const, body: parsedParams.focusedExcerpt } }
+        : {}),
+    })
+  }, [
+    runtime,
+    ctx.activeConversationId,
+    parsedParams.focusedExcerpt,
+  ])
+
+  const preferredModelRef = useMemo(() => {
+    return resolveSideConversationTargetModel({
+      parentModel: liveInherited?.parentModel ?? parsedParams.parentModel ?? runtime?.activeDraftModel,
+      models,
+      sessions,
+    })
+  }, [liveInherited?.parentModel, parsedParams.parentModel, runtime?.activeDraftModel, models, sessions])
+
+  const initialHydration = useMemo(() => {
+    const matchedModel = preferredModelRef
+      ? models.find(m =>
+        m.ref.providerId === preferredModelRef.providerId && m.ref.modelId === preferredModelRef.modelId
+      )
+      : undefined
+    const defaultsResolved = resolveCreateHydrationDefaults({
+      models,
+      sessions,
+      runtimeTargets,
+      chosen: matchedModel ? modelSelectionKey(matchedModel) : '',
+      cwd: liveInherited?.parentCwd ?? parsedParams.parentCwd ?? runtime?.activeDraftCwd ?? '',
+    })
+    return {
+      chosen: matchedModel ? modelSelectionKey(matchedModel) : (defaultsResolved.chosen ?? ''),
+      providerFilter: matchedModel?.ref.providerId ?? defaultsResolved.providerId ?? '',
+      cwd: liveInherited?.parentCwd ?? parsedParams.parentCwd ?? runtime?.activeDraftCwd ?? defaultsResolved.cwd ?? '',
+    }
+  }, [
+    preferredModelRef,
+    models,
+    sessions,
+    runtimeTargets,
+    liveInherited?.parentCwd,
+    parsedParams.parentCwd,
+    runtime?.activeDraftCwd,
+  ])
+
+  const [chosen, setChosen] = useState(initialHydration.chosen)
+  const [providerFilter, setProviderFilter] = useState(initialHydration.providerFilter)
+  const [cwd, setCwd] = useState(initialHydration.cwd)
+  const [choices, setChoices] = useState(defaults)
+  const [draft, setDraft] = useState<Draft>({ text: '', note: '' })
+  const [quotes, setQuotes] = useState<readonly QuoteChip[]>([])
+  const [fileReferences, setFileReferences] = useState<readonly WorkspaceFileReference[]>([])
   const [sending, setSending] = useState(false)
-  const [awaitingReply, setAwaitingReply] = useState(false)
-  const [optimisticMessages, setOptimisticMessages] = useState<readonly SideMessageItem[]>([])
-  const [turnError, setTurnError] = useState<SideTurnError | null>(null)
-  const aliveRef = useRef(true)
-  const bodyRef = useRef<HTMLDivElement>(null)
-  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const pollTokenRef = useRef(0)
-  const pendingTurnSessionKeyRef = useRef<string | undefined>(undefined)
+  const [createError, setCreateError] = useState('')
+  const [failedAttempt, setFailedAttempt] = useState<FailedCreateAttempt>()
+  const [pendingLiveTurn, setPendingLiveTurn] = useState<InitialLiveTurnHandoff>()
+  const [browseSearch, setBrowseSearch] = useState('')
 
+  const aliveRef = useRef(true)
   useEffect(() => {
     aliveRef.current = true
     return () => {
       aliveRef.current = false
-      if (pollTimerRef.current !== undefined) clearTimeout(pollTimerRef.current)
     }
   }, [])
 
-  const loadSession = useCallback(
-    async (target: Ref, background = false): Promise<CordisXSessionProjection | undefined> => {
-      if (!runtime) return undefined
-      if (!background) {
-        const cached = readCachedSessionProjection(runtime.hostId, target)
-        setProjection(cached)
-        if (!cached) setLoading(true)
-        setError('')
-      }
-      try {
-        const res = await readTaskPaginated(runtime.platform, {
-          session: target,
-          limit: INITIAL_CHAT_TURNS_LIMIT,
-        })
-        if (!aliveRef.current) return undefined
-        if (!res.ok) {
-          if (!background) setError(diagnostic(Error(res.error.code), t))
-          return undefined
-        }
-        if (!same(target, res.value.ref)) return undefined
-        setProjection(res.value)
-        setError('')
-        writeCachedSessionProjection(runtime.hostId, res.value)
-        return res.value
-      } catch (err) {
-        if (!aliveRef.current) return undefined
-        if (!background) setError(diagnostic(err, t))
-        return undefined
-      } finally {
-        if (aliveRef.current && !background) setLoading(false)
-      }
-    },
-    [runtime, t],
+  // Sync hydrated model/cwd once catalog loads if user hasn't picked one yet
+  useEffect(() => {
+    if (!chosen && initialHydration.chosen) setChosen(initialHydration.chosen)
+    if (!providerFilter && initialHydration.providerFilter) setProviderFilter(initialHydration.providerFilter)
+    if (!cwd && initialHydration.cwd) setCwd(initialHydration.cwd)
+  }, [chosen, providerFilter, cwd, initialHydration.chosen, initialHydration.providerFilter, initialHydration.cwd])
+
+  const selectedModel = useMemo(
+    () =>
+      models.find(m => modelSelectionKey(m) === chosen)
+        ?? models.find(m => JSON.stringify(m.ref) === chosen)
+        ?? models[0],
+    [models, chosen],
   )
 
-  useEffect(() => {
-    setOptimisticMessages([])
-    setTurnError(null)
-    if (!selectedKey || pendingTurnSessionKeyRef.current !== selectedKey) {
-      pendingTurnSessionKeyRef.current = undefined
-      setAwaitingReply(false)
-    }
-    if (!selectedRef || !runtime) {
-      setProjection(undefined)
-      setLoading(false)
-      setError('')
+  const filesController = useComposerFiles({
+    scopeKey: `side-create:${ctx.pane.paneId}`,
+    draftFileScope: CREATE_DRAFT_FILE_SCOPE,
+    platform: runtime?.platform ?? ({
+      status: () => ({ mode: 'unavailable', hostId: 'side-fallback', supportedCapabilities: [] }),
+    } as unknown as CordisXPlatform),
+    supportedCapabilities: caps,
+    platformMode: status?.mode ?? 'unavailable',
+    model: selectedModel,
+    disabled: sending,
+  })
+
+  const bindExistingSession = useCallback(
+    (summary: CordisXSessionSummary) => {
+      const nextTitle = resolveSessionLabel(summary, runtime)
+      const parentKey = runtime?.activeSessionRef ? key(runtime.activeSessionRef) : undefined
+      if (parentKey && parentKey !== key(summary.ref)) {
+        runtime?.onLinkSideConversation?.(summary.ref, parentKey, 'attached-tab')
+      }
+      ctx.updatePane({
+        title: nextTitle,
+        params: {
+          ...ctx.pane.params,
+          mode: 'chat',
+          threadId: key(summary.ref),
+          sessionRef: {
+            providerId: summary.ref.providerId,
+            remoteSessionId: summary.ref.remoteSessionId,
+          },
+        },
+      })
+    },
+    [ctx, runtime],
+  )
+
+  const handleSideCreateSend = useCallback(async () => {
+    if (!runtime || sending) return
+    const composed = composeOutgoingDraftForSend({
+      draft,
+      quotes,
+      annotations: [],
+      hasFiles: filesController.files.length > 0,
+      annotationLabels: {
+        noteLabel: t('annotation.heading'),
+        sessionLabel: t('message.comment.session'),
+        messageLabel: t('message.comment.message'),
+        originLabel: t('message.comment.origin'),
+        excerptLabel: t('message.comment.excerpt'),
+        userRoleLabel: t('user'),
+        assistantRoleLabel: t('assistant'),
+      },
+      fileReferences,
+      t,
+    })
+    if (!composed.ok) {
+      setCreateError(composed.error)
       return
     }
-    void loadSession(selectedRef, false)
-    if (typeof window === 'undefined') return
-    const revalidate = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-      void loadSession(selectedRef, true)
-    }
-    window.addEventListener('focus', revalidate)
-    document.addEventListener('visibilitychange', revalidate)
-
-    // Subscribe to real-time task stream events when supported by the Host so replies stream immediately.
-    let unsubscribeStream: (() => void) | undefined
-    const subscribe = getPlatformTasksSubscribe(runtime.platform)
-    if (subscribe) {
-      let cancelled = false
-      void Promise.resolve(
-        subscribe(
-          {
-            kind: 'session',
-            session: { providerId: selectedRef.providerId, sessionId: selectedRef.remoteSessionId },
-          },
-          event => {
-            if (!aliveRef.current || cancelled) return
-            if (event.kind === 'snapshot' && same(event.chat.ref, selectedRef)) {
-              setProjection(event.chat)
-              writeCachedSessionProjection(runtime.hostId, {
-                ...event.chat,
-                hasOlderTurns: Boolean(event.chat.hasOlderTurns),
-              })
-              const lastTurn = event.chat.turns[event.chat.turns.length - 1]
-              if (lastTurn && lastTurn.state !== 'in-progress') {
-                pendingTurnSessionKeyRef.current = undefined
-                setAwaitingReply(false)
-              }
-              return
-            }
-            if (event.kind === 'delta' || event.kind === 'item' || event.kind === 'turn') {
-              setProjection(prev => (prev ? applyStreamEventToProjection(prev, event) : prev))
-              if (event.kind === 'turn' && isTerminalTurnStatus(event.status)) {
-                pendingTurnSessionKeyRef.current = undefined
-                setAwaitingReply(false)
-                void loadSession(selectedRef, true)
-              }
-            } else if (event.kind === 'resync') {
-              void loadSession(selectedRef, true)
-            }
-          },
-        ),
-      ).then(result => {
-        if (!result || !result.ok) return
-        if (cancelled || !aliveRef.current) {
-          result.value.unsubscribe()
-          return
-        }
-        unsubscribeStream = result.value.unsubscribe
-      }).catch(() => {/* Fall back cleanly to polling when stream subscription is unavailable. */})
-      return () => {
-        cancelled = true
-        unsubscribeStream?.()
-        window.removeEventListener('focus', revalidate)
-        document.removeEventListener('visibilitychange', revalidate)
-      }
+    const rawText = [composed.source.text.trim(), composed.source.note.trim()].filter(Boolean).join('\n\n')
+    if (!rawText) return
+    const targetModel = selectedModel?.ref ?? preferredModelRef
+    if (!targetModel) {
+      setCreateError(diagnostic(Error('target.unavailable'), t))
+      return
     }
 
-    return () => {
-      window.removeEventListener('focus', revalidate)
-      document.removeEventListener('visibilitychange', revalidate)
-    }
-  }, [selectedKey, runtime, loadSession])
-
-  const filteredSessions = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase()
-    if (!q) return sessions
-    return sessions.filter(s => {
-      const title = resolveSessionLabel(s, runtime).toLowerCase()
-      const modelId = s.model.modelId.toLowerCase()
-      return title.includes(q) || modelId.includes(q) || s.ref.remoteSessionId.toLowerCase().includes(q)
-    })
-  }, [sessions, searchTerm, runtime])
-
-  const selectedSummary = useMemo(
-    () => (selectedRef ? sessions.find(s => same(s.ref, selectedRef)) : undefined),
-    [sessions, selectedRef],
-  )
-  const activeParentSummary = useMemo(
-    () => (runtime?.activeSessionRef ? sessions.find(s => same(s.ref, runtime.activeSessionRef!)) : undefined),
-    [sessions, runtime?.activeSessionRef],
-  )
-
-  const selectedTitle = selectedSummary
-    ? resolveSessionLabel(selectedSummary, runtime)
-    : projection
-    ? resolveSessionDisplayTitle(projection).trim() || selectedRef?.remoteSessionId || t('side.conv.title')
-    : selectedRef
-    ? (ctx.pane.title?.trim() || selectedRef.remoteSessionId)
-    : effectiveMode === 'browse'
-    ? t('side.conv.pick.placeholder')
-    : t('side.conv.new.label')
-
-  const handlePickSession = (summary: CordisXSessionSummary) => {
-    const title = resolveSessionLabel(summary, runtime)
-    setPickerOpen(false)
-    setSearchTerm('')
-    setActiveCommentMsgId(null)
-    setCommentText('')
-    setTurnError(null)
-    setOptimisticMessages([])
-    ctx.updatePane({
-      title,
-      params: {
-        ...ctx.pane.params,
-        mode: 'chat',
-        threadId: key(summary.ref),
-        sessionRef: {
-          providerId: summary.ref.providerId,
-          remoteSessionId: summary.ref.remoteSessionId,
-        },
-        parentConversationId: undefined,
-        parentTitle: undefined,
-        parentCwd: undefined,
-        parentModel: undefined,
-        inheritedContextSummary: undefined,
-        focusedExcerpt: undefined,
-        contextApplied: undefined,
-      },
-    })
-  }
-
-  const handleSwitchToNewInherited = () => {
-    const freshInherited = buildSideConversationInheritedContext({
-      hostId: runtime?.hostId,
-      activeConversationId: ctx.activeConversationId,
-      activeSessionRef: runtime?.activeSessionRef,
-      activeSessionProjection: runtime?.activeSessionProjection,
-      sessions,
-      org: runtime?.org,
-      fallbackCwd: runtime?.activeDraftCwd,
-      fallbackModel: runtime?.activeDraftModel,
-    })
-    setPickerOpen(false)
-    setSearchTerm('')
-    setActiveCommentMsgId(null)
-    setCommentText('')
-    setTurnError(null)
-    setOptimisticMessages([])
-    setProjection(undefined)
-    setAttachInheritedContext(true)
-    ctx.updatePane({
-      title: freshInherited
-        ? `${t('side.conv.title')} · ${freshInherited.parentTitle.slice(0, 18)}`
-        : t('side.conv.new.label'),
-      params: {
-        mode: freshInherited ? 'new-inherited' : 'new',
-        threadId: undefined,
-        sessionRef: undefined,
-        ...(freshInherited
-          ? {
-            parentConversationId: freshInherited.parentConversationId,
-            parentTitle: freshInherited.parentTitle,
-            ...(freshInherited.parentCwd ? { parentCwd: freshInherited.parentCwd } : {}),
-            ...(freshInherited.parentModel ? { parentModel: freshInherited.parentModel } : {}),
-            inheritedContextSummary: freshInherited.inheritedContextSummary,
-          }
-          : {
-            parentConversationId: undefined,
-            parentTitle: undefined,
-            parentCwd: undefined,
-            parentModel: undefined,
-            inheritedContextSummary: undefined,
-          }),
-        focusedExcerpt: undefined,
-        contextApplied: false,
-      },
-    })
-  }
-
-  const turns = useMemo(() => extractSideTurns(projection), [projection])
-
-  const platformCaps = runtime?.platform.status().supportedCapabilities ?? []
-  const platformMode = runtime?.platform.status().mode ?? 'read-only'
-  const targetModel = useMemo(
-    () =>
-      resolveSideConversationTargetModel({
-        parentModel,
-        models: runtime?.models,
-        activeSessionSummary: activeParentSummary,
-        sessions,
-      }),
-    [parentModel, runtime?.models, activeParentSummary, sessions],
-  )
-  const canCreateSideChat = Boolean(
-    runtime
-      && platformMode !== 'read-only'
-      && typeof runtime.platform.tasks?.create === 'function'
-      && typeof runtime.platform.turns?.submit === 'function'
-      && targetModel
-      && (platformCaps.length === 0
-        || (platformCaps.includes('tasks.create') && platformCaps.includes('turns.submit'))),
-  )
-  const canSendInExisting = Boolean(
-    runtime
-      && selectedRef
-      && platformMode !== 'read-only'
-      && typeof runtime.platform.turns?.submit === 'function'
-      && (platformCaps.length === 0 || platformCaps.includes('turns.submit')),
-  )
-  const canCompose = selectedRef ? canSendInExisting : canCreateSideChat
-  const showComposer = effectiveMode !== 'browse' || Boolean(selectedRef)
-
-  const scheduleFollowupPoll = useCallback(
-    (target: Ref, attempt = 0, baselineTurnCount = 0, token = pollTokenRef.current) => {
-      if (pollTimerRef.current !== undefined) clearTimeout(pollTimerRef.current)
-      if (attempt >= MAX_SIDE_POLL_ATTEMPTS) {
-        pendingTurnSessionKeyRef.current = undefined
-        setAwaitingReply(false)
-        return
-      }
-      pollTimerRef.current = setTimeout(async () => {
-        if (!aliveRef.current || token !== pollTokenRef.current) return
-        const latest = await loadSession(target, true)
-        if (!aliveRef.current || token !== pollTokenRef.current) return
-        if (!latest) {
-          scheduleFollowupPoll(target, attempt + 1, baselineTurnCount, token)
-          return
-        }
-        if (extractSideTurns(latest).length > 0) {
-          setOptimisticMessages([])
-        }
-        if (isSideTurnStillPending(latest, baselineTurnCount)) {
-          scheduleFollowupPoll(target, attempt + 1, baselineTurnCount, token)
-        } else {
-          pendingTurnSessionKeyRef.current = undefined
-          setAwaitingReply(false)
-        }
-      }, sidePollDelayMs(attempt))
-    },
-    [loadSession],
-  )
-
-  const handleSendSideMessage = async (overrideText?: string) => {
-    const rawText = (overrideText ?? composerText).trim()
-    if (!rawText || sending || !runtime) return
-    setTurnError(null)
     setSending(true)
-    setAwaitingReply(true)
-    if (overrideText === undefined) setComposerText('')
-
-    const baselineTurnCount = projection ? projection.turns.length : 0
-    const pollToken = pollTokenRef.current + 1
-    pollTokenRef.current = pollToken
-    const optimisticId = `optimistic-${Date.now()}`
-    setOptimisticMessages(prev => [
-      ...prev,
-      { id: optimisticId, turnId: optimisticId, kind: 'user-message', text: rawText },
-    ])
+    setCreateError('')
+    setFailedAttempt(undefined)
 
     try {
-      let targetRef = selectedRef
-      let messageToSend = rawText
-      let effectiveParentTitle = parentTitle
-      let effectiveParentConversationId = parentConversationId
-      let effectiveParentUrl = parentUrl
-      let effectiveParentJsonCliCommand = parentJsonCliCommand
-      let effectiveParentJsonApiPath = parentJsonApiPath
-      let effectiveParentControlPlaneDiscovery = parentControlPlaneDiscovery
-      let effectiveParentCwd = parentCwd
-      let effectiveParentModel = parentModel
-      let effectiveInheritedSummary = inheritedContextSummary
+      const useFreshInherited = Boolean(liveInherited)
+      let effectiveParentConversationId = useFreshInherited
+        ? liveInherited?.parentConversationId
+        : (parsedParams.parentConversationId ?? liveInherited?.parentConversationId)
+      let effectiveParentTitle = useFreshInherited
+        ? liveInherited?.parentTitle
+        : (parsedParams.parentTitle ?? liveInherited?.parentTitle)
+      let effectiveParentUrl = useFreshInherited
+        ? (liveInherited?.parentUrl ?? parsedParams.parentUrl)
+        : (parsedParams.parentUrl ?? liveInherited?.parentUrl)
+      let effectiveParentJsonCliCommand = useFreshInherited
+        ? (liveInherited?.parentJsonCliCommand ?? parsedParams.parentJsonCliCommand)
+        : (parsedParams.parentJsonCliCommand ?? liveInherited?.parentJsonCliCommand)
+      let effectiveParentJsonApiPath = useFreshInherited
+        ? (liveInherited?.parentJsonApiPath ?? parsedParams.parentJsonApiPath)
+        : (parsedParams.parentJsonApiPath ?? liveInherited?.parentJsonApiPath)
+      let effectiveParentControlPlaneDiscovery = useFreshInherited
+        ? (liveInherited?.parentControlPlaneDiscovery ?? parsedParams.parentControlPlaneDiscovery)
+        : (parsedParams.parentControlPlaneDiscovery ?? liveInherited?.parentControlPlaneDiscovery)
+      let effectiveParentCwd = cwd.trim()
+        || (useFreshInherited
+          ? (liveInherited?.parentCwd ?? parsedParams.parentCwd)
+          : (parsedParams.parentCwd ?? liveInherited?.parentCwd))
+      let effectiveInheritedSummary = useFreshInherited
+        ? liveInherited?.inheritedContextSummary
+        : (parsedParams.inheritedContextSummary ?? liveInherited?.inheritedContextSummary)
+      const focusedExcerpt = parsedParams.focusedExcerpt ?? liveInherited?.focusedExcerpt
 
-      // On first turn, guarantee the side AI receives the actual recent turns from the main conversation
-      // by fetching the parent session live if its turns were not already cached in activeSessionProjection.
-      if (!targetRef && attachInheritedContext) {
-        const parentRef = liveInherited?.parentSessionRef ?? runtime.activeSessionRef
-        if (parentRef && !liveInherited?.recentTurnsSummary) {
-          try {
-            const parentRes = await readTaskPaginated(runtime.platform, {
-              session: parentRef,
-              limit: INITIAL_CHAT_TURNS_LIMIT,
+      const parentRef = liveInherited?.parentSessionRef ?? runtime.activeSessionRef
+      const hasRecentTurns = Boolean(effectiveInheritedSummary?.includes('近期上下文摘要：'))
+      if (parentRef && !hasRecentTurns && typeof runtime.platform.tasks?.read === 'function') {
+        try {
+          const parentRes = await readTaskPaginated(runtime.platform, {
+            session: parentRef,
+            limit: INITIAL_CHAT_TURNS_LIMIT,
+          })
+          if (parentRes.ok) {
+            const rebuilt = buildSideConversationInheritedContext({
+              hostId: runtime.hostId,
+              activeConversationId: ctx.activeConversationId,
+              activeSessionRef: parentRef,
+              activeSessionProjection: parentRes.value,
+              sessions,
+              org: runtime.org,
+              fallbackCwd: runtime.activeDraftCwd,
+              fallbackModel: runtime.activeDraftModel,
+              ...(focusedExcerpt
+                ? { focusedMessage: { role: 'assistant-message' as const, body: focusedExcerpt } }
+                : {}),
             })
-            if (parentRes.ok && same(parentRef, parentRes.value.ref)) {
-              writeCachedSessionProjection(runtime.hostId, parentRes.value)
-              const rebuilt = buildSideConversationInheritedContext({
-                hostId: runtime.hostId,
-                activeConversationId: ctx.activeConversationId,
-                activeSessionRef: parentRef,
-                activeSessionProjection: parentRes.value,
-                sessions,
-                org: runtime.org,
-                fallbackCwd: runtime.activeDraftCwd,
-                fallbackModel: runtime.activeDraftModel,
-                ...(focusedExcerpt ? { focusedMessage: { role: 'assistant-message', body: focusedExcerpt } } : {}),
-              })
-              if (rebuilt) {
-                effectiveParentConversationId = rebuilt.parentConversationId
-                effectiveParentTitle = rebuilt.parentTitle
-                effectiveParentUrl = rebuilt.parentUrl ?? effectiveParentUrl
-                effectiveParentJsonCliCommand = rebuilt.parentJsonCliCommand ?? effectiveParentJsonCliCommand
-                effectiveParentJsonApiPath = rebuilt.parentJsonApiPath ?? effectiveParentJsonApiPath
-                effectiveParentControlPlaneDiscovery = rebuilt.parentControlPlaneDiscovery
-                  ?? effectiveParentControlPlaneDiscovery
-                effectiveParentCwd = rebuilt.parentCwd ?? effectiveParentCwd
-                effectiveParentModel = rebuilt.parentModel ?? effectiveParentModel
-                effectiveInheritedSummary = rebuilt.inheritedContextSummary
-              }
+            if (rebuilt) {
+              effectiveParentConversationId = rebuilt.parentConversationId
+              effectiveParentTitle = rebuilt.parentTitle
+              effectiveParentUrl = rebuilt.parentUrl ?? effectiveParentUrl
+              effectiveParentJsonCliCommand = rebuilt.parentJsonCliCommand ?? effectiveParentJsonCliCommand
+              effectiveParentJsonApiPath = rebuilt.parentJsonApiPath ?? effectiveParentJsonApiPath
+              effectiveParentControlPlaneDiscovery = rebuilt.parentControlPlaneDiscovery
+                ?? effectiveParentControlPlaneDiscovery
+              effectiveParentCwd = effectiveParentCwd || rebuilt.parentCwd || ''
+              effectiveInheritedSummary = rebuilt.inheritedContextSummary
             }
-          } catch { /* Best-effort live parent read; fall back to existing summary. */ }
-        }
+          }
+        } catch { /* Best-effort live parent read; fall back to existing summary. */ }
       }
 
-      const shouldPrependContext = !targetRef && attachInheritedContext && Boolean(effectiveInheritedSummary)
-      const firstTurnMessage = !targetRef
-        ? formatSideConversationFirstTurnPrompt({
-          userMessage: rawText,
-          includeInheritedContext: shouldPrependContext,
-          parentTitle: effectiveParentTitle,
-          parentConversationId: effectiveParentConversationId,
-          parentUrl: effectiveParentUrl,
-          parentJsonCliCommand: effectiveParentJsonCliCommand,
-          parentJsonApiPath: effectiveParentJsonApiPath,
-          parentControlPlaneDiscovery: effectiveParentControlPlaneDiscovery,
-          inheritedContextSummary: effectiveInheritedSummary,
-          focusedExcerpt,
-        })
-        : rawText
+      const includeInheritedContext = Boolean(effectiveInheritedSummary)
+      const firstTurnMessage = formatSideConversationFirstTurnPrompt({
+        userMessage: rawText,
+        includeInheritedContext,
+        parentTitle: effectiveParentTitle,
+        parentConversationId: effectiveParentConversationId,
+        parentUrl: effectiveParentUrl,
+        parentJsonCliCommand: effectiveParentJsonCliCommand,
+        parentJsonApiPath: effectiveParentJsonApiPath,
+        parentControlPlaneDiscovery: effectiveParentControlPlaneDiscovery,
+        inheritedContextSummary: effectiveInheritedSummary,
+        focusedExcerpt,
+      })
 
+      const settings = selectedModel ? creationSettings(selectedModel, choices) : undefined
       const dispatched = await dispatchSideConversationMessage({
         platform: runtime.platform,
-        existingTargetRef: targetRef,
         targetModel,
         ...(effectiveParentCwd ? { cwd: effectiveParentCwd } : {}),
+        ...(settings ? { settings } : {}),
         rawText,
         firstTurnMessage,
         onCreatedSideSession: runtime.onCreatedSideSession,
       })
-      targetRef = dispatched.targetRef
-      pendingTurnSessionKeyRef.current = key(targetRef)
 
-      if (!selectedRef && targetRef) {
+      if (effectiveParentConversationId && effectiveParentConversationId !== key(dispatched.targetRef)) {
+        runtime.onLinkSideConversation?.(dispatched.targetRef, effectiveParentConversationId, 'side-branch')
+      }
+
+      if (aliveRef.current) {
+        setPendingLiveTurn(
+          buildLiveTurnHandoff(key(dispatched.targetRef), {
+            ...(dispatched.turnId ? { turnId: dispatched.turnId } : {}),
+            draft: { text: rawText, note: '' },
+            baselineTurnCount: 0,
+          }),
+        )
+        setDraft({ text: '', note: '' })
+        setQuotes([])
+        setFileReferences([])
         ctx.updatePane({
           title: buildCompactSideTitle(rawText, t('side.conv.title')),
           params: {
             ...ctx.pane.params,
             mode: 'chat',
-            threadId: key(targetRef),
+            threadId: key(dispatched.targetRef),
             sessionRef: {
-              providerId: targetRef.providerId,
-              remoteSessionId: targetRef.remoteSessionId,
+              providerId: dispatched.targetRef.providerId,
+              remoteSessionId: dispatched.targetRef.remoteSessionId,
             },
             ...(effectiveParentConversationId ? { parentConversationId: effectiveParentConversationId } : {}),
             ...(effectiveParentTitle ? { parentTitle: effectiveParentTitle } : {}),
-            ...(effectiveParentUrl ? { parentUrl: effectiveParentUrl } : {}),
-            ...(effectiveParentJsonCliCommand ? { parentJsonCliCommand: effectiveParentJsonCliCommand } : {}),
-            ...(effectiveParentJsonApiPath ? { parentJsonApiPath: effectiveParentJsonApiPath } : {}),
-            ...(effectiveParentControlPlaneDiscovery
-              ? { parentControlPlaneDiscovery: effectiveParentControlPlaneDiscovery }
-              : {}),
-            ...(effectiveParentCwd ? { parentCwd: effectiveParentCwd } : {}),
-            ...(effectiveParentModel ? { parentModel: effectiveParentModel } : {}),
-            ...(effectiveInheritedSummary ? { inheritedContextSummary: effectiveInheritedSummary } : {}),
-            ...(focusedExcerpt ? { focusedExcerpt } : {}),
-            contextApplied: shouldPrependContext,
+            contextApplied: includeInheritedContext,
           },
         })
       }
-
-      const refreshed = await loadSession(targetRef, true)
-      if (aliveRef.current) {
-        if (refreshed && extractSideTurns(refreshed).length > 0) {
-          setOptimisticMessages([])
-        }
-        if (refreshed && !isSideTurnStillPending(refreshed, baselineTurnCount + 1)) {
-          pendingTurnSessionKeyRef.current = undefined
-          setAwaitingReply(false)
-        } else {
-          scheduleFollowupPoll(targetRef, 0, baselineTurnCount + 1, pollToken)
-        }
-      }
     } catch (err) {
       if (aliveRef.current) {
-        pendingTurnSessionKeyRef.current = undefined
-        setAwaitingReply(false)
-        setOptimisticMessages(prev => prev.filter(item => item.id !== optimisticId))
-        setTurnError({
-          id: `err-${Date.now()}`,
-          failedText: rawText,
-          message: diagnostic(err, t),
-        })
-        if (overrideText === undefined) setComposerText(rawText)
-      }
-    } finally {
-      if (aliveRef.current) {
-        setSending(false)
-        requestAnimationFrame(() => {
-          if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight
+        const message = diagnostic(err, t)
+        setCreateError(message)
+        setFailedAttempt({
+          messageText: draft.text,
+          note: draft.note,
+          attachmentNames: filesController.files.map(file => file.name),
         })
       }
-    }
-  }
-
-  const handleSubmitComment = async (msg: SideMessageItem, mode: 'draft' | 'send') => {
-    if (submittingComment) return
-    setSubmittingComment(true)
-    try {
-      const roleLabel = msg.kind === 'user-message' ? t('user') : t('assistant')
-      await ctx.submitReviewComment({
-        paneType: SIDE_CONVERSATION_PANE_TYPE,
-        paneTitle: selectedRef ? selectedTitle : t('side.conv.title'),
-        targetLabel: roleLabel,
-        domSnippet: msg.text,
-        comment: commentText.trim(),
-        mode,
-      })
-      if (aliveRef.current) {
-        setActiveCommentMsgId(null)
-        setCommentText('')
-      }
     } finally {
-      if (aliveRef.current) setSubmittingComment(false)
+      if (aliveRef.current) setSending(false)
     }
+  }, [
+    runtime,
+    sending,
+    draft,
+    quotes,
+    fileReferences,
+    selectedModel,
+    preferredModelRef,
+    liveInherited,
+    parsedParams,
+    cwd,
+    choices,
+    sessions,
+    ctx,
+    t,
+    filesController.files,
+  ])
+
+  const handleSideUpdateSummary = useCallback(
+    (chat: CordisXSessionProjection) => {
+      runtime?.onUpdateSessionSummary?.(chat)
+      const resolvedTitle = runtime?.org?.sessions[key(chat.ref)]?.customTitle?.trim()
+        || resolveSessionDisplayTitle(chat).trim()
+      if (
+        resolvedTitle
+        && (ctx.pane.title === t('side.conv.title') || ctx.pane.title.startsWith(`${t('side.conv.title')} · `))
+      ) {
+        ctx.updatePane({ title: buildCompactSideTitle(resolvedTitle, t('side.conv.title')) })
+      }
+    },
+    [runtime, ctx, t],
+  )
+
+  const filteredBrowseSessions = useMemo(() => {
+    const q = browseSearch.trim().toLowerCase()
+    if (!q) return sessions
+    return sessions.filter(summary => {
+      const title = resolveSessionLabel(summary, runtime).toLowerCase()
+      return title.includes(q)
+        || summary.model.modelId.toLowerCase().includes(q)
+        || summary.ref.remoteSessionId.toLowerCase().includes(q)
+    })
+  }, [sessions, browseSearch, runtime])
+
+  // 1. Bound to a real session -> mount the EXACT SAME real ChatPane (no extra bars!)
+  if (selectedRef && runtime) {
+    const selectedKey = key(selectedRef)
+    return (
+      <div
+        className='cx-side-conv'
+        data-side-conversation-pane='true'
+        data-side-conversation-mode='chat'
+        data-side-session-key={selectedKey}
+      >
+        <ChatPane
+          key={selectedKey}
+          t={t}
+          platform={runtime.platform}
+          documents={effectiveDocuments}
+          target={selectedRef}
+          narrow={false}
+          embeddedInRightDock
+          models={models}
+          catalogSessions={sessions}
+          runtimeTargets={runtimeTargets}
+          runtimeDefaultPolicies={runtime.runtimeDefaultPolicies}
+          providerIcons={runtime.providerIcons}
+          org={runtime.org}
+          initialLiveTurn={pendingLiveTurn?.targetKey === selectedKey ? pendingLiveTurn : undefined}
+          updateSummary={handleSideUpdateSummary}
+          resolveSessionLink={runtime.resolveSessionLink}
+          onArchiveSession={runtime.onArchiveSession}
+          onRestoreSession={runtime.onRestoreSession}
+          onForkedSession={runtime.onForkedSession}
+          onDeletedSession={runtime.onDeletedSession}
+          onOpenLinkedSession={peerRef => {
+            const matched = sessions.find(item => same(item.ref, peerRef))
+            if (matched) {
+              bindExistingSession(matched)
+              return
+            }
+            ctx.updatePane({
+              title: peerRef.remoteSessionId,
+              params: {
+                ...ctx.pane.params,
+                mode: 'chat',
+                threadId: key(peerRef),
+                sessionRef: { providerId: peerRef.providerId, remoteSessionId: peerRef.remoteSessionId },
+              },
+            })
+          }}
+        />
+      </div>
+    )
   }
 
-  const showInheritedBanner = Boolean(parentConversationId && parentTitle)
+  // 2. Pick an existing conversation -> clean centered searchable list (zero extra bars!)
+  if (effectiveMode === 'browse') {
+    return (
+      <div
+        className='cx-side-conv cx-side-conv-browse'
+        data-side-conversation-pane='true'
+        data-side-conversation-mode='browse'
+      >
+        <div className='cx-side-conv-browse-inner'>
+          <SearchField
+            value={browseSearch}
+            onChange={setBrowseSearch}
+            placeholder={t('side.conv.search.placeholder')}
+            aria-label={t('side.conv.search.placeholder')}
+            className='cx-side-conv-browse-search'
+          />
+          <div className='cx-side-conv-browse-list' role='listbox' aria-label={t('side.conv.pick.placeholder')}>
+            {filteredBrowseSessions.length === 0
+              ? <div className='cx-side-conv-browse-empty'>{t('side.conv.empty.sessions')}</div>
+              : filteredBrowseSessions.map(summary => {
+                const title = resolveSessionLabel(summary, runtime)
+                const isMainCurrent = runtime?.activeSessionRef ? same(summary.ref, runtime.activeSessionRef) : false
+                const rt = resolveSessionRuntime(runtimeTargets, summary)
+                return (
+                  <button
+                    key={key(summary.ref)}
+                    type='button'
+                    role='option'
+                    aria-selected={false}
+                    className='cx-side-conv-browse-item'
+                    data-side-pick-session={summary.ref.remoteSessionId}
+                    onClick={() => bindExistingSession(summary)}
+                  >
+                    <span className='cx-side-conv-browse-icon' aria-hidden='true'>
+                      <RuntimeGlyph runtimeId={rt?.runtimeId} size={16} />
+                    </span>
+                    <span className='cx-side-conv-browse-text'>
+                      <span className='cx-side-conv-browse-title'>{title}</span>
+                      <span className='cx-side-conv-browse-meta'>{summary.model.modelId}</span>
+                    </span>
+                    {isMainCurrent && <span className='cx-side-conv-browse-tag'>{t('side.conv.current.tag')}</span>}
+                  </button>
+                )
+              })}
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  // 3. Brand-new side conversation -> mount the EXACT SAME real OverviewCreatePane (bottom-aligned, zero extra bars!)
+  const canCreateAndSend = Boolean(
+    runtime && caps.includes('tasks.create') && (caps.includes('turns.submit') || models.length > 0),
+  )
 
   return (
     <div
       className='cx-side-conv'
       data-side-conversation-pane='true'
-      data-side-conv-mode={effectiveMode}
-      data-has-inherited-context={showInheritedBanner ? 'true' : undefined}
+      data-side-conversation-mode={effectiveMode}
     >
-      <div className='cx-side-conv-toolbar'>
-        <ComposerPopover
-          open={pickerOpen}
-          onOpenChange={setPickerOpen}
-          placement='bottom'
-          align='start'
-          role='listbox'
-          aria-label={t('side.conv.picker.label')}
-          className='cx-side-conv-picker-popover'
-          trigger={
-            <button
-              type='button'
-              className='cx-side-conv-picker-trigger'
-              data-side-conv-picker='true'
-              aria-expanded={pickerOpen}
-              onClick={() => setPickerOpen(open => !open)}
-            >
-              <span className='cx-side-conv-picker-label'>{selectedTitle}</span>
-              <RightDockChevronIcon direction='down' className='cx-side-conv-caret' />
-            </button>
-          }
-          content={
-            <div className='cx-side-conv-picker-panel'>
-              <button
-                type='button'
-                className='cx-side-conv-new-option'
-                data-side-conv-new='true'
-                onClick={handleSwitchToNewInherited}
-              >
-                <RightDockPlusIcon className='cx-side-conv-new-icon' />
-                <span>
-                  {ctx.activeConversationId ? t('side.conv.new.action') : t('side.conv.new.action.plain')}
-                </span>
-              </button>
-              <SearchField
-                value={searchTerm}
-                onChange={setSearchTerm}
-                placeholder={t('side.conv.search.placeholder')}
-                aria-label={t('side.conv.search.placeholder')}
-                className='cx-side-conv-search'
-              />
-              <div className='cx-side-conv-picker-list'>
-                {filteredSessions.length === 0
-                  ? <div className='cx-side-conv-picker-empty'>{t('side.conv.empty.sessions')}</div>
-                  : filteredSessions.map(summary => {
-                    const sKey = key(summary.ref)
-                    const isSelected = selectedKey === sKey
-                    const isCurrentMain = runtime?.activeSessionRef
-                      ? same(summary.ref, runtime.activeSessionRef)
-                      : false
-                    const title = resolveSessionLabel(summary, runtime)
-                    return (
-                      <button
-                        key={sKey}
-                        type='button'
-                        role='option'
-                        aria-selected={isSelected}
-                        className='cx-side-conv-picker-option'
-                        data-selected={isSelected ? 'true' : undefined}
-                        data-session-id={summary.ref.remoteSessionId}
-                        onClick={() => handlePickSession(summary)}
-                      >
-                        <span className='cx-side-conv-picker-option-head'>
-                          <span className='cx-side-conv-picker-option-title'>{title}</span>
-                          {isCurrentMain && (
-                            <span className='cx-side-conv-current-badge'>{t('side.conv.current.tag')}</span>
-                          )}
-                        </span>
-                        <span className='cx-side-conv-picker-option-meta'>{summary.model.modelId}</span>
-                      </button>
-                    )
-                  })}
-              </div>
-            </div>
-          }
-        />
-        {selectedRef && runtime?.onOpenSessionInMain && (
-          <Button
-            variant='ghost'
-            presentation='icon'
-            className='cx-side-conv-open-btn'
-            aria-label={t('side.conv.open.main')}
-            title={t('side.conv.open.main')}
-            onClick={() => runtime.onOpenSessionInMain?.(selectedRef)}
-          >
-            <Icon name='host:open' className='cx-btn-icon' aria-hidden='true' />
-          </Button>
-        )}
-      </div>
-
-      {showInheritedBanner && parentConversationId && parentTitle && (
-        <SideConversationInheritedBar
-          t={t}
-          parentConversationId={parentConversationId}
-          parentTitle={parentTitle}
-          parentUrl={parentUrl}
-          parentJsonCliCommand={parentJsonCliCommand}
-          parentJsonApiPath={parentJsonApiPath}
-          parentCwd={parentCwd}
-          modelId={targetModel?.modelId}
-          inheritedContextSummary={inheritedContextSummary}
-          focusedExcerpt={focusedExcerpt}
-          contextApplied={contextApplied}
-          hasSelectedSession={Boolean(selectedRef)}
-          contextExpanded={contextExpanded}
-          attachInheritedContext={attachInheritedContext}
-          onToggleExpand={() => setContextExpanded(prev => !prev)}
-          onToggleAttach={setAttachInheritedContext}
-        />
-      )}
-
-      <div ref={bodyRef} className='cx-side-conv-body'>
-        {!selectedRef && optimisticMessages.length === 0
-          ? (
-            <div className='cx-side-conv-empty'>
-              <p className='cx-side-conv-empty-text'>
-                {effectiveMode === 'browse' ? t('side.conv.empty.pick') : t('side.conv.empty.new.desc')}
-              </p>
-              {sessions.length > 0 && (
-                <div className='cx-side-conv-quick-section'>
-                  {effectiveMode !== 'browse' && (
-                    <div className='cx-side-conv-quick-heading'>{t('side.conv.quick.existing.heading')}</div>
-                  )}
-                  <div className='cx-side-conv-quick-list'>
-                    {sessions.slice(0, 5).map(summary => {
-                      const sKey = key(summary.ref)
-                      const title = resolveSessionLabel(summary, runtime)
-                      return (
-                        <button
-                          key={sKey}
-                          type='button'
-                          className='cx-side-conv-quick-item'
-                          data-quick-session-id={summary.ref.remoteSessionId}
-                          onClick={() => handlePickSession(summary)}
-                        >
-                          <span className='cx-side-conv-quick-title'>{title}</span>
-                          <span className='cx-side-conv-quick-meta'>{summary.model.modelId}</span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-              )}
-              {turnError && (
-                <div className='cx-side-conv-turn-error' role='alert' data-side-turn-error='true'>
-                  <p className='cx-side-conv-turn-error-text'>{turnError.message}</p>
-                  <Button variant='secondary' onClick={() => void handleSendSideMessage(turnError.failedText)}>
-                    {t('side.conv.error.retry')}
-                  </Button>
-                </div>
-              )}
-            </div>
-          )
-          : error
-          ? (
-            <div className='cx-side-conv-empty' role='alert'>
-              <p className='cx-side-conv-empty-text'>{error}</p>
-              {selectedRef && (
-                <Button variant='secondary' onClick={() => void loadSession(selectedRef, false)}>
-                  {t('side.conv.retry')}
-                </Button>
-              )}
-            </div>
-          )
-          : loading && !projection && optimisticMessages.length === 0
-          ? (
-            <div className='cx-side-conv-empty'>
-              <HostLoadingState variant='inline' label={t('side.conv.loading')} />
-            </div>
-          )
-          : turns.length === 0 && optimisticMessages.length === 0
-          ? (
-            <div className='cx-side-conv-empty'>
-              <p className='cx-side-conv-empty-text'>{t('side.conv.empty.turns')}</p>
-            </div>
-          )
-          : (
-            <SideConversationTurnsList
-              t={t}
-              turns={turns}
-              optimisticMessages={optimisticMessages}
-              sending={sending}
-              replying={!sending && (awaitingReply || turns[turns.length - 1]?.state === 'in-progress')}
-              turnError={turnError}
-              activeCommentMsgId={activeCommentMsgId}
-              commentText={commentText}
-              submittingComment={submittingComment}
-              onToggleComment={msgId => {
-                if (activeCommentMsgId === msgId) {
-                  setActiveCommentMsgId(null)
-                  setCommentText('')
-                } else {
-                  setActiveCommentMsgId(msgId)
-                  setCommentText('')
-                }
-              }}
-              onChangeCommentText={setCommentText}
-              onCancelComment={() => {
-                setActiveCommentMsgId(null)
-                setCommentText('')
-              }}
-              onSubmitComment={(msg, mode) => void handleSubmitComment(msg, mode)}
-              onRetryError={failedText => void handleSendSideMessage(failedText)}
-            />
-          )}
-      </div>
-
-      {showComposer && (
-        <SideConversationComposer
-          t={t}
-          value={composerText}
-          canCompose={canCompose}
-          sending={sending}
-          modelHint={selectedSummary?.model.modelId ?? projection?.model.modelId ?? targetModel?.modelId ?? ''}
-          onChange={setComposerText}
-          onSend={() => void handleSendSideMessage()}
-        />
-      )}
+      <OverviewCreatePane
+        t={t}
+        platform={runtime?.platform}
+        embeddedInRightDock
+        showExpandListButton={false}
+        models={models}
+        sessions={sessions}
+        runtimeTargets={runtimeTargets}
+        runtimeDefaultPolicies={runtime?.runtimeDefaultPolicies}
+        providerIcons={runtime?.providerIcons}
+        providerFilter={providerFilter}
+        setProviderFilter={setProviderFilter}
+        chosen={chosen}
+        setChosen={setChosen}
+        selectedModel={selectedModel}
+        choices={choices}
+        setChoices={setChoices}
+        cwd={cwd}
+        setCwd={setCwd}
+        draft={draft}
+        onDraftChange={setDraft}
+        quotes={quotes}
+        onQuotesChange={setQuotes}
+        onRemoveQuote={id => setQuotes(prev => prev.filter(q => q.id !== id))}
+        fileReferences={fileReferences}
+        onFileReferencesChange={setFileReferences}
+        filesController={filesController}
+        busy={sending}
+        pending={false}
+        canCreateAndSend={canCreateAndSend}
+        createError={createError}
+        failedAttempt={failedAttempt}
+        onDismissCreateError={() => {
+          setCreateError('')
+          setFailedAttempt(undefined)
+        }}
+        onExpandList={() => {}}
+        onReturnToList={() => {}}
+        onSend={() => void handleSideCreateSend()}
+      />
     </div>
   )
 }
 
-/** Built-in Side Conversation provider registered via the standard `cordisx.conversation-pane/v1` contract. */
-export function createSideConversationPaneProvider(locale: 'zh-CN' | 'en' = 'zh-CN'): ConversationPaneProvider {
-  const t = fallbackCopy(locale)
+export function createSideConversationPaneProvider(
+  localeOrCopy?: 'zh-CN' | 'en' | Copy,
+): ConversationPaneProvider {
+  const copy = typeof localeOrCopy === 'function' ? localeOrCopy : fallbackCopy(localeOrCopy ?? 'zh-CN')
   return {
     type: SIDE_CONVERSATION_PANE_TYPE,
-    title: t('side.conv.title'),
-    description: t('side.conv.description'),
+    title: copy('side.conv.title'),
+    description: copy('side.conv.description'),
     icon: 'host:chat',
     group: 'builtin',
     order: 10,
@@ -978,11 +706,24 @@ export function createSideConversationPaneProvider(locale: 'zh-CN' | 'en' = 'zh-
     supportsRemoteNode: false,
     supportsReviewComments: true,
     defaultScope: 'conversation',
-    defaultParams: {},
     render: ctx => <SideConversationPane ctx={ctx} />,
   }
 }
 
+export const DEFAULT_SIDE_CONVERSATION_PANE_PROVIDER: ConversationPaneProvider = {
+  type: SIDE_CONVERSATION_PANE_TYPE,
+  title: '侧边对话',
+  description: '新建侧边对话或并排打开任意已有对话。',
+  icon: 'host:chat',
+  group: 'builtin',
+  order: 10,
+  keepAlive: true,
+  supportsRemoteNode: false,
+  supportsReviewComments: true,
+  defaultScope: 'conversation',
+  render: ctx => <SideConversationPane ctx={ctx} />,
+}
+
 export const BUILTIN_CONVERSATION_PANE_PROVIDERS: readonly ConversationPaneProvider[] = [
-  createSideConversationPaneProvider('zh-CN'),
+  DEFAULT_SIDE_CONVERSATION_PANE_PROVIDER,
 ]

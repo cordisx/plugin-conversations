@@ -21,8 +21,11 @@ registerHooks({
         source: `
           import React from 'react'
           export const Button = ({ children, ...rest }) => React.createElement('button', { type: 'button', ...rest }, children)
+          export const IconButton = ({ children, ...rest }) => React.createElement('button', { type: 'button', ...rest }, children)
+          export const StatusBadge = ({ children, ...rest }) => React.createElement('span', rest, children)
           export const Icon = ({ name, ...rest }) => React.createElement('span', { 'data-icon-name': name, ...rest })
           export const SearchField = ({ value, onChange, ...rest }) => React.createElement('input', { type: 'search', value, onChange: () => {}, ...rest })
+          export const MarkdownEditor = React.forwardRef(({ value, placeholder, ...rest }, ref) => React.createElement('textarea', { ref, value, placeholder, readOnly: true, ...rest }))
           export const MarkdownViewer = ({ source }) => React.createElement('div', null, source)
           export const LoadingState = ({ label }) => React.createElement('div', null, label ?? 'Loading')
         `,
@@ -260,13 +263,13 @@ test('SideConversationPane SSR renders inherited-context pill, live composer, qu
       },
     }),
   )
-  assert.ok(inheritedHtml.includes('data-side-conv-mode="new-inherited"'))
-  assert.ok(inheritedHtml.includes('data-side-inherited-pill="true"'))
-  assert.ok(inheritedHtml.includes('继承自左侧对话：左侧主对话标题'))
-  assert.ok(inheritedHtml.includes('data-inherited-model="gpt-5.4"'))
-  assert.ok(inheritedHtml.includes('data-inherited-cwd="/workspace/cordisx-app"'))
-  assert.ok(inheritedHtml.includes('data-side-conv-composer="true"'))
-  assert.ok(inheritedHtml.includes('data-quick-session-id="sub-9"'))
+  assert.ok(inheritedHtml.includes('data-side-conversation-mode="new-inherited"'))
+  assert.ok(inheritedHtml.includes('class="cx-create-pane"'))
+  assert.ok(inheritedHtml.includes('data-embedded-right-dock="true"'))
+  assert.ok(inheritedHtml.includes('cx-composer-box'))
+  assert.equal(inheritedHtml.includes('cx-side-conv-toolbar'), false, 'Must omit bespoke top toolbar')
+  assert.equal(inheritedHtml.includes('cx-side-conv-context-bar'), false, 'Must omit sticky inherited banner')
+  assert.equal(inheritedHtml.includes('cx-pane-header'), false, 'Embedded create pane must omit outer header')
 
   const browseHtml = renderToStaticMarkup(
     React.createElement(SideConversationPane, {
@@ -288,9 +291,38 @@ test('SideConversationPane SSR renders inherited-context pill, live composer, qu
       },
     }),
   )
-  assert.ok(browseHtml.includes('data-side-conv-mode="browse"'))
-  assert.ok(!browseHtml.includes('data-side-conv-composer="true"'))
-  assert.ok(browseHtml.includes('data-quick-session-id="sub-9"'))
+  assert.ok(browseHtml.includes('data-side-conversation-mode="browse"'))
+  assert.equal(browseHtml.includes('cx-composer-box'), false)
+  assert.ok(browseHtml.includes('data-side-pick-session="sub-9"'))
+
+  const chatHtml = renderToStaticMarkup(
+    React.createElement(SideConversationPane, {
+      runtimeOverride: runtime,
+      ctx: {
+        pane: {
+          paneId: 'side-chat',
+          type: SIDE_CONVERSATION_PANE_TYPE,
+          title: '子代理日志分析',
+          scope: 'conversation',
+          conversationId: 'codex:parent-1',
+          params: {
+            mode: 'chat',
+            sessionRef: { providerId: 'claude', remoteSessionId: 'sub-9' },
+          },
+        },
+        activeConversationId: 'codex:parent-1',
+        locale: 'zh-CN',
+        updatePane: () => {},
+        closePane: () => {},
+        submitReviewComment: async () => {},
+      },
+    }),
+  )
+  assert.ok(chatHtml.includes('data-side-conversation-mode="chat"'))
+  assert.ok(chatHtml.includes('class="cx-chat-pane"'))
+  assert.ok(chatHtml.includes('data-embedded-right-dock="true"'))
+  assert.equal(chatHtml.includes('cx-pane-header'), false, 'Embedded ChatPane must omit outer header')
+  assert.equal(chatHtml.includes('cx-side-conv-toolbar'), false, 'Must omit bespoke top toolbar')
 })
 
 test('many-tabs state operations: 16+ tabs, reorder, rename, close-right, close-others, close-all, and >=360px chat width clamping', () => {
@@ -450,9 +482,12 @@ test('ConversationPaneDock SSR renders All-Tabs count dropdown for 12 tabs, quic
       onSubmitReviewComment: async () => {},
     }),
   )
-  assert.ok(emptyHtml.includes('新建侧边对话（继承当前上下文）'))
+  assert.ok(emptyHtml.includes('data-right-dock-new-page="true"'))
+  assert.ok(emptyHtml.includes('新建侧边对话'))
+  assert.equal(emptyHtml.includes('继承当前上下文'), false, 'New Page must omit verbose inherited-context copy')
+  assert.equal(emptyHtml.includes('右侧多窗口工作区'), false, 'New Page must omit verbose workspace heading')
   assert.ok(emptyHtml.includes('data-quick-launch="side-conversation-browse"'))
-  assert.ok(emptyHtml.includes('打开已有对话'))
+  assert.ok(emptyHtml.includes('已有对话'))
 })
 
 test('pane-command-receiver handles global bus, CustomEvent, SSE stream, pin->global scope, dedup, silent 404, and state sync', async () => {

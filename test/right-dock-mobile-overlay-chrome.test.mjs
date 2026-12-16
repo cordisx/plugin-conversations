@@ -51,6 +51,19 @@ export const SearchField = ({ value, onChange, className, ...rest }) => (
 )
 export const MarkdownViewer = ({ source }) => <div className='cx-shim-md'>{source}</div>
 export const LoadingState = ({ label }) => <div className='cx-shim-loading'>{label ?? 'Loading…'}</div>
+export const StatusBadge = ({ children, ...rest }) => <span className='cx-shim-badge' {...rest}>{children}</span>
+export const IconButton = ({ children, ...rest }) => <button type='button' className='cx-shim-btn cx-shim-btn-icon' {...rest}>{children}</button>
+export const MarkdownEditor = React.forwardRef(({ value = '', onValueChange, onChange, embedded: _embedded, inlineReplacements: _ir, onInlineReplacementHover: _h, onInlineReplacementClick: _c, onInlineReplacementRemove: _r, ...rest }, ref) => (
+  <textarea
+    ref={ref}
+    value={value}
+    onChange={e => {
+      onValueChange?.(e.target.value)
+      onChange?.(e)
+    }}
+    {...rest}
+  />
+))
 export const Icon = ({ name, className, ...rest }) => {
   const isBack = name === 'host:back'
   const isSidebar = name === 'host:sidebar-collapse' || name === 'host:sidebar-expand'
@@ -526,7 +539,7 @@ test('Headless Chrome 2x E2E: mobile 390x844 secondary overlay page with Back bu
     const target = path.join(outDir, path.basename(reqPath))
     try {
       const data = await readFile(target)
-      const mime = target.endsWith('.js')
+      const mime = target.endsWith('.js') || target.endsWith('.mjs')
         ? 'text/javascript; charset=utf-8'
         : target.endsWith('.css')
         ? 'text/css; charset=utf-8'
@@ -796,38 +809,44 @@ test('Headless Chrome 2x E2E: mobile 390x844 secondary overlay page with Back bu
       'State Counter: 2',
     )
 
-    // 5. Live Side Conversation E2E: on-demand parent fetch -> delayed multi-poll reply -> folded context pill!
+    // 5. Live Side Conversation E2E: unified real OverviewCreatePane -> on-demand parent fetch -> real ChatPane with folded context pill & reply!
     await evalJson(
       `document.querySelector('.cx-right-dock-tab[data-pane-id="pane-side"] .cx-right-dock-tab-main').click()`,
     )
-    await waitForSelector('[data-side-conv-input="true"]')
+    await waitForSelector('[data-side-conversation-pane="true"] .cx-create-pane[data-embedded-right-dock="true"]')
     await evalJson(`(() => {
-      const input = document.querySelector('[data-side-conv-input="true"]')
+      const input = document.querySelector('[data-side-conversation-pane="true"] textarea')
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
       setter.call(input, '请帮我核对主对话中的端口和口令')
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })()`)
     await new Promise(resolve => setTimeout(resolve, 60))
-    await evalJson(`document.querySelector('[data-side-conv-send="true"]').click()`)
+    await evalJson(`document.querySelector('[data-side-conversation-pane="true"] .cx-composer-send').click()`)
 
-    // Wait for delayed assistant reply across multiple follow-up polls
-    await waitForSelector('.cx-side-conv-msg[data-role="assistant-message"]', 8_000)
+    // Wait for transition to real ChatPane and delayed assistant reply across multiple follow-up polls
+    await waitForSelector('[data-side-conversation-pane="true"] .cx-chat-message[data-role="assistant-message"]', 8_000)
     await new Promise(resolve => setTimeout(resolve, 140))
 
     const sideResult = await evalJson(`(() => {
       const metrics = window.__MOBILE_DEMO__.getMetrics()
-      const userMsg = document.querySelector('.cx-side-conv-msg[data-role="user-message"]')
-      const assistantMsg = document.querySelector('.cx-side-conv-msg[data-role="assistant-message"]')
+      const pane = document.querySelector('[data-side-conversation-pane="true"]')
+      const userMsg = pane?.querySelector('.cx-chat-message[data-role="user-message"]')
+      const assistantMsg = pane?.querySelector('.cx-chat-message[data-role="assistant-message"]')
       return {
         parentReadCount: metrics.parentReadCount,
         submittedPrompt: metrics.submittedMessages[0] || '',
+        hasEmbeddedChatPane: Boolean(pane?.querySelector('.cx-chat-pane[data-embedded-right-dock="true"]')),
+        hasOldToolbar: Boolean(pane?.querySelector('.cx-side-conv-toolbar')),
+        hasOldBanner: Boolean(pane?.querySelector('.cx-side-conv-context-bar')),
         hasFoldPill: Boolean(userMsg?.querySelector('[data-side-inherited-fold="true"]')),
-        userBodyText: userMsg?.querySelector('.cx-side-conv-msg-body')?.textContent?.trim() || '',
-        assistantBodyText: assistantMsg?.querySelector('.cx-side-conv-msg-body')?.textContent?.trim() || '',
-        stillReplying: Boolean(document.querySelector('[data-side-conv-replying="true"]')),
+        userBodyText: userMsg?.querySelector('.cx-message-selectable')?.textContent?.trim() || '',
+        assistantBodyText: assistantMsg?.querySelector('.cx-message-selectable')?.textContent?.trim() || '',
       }
     })()`)
 
+    assert.equal(sideResult.hasEmbeddedChatPane, true, 'Bound side conversation must mount real ChatPane')
+    assert.equal(sideResult.hasOldToolbar, false, 'Must omit bespoke top dropdown bar')
+    assert.equal(sideResult.hasOldBanner, false, 'Must omit sticky inherited banner bar')
     assert.ok(sideResult.parentReadCount >= 1, 'Must fetch parent session live when uncached')
     assert.ok(
       sideResult.submittedPrompt.includes('ALPHA-7749'),
@@ -853,7 +872,6 @@ test('Headless Chrome 2x E2E: mobile 390x844 secondary overlay page with Back bu
     assert.equal(sideResult.hasFoldPill, true, 'First turn user bubble must fold inherited context into pill')
     assert.equal(sideResult.userBodyText, '请帮我核对主对话中的端口和口令')
     assert.ok(sideResult.assistantBodyText.includes('ALPHA-7749'))
-    assert.equal(sideResult.stillReplying, false)
     await saveShot('mobile-side-conv-real-context-light.png')
 
     // 6. Resize mobile (390x844) -> desktop (1440x860): verify push-out transition, resizing transition disable, icon-only [v] & desktop [+] New Page

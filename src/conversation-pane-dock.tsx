@@ -14,18 +14,13 @@ import {
 type DivPointerDownHandler = NonNullable<ComponentProps<'div'>['onPointerDown']>
 import { Button } from 'cordisx/ui'
 import type {
-  ConversationPaneGroup,
   ConversationPaneInstance,
-  ConversationPaneProvider,
+  ConversationPaneLaunchTarget,
   ConversationPaneRenderContext,
   ConversationPaneReviewComment,
 } from './conversation-pane-contract.js'
-import {
-  PaneProviderIcon,
-  RightDockExitFullscreenIcon,
-  RightDockFullscreenIcon,
-  RightDockPlusIcon,
-} from './conversation-pane-icons.js'
+import { RightDockExitFullscreenIcon, RightDockFullscreenIcon, RightDockPlusIcon } from './conversation-pane-icons.js'
+import { ConversationPaneNewPage } from './conversation-pane-new-page.js'
 import { RightDockToggleIcon, useConversationDockRuntime } from './conversation-pane-runtime-context.js'
 import {
   clampRightDockWidth,
@@ -40,10 +35,9 @@ import { emitPaneObservabilityEvent } from './pane-observability-telemetry.js'
 import { buildSideConversationInheritedContext } from './side-conversation-context.js'
 import type { RightPaneDockController } from './use-right-pane-dock.js'
 import './conversation-pane-dock.css'
-import './conversation-pane-new-page.css'
 
-const GROUP_ORDER: readonly ConversationPaneGroup[] = ['builtin', 'browser', 'workspace', 'device', 'extension']
 const SIDE_CONVERSATION_TYPE = 'side-conversation'
+const BROWSER_CDP_TYPE = 'browser-cdp'
 
 type PaneErrorBoundaryProps = {
   readonly paneId: string
@@ -86,28 +80,6 @@ export class ConversationPaneErrorBoundary extends Component<PaneErrorBoundaryPr
     }
     return <div className='cx-right-dock-pane-surface' key={this.state.resetKey}>{this.props.children}</div>
   }
-}
-
-function groupProviders(
-  providers: readonly ConversationPaneProvider[],
-): readonly { readonly group: ConversationPaneGroup; readonly items: readonly ConversationPaneProvider[] }[] {
-  const buckets = new Map<ConversationPaneGroup, ConversationPaneProvider[]>()
-  for (const provider of providers) {
-    const group = provider.group ?? 'extension'
-    const list = buckets.get(group) ?? []
-    list.push(provider)
-    buckets.set(group, list)
-  }
-  const result: { readonly group: ConversationPaneGroup; readonly items: readonly ConversationPaneProvider[] }[] = []
-  for (const group of GROUP_ORDER) {
-    const items = buckets.get(group)
-    if (items && items.length > 0) result.push({ group, items })
-  }
-  return result
-}
-
-function resolveGroupLabel(group: ConversationPaneGroup, t: Copy): string {
-  return t(`right.dock.group.${group}`)
 }
 
 function resolveLocaleFromCopy(t: Copy): 'zh-CN' | 'en' {
@@ -171,8 +143,6 @@ export function ConversationPaneDock({
   const dockRef = useRef<HTMLElement>(null)
   const dragOriginRef = useRef<{ readonly startX: number; readonly startWidth: number } | null>(null)
   const locale = resolveLocaleFromCopy(t)
-
-  const groupedProviders = useMemo(() => groupProviders(controller.providers), [controller.providers])
 
   useEffect(() => {
     if (controller.open && !hasOpenedOnce) setHasOpenedOnce(true)
@@ -409,86 +379,35 @@ export function ConversationPaneDock({
     }
   }
 
-  const newSideTitle = activeConversationId
-    ? t('right.dock.quick.new.side')
-    : t('right.dock.quick.new.side.plain')
+  const handleOpenLaunchTarget = (target: ConversationPaneLaunchTarget) => {
+    setLauncherRequested(false)
+    onExitFullscreenMain?.()
+    controller.openProvider(target.paneType, {
+      title: target.paneTitle ?? target.title,
+      params: target.params,
+    })
+  }
+
+  const handleOpenUrl = (url: string) => {
+    setLauncherRequested(false)
+    onExitFullscreenMain?.()
+    controller.openProvider(BROWSER_CDP_TYPE, {
+      title: url,
+      params: { url },
+    })
+  }
 
   const renderNewPage = () => (
-    <div className='cx-right-dock-empty' data-right-dock-new-page='true'>
-      <div className='cx-right-dock-empty-card'>
-        <h3 className='cx-right-dock-empty-title'>{t('right.dock.empty.title')}</h3>
-        <p className='cx-right-dock-empty-desc'>{t('right.dock.empty.desc')}</p>
-        <div className='cx-right-dock-new-groups'>
-          {groupedProviders.map(({ group, items }, idx) => (
-            <section
-              key={group}
-              className='cx-right-dock-new-group'
-              data-first={idx === 0 ? 'true' : undefined}
-            >
-              <div className='cx-right-dock-new-group-label'>{resolveGroupLabel(group, t)}</div>
-              <div className='cx-right-dock-launcher-list'>
-                {items.map(provider => {
-                  const isSide = provider.type === SIDE_CONVERSATION_TYPE
-                  return (
-                    <div key={provider.type} className='cx-right-dock-launcher-slot'>
-                      <button
-                        type='button'
-                        className={`cx-right-dock-launcher-item${isSide ? ' cx-right-dock-launcher-featured' : ''}`}
-                        data-launcher-type={provider.type}
-                        data-provider-type={provider.type}
-                        onClick={() => handleOpenProvider(provider.type)}
-                      >
-                        <span className='cx-right-dock-launcher-icon'>
-                          <PaneProviderIcon icon={provider.icon} paneType={provider.type} />
-                        </span>
-                        <span className='cx-right-dock-launcher-text'>
-                          <span className='cx-right-dock-launcher-head'>
-                            <span className='cx-right-dock-launcher-title'>
-                              {isSide ? newSideTitle : provider.title}
-                            </span>
-                            {provider.supportsReviewComments && (
-                              <span className='cx-right-dock-launcher-cap'>{t('right.dock.cap.review')}</span>
-                            )}
-                            {provider.supportsRemoteNode && (
-                              <span className='cx-right-dock-launcher-cap'>{t('right.dock.cap.remote')}</span>
-                            )}
-                          </span>
-                          {(isSide || provider.description) && (
-                            <span className='cx-right-dock-launcher-desc'>
-                              {isSide ? t('right.dock.quick.new.side.desc') : provider.description}
-                            </span>
-                          )}
-                        </span>
-                      </button>
-                      {isSide && (
-                        <button
-                          type='button'
-                          className='cx-right-dock-launcher-item'
-                          data-quick-launch='side-conversation-browse'
-                          onClick={() => openSideConversation('browse')}
-                        >
-                          <span className='cx-right-dock-launcher-icon'>
-                            <PaneProviderIcon icon='chat' paneType='side-conversation-browse' />
-                          </span>
-                          <span className='cx-right-dock-launcher-text'>
-                            <span className='cx-right-dock-launcher-title'>
-                              {t('right.dock.quick.open.existing')}
-                            </span>
-                            <span className='cx-right-dock-launcher-desc'>
-                              {t('right.dock.quick.open.existing.desc')}
-                            </span>
-                          </span>
-                        </button>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            </section>
-          ))}
-        </div>
-      </div>
-    </div>
+    <ConversationPaneNewPage
+      t={t}
+      locale={locale}
+      active={controller.open && isNewPageActive}
+      providers={controller.providers}
+      onOpenProvider={handleOpenProvider}
+      onOpenSideBrowse={() => openSideConversation('browse')}
+      onOpenLaunchTarget={handleOpenLaunchTarget}
+      onOpenUrl={handleOpenUrl}
+    />
   )
 
   const renderPaneContent = (pane: ConversationPaneInstance, isActive: boolean) => {

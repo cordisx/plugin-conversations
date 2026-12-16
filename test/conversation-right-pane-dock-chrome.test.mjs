@@ -36,7 +36,7 @@ test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split
     const target = path.join(outDir, path.basename(reqPath))
     try {
       const data = await readFile(target)
-      const mime = target.endsWith('.js')
+      const mime = target.endsWith('.js') || target.endsWith('.mjs')
         ? 'text/javascript; charset=utf-8'
         : target.endsWith('.css')
         ? 'text/css; charset=utf-8'
@@ -131,7 +131,14 @@ test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split
       mobile: false,
     })
     await cdp('Page.navigate', { url: `http://127.0.0.1:${port}/` })
-    await new Promise(resolve => setTimeout(resolve, 600))
+    {
+      const deadline = Date.now() + 10_000
+      while (Date.now() < deadline) {
+        const ready = await evalJson(`Boolean(document.querySelector('[data-header-action="right-dock"]'))`)
+        if (ready) break
+        await new Promise(resolve => setTimeout(resolve, 80))
+      }
+    }
 
     // 1. Open right dock via ChatHeader toggle button
     await evalJson(`(() => {
@@ -142,18 +149,18 @@ test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split
     })()`)
     await new Promise(resolve => setTimeout(resolve, 150))
 
-    // 2. Open built-in Side Conversation from empty launcher & pick a thread
+    // 2. Open built-in Side Conversation browse picker from empty launcher & pick a thread
     await evalJson(`(() => {
-      const item = document.querySelector('[data-launcher-type="side-conversation"]')
-      if (!item) throw new Error('Missing side-conversation launcher')
+      const item = document.querySelector('[data-quick-launch="side-conversation-browse"]')
+      if (!item) throw new Error('Missing side-conversation browse launcher')
       item.click()
       return true
     })()`)
     await new Promise(resolve => setTimeout(resolve, 150))
 
     await evalJson(`(() => {
-      const quick = document.querySelector('[data-quick-session-id="conv-side-review"]')
-      if (!quick) throw new Error('Missing quick side-conversation session')
+      const quick = document.querySelector('[data-side-pick-session="conv-side-review"]')
+      if (!quick) throw new Error('Missing side-conversation session in browse picker')
       quick.click()
       return true
     })()`)
@@ -194,21 +201,19 @@ test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split
     await evalJson(`document.querySelector('[data-browser-counter="true"]').click()`)
     await evalJson(`document.querySelector('[data-browser-counter="true"]').click()`)
 
-    // Switch back to Side Conversation tab, submit a review comment into left draft
+    // Switch back to Side Conversation tab -> verify real embedded ChatPane (no bespoke toolbar or sticky banner!)
     await evalJson(
       `document.querySelector('.cx-right-dock-tab[data-pane-type="side-conversation"] .cx-right-dock-tab-main').click()`,
     )
     await new Promise(resolve => setTimeout(resolve, 150))
-    await evalJson(`document.querySelector('[data-side-comment-trigger="s-a1"]').click()`)
-    await new Promise(resolve => setTimeout(resolve, 100))
-    await evalJson(`(() => {
-      const textarea = document.querySelector('.cx-side-conv-comment-input')
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
-      setter.call(textarea, '请按单色基线标准复用这个 53px 顶栏对齐方案。')
-      textarea.dispatchEvent(new Event('input', { bubbles: true }))
-    })()`)
-    await evalJson(`document.querySelector('[data-side-comment-submit="draft"]').click()`)
-    await new Promise(resolve => setTimeout(resolve, 150))
+    const embeddedSideCheck = await evalJson(`({
+      hasEmbeddedChat: Boolean(document.querySelector('[data-side-conversation-pane="true"] .cx-chat-pane[data-embedded-right-dock="true"]')),
+      hasOldToolbar: Boolean(document.querySelector('.cx-side-conv-toolbar')),
+      hasOldBanner: Boolean(document.querySelector('.cx-side-conv-context-bar')),
+    })`)
+    assert.equal(embeddedSideCheck.hasEmbeddedChat, true)
+    assert.equal(embeddedSideCheck.hasOldToolbar, false)
+    assert.equal(embeddedSideCheck.hasOldBanner, false)
 
     // Switch back to CDP Browser tab -> verify keepAlive kept counter at 2, then send browser review comment + PNG screenshot!
     await evalJson(
@@ -221,11 +226,10 @@ test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split
     await evalJson(`document.querySelector('[data-browser-send-review="true"]').click()`)
     await new Promise(resolve => setTimeout(resolve, 250))
 
-    // Verify left composer now holds BOTH review quotes + comment text + attached PNG screenshot!
+    // Verify left composer now holds browser review quote + comment text + attached PNG screenshot!
     const composerState = await evalJson(`window.__RIGHT_DOCK_DEMO__.getState()`)
-    assert.equal(composerState.quoteCount, 2)
+    assert.equal(composerState.quoteCount, 1)
     assert.equal(composerState.fileCount, 1)
-    assert.ok(composerState.draftText.includes('请按单色基线标准复用这个 53px 顶栏对齐方案。'))
     assert.ok(composerState.draftText.includes('请把工具栏操作按钮统一为 8px 圆角'))
 
     // Verify NO inline pin button is rendered on tab chips, and pin/unpin works via tab right-click context menu
@@ -343,7 +347,7 @@ test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split
     )
     await new Promise(resolve => setTimeout(resolve, 150))
 
-    // Verify unified bar heights (53px top bar, 44px inner pane bar), button heights (32px / 30px), 16px icons, and <= 0.5px center-axis alignment
+    // Verify unified 53px top bar height, 32px dock controls, 16px icons, <= 0.5px center-axis alignment, AND zero bespoke inner side toolbar!
     const barMetrics = await evalJson(`(() => {
       const centerY = el => {
         const r = el.getBoundingClientRect()
@@ -356,12 +360,6 @@ test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split
       const dockControls = Array.from(dockBar.querySelectorAll('.cx-right-dock-tab, .cx-right-dock-icon-btn'))
       const dockToolbarSvgs = Array.from(dockBar.querySelectorAll('.cx-right-dock-icon-btn svg, .cx-right-dock-tab-icon'))
       const closeSvgs = Array.from(dockBar.querySelectorAll('.cx-right-dock-tab-close svg'))
-
-      const sideBar = document.querySelector('.cx-side-conv-toolbar')
-      const sideBarRect = sideBar.getBoundingClientRect()
-      const sideBarCenter = sideBarRect.top + sideBarRect.height / 2
-      const sideControls = Array.from(sideBar.querySelectorAll('.cx-side-conv-picker-trigger, .cx-side-conv-open-btn'))
-      const sideIcons = Array.from(sideBar.querySelectorAll('.cx-side-conv-caret, .cx-side-conv-open-btn .cx-btn-icon'))
 
       return {
         chatHeaderHeight: Math.round(chatHeader.getBoundingClientRect().height),
@@ -377,14 +375,9 @@ test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split
           const r = el.getBoundingClientRect()
           return [Math.round(r.width), Math.round(r.height)]
         }),
-        sideBarHeight: Math.round(sideBarRect.height),
-        sideControlHeights: sideControls.map(el => Math.round(el.getBoundingClientRect().height)),
-        sideMaxControlDeltaY: Math.max(...sideControls.map(el => Math.abs(centerY(el) - sideBarCenter))),
-        sideIconSizes: sideIcons.map(el => {
-          const r = el.getBoundingClientRect()
-          return [Math.round(r.width), Math.round(r.height)]
-        }),
-        sideMaxIconDeltaY: Math.max(...sideIcons.map(el => Math.abs(centerY(el) - sideBarCenter))),
+        hasOldSideToolbar: Boolean(document.querySelector('.cx-side-conv-toolbar')),
+        hasOldContextBar: Boolean(document.querySelector('.cx-side-conv-context-bar')),
+        hasEmbeddedChatPane: Boolean(document.querySelector('[data-side-conversation-pane="true"] .cx-chat-pane[data-embedded-right-dock="true"]')),
       }
     })()`)
     assert.equal(barMetrics.chatHeaderHeight, 53)
@@ -394,11 +387,9 @@ test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split
     assert.ok(barMetrics.dockIconSizes.every(([w, h]) => w === 16 && h === 16), JSON.stringify(barMetrics))
     assert.ok(barMetrics.dockMaxIconDeltaY <= 0.5, JSON.stringify(barMetrics))
     assert.ok(barMetrics.closeIconSizes.every(([w, h]) => w === 14 && h === 14), JSON.stringify(barMetrics))
-    assert.equal(barMetrics.sideBarHeight, 44)
-    assert.ok(barMetrics.sideControlHeights.every(h => h === 30), JSON.stringify(barMetrics))
-    assert.ok(barMetrics.sideMaxControlDeltaY <= 0.5, JSON.stringify(barMetrics))
-    assert.ok(barMetrics.sideIconSizes.every(([w, h]) => w === 16 && h === 16), JSON.stringify(barMetrics))
-    assert.ok(barMetrics.sideMaxIconDeltaY <= 0.5, JSON.stringify(barMetrics))
+    assert.equal(barMetrics.hasOldSideToolbar, false)
+    assert.equal(barMetrics.hasOldContextBar, false)
+    assert.equal(barMetrics.hasEmbeddedChatPane, true)
 
     await saveShot('right-dock-dark-side-conversation.png')
     await evalJson(`document.documentElement.setAttribute('data-theme', 'light')`)

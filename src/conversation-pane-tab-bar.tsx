@@ -14,6 +14,8 @@ type DivWheelEvent = Parameters<NonNullable<ComponentProps<'div'>['onWheel']>>[0
 import { Button, Icon, SearchField } from 'cordisx/ui'
 import { type ConversationPaneInstance, isPaneDetachHideable } from './conversation-pane-contract.js'
 import { ConversationPaneIconStack } from './conversation-pane-icon-stack.js'
+import { useConversationDockRuntime } from './conversation-pane-runtime-context.js'
+import { readSideParamSessionRef } from './side-conversation-context.js'
 import {
   PaneProviderIcon,
   RightDockBatchCloseIcon,
@@ -77,6 +79,7 @@ export function ConversationPaneTabBar({
   newPageActive = false,
 }: ConversationPaneTabBarProps) {
   const uiPrefs = useConversationsUiPreferences()
+  const dockRuntime = useConversationDockRuntime()
   const stripRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const renameInputRef = useRef<HTMLInputElement>(null)
@@ -305,6 +308,9 @@ export function ConversationPaneTabBar({
     : undefined
   const menuProvider = menuPane ? controller.providerByType.get(menuPane.type) : undefined
   const menuSupportsDetachHide = menuPane ? isPaneDetachHideable(menuPane, menuProvider) : false
+  const menuSideSessionRef = menuPane && menuPane.type === 'side-conversation'
+    ? readSideParamSessionRef(menuPane.params)
+    : undefined
   const menuPaneIndex = menuPane
     ? controller.visiblePanes.findIndex(pane => pane.paneId === menuPane.paneId)
     : -1
@@ -655,6 +661,24 @@ export function ConversationPaneTabBar({
           data-context-pane-id={menuPane.paneId}
           style={{ left: `${menuPosition.left}px`, top: `${menuPosition.top}px` }}
         >
+          {menuSideSessionRef && dockRuntime?.onOpenSessionInMain && (
+            <button
+              type='button'
+              role='menuitem'
+              className='cx-right-dock-context-item'
+              data-tab-menu-action='open-in-main'
+              onMouseEnter={() => setBatchSubmenuOpen(false)}
+              onClick={() => {
+                dockRuntime.onOpenSessionInMain?.(menuSideSessionRef)
+                closeContextMenu()
+              }}
+            >
+              <span className='cx-right-dock-context-icon-wrap' aria-hidden='true'>
+                <Icon name='host:external-link' className='cx-right-dock-context-icon' />
+              </span>
+              <span className='cx-right-dock-context-label'>{t('right.dock.menu.open.main')}</span>
+            </button>
+          )}
           <button
             type='button'
             role='menuitem'

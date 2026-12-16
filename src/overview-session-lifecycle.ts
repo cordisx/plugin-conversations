@@ -4,7 +4,7 @@ import type {
   CordisXSessionProjection,
   CordisXSessionSummary,
 } from 'cordisx/contracts'
-import { type Dispatch, type RefObject, type SetStateAction, useRef } from 'cordisx/react'
+import { type Dispatch, type RefObject, type SetStateAction, useRef, useState } from 'cordisx/react'
 import {
   applyObservedSessionToList,
   type ArchivedMutationTracker,
@@ -47,12 +47,17 @@ import {
   renameNativeSession,
 } from './session-menu-actions.js'
 import { key, type Ref, same, type ViewMode } from './session.js'
+import type { PendingSideArchiveState } from './side-archive-dialog.js'
+import { resolveLinkedSideSessionsForAction } from './side-conversation-relations.js'
 
 type Params = {
   readonly t: Copy
   readonly platform: CordisXPlatform
   readonly caps: readonly CordisXPlatformCapability[]
   readonly org: OrganizationState
+  readonly activeSessions?: readonly CordisXSessionSummary[]
+  readonly archivedCatalogSessions?: readonly CordisXSessionSummary[]
+  readonly onCloseRightDockPanesForSessions?: (sessionKeys: ReadonlySet<string>) => void
   readonly selected?: Ref
   readonly liveRef: RefObject<boolean>
   readonly orgStoreRef: RefObject<OrganizationStore | undefined>
@@ -83,6 +88,9 @@ export function useOverviewSessionLifecycle({
   platform,
   caps,
   org,
+  activeSessions = [],
+  archivedCatalogSessions = [],
+  onCloseRightDockPanesForSessions,
   selected,
   liveRef,
   orgStoreRef,
@@ -101,6 +109,7 @@ export function useOverviewSessionLifecycle({
   activateSession,
 }: Params) {
   const listActionCooldownRef = useRef(createActionCooldownGate())
+  const [pendingSideArchive, setPendingSideArchive] = useState<PendingSideArchiveState | null>(null)
 
   const persistArchived: ArchivedMutator = async edit => {
     const store = orgStoreRef.current
@@ -159,11 +168,71 @@ export function useOverviewSessionLifecycle({
     return outcome
   }
 
-  const archiveOrRestoreSession = (session: CordisXSessionSummary) =>
-    work(async () => {
-      const outcome = await executeTwoPhaseArchiveOrRestore(session)
-      if (liveRef.current && !outcome.persisted) setError(t('archived.persist.pending'))
+  const resolveEffectiveArchiveAction = (
+    session: CordisXSessionSummary,
+    explicit?: 'archive' | 'restore',
+  ): 'archive' | 'restore' => {
+    if (explicit) return explicit
+    const currentArchived = orgStoreRef.current?.state.archivedSessions ?? org.archivedSessions
+    const existingRecord = currentArchived[key(session.ref)]
+    return isLocalArchivedRecord(existingRecord) || session.state === 'archived' ? 'restore' : 'archive'
+  }
+
+  const executeBatchArchiveOrRestore = async (
+    sessionsToProcess: readonly CordisXSessionSummary[],
+    action: 'archive' | 'restore',
+  ) => {
+    let allPersisted = true
+    for (const item of sessionsToProcess) {
+      const outcome = await executeTwoPhaseArchiveOrRestore(item, action)
+      if (!outcome.persisted) allPersisted = false
+    }
+    if (action === 'archive') {
+      onCloseRightDockPanesForSessions?.(new Set(sessionsToProcess.map(item => key(item.ref))))
+    }
+    if (liveRef.current && !allPersisted) setError(t('archived.persist.pending'))
+    return { persisted: allPersisted }
+  }
+
+  const requestArchiveOrRestoreWithLinked = (
+    session: CordisXSessionSummary,
+    explicitAction?: 'archive' | 'restore',
+  ): Promise<{ readonly persisted: boolean }> => {
+    const action = resolveEffectiveArchiveAction(session, explicitAction)
+    const currentOrg = orgStoreRef.current?.state ?? org
+    const linkedSessions = resolveLinkedSideSessionsForAction({
+      org: currentOrg,
+      parentKey: key(session.ref),
+      action,
+      activeSessions,
+      archivedCatalogSessions,
     })
+    if (linkedSessions.length > 0) {
+      setPendingSideArchive({ action, parent: session, linkedSessions })
+      return Promise.resolve({ persisted: true })
+    }
+    return work(async () => {
+      const outcome = await executeTwoPhaseArchiveOrRestore(session, action)
+      if (action === 'archive') {
+        onCloseRightDockPanesForSessions?.(new Set([key(session.ref)]))
+      }
+      if (liveRef.current && !outcome.persisted) setError(t('archived.persist.pending'))
+    }).then(() => ({ persisted: true }))
+  }
+
+  const confirmSideArchiveAll = async (state: PendingSideArchiveState) => {
+    await work(async () => {
+      await executeBatchArchiveOrRestore([state.parent, ...state.linkedSessions], state.action)
+    })
+  }
+
+  const confirmSideArchiveMainOnly = async (state: PendingSideArchiveState) => {
+    await work(async () => {
+      await executeBatchArchiveOrRestore([state.parent], state.action)
+    })
+  }
+
+  const archiveOrRestoreSession = (session: CordisXSessionSummary) => requestArchiveOrRestoreWithLinked(session)
 
   const syncArchivedInBackground = () => {
     const store = orgStoreRef.current
@@ -266,8 +335,23 @@ export function useOverviewSessionLifecycle({
     setSearchHits(rows => applyObservedSessionToList(rows, summary, { ...guardOpts, insertMissing: false }))
   }
 
+  const sharedSessionHandlers = {
+    onArchiveSession: (chat: CordisXSessionProjection) =>
+      requestArchiveOrRestoreWithLinked(projectionToSummary(chat), 'archive'),
+    onRestoreSession: (chat: CordisXSessionProjection) =>
+      requestArchiveOrRestoreWithLinked(projectionToSummary(chat), 'restore'),
+    onForkedSession: handleForkedSession,
+    onDeletedSession: handleDeletedSession,
+  }
+
   return {
     executeTwoPhaseArchiveOrRestore,
+    requestArchiveOrRestoreWithLinked,
+    sharedSessionHandlers,
+    pendingSideArchive,
+    closePendingSideArchive: () => setPendingSideArchive(null),
+    confirmSideArchiveAll,
+    confirmSideArchiveMainOnly,
     archiveOrRestoreFromList,
     syncArchivedInBackground,
     handleForkedSession,

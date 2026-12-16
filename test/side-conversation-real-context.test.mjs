@@ -21,8 +21,11 @@ registerHooks({
         source: `
           import React from 'react'
           export const Button = ({ children, ...rest }) => React.createElement('button', { type: 'button', ...rest }, children)
+          export const IconButton = ({ children, ...rest }) => React.createElement('button', { type: 'button', ...rest }, children)
+          export const StatusBadge = ({ children, ...rest }) => React.createElement('span', rest, children)
           export const Icon = ({ name, ...rest }) => React.createElement('span', { 'data-icon-name': name, ...rest })
           export const SearchField = ({ value, ...rest }) => React.createElement('input', { type: 'search', value, onChange: () => {}, ...rest })
+          export const MarkdownEditor = React.forwardRef(({ value, placeholder, ...rest }, ref) => React.createElement('textarea', { ref, value, placeholder, readOnly: true, ...rest }))
           export const MarkdownViewer = ({ source }) => React.createElement('div', { 'data-md': 'true' }, source)
           export const LoadingState = ({ label }) => React.createElement('div', { 'data-loading': 'true' }, label ?? 'Loading')
         `,
@@ -45,7 +48,8 @@ const {
   SideConversationPane,
   sidePollDelayMs,
 } = await import('../src/side-conversation-pane.tsx')
-const { SideConversationTurnsList } = await import('../src/side-conversation-views.tsx')
+const { SideInheritedContextFold } = await import('../src/side-inherited-pill.tsx')
+const { displayTitle, resolveSessionDisplayTitle } = await import('../src/prefix.ts')
 const { messages } = await import('../src/locales.ts')
 
 const dictZh = messages(0)
@@ -138,7 +142,7 @@ test('side-conversation context budget retains up to 16 recent messages, 1000-ch
   assert.ok(formattedFirstTurn.includes('server.json'))
 })
 
-test('SideConversationPane prefers fresh liveInherited over stale persisted params before first message is sent', () => {
+test('SideConversationPane mounts unified OverviewCreatePane without bespoke top bars and SideInheritedContextFold exposes parent URL + JSON CLI command', () => {
   const parentRef = { providerId: 'codex', remoteSessionId: 'main-fresh-1' }
   const html = renderToStaticMarkup(
     React.createElement(SideConversationPane, {
@@ -190,18 +194,71 @@ test('SideConversationPane prefers fresh liveInherited over stale persisted para
     }),
   )
 
-  assert.ok(html.includes('最新主对话标题'), 'Must render fresh parent title')
-  assert.ok(html.includes('FRESH_PARENT_SECRET_42'), 'Must expose fresh parent turns in context preview')
-  assert.ok(html.includes('data-side-parent-json-cmd="true"'), 'Must show copyable JSON CLI query command in preview')
-  assert.ok(
-    html.includes('cordisx task get --session &quot;main-fresh-1&quot; --provider &quot;codex&quot; --json'),
-    'Must include exact parent JSON CLI command',
+  assert.ok(html.includes('class="cx-create-pane"'), 'Must render unified OverviewCreatePane')
+  assert.ok(html.includes('data-embedded-right-dock="true"'), 'Must set data-embedded-right-dock="true"')
+  assert.equal(html.includes('cx-pane-header'), false, 'Must omit outer header')
+  assert.equal(html.includes('cx-side-conv-toolbar'), false, 'Must omit bespoke top dropdown bar')
+  assert.equal(html.includes('cx-side-conv-context-bar'), false, 'Must omit sticky inherited banner bar')
+
+  const inherited = buildSideConversationInheritedContext({
+    hostId: 'host-fresh',
+    activeConversationId: 'codex:main-fresh-1',
+    activeSessionRef: parentRef,
+    parentUrl: 'http://10.37.51.228:19646/manager/conversations?p.providerId=codex&p.sessionId=main-fresh-1',
+    activeSessionProjection: {
+      ref: parentRef,
+      title: '最新主对话标题',
+      model: { providerId: 'codex', modelId: 'gpt-5' },
+      turns: [{
+        id: 't1',
+        state: 'completed',
+        items: [{ id: 'm1', kind: 'user-message', text: 'FRESH_PARENT_SECRET_42' }],
+      }],
+    },
+  })
+  const firstPrompt = formatSideConversationFirstTurnPrompt({
+    userMessage: '主对话里提到的部署端口是多少？',
+    includeInheritedContext: true,
+    parentTitle: inherited.parentTitle,
+    parentConversationId: inherited.parentConversationId,
+    parentUrl: inherited.parentUrl,
+    parentJsonCliCommand: inherited.parentJsonCliCommand,
+    parentJsonApiPath: inherited.parentJsonApiPath,
+    parentControlPlaneDiscovery: inherited.parentControlPlaneDiscovery,
+    inheritedContextSummary: inherited.inheritedContextSummary,
+  })
+
+  // displayTitle & resolveSessionDisplayTitle unwrap inherited side-chat prompts cleanly
+  assert.equal(displayTitle(firstPrompt, 'fallback'), '主对话里提到的部署端口是多少？')
+  assert.equal(
+    resolveSessionDisplayTitle({
+      ref: { providerId: 'codex', remoteSessionId: 'side-1' },
+      title: '[侧边对话继承上下文 · 来源：最新主对话标题]',
+      turns: [{ items: [{ kind: 'user-message', text: firstPrompt }] }],
+    }),
+    '主对话里提到的部署端口是多少？',
   )
-  assert.equal(html.includes('STALE_SNAPSHOT_ONLY'), false, 'Must not prefer stale snapshot before send')
-  assert.ok(html.includes('保留的聚焦引用片段'), 'Must still preserve focusedExcerpt from params')
+
+  const parsed = splitSideInheritedFirstTurn(firstPrompt)
+  const pillHtml = renderToStaticMarkup(
+    React.createElement(SideInheritedContextFold, {
+      header: parsed.contextHeader,
+      body: parsed.contextBody,
+      t: tZh,
+      onOpenParentSession: () => {},
+    }),
+  )
+  assert.ok(pillHtml.includes('data-side-inherited-fold="true"'))
+  assert.ok(pillHtml.includes('已继承主对话上下文'))
+  assert.ok(pillHtml.includes('data-side-parent-url-link="true"'))
+  assert.ok(pillHtml.includes('data-side-parent-json-cmd="true"'))
+  assert.ok(
+    pillHtml.includes('cordisx task get --session &quot;main-fresh-1&quot; --provider &quot;codex&quot; --json'),
+  )
+  assert.ok(pillHtml.includes('FRESH_PARENT_SECRET_42'))
 })
 
-test('splitSideInheritedFirstTurn folds prepended context into collapsible pill and SideConversationTurnsList renders clean question & replying state', () => {
+test('splitSideInheritedFirstTurn folds prepended context cleanly and preserves plain messages', () => {
   const prompt = formatSideConversationFirstTurnPrompt({
     userMessage: '主对话里提到的部署端口是多少？',
     includeInheritedContext: true,
@@ -216,38 +273,6 @@ test('splitSideInheritedFirstTurn folds prepended context into collapsible pill 
 
   // Plain user messages stay untouched
   assert.deepEqual(splitSideInheritedFirstTurn('普通提问'), { userMessage: '普通提问' })
-
-  const html = renderToStaticMarkup(
-    React.createElement(SideConversationTurnsList, {
-      t: tZh,
-      turns: [
-        {
-          turnId: 'turn-1',
-          state: 'in-progress',
-          toolCount: 0,
-          messages: [{ id: 'm-u1', turnId: 'turn-1', kind: 'user-message', text: prompt }],
-        },
-      ],
-      optimisticMessages: [],
-      sending: false,
-      replying: true,
-      turnError: null,
-      activeCommentMsgId: null,
-      commentText: '',
-      submittingComment: false,
-      onToggleComment: () => {},
-      onChangeCommentText: () => {},
-      onCancelComment: () => {},
-      onSubmitComment: () => {},
-      onRetryError: () => {},
-    }),
-  )
-  assert.ok(html.includes('data-side-inherited-fold="true"'))
-  assert.ok(html.includes('已继承主对话上下文'))
-  assert.ok(html.includes('<div data-md="true">主对话里提到的部署端口是多少？</div>'))
-  assert.equal(html.includes('<div data-md="true">[侧边对话继承上下文'), false)
-  assert.ok(html.includes('data-side-conv-replying="true"'))
-  assert.ok(html.includes('模型回复中…'))
 })
 
 test('side-conversation polling supports long-running real models with progressive backoff and accurate pending-turn detection', () => {
@@ -352,7 +377,7 @@ test('dispatchSideConversationMessage sends initialMessage atomically in tasks.c
     firstTurnMessage: '[侧边对话继承上下文]\nORION-7492\n\n验证口令是多少？',
     onCreatedSideSession: session => createdSessions.push(session.ref),
   })
-  assert.deepEqual(atomicRes, { targetRef: newRef, submittedByCreate: true })
+  assert.deepEqual(atomicRes, { targetRef: newRef, submittedByCreate: true, turnId: 'turn-init-1' })
   assert.equal(createCalls.length, 1)
   assert.deepEqual(createCalls[0], {
     model,
@@ -413,7 +438,7 @@ test('dispatchSideConversationMessage sends initialMessage atomically in tasks.c
     rawText: 'fallback q',
     firstTurnMessage: '[ctx]\nfallback q',
   })
-  assert.deepEqual(fallbackRes, { targetRef: newRef, submittedByCreate: false })
+  assert.deepEqual(fallbackRes, { targetRef: newRef, submittedByCreate: false, turnId: 'turn-fallback-1' })
   assert.deepEqual(fallbackSubmits, [{ session: newRef, message: '[ctx]\nfallback q' }])
 
   // 4. Follow-up turn on existingTargetRef skips tasks.create and sends rawText to turns.submit
@@ -437,6 +462,6 @@ test('dispatchSideConversationMessage sends initialMessage atomically in tasks.c
     rawText: '第二轮追问',
     firstTurnMessage: 'unused',
   })
-  assert.deepEqual(followupRes, { targetRef: newRef, submittedByCreate: false })
+  assert.deepEqual(followupRes, { targetRef: newRef, submittedByCreate: false, turnId: 'turn-2' })
   assert.deepEqual(followupSubmits, [{ session: newRef, message: '第二轮追问' }])
 })

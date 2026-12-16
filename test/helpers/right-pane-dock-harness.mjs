@@ -34,6 +34,19 @@ export const SearchField = ({ value, onChange, className, ...rest }) => (
 )
 export const MarkdownViewer = ({ source }) => <div className='cx-shim-md'>{source}</div>
 export const LoadingState = ({ label }) => <div className='cx-shim-loading'>{label ?? 'Loading…'}</div>
+export const StatusBadge = ({ children, ...rest }) => <span className='cx-shim-badge' {...rest}>{children}</span>
+export const IconButton = ({ children, ...rest }) => <button type='button' className='cx-shim-btn cx-shim-btn-icon' {...rest}>{children}</button>
+export const MarkdownEditor = React.forwardRef(({ value = '', onValueChange, onChange, embedded: _embedded, inlineReplacements: _ir, onInlineReplacementHover: _h, onInlineReplacementClick: _c, onInlineReplacementRemove: _r, ...rest }, ref) => (
+  <textarea
+    ref={ref}
+    value={value}
+    onChange={e => {
+      onValueChange?.(e.target.value)
+      onChange?.(e)
+    }}
+    {...rest}
+  />
+))
 export const Icon = ({ name, className, ...rest }) => (
   <span className={['cxr-ui-icon', className].filter(Boolean).join(' ')} data-icon-name={name} {...rest}>
     {name === 'host:chat'

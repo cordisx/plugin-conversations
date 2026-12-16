@@ -109,6 +109,7 @@ export function ChatPane(
     onStartNewChatWithQuotes,
     knownContinuationLinks,
     rightDock,
+    embeddedInRightDock = false,
   }: ChatPaneProps,
 ) {
   const [book, setBook] = useState<Notebook>()
@@ -592,7 +593,7 @@ export function ChatPane(
       onError: pushUtilityError,
     })
   const mcpAppHandlers = useChatExternalComposerBridges({
-    bridgeRef: rightDock?.reviewCommentBridgeRef,
+    bridgeRef: embeddedInRightDock ? undefined : rightDock?.reviewCommentBridgeRef,
     t,
     draft,
     draftRef,
@@ -621,46 +622,51 @@ export function ChatPane(
     showError,
   })
   return (
-    <section className='cx-chat-pane'>
-      <ChatHeader
-        t={t}
-        platform={platform}
-        target={target}
-        chat={displayedChat}
-        runtime={resolvedRuntime}
-        meshPeer={sessionMeshPeer}
-        run={run}
-        supportedCapabilities={caps}
-        creationUnverified={!!book?.data.creationUnverified}
-        hasOutstanding={hasOutstanding}
-        busy={busy}
-        feedback={feedback}
-        onExpandList={onExpandList}
-        onBack={onBack}
-        resolveSessionLink={resolveSessionLink}
-        org={org}
-        onTogglePin={onTogglePin}
-        onSetCustomTitle={onSetCustomTitle}
-        onSetSessionGroup={onSetSessionGroup}
-        onCreateGroupAndMove={onCreateGroupAndMove}
-        onSetSessionTags={onSetSessionTags}
-        onArchiveSession={onArchiveSession}
-        onRestoreSession={onRestoreSession}
-        onForkedSession={onForkedSession}
-        onDeletedSession={onDeletedSession}
-        work={work}
-        read={read}
-        live={() => alive.current}
-        onFeedback={setTransientFeedback}
-        onError={pushUtilityError}
-        traceOpen={showTraceStage}
-        traceIssueCount={tracePanel.issueCount}
-        onToggleTrace={tracePanel.toggleOpen}
-        onCloseTrace={tracePanel.close}
-        rightDockOpen={rightDock?.rightDockOpen}
-        rightDockHasTabs={rightDock?.rightDockHasTabs}
-        onToggleRightDock={rightDock?.onToggleRightDock}
-      />
+    <section
+      className='cx-chat-pane'
+      data-embedded-right-dock={embeddedInRightDock ? 'true' : undefined}
+    >
+      {!embeddedInRightDock && (
+        <ChatHeader
+          t={t}
+          platform={platform}
+          target={target}
+          chat={displayedChat}
+          runtime={resolvedRuntime}
+          meshPeer={sessionMeshPeer}
+          run={run}
+          supportedCapabilities={caps}
+          creationUnverified={!!book?.data.creationUnverified}
+          hasOutstanding={hasOutstanding}
+          busy={busy}
+          feedback={feedback}
+          onExpandList={onExpandList}
+          onBack={onBack}
+          resolveSessionLink={resolveSessionLink}
+          org={org}
+          onTogglePin={onTogglePin}
+          onSetCustomTitle={onSetCustomTitle}
+          onSetSessionGroup={onSetSessionGroup}
+          onCreateGroupAndMove={onCreateGroupAndMove}
+          onSetSessionTags={onSetSessionTags}
+          onArchiveSession={onArchiveSession}
+          onRestoreSession={onRestoreSession}
+          onForkedSession={onForkedSession}
+          onDeletedSession={onDeletedSession}
+          work={work}
+          read={read}
+          live={() => alive.current}
+          onFeedback={setTransientFeedback}
+          onError={pushUtilityError}
+          traceOpen={showTraceStage}
+          traceIssueCount={tracePanel.issueCount}
+          onToggleTrace={tracePanel.toggleOpen}
+          onCloseTrace={tracePanel.close}
+          rightDockOpen={rightDock?.rightDockOpen}
+          rightDockHasTabs={rightDock?.rightDockHasTabs}
+          onToggleRightDock={rightDock?.onToggleRightDock}
+        />
+      )}
       {showTraceStage
         ? (
           <div className='cx-trace-stage' data-trace-open='true'>
