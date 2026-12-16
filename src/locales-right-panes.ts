@@ -11,8 +11,6 @@ export const rightPaneStrings = {
   'right.dock.tabs.search': ['搜索已打开的标签页…', 'Search open tabs…'],
   'right.dock.tabs.empty.search': ['未找到匹配的标签页', 'No matching tabs'],
   'right.dock.tab.close': ['关闭此窗口', 'Close window'],
-  'right.dock.tab.pin': ['固定到全部对话', 'Pin across all conversations'],
-  'right.dock.tab.unpin': ['仅当前对话', 'Current conversation only'],
   'right.dock.tab.global.badge': ['全局', 'Global'],
   'right.dock.menu.pin': ['固定到全部对话', 'Pin to all conversations'],
   'right.dock.menu.unpin': ['取消固定（仅当前对话）', 'Unpin (current conversation only)'],

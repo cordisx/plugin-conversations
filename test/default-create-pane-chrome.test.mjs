@@ -798,14 +798,32 @@ test(
     })()`)
       await new Promise(r => setTimeout(r, 100))
 
-      // Add Desktop App and pin it globally, then switch active tab back to CDP Browser
+      // Add Desktop App and pin it globally via tab right-click context menu, then switch active tab back to CDP Browser
       await evalJson(`document.querySelector('[data-right-dock-action="add"]').click()`)
       await waitForSelector('[data-provider-type="desktop-app"]')
       await evalJson(`document.querySelector('[data-provider-type="desktop-app"]').click()`)
-      await waitForSelector('.cx-right-dock-tab[data-pane-type="desktop-app"] .cx-right-dock-tab-pin')
-      await evalJson(
-        `document.querySelector('.cx-right-dock-tab[data-pane-type="desktop-app"] .cx-right-dock-tab-pin').click()`,
+      await waitForSelector('.cx-right-dock-tab[data-pane-type="desktop-app"]')
+      const inlinePinCount = await evalJson(`document.querySelectorAll('.cx-right-dock-tab-pin').length`)
+      assert.equal(inlinePinCount, 0, 'Tab chips must not render an inline pin button')
+      await evalJson(`(() => {
+        const tab = document.querySelector('.cx-right-dock-tab[data-pane-type="desktop-app"]')
+        const rect = tab.getBoundingClientRect()
+        tab.dispatchEvent(new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX: Math.round(rect.left + rect.width / 2),
+          clientY: Math.round(rect.top + rect.height / 2),
+        }))
+      })()`)
+      await waitForSelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="toggle-pin"]')
+      const pinMenuText = await evalJson(
+        `document.querySelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="toggle-pin"]').textContent`,
       )
+      assert.ok(pinMenuText.includes('固定到全部对话'), `Expected pin menu item, got: ${pinMenuText}`)
+      await evalJson(
+        `document.querySelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="toggle-pin"]').click()`,
+      )
+      await waitForSelector('.cx-right-dock-tab[data-pane-type="desktop-app"][data-scope="global"]')
       await evalJson(
         `document.querySelector('.cx-right-dock-tab[data-pane-type="browser-cdp"] .cx-right-dock-tab-main').click()`,
       )

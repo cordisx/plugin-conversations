@@ -222,10 +222,65 @@ test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split
     assert.ok(composerState.draftText.includes('请按单色基线标准复用这个 53px 顶栏对齐方案。'))
     assert.ok(composerState.draftText.includes('请把工具栏操作按钮统一为 8px 圆角'))
 
-    // Pin CDP Browser tab globally & verify keyboard split-pane resize persists width
-    await evalJson(
-      `document.querySelector('.cx-right-dock-tab[data-pane-type="browser-cdp"] .cx-right-dock-tab-pin').click()`,
+    // Verify NO inline pin button is rendered on tab chips, and pin/unpin works via tab right-click context menu
+    const inlinePinCount = await evalJson(`document.querySelectorAll('.cx-right-dock-tab-pin').length`)
+    assert.equal(inlinePinCount, 0, 'Tab chips must not render an inline pin button')
+
+    const openBrowserTabContextMenu = async () => {
+      await evalJson(`(() => {
+        const tab = document.querySelector('.cx-right-dock-tab[data-pane-type="browser-cdp"]')
+        const rect = tab.getBoundingClientRect()
+        tab.dispatchEvent(new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX: Math.round(rect.left + rect.width / 2),
+          clientY: Math.round(rect.top + rect.height / 2),
+        }))
+      })()`)
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+
+    await openBrowserTabContextMenu()
+    const pinLabel = await evalJson(
+      `document.querySelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="toggle-pin"]')?.textContent ?? ''`,
     )
+    assert.equal(pinLabel, '固定到全部对话')
+    await saveShot('right-dock-light-tab-context-menu.png')
+    await evalJson(
+      `document.querySelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="toggle-pin"]').click()`,
+    )
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.equal(
+      await evalJson(`document.querySelector('.cx-right-dock-tab[data-pane-type="browser-cdp"]').dataset.scope`),
+      'global',
+    )
+
+    // Re-open context menu to verify unpin label toggles cleanly, unpin, then pin again for cross-conversation check
+    await openBrowserTabContextMenu()
+    const unpinLabel = await evalJson(
+      `document.querySelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="toggle-pin"]')?.textContent ?? ''`,
+    )
+    assert.equal(unpinLabel, '取消固定（仅当前对话）')
+    await evalJson(
+      `document.querySelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="toggle-pin"]').click()`,
+    )
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.equal(
+      await evalJson(`document.querySelector('.cx-right-dock-tab[data-pane-type="browser-cdp"]').dataset.scope`),
+      'conversation',
+    )
+
+    await openBrowserTabContextMenu()
+    await evalJson(
+      `document.querySelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="toggle-pin"]').click()`,
+    )
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.equal(
+      await evalJson(`document.querySelector('.cx-right-dock-tab[data-pane-type="browser-cdp"]').dataset.scope`),
+      'global',
+    )
+
+    // Verify keyboard split-pane resize persists width
     await evalJson(`(() => {
       const resizer = document.querySelector('.cx-right-dock-resizer')
       resizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', shiftKey: true, bubbles: true }))

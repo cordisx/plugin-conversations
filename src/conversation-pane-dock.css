@@ -174,7 +174,6 @@
 }
 
 .cx-right-dock-tab-main:focus-visible,
-.cx-right-dock-tab-pin:focus-visible,
 .cx-right-dock-tab-close:focus-visible,
 .cx-right-dock-provider-option:focus-visible,
 .cx-right-dock-launcher-item:focus-visible {
@@ -194,13 +193,12 @@
 }
 
 .cx-right-dock-tab-title {
-  max-width: 112px;
+  max-width: 136px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.cx-right-dock-tab-pin,
 .cx-right-dock-tab-close {
   appearance: none;
   display: inline-flex;
@@ -219,20 +217,12 @@
   transition: opacity 120ms ease, background-color 120ms ease;
 }
 
-.cx-right-dock-tab:hover .cx-right-dock-tab-pin,
 .cx-right-dock-tab:hover .cx-right-dock-tab-close,
-.cx-right-dock-tab[data-active="true"] .cx-right-dock-tab-pin,
 .cx-right-dock-tab[data-active="true"] .cx-right-dock-tab-close,
-.cx-right-dock-tab-pin:focus-visible,
 .cx-right-dock-tab-close:focus-visible {
   opacity: 0.72;
 }
 
-.cx-right-dock-tab-pin[data-pinned="true"] {
-  opacity: 0.92;
-}
-
-.cx-right-dock-tab-pin:hover,
 .cx-right-dock-tab-close:hover {
   opacity: 1;
   background: var(
@@ -578,7 +568,6 @@
 @media (prefers-reduced-motion: reduce) {
   .cx-right-dock-resizer::before,
   .cx-right-dock-tab,
-  .cx-right-dock-tab-pin,
   .cx-right-dock-tab-close,
   .cx-right-dock-provider-option,
   .cx-right-dock-launcher-item {

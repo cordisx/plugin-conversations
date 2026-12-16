@@ -410,6 +410,7 @@ test('ConversationPaneDock SSR renders All-Tabs count dropdown for 12 tabs, quic
   )
   assert.ok(manyTabsHtml.includes('data-right-dock-action="all-tabs"'))
   assert.ok(manyTabsHtml.includes('data-tab-count="12"'))
+  assert.ok(!manyTabsHtml.includes('cx-right-dock-tab-pin'), 'Tab chips must not render an inline pin button')
 
   const narrowHtml = renderToStaticMarkup(
     React.createElement(ConversationPaneDock, {

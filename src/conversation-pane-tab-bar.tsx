@@ -280,8 +280,9 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
   return (
     <div className='cx-right-dock-tabstrip-wrap'>
       {overflowState.canScrollLeft && (
-        <button
-          type='button'
+        <Button
+          variant='ghost'
+          presentation='icon'
           className='cx-right-dock-scroll-btn'
           data-right-dock-scroll='left'
           aria-label={t('right.dock.tabs.scroll.left')}
@@ -289,7 +290,7 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
           onClick={() => scrollStripBy(-SCROLL_STEP_PX)}
         >
           <RightDockChevronIcon direction='left' />
-        </button>
+        </Button>
       )}
       <div
         className='cx-right-dock-tabs-viewport'
@@ -308,7 +309,6 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
             : controller.visiblePanes.map((pane, index) => {
               const isActive = pane.paneId === controller.activePaneId
               const provider = controller.providerByType.get(pane.type)
-              const isGlobal = pane.scope === 'global'
               const isRenaming = renamingPaneId === pane.paneId
               return (
                 <div
@@ -382,17 +382,6 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
                     )}
                   <button
                     type='button'
-                    className='cx-right-dock-tab-pin'
-                    data-pinned={isGlobal ? 'true' : undefined}
-                    aria-label={isGlobal ? t('right.dock.tab.unpin') : t('right.dock.tab.pin')}
-                    title={isGlobal ? t('right.dock.tab.unpin') : t('right.dock.tab.pin')}
-                    aria-pressed={isGlobal}
-                    onClick={() => controller.togglePinPane(pane.paneId)}
-                  >
-                    <RightDockPinIcon pinned={isGlobal} />
-                  </button>
-                  <button
-                    type='button'
                     className='cx-right-dock-tab-close'
                     aria-label={t('right.dock.tab.close')}
                     title={t('right.dock.tab.close')}
@@ -406,8 +395,9 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
         </div>
       </div>
       {overflowState.canScrollRight && (
-        <button
-          type='button'
+        <Button
+          variant='ghost'
+          presentation='icon'
           className='cx-right-dock-scroll-btn'
           data-right-dock-scroll='right'
           aria-label={t('right.dock.tabs.scroll.right')}
@@ -415,7 +405,7 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
           onClick={() => scrollStripBy(SCROLL_STEP_PX)}
         >
           <RightDockChevronIcon direction='right' />
-        </button>
+        </Button>
       )}
       {showAllTabsTrigger && (
         <ComposerPopover

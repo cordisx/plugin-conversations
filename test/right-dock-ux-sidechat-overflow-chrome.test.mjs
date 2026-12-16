@@ -266,7 +266,12 @@ test('Headless Chrome 2x E2E: inherited side chat + live composer, 12+ tabs over
     )
     await new Promise(resolve => setTimeout(resolve, 150))
 
-    // 5. Right-click tab context menu: rename inline, close-right, close-others; middle-click close; Alt+Shift+ArrowLeft reorder
+    // 5. Right-click tab context menu: no inline pin button on tab chips; toggle pin, close-right; middle-click close; Alt+Shift+ArrowLeft reorder
+    assert.equal(
+      await evalJson(`document.querySelectorAll('.cx-right-dock-tab-pin').length`),
+      0,
+      'Tab chips must not render an inline pin button',
+    )
     const rightClickTargetId = await evalJson(`window.__UX_DEMO__.getState().visiblePanes[2].paneId`)
     await evalJson(`(() => {
       const tab = document.querySelector('.cx-right-dock-tab[data-pane-id="' + ${
@@ -278,6 +283,12 @@ test('Headless Chrome 2x E2E: inherited side chat + live composer, 12+ tabs over
     await new Promise(resolve => setTimeout(resolve, 100))
     const hasCtxMenu = await evalJson(`Boolean(document.querySelector('[data-right-dock-tab-menu="true"]'))`)
     assert.equal(hasCtxMenu, true)
+    assert.equal(
+      await evalJson(
+        `document.querySelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="toggle-pin"]')?.textContent ?? ''`,
+      ),
+      '固定到全部对话',
+    )
 
     // Close tabs to the right of index 2 -> leaves 3 tabs (indices 0, 1, 2)
     await evalJson(`document.querySelector('[data-tab-menu-action="close-right"]').click()`)

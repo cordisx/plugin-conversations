@@ -580,6 +580,7 @@ test('ConversationPaneDock SSR renders tabs, keepAlive suspension, third-party m
   assert.ok(html.includes('role="separator"'))
   assert.ok(html.includes('role="tablist"'))
   assert.ok(html.includes('data-pane-id="p-browser"'))
+  assert.ok(!html.includes('cx-right-dock-tab-pin'), 'Tab chips must not render an inline pin button')
   assert.ok(html.includes('Browser:CDP 浏览器'))
   // keepAlive: true keeps side-conversation mounted (hidden) when inactive
   assert.ok(html.includes('data-side-conversation-pane="true"'))
