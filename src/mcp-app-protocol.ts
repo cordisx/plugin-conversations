@@ -35,7 +35,7 @@ import {
 
 const DEFAULT_HOST_INFO: McpAppHostInfo = {
   name: 'CordisX',
-  version: '1.1.0',
+  version: '1.2.0',
 }
 
 const MAX_TOOL_NAME_LEN = 256
