@@ -3,6 +3,8 @@ import { Button, MarkdownViewer } from 'cordisx/ui'
 import { RightDockContextLinkIcon, RightDockSendIcon } from './conversation-pane-runtime-context.js'
 import { HostLoadingState } from './host-loading-state.js'
 import type { Copy } from './locales.js'
+import { splitSideInheritedFirstTurn } from './side-conversation-context.js'
+import './side-conversation-context.css'
 
 export type SideMessageItem = {
   readonly id: string
@@ -49,6 +51,9 @@ export function SideConversationInheritedBar({
   t,
   parentConversationId,
   parentTitle,
+  parentUrl,
+  parentJsonCliCommand,
+  parentJsonApiPath,
   parentCwd,
   modelId,
   inheritedContextSummary,
@@ -63,6 +68,9 @@ export function SideConversationInheritedBar({
   readonly t: Copy
   readonly parentConversationId: string
   readonly parentTitle: string
+  readonly parentUrl?: string
+  readonly parentJsonCliCommand?: string
+  readonly parentJsonApiPath?: string
   readonly parentCwd?: string
   readonly modelId?: string
   readonly inheritedContextSummary?: string
@@ -124,6 +132,32 @@ export function SideConversationInheritedBar({
       )}
       {contextExpanded && (
         <div className='cx-side-conv-context-preview' data-side-context-preview='true'>
+          {(parentUrl || parentJsonCliCommand || parentJsonApiPath) && (
+            <div className='cx-side-conv-context-refs' data-side-context-refs='true'>
+              {parentUrl && (
+                <div className='cx-side-conv-context-ref-row'>
+                  <span className='cx-side-conv-context-ref-label'>{t('side.conv.context.parent.url')}</span>
+                  <a
+                    className='cx-side-conv-context-ref-link'
+                    data-side-parent-url='true'
+                    href={parentUrl}
+                    target='_blank'
+                    rel='noreferrer'
+                  >
+                    {parentUrl}
+                  </a>
+                </div>
+              )}
+              {(parentJsonCliCommand || parentJsonApiPath) && (
+                <div className='cx-side-conv-context-ref-row'>
+                  <span className='cx-side-conv-context-ref-label'>{t('side.conv.context.json.query')}</span>
+                  <code className='cx-side-conv-context-ref-code' data-side-parent-json-cmd='true'>
+                    {parentJsonCliCommand ?? parentJsonApiPath}
+                  </code>
+                </div>
+              )}
+            </div>
+          )}
           {focusedExcerpt && (
             <blockquote className='cx-side-conv-focused-quote'>
               <span className='cx-side-conv-focused-quote-label'>{t('side.conv.focused.quote')}</span>
@@ -152,6 +186,7 @@ export function SideConversationTurnsList({
   turns,
   optimisticMessages,
   sending,
+  replying = false,
   turnError,
   activeCommentMsgId,
   commentText,
@@ -166,6 +201,7 @@ export function SideConversationTurnsList({
   readonly turns: readonly SideTurnView[]
   readonly optimisticMessages: readonly SideMessageItem[]
   readonly sending: boolean
+  readonly replying?: boolean
   readonly turnError: SideTurnError | null
   readonly activeCommentMsgId: string | null
   readonly commentText: string
@@ -188,6 +224,8 @@ export function SideConversationTurnsList({
           {turn.messages.map(msg => {
             const isCommentOpen = activeCommentMsgId === msg.id
             const roleLabel = msg.kind === 'user-message' ? t('user') : t('assistant')
+            const parsedUserTurn = msg.kind === 'user-message' ? splitSideInheritedFirstTurn(msg.text) : null
+            const displayBody = parsedUserTurn ? parsedUserTurn.userMessage : msg.text
             return (
               <article
                 key={msg.id}
@@ -209,7 +247,18 @@ export function SideConversationTurnsList({
                     <span>{t('side.conv.comment.action')}</span>
                   </button>
                 </div>
-                <div className='cx-side-conv-msg-body'>{renderMarkdown(msg.text)}</div>
+                {parsedUserTurn?.contextHeader && (
+                  <details className='cx-side-conv-inherited-fold' data-side-inherited-fold='true'>
+                    <summary className='cx-side-conv-inherited-fold-summary'>
+                      <RightDockContextLinkIcon />
+                      <span>{t('side.conv.inherited.bubble.label')}</span>
+                    </summary>
+                    {parsedUserTurn.contextBody && (
+                      <pre className='cx-side-conv-inherited-fold-body'>{parsedUserTurn.contextBody}</pre>
+                    )}
+                  </details>
+                )}
+                <div className='cx-side-conv-msg-body'>{renderMarkdown(displayBody)}</div>
                 {isCommentOpen && (
                   <div className='cx-side-conv-comment-box' data-side-comment-box={msg.id}>
                     <textarea
@@ -265,6 +314,11 @@ export function SideConversationTurnsList({
       {sending && (
         <div className='cx-side-conv-sending-row' data-side-conv-sending='true'>
           <HostLoadingState variant='inline' label={t('side.conv.composer.sending')} />
+        </div>
+      )}
+      {!sending && replying && (
+        <div className='cx-side-conv-sending-row' data-side-conv-replying='true'>
+          <HostLoadingState variant='inline' label={t('side.conv.composer.replying')} />
         </div>
       )}
       {turnError && (

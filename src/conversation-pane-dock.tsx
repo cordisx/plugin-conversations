@@ -31,6 +31,7 @@ import {
 import {
   clampRightDockWidth,
   RIGHT_DOCK_DEFAULT_WIDTH_PX,
+  RIGHT_DOCK_MOBILE_BREAKPOINT_PX,
   RIGHT_DOCK_NARROW_BREAKPOINT_PX,
 } from './conversation-pane-state.js'
 import { ConversationPaneTabBar } from './conversation-pane-tab-bar.js'
@@ -152,10 +153,20 @@ export function ConversationPaneDock({
   const runtime = useConversationDockRuntime()
   const [addMenuOpen, setAddMenuOpen] = useState(false)
   const [resizing, setResizing] = useState(false)
+  const [hasOpenedOnce, setHasOpenedOnce] = useState(() => controller.open)
   const [containerWidthPx, setContainerWidthPx] = useState<number | undefined>(undefined)
   const [viewportWidthPx, setViewportWidthPx] = useState<number | undefined>(() =>
     typeof window !== 'undefined' ? window.innerWidth : undefined
   )
+  const [mobileMediaMatch, setMobileMediaMatch] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false
+    if (typeof window.matchMedia === 'function') {
+      try {
+        return window.matchMedia(`(max-width: ${RIGHT_DOCK_MOBILE_BREAKPOINT_PX}px)`).matches
+      } catch { /* Fallback to innerWidth check. */ }
+    }
+    return window.innerWidth <= RIGHT_DOCK_MOBILE_BREAKPOINT_PX
+  })
   const dragOriginRef = useRef<{ readonly startX: number; readonly startWidth: number } | null>(null)
   const locale = resolveLocaleFromCopy(t)
 
@@ -165,6 +176,10 @@ export function ConversationPaneDock({
     () => controller.providers.filter(provider => provider.type !== SIDE_CONVERSATION_TYPE),
     [controller.providers],
   )
+
+  useEffect(() => {
+    if (controller.open && !hasOpenedOnce) setHasOpenedOnce(true)
+  }, [controller.open, hasOpenedOnce])
 
   useEffect(() => {
     const updateWidths = () => {
@@ -187,20 +202,36 @@ export function ConversationPaneDock({
       })
       observer.observe(el)
     }
+    let mql: MediaQueryList | undefined
+    const handleMediaChange = (event: MediaQueryListEvent) => {
+      setMobileMediaMatch(event.matches)
+      if (typeof window !== 'undefined') setViewportWidthPx(window.innerWidth)
+    }
     if (typeof window !== 'undefined') {
       window.addEventListener('resize', updateWidths)
+      if (typeof window.matchMedia === 'function') {
+        try {
+          mql = window.matchMedia(`(max-width: ${RIGHT_DOCK_MOBILE_BREAKPOINT_PX}px)`)
+          setMobileMediaMatch(mql.matches)
+          mql.addEventListener?.('change', handleMediaChange)
+        } catch { /* Ignore non-standard matchMedia stubs. */ }
+      }
     }
     return () => {
       observer?.disconnect()
+      mql?.removeEventListener?.('change', handleMediaChange)
       if (typeof window !== 'undefined') {
         window.removeEventListener('resize', updateWidths)
       }
     }
   }, [splitContainerRef, controller.open])
 
-  const effectiveSlideOver = !fullscreen && (
-    narrow
-    || (typeof viewportWidthPx === 'number' && viewportWidthPx < RIGHT_DOCK_NARROW_BREAKPOINT_PX)
+  const isMobileOverlay = narrow
+    || mobileMediaMatch
+    || (typeof viewportWidthPx === 'number' && viewportWidthPx <= RIGHT_DOCK_MOBILE_BREAKPOINT_PX)
+  const effectiveFullscreen = Boolean(fullscreen) && !isMobileOverlay
+  const effectiveSlideOver = !isMobileOverlay && !effectiveFullscreen && (
+    (typeof viewportWidthPx === 'number' && viewportWidthPx < RIGHT_DOCK_NARROW_BREAKPOINT_PX)
     || (typeof containerWidthPx === 'number' && containerWidthPx > 0 && containerWidthPx < 700)
   )
 
@@ -209,10 +240,10 @@ export function ConversationPaneDock({
     [controller.widthPx, containerWidthPx],
   )
 
-  // Close slide-over panel or exit fullscreen workspace on Escape key.
+  // Close mobile overlay / slide-over panel or exit fullscreen workspace on Escape key.
   useEffect(() => {
     if (!controller.open) return
-    if (!effectiveSlideOver && !(fullscreen && onToggleFullscreen)) return
+    if (!isMobileOverlay && !effectiveSlideOver && !(effectiveFullscreen && onToggleFullscreen)) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
       if (effectiveSlideOver) {
@@ -223,13 +254,24 @@ export function ConversationPaneDock({
       const tag = target?.tagName?.toLowerCase()
       if (tag === 'input' || tag === 'textarea' || target?.isContentEditable) return
       if (document.querySelector('[data-right-dock-tab-menu="true"], [data-right-dock-provider-menu="true"]')) return
+      if (isMobileOverlay) {
+        controller.setOpen(false)
+        return
+      }
       onToggleFullscreen?.()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [controller.open, effectiveSlideOver, controller.setOpen, fullscreen, onToggleFullscreen])
+  }, [
+    controller.open,
+    isMobileOverlay,
+    effectiveSlideOver,
+    controller.setOpen,
+    effectiveFullscreen,
+    onToggleFullscreen,
+  ])
 
-  if (!controller.open) return null
+  if (!controller.open && (!hasOpenedOnce || controller.visiblePanes.length === 0)) return null
 
   const openSideConversation = (mode: 'new-inherited' | 'browse') => {
     setAddMenuOpen(false)
@@ -478,13 +520,13 @@ export function ConversationPaneDock({
     )
   }
 
-  const dockStyle: CSSProperties | undefined = effectiveSlideOver || fullscreen
+  const dockStyle: CSSProperties | undefined = isMobileOverlay || effectiveSlideOver || effectiveFullscreen
     ? undefined
     : ({ '--cx-right-dock-width': `${clampedWidthPx}px` } as CSSProperties)
 
   return (
     <>
-      {effectiveSlideOver && (
+      {controller.open && effectiveSlideOver && (
         <div
           className='cx-right-dock-backdrop'
           data-right-dock-backdrop='true'
@@ -493,7 +535,7 @@ export function ConversationPaneDock({
           onClick={() => controller.setOpen(false)}
         />
       )}
-      {!effectiveSlideOver && !fullscreen && (
+      {controller.open && !isMobileOverlay && !effectiveSlideOver && !effectiveFullscreen && (
         <div
           className='cx-right-dock-resizer'
           role='separator'
@@ -514,10 +556,13 @@ export function ConversationPaneDock({
       <aside
         className='cx-right-dock'
         aria-label={t('right.dock.title')}
-        data-narrow={effectiveSlideOver ? 'true' : undefined}
-        data-slide-over={effectiveSlideOver ? 'true' : undefined}
-        data-fullscreen={fullscreen ? 'true' : undefined}
-        data-fullscreen-main={fullscreen && fullscreenMainActive ? 'true' : undefined}
+        hidden={!controller.open}
+        data-dock-open={controller.open ? 'true' : 'false'}
+        data-mobile-overlay={controller.open && isMobileOverlay ? 'true' : undefined}
+        data-narrow={controller.open && effectiveSlideOver ? 'true' : undefined}
+        data-slide-over={controller.open && effectiveSlideOver ? 'true' : undefined}
+        data-fullscreen={controller.open && effectiveFullscreen ? 'true' : undefined}
+        data-fullscreen-main={controller.open && effectiveFullscreen && fullscreenMainActive ? 'true' : undefined}
         data-resizing={resizing ? 'true' : undefined}
         style={dockStyle}
       >
@@ -525,7 +570,7 @@ export function ConversationPaneDock({
           <ConversationPaneTabBar
             t={t}
             controller={controller}
-            fullscreen={fullscreen}
+            fullscreen={effectiveFullscreen}
             fullscreenMainActive={fullscreenMainActive}
             mainTabTitle={mainTabTitle}
             onSelectMainTab={onSelectMainTab}
@@ -533,6 +578,8 @@ export function ConversationPaneDock({
             showSidebarToggle={showSidebarToggle}
             sidebarCollapsed={sidebarCollapsed}
             onToggleSidebar={onToggleSidebar}
+            mobileOverlay={isMobileOverlay}
+            onMobileBack={() => controller.setOpen(false)}
           />
           <div className='cx-right-dock-controls'>
             <ComposerPopover
@@ -559,34 +606,36 @@ export function ConversationPaneDock({
               }
               content={renderProviderMenu()}
             />
-            {!effectiveSlideOver && onToggleFullscreen && (
+            {!isMobileOverlay && !effectiveSlideOver && onToggleFullscreen && (
               <Button
                 variant='ghost'
                 presentation='icon'
                 className='cx-right-dock-icon-btn'
                 data-right-dock-action='fullscreen'
-                data-active={fullscreen ? 'true' : undefined}
-                aria-label={fullscreen ? t('right.dock.fullscreen.exit') : t('right.dock.fullscreen.enter')}
-                title={fullscreen ? t('right.dock.fullscreen.exit') : t('right.dock.fullscreen.enter')}
-                aria-pressed={fullscreen}
+                data-active={effectiveFullscreen ? 'true' : undefined}
+                aria-label={effectiveFullscreen ? t('right.dock.fullscreen.exit') : t('right.dock.fullscreen.enter')}
+                title={effectiveFullscreen ? t('right.dock.fullscreen.exit') : t('right.dock.fullscreen.enter')}
+                aria-pressed={effectiveFullscreen}
                 onClick={onToggleFullscreen}
               >
-                {fullscreen
+                {effectiveFullscreen
                   ? <RightDockExitFullscreenIcon className='cx-btn-icon' />
                   : <RightDockFullscreenIcon className='cx-btn-icon' />}
               </Button>
             )}
-            <Button
-              variant='ghost'
-              presentation='icon'
-              className='cx-right-dock-icon-btn'
-              data-right-dock-action='collapse'
-              aria-label={t('right.dock.toggle.close')}
-              title={t('right.dock.toggle.close')}
-              onClick={() => controller.setOpen(false)}
-            >
-              <RightDockToggleIcon className='cx-btn-icon' />
-            </Button>
+            {!isMobileOverlay && (
+              <Button
+                variant='ghost'
+                presentation='icon'
+                className='cx-right-dock-icon-btn'
+                data-right-dock-action='collapse'
+                aria-label={t('right.dock.toggle.close')}
+                title={t('right.dock.toggle.close')}
+                onClick={() => controller.setOpen(false)}
+              >
+                <RightDockToggleIcon className='cx-btn-icon' />
+              </Button>
+            )}
           </div>
         </div>
         <div className='cx-right-dock-stage'>
@@ -658,7 +707,9 @@ export function ConversationPaneDock({
                 </div>
               </div>
             )
-            : controller.visiblePanes.map(pane => renderPaneContent(pane, pane.paneId === controller.activePaneId))}
+            : controller.visiblePanes.map(pane =>
+              renderPaneContent(pane, controller.open && pane.paneId === controller.activePaneId)
+            )}
         </div>
       </aside>
     </>

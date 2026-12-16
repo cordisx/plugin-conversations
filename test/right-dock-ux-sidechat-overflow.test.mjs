@@ -420,10 +420,20 @@ test('ConversationPaneDock SSR renders All-Tabs count dropdown for 12 tabs, quic
       narrow: true,
       splitContainerRef: { current: null },
       onSubmitReviewComment: async () => {},
+      fullscreen: true,
+      onToggleFullscreen: () => {},
+      onSelectMainTab: () => {},
+      showSidebarToggle: true,
+      onToggleSidebar: () => {},
     }),
   )
-  assert.ok(narrowHtml.includes('data-slide-over="true"'))
-  assert.ok(narrowHtml.includes('data-right-dock-backdrop="true"'))
+  assert.ok(narrowHtml.includes('data-mobile-overlay="true"'))
+  assert.ok(narrowHtml.includes('data-right-dock-action="back"'))
+  assert.equal(narrowHtml.includes('data-right-dock-backdrop="true"'), false)
+  assert.equal(narrowHtml.includes('data-right-dock-action="toggle-sidebar"'), false)
+  assert.equal(narrowHtml.includes('data-right-dock-action="fullscreen"'), false)
+  assert.equal(narrowHtml.includes('data-right-dock-action="collapse"'), false)
+  assert.equal(narrowHtml.includes('data-main-conversation-tab="true"'), false)
 
   const emptyHtml = renderToStaticMarkup(
     React.createElement(ConversationPaneDock, {

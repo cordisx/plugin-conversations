@@ -51,6 +51,8 @@ export type ConversationPaneTabBarProps = {
   readonly showSidebarToggle?: boolean
   readonly sidebarCollapsed?: boolean
   readonly onToggleSidebar?: () => void
+  readonly mobileOverlay?: boolean
+  readonly onMobileBack?: () => void
 }
 
 const CONTEXT_MENU_ESTIMATED_WIDTH = 228
@@ -69,6 +71,8 @@ export function ConversationPaneTabBar({
   showSidebarToggle = false,
   sidebarCollapsed = false,
   onToggleSidebar,
+  mobileOverlay = false,
+  onMobileBack,
 }: ConversationPaneTabBarProps) {
   const uiPrefs = useConversationsUiPreferences()
   const stripRef = useRef<HTMLDivElement>(null)
@@ -326,7 +330,20 @@ export function ConversationPaneTabBar({
 
   return (
     <div className='cx-right-dock-tabstrip-wrap'>
-      {fullscreen && showSidebarToggle && onToggleSidebar && (
+      {mobileOverlay && onMobileBack && (
+        <Button
+          variant='ghost'
+          presentation='icon'
+          className='cx-right-dock-icon-btn cx-right-dock-back-btn'
+          data-right-dock-action='back'
+          aria-label={t('right.dock.mobile.back')}
+          title={t('right.dock.mobile.back')}
+          onClick={onMobileBack}
+        >
+          <Icon name='host:back' className='cx-btn-icon' aria-hidden='true' />
+        </Button>
+      )}
+      {!mobileOverlay && fullscreen && showSidebarToggle && onToggleSidebar && (
         <Button
           variant='ghost'
           presentation='icon'
@@ -344,7 +361,7 @@ export function ConversationPaneTabBar({
           />
         </Button>
       )}
-      {overflowState.canScrollLeft && (
+      {!mobileOverlay && overflowState.canScrollLeft && (
         <Button
           variant='ghost'
           presentation='icon'
@@ -369,7 +386,7 @@ export function ConversationPaneTabBar({
           aria-label={t('right.dock.tabs.label')}
           onWheel={handleStripWheel}
         >
-          {fullscreen && onSelectMainTab && (
+          {!mobileOverlay && fullscreen && onSelectMainTab && (
             <div
               className='cx-right-dock-tab cx-right-dock-main-tab'
               role='tab'
@@ -391,9 +408,11 @@ export function ConversationPaneTabBar({
             </div>
           )}
           {controller.visiblePanes.length === 0
-            ? (!fullscreen && <span className='cx-right-dock-bar-placeholder'>{t('right.dock.title')}</span>)
+            ? ((!fullscreen || mobileOverlay)
+              && <span className='cx-right-dock-bar-placeholder'>{t('right.dock.title')}</span>)
             : controller.visiblePanes.map((pane, index) => {
-              const isActive = (!fullscreen || !fullscreenMainActive) && pane.paneId === controller.activePaneId
+              const isActive = (mobileOverlay || !fullscreen || !fullscreenMainActive)
+                && pane.paneId === controller.activePaneId
               const provider = controller.providerByType.get(pane.type)
               const supportsDetachHide = Boolean(provider?.supportsDetachHide)
               const showHideButton = supportsDetachHide && uiPrefs.showRightDockHideButton
@@ -504,7 +523,7 @@ export function ConversationPaneTabBar({
             })}
         </div>
       </div>
-      {overflowState.canScrollRight && (
+      {!mobileOverlay && overflowState.canScrollRight && (
         <Button
           variant='ghost'
           presentation='icon'

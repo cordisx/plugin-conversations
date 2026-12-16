@@ -11,6 +11,7 @@ import {
   ensureDefaultConversationPaneProviders,
 } from './conversation-pane-contract.js'
 import { ConversationPaneDock } from './conversation-pane-dock.js'
+import { RIGHT_DOCK_MOBILE_BREAKPOINT_PX } from './conversation-pane-state.js'
 import {
   ConversationDockRuntimeContext,
   type ConversationDockRuntimeValue,
@@ -133,7 +134,30 @@ export function OverviewRightDockShell({
   })
   const [fullscreen, setFullscreen] = useState(false)
   const [fullscreenMainActive, setFullscreenMainActive] = useState(false)
+  const [mobileViewport, setMobileViewport] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false
+    if (typeof window.matchMedia === 'function') {
+      try {
+        return window.matchMedia(`(max-width: ${RIGHT_DOCK_MOBILE_BREAKPOINT_PX}px)`).matches
+      } catch { /* Fallback to innerWidth. */ }
+    }
+    return window.innerWidth <= RIGHT_DOCK_MOBILE_BREAKPOINT_PX
+  })
   const prevVisibleCountRef = useRef(dock.visiblePanes.length)
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    let mql: MediaQueryList | undefined
+    const handleChange = (event: MediaQueryListEvent) => setMobileViewport(event.matches)
+    try {
+      mql = window.matchMedia(`(max-width: ${RIGHT_DOCK_MOBILE_BREAKPOINT_PX}px)`)
+      setMobileViewport(mql.matches)
+      mql.addEventListener?.('change', handleChange)
+    } catch { /* Ignore non-standard matchMedia stubs. */ }
+    return () => {
+      mql?.removeEventListener?.('change', handleChange)
+    }
+  }, [])
 
   useEffect(() => {
     if (!dock.open && fullscreen) {
@@ -149,7 +173,8 @@ export function OverviewRightDockShell({
     prevVisibleCountRef.current = dock.visiblePanes.length
   }, [dock.visiblePanes.length, fullscreen])
 
-  const isFullscreen = fullscreen && dock.open && !narrow
+  const effectiveMobile = narrow || mobileViewport
+  const isFullscreen = fullscreen && dock.open && !effectiveMobile
 
   const mainTabTitle = useMemo(() => {
     if (creating) return t('new.chat')
@@ -277,6 +302,7 @@ export function OverviewRightDockShell({
     async (payload: ConversationPaneReviewComment) => {
       if (reviewCommentBridgeRef.current) {
         await reviewCommentBridgeRef.current(payload)
+        if (effectiveMobile) dock.setOpen(false)
         return
       }
       const cfg = latestCreateRef.current
@@ -299,8 +325,9 @@ export function OverviewRightDockShell({
           onSend: () => latestCreateRef.current.onSendCreate(),
         },
       )
+      if (effectiveMobile) dock.setOpen(false)
     },
-    [t],
+    [dock.setOpen, effectiveMobile, t],
   )
 
   useEffect(() => {

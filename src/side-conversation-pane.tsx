@@ -1,9 +1,4 @@
-import type {
-  CordisXPlatform,
-  CordisXSessionProjection,
-  CordisXSessionSummary,
-  CordisXTaskContentItem,
-} from 'cordisx/contracts'
+import type { CordisXPlatform, CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/contracts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import { Button, Icon, SearchField } from 'cordisx/ui'
 import type { ConversationPaneProvider, ConversationPaneRenderContext } from './conversation-pane-contract.js'
@@ -15,17 +10,28 @@ import {
 } from './conversation-pane-runtime-context.js'
 import { HostLoadingState } from './host-loading-state.js'
 import { ComposerPopover } from './host-popover.js'
+import {
+  applyStreamEventToProjection,
+  getPlatformTasksSubscribe,
+  isTerminalTurnStatus,
+} from './live-session-stream-reducer.js'
 import { type Copy, diagnostic, messages } from './locales.js'
 import { readTaskPaginated } from './native-session-metadata.js'
 import { resolveSessionDisplayTitle } from './prefix.js'
 import { readCachedSessionProjection, writeCachedSessionProjection } from './session-cache.js'
 import { key, type Ref, same } from './session.js'
 import {
+  buildCompactSideTitle,
   buildSideConversationInheritedContext,
+  extractSideItemText,
   formatSideConversationFirstTurnPrompt,
+  isSideTurnStillPending,
+  MAX_SIDE_POLL_ATTEMPTS,
   readSideConversationParams,
+  readSideParamSessionRef,
   resolveSideConversationTargetModel,
   type SideConversationMode,
+  sidePollDelayMs,
 } from './side-conversation-context.js'
 import {
   SideConversationComposer,
@@ -39,6 +45,7 @@ import { INITIAL_CHAT_TURNS_LIMIT } from './timeline-index.js'
 import './side-conversation-pane.css'
 
 export const SIDE_CONVERSATION_PANE_TYPE = 'side-conversation' as const
+export { isSideTurnStillPending, MAX_SIDE_POLL_ATTEMPTS, sidePollDelayMs }
 
 type CreateTaskCompat = {
   create(input: {
@@ -52,66 +59,6 @@ function fallbackCopy(locale?: 'zh-CN' | 'en'): Copy {
   return ((name: string) => dict[name as keyof typeof dict] ?? name) as Copy
 }
 
-function parseThreadIdRef(
-  threadId: string,
-  sessions?: readonly CordisXSessionSummary[],
-): Ref | undefined {
-  const trimmed = threadId.trim()
-  if (!trimmed) return undefined
-  if (trimmed.startsWith('[')) {
-    try {
-      const parsed = JSON.parse(trimmed) as unknown
-      if (
-        Array.isArray(parsed)
-        && parsed.length === 2
-        && typeof parsed[0] === 'string'
-        && typeof parsed[1] === 'string'
-        && parsed[0].trim()
-        && parsed[1].trim()
-      ) {
-        return { providerId: parsed[0].trim(), remoteSessionId: parsed[1].trim() }
-      }
-    } catch { /* Fall through to delimiter / session lookup. */ }
-  }
-  const sepIndex = trimmed.indexOf(':')
-  if (sepIndex > 0 && sepIndex < trimmed.length - 1) {
-    const providerId = trimmed.slice(0, sepIndex).trim()
-    const remoteSessionId = trimmed.slice(sepIndex + 1).trim()
-    if (providerId && remoteSessionId) return { providerId, remoteSessionId }
-  }
-  const matched = sessions?.find(s => s.ref.remoteSessionId === trimmed || key(s.ref) === trimmed)
-  if (matched) return matched.ref
-  return undefined
-}
-
-function readParamSessionRef(
-  params: Readonly<Record<string, unknown>>,
-  sessions?: readonly CordisXSessionSummary[],
-): Ref | undefined {
-  const raw = params.sessionRef
-  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-    const providerId = typeof Reflect.get(raw, 'providerId') === 'string'
-      ? (Reflect.get(raw, 'providerId') as string).trim()
-      : ''
-    const remoteSessionId = typeof Reflect.get(raw, 'remoteSessionId') === 'string'
-      ? (Reflect.get(raw, 'remoteSessionId') as string).trim()
-      : ''
-    if (providerId && remoteSessionId) return { providerId, remoteSessionId }
-  }
-  if (typeof params.threadId === 'string' && params.threadId.trim()) {
-    return parseThreadIdRef(params.threadId, sessions)
-  }
-  return undefined
-}
-
-function extractItemText(item: CordisXTaskContentItem): string {
-  const directText = Reflect.get(item, 'text')
-  if (typeof directText === 'string' && directText.trim()) return directText.trim()
-  const content = Reflect.get(item, 'content')
-  if (typeof content === 'string' && content.trim()) return content.trim()
-  return ''
-}
-
 function extractSideTurns(projection: CordisXSessionProjection | undefined): readonly SideTurnView[] {
   if (!projection) return []
   const result: SideTurnView[] = []
@@ -121,7 +68,7 @@ function extractSideTurns(projection: CordisXSessionProjection | undefined): rea
     for (let idx = 0; idx < turn.items.length; idx += 1) {
       const item = turn.items[idx]!
       if (item.kind === 'user-message' || item.kind === 'assistant-message') {
-        const text = extractItemText(item)
+        const text = extractSideItemText(item)
         if (!text) continue
         msgs.push({
           id: item.id || `${turn.id}-${idx}`,
@@ -150,12 +97,6 @@ function resolveSessionLabel(
   return resolved || summary.ref.remoteSessionId
 }
 
-function buildCompactSideTitle(userPrompt: string, fallbackPrefix: string): string {
-  const cleaned = userPrompt.replace(/\s+/gu, ' ').trim()
-  if (!cleaned) return fallbackPrefix
-  return cleaned.length > 28 ? `${cleaned.slice(0, 27).trimEnd()}…` : cleaned
-}
-
 export type SideConversationPaneProps = {
   readonly ctx: ConversationPaneRenderContext
   readonly runtimeOverride?: ConversationDockRuntimeValue
@@ -167,7 +108,7 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
   const t: Copy = runtime?.t ?? fallbackCopy(ctx.locale)
 
   const sessions = runtime?.sessions ?? []
-  const selectedRef = useMemo(() => readParamSessionRef(ctx.pane.params, sessions), [ctx.pane.params, sessions])
+  const selectedRef = useMemo(() => readSideParamSessionRef(ctx.pane.params, sessions), [ctx.pane.params, sessions])
   const selectedKey = selectedRef ? key(selectedRef) : undefined
   const parsedParams = useMemo(() => readSideConversationParams(ctx.pane.params), [ctx.pane.params])
 
@@ -198,11 +139,35 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
     sessions,
   ])
 
-  const parentConversationId = parsedParams.parentConversationId ?? liveInherited?.parentConversationId
-  const parentTitle = parsedParams.parentTitle ?? liveInherited?.parentTitle
-  const parentCwd = parsedParams.parentCwd ?? liveInherited?.parentCwd
-  const parentModel = parsedParams.parentModel ?? liveInherited?.parentModel
-  const inheritedContextSummary = parsedParams.inheritedContextSummary ?? liveInherited?.inheritedContextSummary
+  // Before the first message is sent (!selectedRef), always prefer fresh liveInherited from the latest
+  // main conversation projection over a potentially stale persisted snapshot.
+  const parentConversationId = !selectedRef
+    ? (liveInherited?.parentConversationId ?? parsedParams.parentConversationId)
+    : (parsedParams.parentConversationId ?? liveInherited?.parentConversationId)
+  const parentTitle = !selectedRef
+    ? (liveInherited?.parentTitle ?? parsedParams.parentTitle)
+    : (parsedParams.parentTitle ?? liveInherited?.parentTitle)
+  const parentUrl = !selectedRef
+    ? (liveInherited?.parentUrl ?? parsedParams.parentUrl)
+    : (parsedParams.parentUrl ?? liveInherited?.parentUrl)
+  const parentJsonCliCommand = !selectedRef
+    ? (liveInherited?.parentJsonCliCommand ?? parsedParams.parentJsonCliCommand)
+    : (parsedParams.parentJsonCliCommand ?? liveInherited?.parentJsonCliCommand)
+  const parentJsonApiPath = !selectedRef
+    ? (liveInherited?.parentJsonApiPath ?? parsedParams.parentJsonApiPath)
+    : (parsedParams.parentJsonApiPath ?? liveInherited?.parentJsonApiPath)
+  const parentControlPlaneDiscovery = !selectedRef
+    ? (liveInherited?.parentControlPlaneDiscovery ?? parsedParams.parentControlPlaneDiscovery)
+    : (parsedParams.parentControlPlaneDiscovery ?? liveInherited?.parentControlPlaneDiscovery)
+  const parentCwd = !selectedRef
+    ? (liveInherited?.parentCwd ?? parsedParams.parentCwd)
+    : (parsedParams.parentCwd ?? liveInherited?.parentCwd)
+  const parentModel = !selectedRef
+    ? (liveInherited?.parentModel ?? parsedParams.parentModel)
+    : (parsedParams.parentModel ?? liveInherited?.parentModel)
+  const inheritedContextSummary = !selectedRef
+    ? (liveInherited?.inheritedContextSummary ?? parsedParams.inheritedContextSummary)
+    : (parsedParams.inheritedContextSummary ?? liveInherited?.inheritedContextSummary)
   const focusedExcerpt = parsedParams.focusedExcerpt ?? liveInherited?.focusedExcerpt
   const contextApplied = parsedParams.contextApplied
 
@@ -228,11 +193,14 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
   const [attachInheritedContext, setAttachInheritedContext] = useState(true)
   const [composerText, setComposerText] = useState('')
   const [sending, setSending] = useState(false)
+  const [awaitingReply, setAwaitingReply] = useState(false)
   const [optimisticMessages, setOptimisticMessages] = useState<readonly SideMessageItem[]>([])
   const [turnError, setTurnError] = useState<SideTurnError | null>(null)
   const aliveRef = useRef(true)
   const bodyRef = useRef<HTMLDivElement>(null)
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const pollTokenRef = useRef(0)
+  const pendingTurnSessionKeyRef = useRef<string | undefined>(undefined)
 
   useEffect(() => {
     aliveRef.current = true
@@ -280,6 +248,10 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
   useEffect(() => {
     setOptimisticMessages([])
     setTurnError(null)
+    if (!selectedKey || pendingTurnSessionKeyRef.current !== selectedKey) {
+      pendingTurnSessionKeyRef.current = undefined
+      setAwaitingReply(false)
+    }
     if (!selectedRef || !runtime) {
       setProjection(undefined)
       setLoading(false)
@@ -294,6 +266,58 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
     }
     window.addEventListener('focus', revalidate)
     document.addEventListener('visibilitychange', revalidate)
+
+    // Subscribe to real-time task stream events when supported by the Host so replies stream immediately.
+    let unsubscribeStream: (() => void) | undefined
+    const subscribe = getPlatformTasksSubscribe(runtime.platform)
+    if (subscribe) {
+      let cancelled = false
+      void Promise.resolve(
+        subscribe(
+          { kind: 'session', session: { providerId: selectedRef.providerId, sessionId: selectedRef.remoteSessionId } },
+          event => {
+            if (!aliveRef.current || cancelled) return
+            if (event.kind === 'snapshot' && same(event.chat.ref, selectedRef)) {
+              setProjection(event.chat)
+              writeCachedSessionProjection(runtime.hostId, {
+                ...event.chat,
+                hasOlderTurns: Boolean(event.chat.hasOlderTurns),
+              })
+              const lastTurn = event.chat.turns[event.chat.turns.length - 1]
+              if (lastTurn && lastTurn.state !== 'in-progress') {
+                pendingTurnSessionKeyRef.current = undefined
+                setAwaitingReply(false)
+              }
+              return
+            }
+            if (event.kind === 'delta' || event.kind === 'item' || event.kind === 'turn') {
+              setProjection(prev => (prev ? applyStreamEventToProjection(prev, event) : prev))
+              if (event.kind === 'turn' && isTerminalTurnStatus(event.status)) {
+                pendingTurnSessionKeyRef.current = undefined
+                setAwaitingReply(false)
+                void loadSession(selectedRef, true)
+              }
+            } else if (event.kind === 'resync') {
+              void loadSession(selectedRef, true)
+            }
+          },
+        ),
+      ).then(result => {
+        if (!result || !result.ok) return
+        if (cancelled || !aliveRef.current) {
+          result.value.unsubscribe()
+          return
+        }
+        unsubscribeStream = result.value.unsubscribe
+      }).catch(() => {/* Fall back cleanly to polling when stream subscription is unavailable. */})
+      return () => {
+        cancelled = true
+        unsubscribeStream?.()
+        window.removeEventListener('focus', revalidate)
+        document.removeEventListener('visibilitychange', revalidate)
+      }
+    }
+
     return () => {
       window.removeEventListener('focus', revalidate)
       document.removeEventListener('visibilitychange', revalidate)
@@ -440,19 +464,31 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
   const showComposer = effectiveMode !== 'browse' || Boolean(selectedRef)
 
   const scheduleFollowupPoll = useCallback(
-    (target: Ref, attempt = 0) => {
+    (target: Ref, attempt = 0, baselineTurnCount = 0, token = pollTokenRef.current) => {
       if (pollTimerRef.current !== undefined) clearTimeout(pollTimerRef.current)
-      if (attempt >= 8) return
+      if (attempt >= MAX_SIDE_POLL_ATTEMPTS) {
+        pendingTurnSessionKeyRef.current = undefined
+        setAwaitingReply(false)
+        return
+      }
       pollTimerRef.current = setTimeout(async () => {
-        if (!aliveRef.current) return
+        if (!aliveRef.current || token !== pollTokenRef.current) return
         const latest = await loadSession(target, true)
-        if (!aliveRef.current || !latest) return
-        setOptimisticMessages([])
-        const lastTurn = latest.turns[latest.turns.length - 1]
-        if (lastTurn && lastTurn.state === 'in-progress') {
-          scheduleFollowupPoll(target, attempt + 1)
+        if (!aliveRef.current || token !== pollTokenRef.current) return
+        if (!latest) {
+          scheduleFollowupPoll(target, attempt + 1, baselineTurnCount, token)
+          return
         }
-      }, attempt === 0 ? 450 : 1200)
+        if (extractSideTurns(latest).length > 0) {
+          setOptimisticMessages([])
+        }
+        if (isSideTurnStillPending(latest, baselineTurnCount)) {
+          scheduleFollowupPoll(target, attempt + 1, baselineTurnCount, token)
+        } else {
+          pendingTurnSessionKeyRef.current = undefined
+          setAwaitingReply(false)
+        }
+      }, sidePollDelayMs(attempt))
     },
     [loadSession],
   )
@@ -462,8 +498,12 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
     if (!rawText || sending || !runtime) return
     setTurnError(null)
     setSending(true)
+    setAwaitingReply(true)
     if (overrideText === undefined) setComposerText('')
 
+    const baselineTurnCount = projection ? projection.turns.length : 0
+    const pollToken = pollTokenRef.current + 1
+    pollTokenRef.current = pollToken
     const optimisticId = `optimistic-${Date.now()}`
     setOptimisticMessages(prev => [
       ...prev,
@@ -473,7 +513,57 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
     try {
       let targetRef = selectedRef
       let messageToSend = rawText
-      const shouldPrependContext = !targetRef && attachInheritedContext && Boolean(inheritedContextSummary)
+      let effectiveParentTitle = parentTitle
+      let effectiveParentConversationId = parentConversationId
+      let effectiveParentUrl = parentUrl
+      let effectiveParentJsonCliCommand = parentJsonCliCommand
+      let effectiveParentJsonApiPath = parentJsonApiPath
+      let effectiveParentControlPlaneDiscovery = parentControlPlaneDiscovery
+      let effectiveParentCwd = parentCwd
+      let effectiveParentModel = parentModel
+      let effectiveInheritedSummary = inheritedContextSummary
+
+      // On first turn, guarantee the side AI receives the actual recent turns from the main conversation
+      // by fetching the parent session live if its turns were not already cached in activeSessionProjection.
+      if (!targetRef && attachInheritedContext) {
+        const parentRef = liveInherited?.parentSessionRef ?? runtime.activeSessionRef
+        if (parentRef && !liveInherited?.recentTurnsSummary) {
+          try {
+            const parentRes = await readTaskPaginated(runtime.platform, {
+              session: parentRef,
+              limit: INITIAL_CHAT_TURNS_LIMIT,
+            })
+            if (parentRes.ok && same(parentRef, parentRes.value.ref)) {
+              writeCachedSessionProjection(runtime.hostId, parentRes.value)
+              const rebuilt = buildSideConversationInheritedContext({
+                hostId: runtime.hostId,
+                activeConversationId: ctx.activeConversationId,
+                activeSessionRef: parentRef,
+                activeSessionProjection: parentRes.value,
+                sessions,
+                org: runtime.org,
+                fallbackCwd: runtime.activeDraftCwd,
+                fallbackModel: runtime.activeDraftModel,
+                ...(focusedExcerpt ? { focusedMessage: { role: 'assistant-message', body: focusedExcerpt } } : {}),
+              })
+              if (rebuilt) {
+                effectiveParentConversationId = rebuilt.parentConversationId
+                effectiveParentTitle = rebuilt.parentTitle
+                effectiveParentUrl = rebuilt.parentUrl ?? effectiveParentUrl
+                effectiveParentJsonCliCommand = rebuilt.parentJsonCliCommand ?? effectiveParentJsonCliCommand
+                effectiveParentJsonApiPath = rebuilt.parentJsonApiPath ?? effectiveParentJsonApiPath
+                effectiveParentControlPlaneDiscovery = rebuilt.parentControlPlaneDiscovery
+                  ?? effectiveParentControlPlaneDiscovery
+                effectiveParentCwd = rebuilt.parentCwd ?? effectiveParentCwd
+                effectiveParentModel = rebuilt.parentModel ?? effectiveParentModel
+                effectiveInheritedSummary = rebuilt.inheritedContextSummary
+              }
+            }
+          } catch { /* Best-effort live parent read; fall back to existing summary. */ }
+        }
+      }
+
+      const shouldPrependContext = !targetRef && attachInheritedContext && Boolean(effectiveInheritedSummary)
 
       if (!targetRef) {
         if (!targetModel || typeof runtime.platform.tasks?.create !== 'function') {
@@ -482,7 +572,7 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
         const tasksCompat = runtime.platform.tasks as unknown as CreateTaskCompat
         const created = await tasksCompat.create({
           model: targetModel,
-          ...(parentCwd ? { cwd: parentCwd } : {}),
+          ...(effectiveParentCwd ? { cwd: effectiveParentCwd } : {}),
         })
         if (!created.ok) throw Error(created.error.code)
         targetRef = created.value.session.ref
@@ -490,9 +580,13 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
         messageToSend = formatSideConversationFirstTurnPrompt({
           userMessage: rawText,
           includeInheritedContext: shouldPrependContext,
-          parentTitle,
-          parentConversationId,
-          inheritedContextSummary,
+          parentTitle: effectiveParentTitle,
+          parentConversationId: effectiveParentConversationId,
+          parentUrl: effectiveParentUrl,
+          parentJsonCliCommand: effectiveParentJsonCliCommand,
+          parentJsonApiPath: effectiveParentJsonApiPath,
+          parentControlPlaneDiscovery: effectiveParentControlPlaneDiscovery,
+          inheritedContextSummary: effectiveInheritedSummary,
           focusedExcerpt,
         })
       }
@@ -505,6 +599,7 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
         message: messageToSend,
       })
       if (!submitted.ok) throw Error(submitted.error.code)
+      pendingTurnSessionKeyRef.current = key(targetRef)
 
       if (!selectedRef && targetRef) {
         ctx.updatePane({
@@ -517,11 +612,17 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
               providerId: targetRef.providerId,
               remoteSessionId: targetRef.remoteSessionId,
             },
-            ...(parentConversationId ? { parentConversationId } : {}),
-            ...(parentTitle ? { parentTitle } : {}),
-            ...(parentCwd ? { parentCwd } : {}),
-            ...(parentModel ? { parentModel } : {}),
-            ...(inheritedContextSummary ? { inheritedContextSummary } : {}),
+            ...(effectiveParentConversationId ? { parentConversationId: effectiveParentConversationId } : {}),
+            ...(effectiveParentTitle ? { parentTitle: effectiveParentTitle } : {}),
+            ...(effectiveParentUrl ? { parentUrl: effectiveParentUrl } : {}),
+            ...(effectiveParentJsonCliCommand ? { parentJsonCliCommand: effectiveParentJsonCliCommand } : {}),
+            ...(effectiveParentJsonApiPath ? { parentJsonApiPath: effectiveParentJsonApiPath } : {}),
+            ...(effectiveParentControlPlaneDiscovery
+              ? { parentControlPlaneDiscovery: effectiveParentControlPlaneDiscovery }
+              : {}),
+            ...(effectiveParentCwd ? { parentCwd: effectiveParentCwd } : {}),
+            ...(effectiveParentModel ? { parentModel: effectiveParentModel } : {}),
+            ...(effectiveInheritedSummary ? { inheritedContextSummary: effectiveInheritedSummary } : {}),
             ...(focusedExcerpt ? { focusedExcerpt } : {}),
             contextApplied: shouldPrependContext,
           },
@@ -533,10 +634,17 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
         if (refreshed && extractSideTurns(refreshed).length > 0) {
           setOptimisticMessages([])
         }
-        scheduleFollowupPoll(targetRef, 0)
+        if (refreshed && !isSideTurnStillPending(refreshed, baselineTurnCount + 1)) {
+          pendingTurnSessionKeyRef.current = undefined
+          setAwaitingReply(false)
+        } else {
+          scheduleFollowupPoll(targetRef, 0, baselineTurnCount + 1, pollToken)
+        }
       }
     } catch (err) {
       if (aliveRef.current) {
+        pendingTurnSessionKeyRef.current = undefined
+        setAwaitingReply(false)
         setOptimisticMessages(prev => prev.filter(item => item.id !== optimisticId))
         setTurnError({
           id: `err-${Date.now()}`,
@@ -681,6 +789,9 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
           t={t}
           parentConversationId={parentConversationId}
           parentTitle={parentTitle}
+          parentUrl={parentUrl}
+          parentJsonCliCommand={parentJsonCliCommand}
+          parentJsonApiPath={parentJsonApiPath}
           parentCwd={parentCwd}
           modelId={targetModel?.modelId}
           inheritedContextSummary={inheritedContextSummary}
@@ -765,6 +876,7 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
               turns={turns}
               optimisticMessages={optimisticMessages}
               sending={sending}
+              replying={!sending && (awaitingReply || turns[turns.length - 1]?.state === 'in-progress')}
               turnError={turnError}
               activeCommentMsgId={activeCommentMsgId}
               commentText={commentText}
