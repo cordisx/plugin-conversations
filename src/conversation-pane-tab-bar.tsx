@@ -26,7 +26,7 @@ import {
   RightDockHideIcon,
   RightDockPinIcon,
   RightDockRenameIcon,
-} from './conversation-pane-runtime-context.js'
+} from './conversation-pane-icons.js'
 import { useConversationsUiPreferences } from './conversations-ui-preferences.js'
 import { ComposerPopover } from './host-popover.js'
 import type { Copy } from './locales.js'

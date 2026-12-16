@@ -25,9 +25,8 @@ import {
   RightDockExitFullscreenIcon,
   RightDockFullscreenIcon,
   RightDockPlusIcon,
-  RightDockToggleIcon,
-  useConversationDockRuntime,
-} from './conversation-pane-runtime-context.js'
+} from './conversation-pane-icons.js'
+import { RightDockToggleIcon, useConversationDockRuntime } from './conversation-pane-runtime-context.js'
 import {
   clampRightDockWidth,
   RIGHT_DOCK_DEFAULT_WIDTH_PX,

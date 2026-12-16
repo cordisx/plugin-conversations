@@ -1,6 +1,6 @@
 import { type CSSProperties, useEffect, useMemo, useState } from 'cordisx/react'
 import type { ConversationPaneIconLayer } from './conversation-pane-contract.js'
-import { PaneProviderIcon } from './conversation-pane-runtime-context.js'
+import { PaneProviderIcon } from './conversation-pane-icons.js'
 import { sanitizePaneIconImageUrl, sanitizePaneIconStack } from './conversation-pane-storage.js'
 
 const LAYER_GLYPH_CLASS = 'cx-right-dock-icon-layer-svg'

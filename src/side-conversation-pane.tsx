@@ -2,12 +2,8 @@ import type { CordisXPlatform, CordisXSessionProjection, CordisXSessionSummary }
 import { useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import { Button, Icon, SearchField } from 'cordisx/ui'
 import type { ConversationPaneProvider, ConversationPaneRenderContext } from './conversation-pane-contract.js'
-import {
-  type ConversationDockRuntimeValue,
-  RightDockChevronIcon,
-  RightDockPlusIcon,
-  useConversationDockRuntime,
-} from './conversation-pane-runtime-context.js'
+import { RightDockChevronIcon, RightDockPlusIcon } from './conversation-pane-icons.js'
+import { type ConversationDockRuntimeValue, useConversationDockRuntime } from './conversation-pane-runtime-context.js'
 import { HostLoadingState } from './host-loading-state.js'
 import { ComposerPopover } from './host-popover.js'
 import {

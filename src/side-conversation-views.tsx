@@ -1,6 +1,6 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from 'cordisx/react'
 import { Button, MarkdownViewer } from 'cordisx/ui'
-import { RightDockContextLinkIcon, RightDockSendIcon } from './conversation-pane-runtime-context.js'
+import { RightDockContextLinkIcon, RightDockSendIcon } from './conversation-pane-icons.js'
 import { HostLoadingState } from './host-loading-state.js'
 import type { Copy } from './locales.js'
 import { splitSideInheritedFirstTurn } from './side-conversation-context.js'

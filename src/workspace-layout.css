@@ -6,6 +6,25 @@
   min-width: 0;
 }
 
+.cx-chat-split-body {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.cx-chat-split-primary {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .cx-workspace {
   --cx-workspace-sidebar-width: clamp(15.5rem, 26%, 20.5rem);
   display: flex;
@@ -30,7 +49,7 @@
   visibility: visible;
   border-inline-end: 1px solid color-mix(in srgb, currentColor 8%, transparent);
   transition:
-    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 220ms cubic-bezier(0.22, 1, 0.36, 1),
     opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
     visibility 0ms linear 0ms;
@@ -41,10 +60,10 @@
   flex-direction: column;
   flex: 0 0 auto;
   width: var(--cx-workspace-sidebar-width);
-  min-width: var(--cx-workspace-sidebar-width);
+  min-width: 15.5rem;
   min-height: 0;
   transform: translateX(0);
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .cx-workspace-sidebar-shell[data-collapsed="true"] {
@@ -54,10 +73,10 @@
   pointer-events: none;
   border-inline-end-color: transparent;
   transition:
-    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 220ms cubic-bezier(0.22, 1, 0.36, 1),
     opacity 160ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    visibility 0ms linear 240ms;
+    visibility 0ms linear 220ms;
 }
 
 .cx-workspace-sidebar-shell[data-collapsed="true"]
@@ -88,13 +107,6 @@
     .cx-workspace
     > .cx-workspace-sidebar-shell {
     display: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cx-workspace-sidebar-shell,
-  .cx-workspace-sidebar-inner {
-    transition-duration: 0.01ms;
   }
 }
 
