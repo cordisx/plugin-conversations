@@ -59,6 +59,8 @@ const {
   RIGHT_DOCK_DEFAULT_WIDTH_PX,
   RIGHT_DOCK_MAX_WIDTH_PX,
   RIGHT_DOCK_MIN_WIDTH_PX,
+  sanitizePaneIconImageUrl,
+  sanitizePaneIconStack,
   selectPaneTab,
   setRightDockOpen,
   setRightDockWidth,
@@ -676,4 +678,170 @@ test('plugin apply(ctx) provides conversationsPanes Cordis service and seeds bui
 
   for (const cleanup of disposers) cleanup()
   assert.equal(paneService.get('plugin-ext-test'), undefined)
+})
+
+test('iconStack sanitizes URLs, caps at 4 layers, persists across reload, and renders staggered z-order in SSR', () => {
+  assert.equal(sanitizePaneIconImageUrl('javascript:alert(1)'), undefined)
+  assert.equal(sanitizePaneIconImageUrl('data:text/html,<script>alert(1)</script>'), undefined)
+  assert.equal(sanitizePaneIconImageUrl('//evil.example/x.png'), undefined)
+  assert.equal(sanitizePaneIconImageUrl('/assets/icon.png'), '/assets/icon.png')
+  assert.equal(sanitizePaneIconImageUrl('https://github.com/favicon.ico'), 'https://github.com/favicon.ico')
+  assert.equal(
+    sanitizePaneIconImageUrl('data:image/png;base64,iVBORw0KGgo='),
+    'data:image/png;base64,iVBORw0KGgo=',
+  )
+
+  const sanitized = sanitizePaneIconStack([
+    {
+      id: 'favicon',
+      kind: 'favicon',
+      label: 'GitHub',
+      imageUrl: 'javascript:alert(1)',
+      icon: 'globe',
+    },
+    {
+      id: 'account',
+      kind: 'account',
+      label: '工作账号',
+      initials: 'AL',
+      icon: 'user',
+    },
+    {
+      id: 'browser',
+      kind: 'browser',
+      label: 'Chrome',
+      icon: 'chrome',
+    },
+    {
+      id: 'device',
+      kind: 'device',
+      label: 'MacBook Pro',
+      icon: 'laptop',
+    },
+    {
+      id: 'overflow-5th',
+      kind: 'custom',
+      label: 'Should be capped',
+      icon: 'window',
+    },
+  ])
+  assert.equal(sanitized?.length, 4)
+  assert.equal(sanitized?.[0]?.imageUrl, undefined)
+  assert.equal(sanitized?.[0]?.icon, 'globe')
+  assert.deepEqual(
+    sanitized?.map(layer => layer.kind),
+    ['favicon', 'account', 'browser', 'device'],
+  )
+
+  const backing = new Map()
+  const storage = {
+    getItem: k => backing.get(k) ?? null,
+    setItem: (k, v) => backing.set(k, v),
+  }
+  const provider = { type: 'browser-cdp', title: '浏览器', icon: 'globe', render: () => null }
+  const state = openPaneTab(INITIAL_RIGHT_DOCK_STATE, {
+    provider,
+    activeConversationId: 'conv-1',
+    paneId: 'pane-stack',
+    title: 'GitHub · cordisx',
+    iconStack: [
+      {
+        id: 'favicon',
+        kind: 'favicon',
+        label: 'GitHub',
+        imageUrl: 'data:image/png;base64,iVBORw0KGgo=',
+        icon: 'globe',
+      },
+      { id: 'account', kind: 'account', label: '工作账号', initials: 'AL', icon: 'user' },
+      { id: 'browser', kind: 'browser', label: 'Chrome', icon: 'chrome' },
+      { id: 'device', kind: 'device', label: 'MacBook Pro', icon: 'laptop' },
+    ],
+  }).state
+
+  // Anonymous/incognito update omits account layer -> strictly 3 layers
+  const incognitoState = updatePaneTab(
+    state,
+    'pane-stack',
+    {
+      iconStack: [
+        { id: 'favicon', kind: 'favicon', label: 'MDN', icon: 'globe' },
+        { id: 'browser', kind: 'browser', label: 'Edge', icon: 'edge' },
+        { id: 'device', kind: 'device', label: 'Linux Server', icon: 'server' },
+      ],
+    },
+    'conv-1',
+  )
+  assert.deepEqual(
+    incognitoState.panes[0]?.iconStack?.map(layer => layer.kind),
+    ['favicon', 'browser', 'device'],
+  )
+
+  // Persist 4-layer stack & restore cleanly
+  writePersistedRightDockState(buildRightDockStorageKey('host-stack'), state, storage)
+  const restored = readPersistedRightDockState(buildRightDockStorageKey('host-stack'), storage)
+  assert.equal(restored.panes[0]?.iconStack?.length, 4)
+  assert.equal(restored.panes[0]?.iconStack?.[0]?.imageUrl, 'data:image/png;base64,iVBORw0KGgo=')
+
+  // SSR renders staggered stack with descending z-index and single fallback icon when iconStack omitted
+  const panes = [
+    restored.panes[0],
+    {
+      paneId: 'pane-incognito',
+      type: 'browser-cdp',
+      title: 'MDN Docs',
+      scope: 'conversation',
+      conversationId: 'conv-1',
+      params: {},
+      iconStack: incognitoState.panes[0]?.iconStack,
+    },
+    {
+      paneId: 'pane-plain',
+      type: SIDE_CONVERSATION_PANE_TYPE,
+      title: '侧边对话',
+      scope: 'conversation',
+      conversationId: 'conv-1',
+      params: {},
+    },
+  ]
+  const providers = [
+    provider,
+    { type: SIDE_CONVERSATION_PANE_TYPE, title: '侧边对话', icon: 'host:chat', render: () => null },
+  ]
+  const html = renderToStaticMarkup(
+    React.createElement(ConversationPaneDock, {
+      t: tZh,
+      activeConversationId: 'conv-1',
+      narrow: false,
+      splitContainerRef: { current: null },
+      onSubmitReviewComment: async () => {},
+      controller: {
+        providers,
+        providerByType: new Map(providers.map(item => [item.type, item])),
+        state: {
+          open: true,
+          widthPx: 460,
+          panes,
+          activePaneIdByConversation: { 'conv-1': 'pane-stack' },
+          activeGlobalPaneId: null,
+        },
+        visiblePanes: panes,
+        activePaneId: 'pane-stack',
+        open: true,
+        widthPx: 460,
+        openProvider: () => undefined,
+        selectPane: () => {},
+        updatePane: () => {},
+        closePane: () => {},
+        togglePinPane: () => {},
+        setOpen: () => {},
+        toggleOpen: () => {},
+        setWidth: () => {},
+      },
+    }),
+  )
+  assert.ok(html.includes('data-icon-stack-count="4"'))
+  assert.ok(html.includes('data-icon-stack-count="3"'))
+  assert.ok(html.includes('z-index:4') && html.includes('z-index:1'))
+  assert.ok(html.includes('title="MacBook Pro"'))
+  assert.ok(html.includes('cx-right-dock-tab-icon'))
 })

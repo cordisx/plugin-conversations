@@ -10,6 +10,16 @@ const CONVERSATION_PANE_REGISTRY_SYMBOL = Symbol.for(CONVERSATION_PANE_CONTRACT_
 
 export type ConversationPaneScope = 'conversation' | 'global'
 export type ConversationPaneGroup = 'builtin' | 'browser' | 'workspace' | 'device' | 'extension'
+export type ConversationPaneIconLayerKind = 'favicon' | 'account' | 'browser' | 'device' | 'app' | 'custom'
+
+export type ConversationPaneIconLayer = {
+  readonly id: string
+  readonly kind: ConversationPaneIconLayerKind
+  readonly label: string
+  readonly imageUrl?: string
+  readonly icon?: string
+  readonly initials?: string
+}
 
 export type ConversationPaneReviewBounds = {
   readonly x: number
@@ -38,6 +48,7 @@ export type ConversationPaneInstance = {
   readonly type: string
   readonly title: string
   readonly targetNodeId?: string
+  readonly iconStack?: readonly ConversationPaneIconLayer[]
   readonly params: Readonly<Record<string, unknown>>
   readonly scope: ConversationPaneScope
   readonly conversationId?: string | null
@@ -45,7 +56,7 @@ export type ConversationPaneInstance = {
 }
 
 export type ConversationPaneInstancePatch = Partial<
-  Pick<ConversationPaneInstance, 'title' | 'targetNodeId' | 'params' | 'scope'>
+  Pick<ConversationPaneInstance, 'title' | 'targetNodeId' | 'iconStack' | 'params' | 'scope'>
 >
 
 export type ConversationPaneRenderContext = {

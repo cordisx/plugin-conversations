@@ -1,4 +1,9 @@
-import type { ConversationPaneInstance, ConversationPaneScope } from './conversation-pane-contract.js'
+import type {
+  ConversationPaneIconLayer,
+  ConversationPaneIconLayerKind,
+  ConversationPaneInstance,
+  ConversationPaneScope,
+} from './conversation-pane-contract.js'
 
 export const RIGHT_DOCK_DEFAULT_WIDTH_PX = 440
 export const RIGHT_DOCK_MIN_WIDTH_PX = 300
@@ -19,6 +24,17 @@ const MAX_PARAM_KEYS = 64
 const MAX_PARAM_ARRAY_LEN = 128
 const MAX_PARAM_STRING_LEN = 8_192
 const MAX_PERSISTED_PARAMS_BYTES = 32_768
+export const MAX_PANE_ICON_STACK_LAYERS = 4
+const MAX_ICON_IMAGE_URL_LEN = 65_536
+const VALID_ICON_LAYER_KINDS = new Set<ConversationPaneIconLayerKind>([
+  'favicon',
+  'account',
+  'browser',
+  'device',
+  'app',
+  'custom',
+])
+const SAFE_DATA_IMAGE_RE = /^data:image\/[a-z0-9.+-]+(?:;[a-z0-9=+-]+)*,/iu
 const PRIORITY_PARAM_KEYS = new Set([
   'url',
   'links',
@@ -190,6 +206,65 @@ export function sanitizePersistedParams(raw: unknown): Readonly<Record<string, u
   }
 }
 
+export function sanitizePaneIconImageUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.length > MAX_ICON_IMAGE_URL_LEN) return undefined
+  if (SAFE_DATA_IMAGE_RE.test(trimmed)) return trimmed
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.href
+    }
+  } catch { /* Reject malformed URLs. */ }
+  return undefined
+}
+
+/**
+ * Sanitize optional stacked tab icon layers (max 4, ordered top-to-bottom z-index).
+ * Drops unsafe image URLs while preserving valid icon/initials fallbacks.
+ */
+export function sanitizePaneIconStack(raw: unknown): readonly ConversationPaneIconLayer[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined
+  const out: ConversationPaneIconLayer[] = []
+  const seenIds = new Set<string>()
+  for (let i = 0; i < raw.length && out.length < MAX_PANE_ICON_STACK_LAYERS; i += 1) {
+    const entry = raw[i]
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const candidate = entry as Partial<ConversationPaneIconLayer>
+    const kind: ConversationPaneIconLayerKind = typeof candidate.kind === 'string'
+        && VALID_ICON_LAYER_KINDS.has(candidate.kind as ConversationPaneIconLayerKind)
+      ? (candidate.kind as ConversationPaneIconLayerKind)
+      : 'custom'
+    const baseId = typeof candidate.id === 'string' && candidate.id.trim()
+      ? candidate.id.trim().slice(0, 64)
+      : `${kind}-${i}`
+    const id = seenIds.has(baseId) ? `${baseId}-${i}` : baseId
+    seenIds.add(id)
+    const label = typeof candidate.label === 'string' && candidate.label.trim()
+      ? candidate.label.trim().slice(0, 120)
+      : kind
+    const imageUrl = sanitizePaneIconImageUrl(candidate.imageUrl)
+    const icon = typeof candidate.icon === 'string' && candidate.icon.trim()
+      ? candidate.icon.trim().slice(0, 64)
+      : undefined
+    const initials = typeof candidate.initials === 'string' && candidate.initials.trim()
+      ? candidate.initials.trim().slice(0, 4)
+      : undefined
+    if (!imageUrl && !icon && !initials) continue
+    out.push({
+      id,
+      kind,
+      label,
+      ...(imageUrl ? { imageUrl } : {}),
+      ...(icon ? { icon } : {}),
+      ...(initials ? { initials } : {}),
+    })
+  }
+  return out.length > 0 ? out : undefined
+}
+
 function sanitizePersistedPane(raw: unknown): ConversationPaneInstance | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
   const candidate = raw as Partial<ConversationPaneInstance>
@@ -206,6 +281,7 @@ function sanitizePersistedPane(raw: unknown): ConversationPaneInstance | undefin
   const targetNodeId = typeof candidate.targetNodeId === 'string' && candidate.targetNodeId.trim()
     ? candidate.targetNodeId.trim()
     : undefined
+  const iconStack = sanitizePaneIconStack(candidate.iconStack)
   return {
     paneId: paneId.slice(0, 128),
     type: type.slice(0, 80),
@@ -214,6 +290,7 @@ function sanitizePersistedPane(raw: unknown): ConversationPaneInstance | undefin
     conversationId,
     params: sanitizePersistedParams(candidate.params),
     ...(targetNodeId ? { targetNodeId: targetNodeId.slice(0, 128) } : {}),
+    ...(iconStack ? { iconStack } : {}),
     ...(typeof candidate.createdAt === 'number' && Number.isFinite(candidate.createdAt)
       ? { createdAt: candidate.createdAt }
       : {}),

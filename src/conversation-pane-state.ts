@@ -1,4 +1,5 @@
 import type {
+  ConversationPaneIconLayer,
   ConversationPaneInstance,
   ConversationPaneInstancePatch,
   ConversationPaneProvider,
@@ -12,6 +13,7 @@ import {
   enforcePerBucketPaneLimits,
   pruneConversationsByLru,
   RIGHT_DOCK_MAX_CONVERSATIONS,
+  sanitizePaneIconStack,
   sanitizePersistedParams,
   toConversationBucketKey,
 } from './conversation-pane-storage.js'
@@ -41,6 +43,8 @@ export {
   RIGHT_DOCK_NARROW_BREAKPOINT_PX,
   RIGHT_DOCK_STORAGE_KEY_PREFIX,
   RIGHT_DOCK_STORAGE_SCHEMA_VERSION,
+  sanitizePaneIconImageUrl,
+  sanitizePaneIconStack,
   sanitizePersistedParams,
   toConversationBucketKey,
   writePersistedRightDockState,
@@ -188,6 +192,7 @@ function arePanesEqual(a: ConversationPaneInstance, b: ConversationPaneInstance)
   }
   try {
     return JSON.stringify(a.params) === JSON.stringify(b.params)
+      && JSON.stringify(a.iconStack ?? null) === JSON.stringify(b.iconStack ?? null)
   } catch {
     return false
   }
@@ -201,6 +206,7 @@ export function openPaneTab(
     readonly paneId?: string
     readonly title?: string
     readonly targetNodeId?: string
+    readonly iconStack?: readonly ConversationPaneIconLayer[]
     readonly params?: Readonly<Record<string, unknown>>
     readonly scope?: ConversationPaneScope
     readonly now?: number
@@ -213,6 +219,7 @@ export function openPaneTab(
   const targetNodeId = typeof input.targetNodeId === 'string' && input.targetNodeId.trim()
     ? input.targetNodeId.trim().slice(0, 128)
     : undefined
+  const iconStack = sanitizePaneIconStack(input.iconStack)
   const params = sanitizePersistedParams({
     ...(input.provider.defaultParams ?? {}),
     ...(input.params ?? {}),
@@ -222,6 +229,7 @@ export function openPaneTab(
     type: input.provider.type,
     title,
     ...(targetNodeId ? { targetNodeId } : {}),
+    ...(iconStack ? { iconStack } : {}),
     params,
     scope,
     conversationId: scope === 'global' ? null : input.activeConversationId,
@@ -296,6 +304,9 @@ export function updatePaneTab(
         ? patch.targetNodeId.trim().slice(0, 128)
         : undefined)
       : pane.targetNodeId
+    const nextIconStack = 'iconStack' in patch
+      ? sanitizePaneIconStack(patch.iconStack)
+      : pane.iconStack
     const nextParams = patch.params && typeof patch.params === 'object' && !Array.isArray(patch.params)
       ? mergePaneParams(pane.params, patch.params)
       : pane.params
@@ -307,6 +318,7 @@ export function updatePaneTab(
       conversationId: nextConversationId,
       params: nextParams,
       ...(nextTargetNodeId ? { targetNodeId: nextTargetNodeId } : {}),
+      ...(nextIconStack ? { iconStack: nextIconStack } : {}),
       ...(typeof pane.createdAt === 'number' ? { createdAt: pane.createdAt } : {}),
     }
     if (arePanesEqual(pane, nextPane)) return pane

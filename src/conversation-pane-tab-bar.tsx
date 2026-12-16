@@ -13,6 +13,7 @@ type DivDragEvent = Parameters<NonNullable<ComponentProps<'div'>['onDragStart']>
 type DivWheelEvent = Parameters<NonNullable<ComponentProps<'div'>['onWheel']>>[0]
 import { Button, SearchField } from 'cordisx/ui'
 import type { ConversationPaneInstance } from './conversation-pane-contract.js'
+import { ConversationPaneIconStack } from './conversation-pane-icon-stack.js'
 import {
   PaneProviderIcon,
   RightDockBatchCloseIcon,
@@ -352,11 +353,15 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
                   {isRenaming
                     ? (
                       <div className='cx-right-dock-tab-rename-wrap'>
-                        <PaneProviderIcon
-                          icon={provider?.icon}
-                          paneType={pane.type}
-                          className='cx-right-dock-tab-icon'
-                        />
+                        {pane.iconStack && pane.iconStack.length > 0
+                          ? <ConversationPaneIconStack layers={pane.iconStack} interactive={false} />
+                          : (
+                            <PaneProviderIcon
+                              icon={provider?.icon}
+                              paneType={pane.type}
+                              className='cx-right-dock-tab-icon'
+                            />
+                          )}
                         <input
                           ref={renameInputRef}
                           type='text'
@@ -389,11 +394,15 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
                         onDoubleClick={() => startRename(pane)}
                         onKeyDown={event => handleTabKeyDown(event, pane, index)}
                       >
-                        <PaneProviderIcon
-                          icon={provider?.icon}
-                          paneType={pane.type}
-                          className='cx-right-dock-tab-icon'
-                        />
+                        {pane.iconStack && pane.iconStack.length > 0
+                          ? <ConversationPaneIconStack layers={pane.iconStack} interactive />
+                          : (
+                            <PaneProviderIcon
+                              icon={provider?.icon}
+                              paneType={pane.type}
+                              className='cx-right-dock-tab-icon'
+                            />
+                          )}
                         <span className='cx-right-dock-tab-title'>{pane.title}</span>
                       </button>
                     )}
@@ -485,11 +494,15 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
                             setTabSearch('')
                           }}
                         >
-                          <PaneProviderIcon
-                            icon={provider?.icon}
-                            paneType={pane.type}
-                            className='cx-right-dock-tab-icon'
-                          />
+                          {pane.iconStack && pane.iconStack.length > 0
+                            ? <ConversationPaneIconStack layers={pane.iconStack} interactive={false} />
+                            : (
+                              <PaneProviderIcon
+                                icon={provider?.icon}
+                                paneType={pane.type}
+                                className='cx-right-dock-tab-icon'
+                              />
+                            )}
                           <span className='cx-right-dock-all-tabs-item-text'>
                             <span className='cx-right-dock-all-tabs-item-title'>{pane.title}</span>
                             <span className='cx-right-dock-all-tabs-item-meta'>

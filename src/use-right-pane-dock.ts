@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import {
+  type ConversationPaneIconLayer,
   type ConversationPaneInstance,
   type ConversationPaneInstancePatch,
   type ConversationPaneProvider,
@@ -55,6 +56,7 @@ export type RightPaneDockController = {
       readonly paneId?: string
       readonly title?: string
       readonly targetNodeId?: string
+      readonly iconStack?: readonly ConversationPaneIconLayer[]
       readonly params?: Readonly<Record<string, unknown>>
       readonly scope?: ConversationPaneScope
     },
@@ -210,6 +212,7 @@ export function useRightPaneDock(input: {
         readonly paneId?: string
         readonly title?: string
         readonly targetNodeId?: string
+        readonly iconStack?: readonly ConversationPaneIconLayer[]
         readonly params?: Readonly<Record<string, unknown>>
         readonly scope?: ConversationPaneScope
       },
