@@ -10,6 +10,7 @@ const CONVERSATION_PANE_REGISTRY_SYMBOL = Symbol.for(CONVERSATION_PANE_CONTRACT_
 
 export type ConversationPaneScope = 'conversation' | 'global'
 export type ConversationPaneGroup = 'builtin' | 'browser' | 'workspace' | 'device' | 'extension'
+export type ConversationPaneCloseMode = 'hide' | 'close'
 export type ConversationPaneIconLayerKind = 'favicon' | 'account' | 'browser' | 'device' | 'app' | 'custom'
 
 export type ConversationPaneIconLayer = {
@@ -78,8 +79,10 @@ export type ConversationPaneProvider = {
   readonly keepAlive?: boolean
   readonly supportsRemoteNode?: boolean
   readonly supportsReviewComments?: boolean
+  readonly supportsDetachHide?: boolean
   readonly defaultScope?: ConversationPaneScope
   readonly defaultParams?: Readonly<Record<string, unknown>>
+  readonly onClosePane?: (pane: ConversationPaneInstance, mode: ConversationPaneCloseMode) => void | Promise<void>
   readonly render: (ctx: ConversationPaneRenderContext) => ReactNode
 }
 
@@ -135,9 +138,11 @@ function normalizeProvider(raw: unknown): ConversationPaneProvider | undefined {
     keepAlive: candidate.keepAlive ?? true,
     supportsRemoteNode: Boolean(candidate.supportsRemoteNode),
     supportsReviewComments: Boolean(candidate.supportsReviewComments),
+    supportsDetachHide: Boolean(candidate.supportsDetachHide),
     defaultScope,
     ...(description ? { description } : {}),
     ...(defaultParams ? { defaultParams } : {}),
+    ...(typeof candidate.onClosePane === 'function' ? { onClosePane: candidate.onClosePane } : {}),
     render: candidate.render,
   }
 }

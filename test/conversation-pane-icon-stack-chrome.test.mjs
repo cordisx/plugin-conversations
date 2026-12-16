@@ -67,6 +67,11 @@ import React, { useEffect, useMemo, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ConversationPaneDock } from ${p('src/conversation-pane-dock.tsx')}
 import { createConversationPaneRegistry } from ${p('src/conversation-pane-contract.ts')}
+import {
+  readConversationsUiPreferences,
+  setShowRightDockHideButton,
+  writeConversationsUiPreferences,
+} from ${p('src/conversations-ui-preferences.ts')}
 import { useRightPaneDock } from ${p('src/use-right-pane-dock.ts')}
 import { messages } from ${p('src/locales.ts')}
 import ${p('src/conversation.css')}
@@ -114,6 +119,7 @@ const STACK_3_FIREFOX = [
 
 function DemoApp() {
   const splitRef = useRef(null)
+  const closeEventsRef = useRef([])
   const registry = useMemo(() => createConversationPaneRegistry({
     initialProviders: [
       {
@@ -122,6 +128,10 @@ function DemoApp() {
         icon: 'globe',
         group: 'browser',
         order: 10,
+        supportsDetachHide: true,
+        onClosePane: (pane, mode) => {
+          closeEventsRef.current.push({ paneId: pane.paneId, mode })
+        },
         render: ({ pane }) => (
           <div style={{ padding: 20, fontSize: 13 }}>
             <div style={{ fontWeight: 600, marginBottom: 6 }}>{pane.title}</div>
@@ -141,6 +151,15 @@ function DemoApp() {
       },
     ],
   }), [])
+
+  useEffect(() => {
+    window.__ICON_STACK_DEMO__ = {
+      getCloseEvents: () => [...closeEventsRef.current],
+      setShowHideButton: visible => {
+        writeConversationsUiPreferences(setShowRightDockHideButton(readConversationsUiPreferences(), visible))
+      },
+    }
+  }, [])
 
   const controller = useRightPaneDock({
     registry,
@@ -391,6 +410,16 @@ test('Headless Chrome 2x E2E: composite tab iconStack (4-layer + 3-layer incogni
       await writeFile(path.join(shotDir, name), Buffer.from(data, 'base64'))
     }
 
+    const waitForSelector = async (selector, timeoutMs = 8_000) => {
+      const start = Date.now()
+      while (Date.now() - start < timeoutMs) {
+        const found = await evalJson(`Boolean(document.querySelector(${JSON.stringify(selector)}))`)
+        if (found) return
+        await new Promise(resolve => setTimeout(resolve, 60))
+      }
+      throw new Error(`Timed out waiting for selector: ${selector}`)
+    }
+
     await cdp('Page.enable')
     await cdp('Emulation.setDeviceMetricsOverride', {
       width: 1240,
@@ -399,7 +428,8 @@ test('Headless Chrome 2x E2E: composite tab iconStack (4-layer + 3-layer incogni
       mobile: false,
     })
     await cdp('Page.navigate', { url: `http://127.0.0.1:${port}/` })
-    await new Promise(resolve => setTimeout(resolve, 600))
+    await waitForSelector('.cx-right-dock-tab[data-pane-id="pane-gh"] [data-icon-stack="true"]')
+    await new Promise(resolve => setTimeout(resolve, 150))
 
     // 1. Verify collapsed 4-layer stack (favicon -> account -> browser -> device) & 3-layer incognito stack (no account)
     const collapsed = await evalJson(`(() => {
@@ -482,7 +512,10 @@ test('Headless Chrome 2x E2E: composite tab iconStack (4-layer + 3-layer incogni
       const mdnTab = document.querySelector('.cx-right-dock-tab[data-pane-id="pane-mdn"]')
       const ghStack = ghTab.querySelector('.cx-right-dock-icon-stack')
       const ghTitle = ghTab.querySelector('.cx-right-dock-tab-title')
-      const layers = Array.from(ghTab.querySelectorAll('.cx-right-dock-icon-layer')).map(el => Math.round(el.getBoundingClientRect().left))
+      const layerEls = Array.from(ghTab.querySelectorAll('.cx-right-dock-icon-layer'))
+      const layers = layerEls.map(el => Math.round(el.getBoundingClientRect().left))
+      const layerBorderWidths = layerEls.map(el => getComputedStyle(el).borderTopWidth)
+      const stackBorderWidth = getComputedStyle(ghStack).borderTopWidth
       return {
         ghTabWidth: Math.round(ghTab.getBoundingClientRect().width),
         mdnTabLeft: Math.round(mdnTab.getBoundingClientRect().left),
@@ -490,6 +523,8 @@ test('Headless Chrome 2x E2E: composite tab iconStack (4-layer + 3-layer incogni
         ghStackRight: Math.round(ghStack.getBoundingClientRect().right),
         ghTitleLeft: Math.round(ghTitle.getBoundingClientRect().left),
         layerStep: layers[1] - layers[0],
+        layerBorderWidths,
+        stackBorderWidth,
       }
     })()`)
 
@@ -498,6 +533,11 @@ test('Headless Chrome 2x E2E: composite tab iconStack (4-layer + 3-layer incogni
     assert.ok(expanded.ghStackWidth >= 82, `Expected expanded stack >= 82px, got ${expanded.ghStackWidth}`)
     assert.ok(expanded.ghStackRight > expanded.ghTitleLeft + 24, 'Expanded stack must overlay rightward over title')
     assert.equal(expanded.layerStep, 20, 'Expanded layers should be 16px + 4px gap = 20px step')
+    assert.equal(expanded.stackBorderWidth, '0px', 'Expanded icon tray must not add nested double border inside tab')
+    assert.ok(
+      expanded.layerBorderWidths.every(bw => bw === '0px'),
+      `Individual icons must be borderless: ${JSON.stringify(expanded.layerBorderWidths)}`,
+    )
 
     await saveShot('icon-stack-hover-expanded-light.png')
 
@@ -512,7 +552,8 @@ test('Headless Chrome 2x E2E: composite tab iconStack (4-layer + 3-layer incogni
 
     // 3. Reload page -> verify 4-layer and 3-layer iconStack persisted cleanly in localStorage
     await cdp('Page.reload', { ignoreCache: false })
-    await new Promise(resolve => setTimeout(resolve, 500))
+    await waitForSelector('.cx-right-dock-tab[data-pane-id="pane-gh"] .cx-right-dock-icon-layer')
+    await new Promise(resolve => setTimeout(resolve, 150))
     const afterReload = await evalJson(`({
       ghCount: document.querySelectorAll('.cx-right-dock-tab[data-pane-id="pane-gh"] .cx-right-dock-icon-layer').length,
       mdnCount: document.querySelectorAll('.cx-right-dock-tab[data-pane-id="pane-mdn"] .cx-right-dock-icon-layer').length,
@@ -521,6 +562,70 @@ test('Headless Chrome 2x E2E: composite tab iconStack (4-layer + 3-layer incogni
     assert.equal(afterReload.ghCount, 4)
     assert.equal(afterReload.mdnCount, 3)
     assert.equal(afterReload.ghFirstImg, true)
+
+    // 4. Verify Hide vs Close buttons on detachable browser-cdp tab ([×] then [🙈] on far right), context menu items, setting toggle, and onClosePane(pane, 'hide' | 'close')
+    const detachButtons = await evalJson(`(() => {
+      const ghTab = document.querySelector('.cx-right-dock-tab[data-pane-id="pane-gh"]')
+      const sideTab = document.querySelector('.cx-right-dock-tab[data-pane-id="pane-side"]')
+      const closeBtn = ghTab.querySelector('[data-tab-action="close"]')
+      const hideBtn = ghTab.querySelector('[data-tab-action="hide"]')
+      const closeRect = closeBtn.getBoundingClientRect()
+      const hideRect = hideBtn.getBoundingClientRect()
+      return {
+        hasClose: Boolean(closeBtn),
+        hasHide: Boolean(hideBtn),
+        hideIsRightOfClose: hideRect.left > closeRect.left,
+        sideHasHide: Boolean(sideTab.querySelector('[data-tab-action="hide"]')),
+      }
+    })()`)
+    assert.equal(detachButtons.hasClose, true)
+    assert.equal(detachButtons.hasHide, true)
+    assert.equal(detachButtons.hideIsRightOfClose, true, 'Hide button must sit strictly on the far right of Close')
+    assert.equal(detachButtons.sideHasHide, false, 'Non-detachable tabs must not render Hide button')
+
+    // Right-click menu on browser-cdp shows BOTH Hide (keep real window) and Close (close real window) with icons
+    await evalJson(`(() => {
+      const tab = document.querySelector('.cx-right-dock-tab[data-pane-id="pane-gh"]')
+      const r = tab.getBoundingClientRect()
+      tab.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: Math.round(r.left + 40), clientY: Math.round(r.top + 16) }))
+    })()`)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    const ctxDetach = await evalJson(`({
+      hideText: document.querySelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="hide"]')?.textContent ?? '',
+      hideHasSvg: Boolean(document.querySelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="hide"] svg')),
+      closeText: document.querySelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="close"]')?.textContent ?? '',
+    })`)
+    assert.ok(ctxDetach.hideText.includes('隐藏标签页'), ctxDetach.hideText)
+    assert.equal(ctxDetach.hideHasSvg, true)
+    assert.ok(ctxDetach.closeText.includes('关闭标签页'), ctxDetach.closeText)
+    await evalJson(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+    await new Promise(resolve => setTimeout(resolve, 80))
+
+    // Toggle setting showRightDockHideButton = false -> inline Hide icon disappears cleanly
+    await evalJson(`window.__ICON_STACK_DEMO__.setShowHideButton(false)`)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.equal(
+      await evalJson(`document.querySelectorAll('.cx-right-dock-tab [data-tab-action="hide"]').length`),
+      0,
+    )
+    await saveShot('icon-stack-hide-btn-disabled-light.png')
+
+    // Re-enable Hide button and test clicking Hide ('hide') vs Close ('close')
+    await evalJson(`window.__ICON_STACK_DEMO__.setShowHideButton(true)`)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    await evalJson(
+      `document.querySelector('.cx-right-dock-tab[data-pane-id="pane-ff"] [data-tab-action="hide"]').click()`,
+    )
+    await new Promise(resolve => setTimeout(resolve, 100))
+    await evalJson(
+      `document.querySelector('.cx-right-dock-tab[data-pane-id="pane-mdn"] [data-tab-action="close"]').click()`,
+    )
+    await new Promise(resolve => setTimeout(resolve, 100))
+    const closeEvents = await evalJson(`window.__ICON_STACK_DEMO__.getCloseEvents()`)
+    assert.deepEqual(closeEvents, [
+      { paneId: 'pane-ff', mode: 'hide' },
+      { paneId: 'pane-mdn', mode: 'close' },
+    ])
 
     ws.close()
   } finally {

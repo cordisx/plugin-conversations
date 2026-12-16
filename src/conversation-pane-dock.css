@@ -150,6 +150,10 @@
     color 120ms ease;
 }
 
+.cx-right-dock-tab[data-detachable="true"] {
+  max-width: 220px;
+}
+
 .cx-right-dock-tab:hover {
   background: var(--cx-hover, color-mix(in srgb, currentColor 6%, transparent));
   color: var(--cx-text, inherit);
@@ -185,6 +189,7 @@
 
 .cx-right-dock-tab-main:focus-visible,
 .cx-right-dock-tab-close:focus-visible,
+.cx-right-dock-tab-hide:focus-visible,
 .cx-right-dock-provider-option:focus-visible,
 .cx-right-dock-launcher-item:focus-visible {
   outline: 2px solid var(--cx-focus, currentColor);
@@ -214,7 +219,8 @@ svg.cx-right-dock-provider-icon {
   white-space: nowrap;
 }
 
-.cx-right-dock-tab-close {
+.cx-right-dock-tab-close,
+.cx-right-dock-tab-hide {
   appearance: none;
   display: inline-flex;
   align-items: center;
@@ -234,12 +240,16 @@ svg.cx-right-dock-provider-icon {
 }
 
 .cx-right-dock-tab:hover .cx-right-dock-tab-close,
+.cx-right-dock-tab:hover .cx-right-dock-tab-hide,
 .cx-right-dock-tab[data-active="true"] .cx-right-dock-tab-close,
-.cx-right-dock-tab-close:focus-visible {
+.cx-right-dock-tab[data-active="true"] .cx-right-dock-tab-hide,
+.cx-right-dock-tab-close:focus-visible,
+.cx-right-dock-tab-hide:focus-visible {
   opacity: 0.72;
 }
 
-.cx-right-dock-tab-close:hover {
+.cx-right-dock-tab-close:hover,
+.cx-right-dock-tab-hide:hover {
   opacity: 1;
   background: var(
     --cx-hover,
@@ -591,6 +601,7 @@ svg.cx-right-dock-provider-icon {
   .cx-right-dock-resizer::before,
   .cx-right-dock-tab,
   .cx-right-dock-tab-close,
+  .cx-right-dock-tab-hide,
   .cx-right-dock-provider-option,
   .cx-right-dock-launcher-item {
     transition: none;

@@ -6,11 +6,14 @@ export type ConversationsUiPreferences = {
   readonly version: 1
   /** Whether the right-side turn timeline rail is rendered beside the conversation history. */
   readonly showSessionTimeline: boolean
+  /** Whether detachable right-dock tabs (e.g. remote browser) show the inline Hide icon button on the far right. */
+  readonly showRightDockHideButton: boolean
 }
 
 export const DEFAULT_CONVERSATIONS_UI_PREFERENCES: ConversationsUiPreferences = {
   version: 1,
   showSessionTimeline: true,
+  showRightDockHideButton: true,
 }
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem'>
@@ -29,9 +32,11 @@ export function normalizeConversationsUiPreferences(raw: unknown): Conversations
     return DEFAULT_CONVERSATIONS_UI_PREFERENCES
   }
   const showRaw = Reflect.get(raw, 'showSessionTimeline')
+  const hideBtnRaw = Reflect.get(raw, 'showRightDockHideButton')
   return {
     version: 1,
     showSessionTimeline: typeof showRaw === 'boolean' ? showRaw : true,
+    showRightDockHideButton: typeof hideBtnRaw === 'boolean' ? hideBtnRaw : true,
   }
 }
 
@@ -87,6 +92,14 @@ export function setShowSessionTimeline(
 ): ConversationsUiPreferences {
   if (prefs.showSessionTimeline === showSessionTimeline) return prefs
   return { ...prefs, version: 1, showSessionTimeline }
+}
+
+export function setShowRightDockHideButton(
+  prefs: ConversationsUiPreferences,
+  showRightDockHideButton: boolean,
+): ConversationsUiPreferences {
+  if (prefs.showRightDockHideButton === showRightDockHideButton) return prefs
+  return { ...prefs, version: 1, showRightDockHideButton }
 }
 
 export function resetConversationsUiPreferences(

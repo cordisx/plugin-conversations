@@ -110,6 +110,32 @@ export function RightDockCloseIcon({ className = 'cx-right-dock-tab-action-icon'
   )
 }
 
+export function RightDockHideIcon({ className = 'cx-right-dock-tab-action-icon' }: { readonly className?: string }) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M2.5 2.5L13.5 13.5'
+        stroke='currentColor'
+        strokeWidth='1.35'
+        strokeLinecap='round'
+      />
+      <path
+        d='M6.55 4.2C7.02 4.07 7.5 4 8 4C11.15 4 13.5 6.45 14.25 8C13.92 8.68 13.36 9.48 12.6 10.18M10.45 11.42C9.69 11.79 8.87 12 8 12C4.85 12 2.5 9.55 1.75 8C2.22 7.04 3.06 5.96 4.22 5.18'
+        stroke='currentColor'
+        strokeWidth='1.3'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+      <path
+        d='M6.65 6.65A1.9 1.9 0 0 0 9.35 9.35'
+        stroke='currentColor'
+        strokeWidth='1.3'
+        strokeLinecap='round'
+      />
+    </svg>
+  )
+}
+
 export function RightDockRenameIcon({ className = 'cx-right-dock-context-icon' }: { readonly className?: string }) {
   return (
     <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>

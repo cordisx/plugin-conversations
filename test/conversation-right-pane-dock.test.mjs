@@ -845,3 +845,95 @@ test('iconStack sanitizes URLs, caps at 4 layers, persists across reload, and re
   assert.ok(html.includes('title="MacBook Pro"'))
   assert.ok(html.includes('cx-right-dock-tab-icon'))
 })
+
+test('supportsDetachHide preserves provider hook and renders Hide button strictly to the right of Close button', () => {
+  const closeCalls = []
+  const registry = createConversationPaneRegistry({
+    initialProviders: [
+      {
+        type: 'browser-cdp',
+        title: '浏览器',
+        icon: 'globe',
+        supportsDetachHide: true,
+        onClosePane: (pane, mode) => {
+          closeCalls.push([pane.paneId, mode])
+        },
+        render: () => null,
+      },
+      {
+        type: SIDE_CONVERSATION_PANE_TYPE,
+        title: '侧边对话',
+        icon: 'host:chat',
+        render: () => null,
+      },
+    ],
+  })
+  const browserProvider = registry.get('browser-cdp')
+  const sideProvider = registry.get(SIDE_CONVERSATION_PANE_TYPE)
+  assert.equal(browserProvider?.supportsDetachHide, true)
+  assert.equal(typeof browserProvider?.onClosePane, 'function')
+  assert.equal(sideProvider?.supportsDetachHide, false)
+
+  const panes = [
+    {
+      paneId: 'p-browser',
+      type: 'browser-cdp',
+      title: 'GitHub',
+      scope: 'conversation',
+      conversationId: 'conv-1',
+      params: {},
+    },
+    {
+      paneId: 'p-side',
+      type: SIDE_CONVERSATION_PANE_TYPE,
+      title: '侧边对话',
+      scope: 'conversation',
+      conversationId: 'conv-1',
+      params: {},
+    },
+  ]
+  const providers = registry.list()
+  const html = renderToStaticMarkup(
+    React.createElement(ConversationPaneDock, {
+      t: tZh,
+      activeConversationId: 'conv-1',
+      narrow: false,
+      splitContainerRef: { current: null },
+      onSubmitReviewComment: async () => {},
+      controller: {
+        providers,
+        providerByType: new Map(providers.map(item => [item.type, item])),
+        state: {
+          open: true,
+          widthPx: 460,
+          panes,
+          activePaneIdByConversation: { 'conv-1': 'p-browser' },
+          activeGlobalPaneId: null,
+        },
+        visiblePanes: panes,
+        activePaneId: 'p-browser',
+        open: true,
+        widthPx: 460,
+        openProvider: () => undefined,
+        selectPane: () => {},
+        updatePane: () => {},
+        closePane: () => {},
+        togglePinPane: () => {},
+        setOpen: () => {},
+        toggleOpen: () => {},
+        setWidth: () => {},
+      },
+    }),
+  )
+  const closeIdx = html.indexOf('data-tab-action="close"')
+  const hideIdx = html.indexOf('data-tab-action="hide"')
+  assert.ok(closeIdx > 0 && hideIdx > closeIdx, 'Hide button must render strictly to the right of Close button')
+  assert.equal(html.match(/data-tab-action="hide"/gu)?.length, 1, 'Only supportsDetachHide tabs render Hide button')
+
+  browserProvider.onClosePane(panes[0], 'hide')
+  browserProvider.onClosePane(panes[0], 'close')
+  assert.deepEqual(closeCalls, [
+    ['p-browser', 'hide'],
+    ['p-browser', 'close'],
+  ])
+})

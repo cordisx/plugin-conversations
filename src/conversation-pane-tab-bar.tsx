@@ -23,9 +23,11 @@ import {
   RightDockCloseIcon,
   RightDockCloseOthersIcon,
   RightDockCloseRightIcon,
+  RightDockHideIcon,
   RightDockPinIcon,
   RightDockRenameIcon,
 } from './conversation-pane-runtime-context.js'
+import { useConversationsUiPreferences } from './conversations-ui-preferences.js'
 import { ComposerPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
 import { clampContextMenuPosition } from './message-ui-geometry.js'
@@ -43,12 +45,13 @@ export type ConversationPaneTabBarProps = {
   readonly controller: RightPaneDockController
 }
 
-const CONTEXT_MENU_ESTIMATED_WIDTH = 212
-const CONTEXT_MENU_ESTIMATED_HEIGHT = 172
+const CONTEXT_MENU_ESTIMATED_WIDTH = 228
+const CONTEXT_MENU_ESTIMATED_HEIGHT = 208
 const CONTEXT_SUBMENU_ESTIMATED_WIDTH = 188
 const SCROLL_STEP_PX = 180
 
 export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBarProps) {
+  const uiPrefs = useConversationsUiPreferences()
   const stripRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const renameInputRef = useRef<HTMLInputElement>(null)
@@ -275,6 +278,8 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
   const menuPane = contextMenu
     ? controller.visiblePanes.find(pane => pane.paneId === contextMenu.paneId)
     : undefined
+  const menuProvider = menuPane ? controller.providerByType.get(menuPane.type) : undefined
+  const menuSupportsDetachHide = Boolean(menuProvider?.supportsDetachHide)
   const menuPaneIndex = menuPane
     ? controller.visiblePanes.findIndex(pane => pane.paneId === menuPane.paneId)
     : -1
@@ -327,6 +332,8 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
             : controller.visiblePanes.map((pane, index) => {
               const isActive = pane.paneId === controller.activePaneId
               const provider = controller.providerByType.get(pane.type)
+              const supportsDetachHide = Boolean(provider?.supportsDetachHide)
+              const showHideButton = supportsDetachHide && uiPrefs.showRightDockHideButton
               const isRenaming = renamingPaneId === pane.paneId
               return (
                 <div
@@ -339,6 +346,7 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
                   data-scope={pane.scope}
                   data-pane-id={pane.paneId}
                   data-pane-type={pane.type}
+                  data-detachable={showHideButton ? 'true' : undefined}
                   data-dragging={draggingPaneId === pane.paneId ? 'true' : undefined}
                   data-drag-over={dragOverPaneId === pane.paneId ? 'true' : undefined}
                   data-provider-status={provider ? 'ready' : controller.awaitingProviders ? 'loading' : 'missing'}
@@ -409,12 +417,25 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
                   <button
                     type='button'
                     className='cx-right-dock-tab-close'
-                    aria-label={t('right.dock.tab.close')}
-                    title={t('right.dock.tab.close')}
-                    onClick={() => controller.closePane(pane.paneId)}
+                    data-tab-action='close'
+                    aria-label={supportsDetachHide ? t('right.dock.tab.close.real') : t('right.dock.tab.close')}
+                    title={supportsDetachHide ? t('right.dock.tab.close.real') : t('right.dock.tab.close')}
+                    onClick={() => controller.closePane(pane.paneId, 'close')}
                   >
                     <RightDockCloseIcon />
                   </button>
+                  {showHideButton && (
+                    <button
+                      type='button'
+                      className='cx-right-dock-tab-hide'
+                      data-tab-action='hide'
+                      aria-label={t('right.dock.tab.hide')}
+                      title={t('right.dock.tab.hide')}
+                      onClick={() => controller.closePane(pane.paneId, 'hide')}
+                    >
+                      <RightDockHideIcon />
+                    </button>
+                  )}
                 </div>
               )
             })}
@@ -582,6 +603,24 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
             <span className='cx-right-dock-context-label'>{t('right.dock.menu.rename')}</span>
           </button>
           <div className='cx-right-dock-context-divider' role='separator' />
+          {menuSupportsDetachHide && (
+            <button
+              type='button'
+              role='menuitem'
+              className='cx-right-dock-context-item'
+              data-tab-menu-action='hide'
+              onMouseEnter={() => setBatchSubmenuOpen(false)}
+              onClick={() => {
+                controller.closePane(menuPane.paneId, 'hide')
+                closeContextMenu()
+              }}
+            >
+              <span className='cx-right-dock-context-icon-wrap' aria-hidden='true'>
+                <RightDockHideIcon className='cx-right-dock-context-icon' />
+              </span>
+              <span className='cx-right-dock-context-label'>{t('right.dock.menu.hide')}</span>
+            </button>
+          )}
           <button
             type='button'
             role='menuitem'
@@ -589,14 +628,16 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
             data-tab-menu-action='close'
             onMouseEnter={() => setBatchSubmenuOpen(false)}
             onClick={() => {
-              controller.closePane(menuPane.paneId)
+              controller.closePane(menuPane.paneId, 'close')
               closeContextMenu()
             }}
           >
             <span className='cx-right-dock-context-icon-wrap' aria-hidden='true'>
               <RightDockCloseIcon className='cx-right-dock-context-icon' />
             </span>
-            <span className='cx-right-dock-context-label'>{t('right.dock.menu.close')}</span>
+            <span className='cx-right-dock-context-label'>
+              {menuSupportsDetachHide ? t('right.dock.menu.close.real') : t('right.dock.menu.close')}
+            </span>
           </button>
           <div
             className='cx-right-dock-context-submenu-wrap'
