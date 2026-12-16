@@ -23,9 +23,9 @@ registerHooks({
           export const Button = ({ children, ...rest }) => React.createElement('button', { type: 'button', ...rest }, children)
           export const Icon = ({ name, ...rest }) => React.createElement('span', { 'data-icon-name': name, ...rest })
           export const SearchField = ({ value, ...rest }) => React.createElement('input', { type: 'search', value, onChange: () => {}, ...rest })
-          export const Dialog = ({ open, title, description, children, actions }) => open
-            ? React.createElement('div', { role: 'dialog', 'aria-label': title },
-              React.createElement('h3', null, title),
+          export const Dialog = ({ open, title, description, width, children, actions }) => open
+            ? React.createElement('div', { role: 'dialog', 'data-width': width },
+              React.createElement('h2', null, title),
               description ? React.createElement('p', null, description) : null,
               children,
               React.createElement('div', null, actions),
@@ -184,7 +184,13 @@ test('resolveLinkedSideSessionsForAction and SideArchiveDialog support unified a
       onConfirmMainOnly: async () => {},
     }),
   )
-  assert.ok(archiveHtml.includes('统一归档（主对话 + 2 个侧边对话）'))
+  assert.ok(archiveHtml.includes('data-width="medium"'))
+  assert.ok(archiveHtml.includes('data-icon-name="host:archive"'))
+  assert.ok(archiveHtml.includes('data-icon-name="host:chat"'))
+  assert.ok(archiveHtml.includes('cx-side-archive-card'))
+  assert.ok(archiveHtml.includes('主对话'))
+  assert.ok(archiveHtml.includes('统一归档'))
+  assert.equal(archiveHtml.includes('统一归档（主对话 +'), false, 'Primary button must stay concise')
   assert.ok(archiveHtml.includes('仅归档主对话'))
   assert.ok(archiveHtml.includes('侧边追问：数据库端口'))
   assert.ok(archiveHtml.includes('侧边追问：发布计划'))
@@ -235,7 +241,10 @@ test('resolveLinkedSideSessionsForAction and SideArchiveDialog support unified a
       onConfirmMainOnly: async () => {},
     }),
   )
-  assert.ok(restoreHtml.includes('统一恢复（主对话 + 2 个侧边对话）'))
+  assert.ok(restoreHtml.includes('data-width="medium"'))
+  assert.ok(restoreHtml.includes('data-icon-name="host:restore"'))
+  assert.ok(restoreHtml.includes('统一恢复'))
+  assert.equal(restoreHtml.includes('统一恢复（主对话 +'), false, 'Primary button must stay concise')
   assert.ok(restoreHtml.includes('仅恢复主对话'))
 })
 
@@ -341,7 +350,7 @@ test('listLaunchTargets contract, group merging, URL normalization, and ultra-cl
   assert.equal(normalizeDirectUrlInput('localhost:3000/app'), 'http://localhost:3000/app')
   assert.equal(normalizeDirectUrlInput('搜索关键词'), undefined)
 
-  // SSR New Page: sticky search + compact quick actions + ZERO verbose junk copy
+  // SSR New Page: sticky search + grouped visual cards (zero lonely pill buttons, zero verbose junk copy)
   const html = renderToStaticMarkup(
     React.createElement(ConversationPaneNewPage, {
       t: tZh,
@@ -355,10 +364,18 @@ test('listLaunchTargets contract, group merging, URL normalization, and ultra-cl
   )
   assert.ok(html.includes('data-right-dock-new-page="true"'))
   assert.ok(html.includes('data-right-dock-new-search="true"'))
+  assert.ok(html.includes('data-target-group-id="group:conversation"'))
+  assert.ok(html.includes('data-target-group-id="provider:browser-cdp"'))
+  assert.ok(html.includes('data-target-group-id="provider:desktop-cua"'))
   assert.ok(html.includes('新建侧边对话'))
-  assert.ok(html.includes('已有对话'))
-  assert.ok(html.includes('浏览器'))
-  assert.ok(html.includes('桌面应用'))
+  assert.ok(html.includes('打开已有对话'))
+  assert.ok(html.includes('新建浏览器标签'))
+  assert.ok(html.includes('打开桌面应用'))
+  assert.equal(
+    html.includes('cx-right-dock-quick-pill'),
+    false,
+    'Must render grouped cards instead of bare pill buttons',
+  )
   assert.equal(html.includes('右侧多窗口工作区'), false, 'Must omit verbose workspace heading')
   assert.equal(html.includes('继承当前上下文'), false, 'Must omit verbose inherited-context copy')
   assert.equal(html.includes('通过 CDP 连接本机或远端 Chrome'), false, 'Must omit verbose provider descriptions')

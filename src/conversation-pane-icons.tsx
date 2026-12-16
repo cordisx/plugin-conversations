@@ -264,10 +264,11 @@ export function PaneProviderIcon({
   readonly paneType?: string
   readonly className?: string
 }) {
-  const key = (icon || paneType || '').toLowerCase()
-  if (key.startsWith('host:')) {
-    return <Icon name={icon as 'host:chat'} className={className} aria-hidden='true' />
+  const rawIcon = (icon || '').trim()
+  if (rawIcon.toLowerCase().startsWith('host:')) {
+    return <Icon name={rawIcon as 'host:chat'} className={className} aria-hidden='true' />
   }
+  const key = `${rawIcon} ${paneType || ''}`.toLowerCase()
   if (key.includes('browser') || key.includes('globe') || key.includes('web') || key.includes('cdp')) {
     return (
       <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>

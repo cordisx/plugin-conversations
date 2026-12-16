@@ -5,7 +5,7 @@ import type {
   ConversationPaneLaunchTargetGroup,
   ConversationPaneProvider,
 } from './conversation-pane-contract.js'
-import { PaneProviderIcon, RightDockChevronIcon } from './conversation-pane-icons.js'
+import { PaneProviderIcon, RightDockChevronIcon, RightDockPlusIcon } from './conversation-pane-icons.js'
 import type { Copy } from './locales.js'
 import './conversation-pane-new-page.css'
 
@@ -13,11 +13,46 @@ type GroupDragEvent = Parameters<NonNullable<ComponentProps<'section'>['onDragSt
 
 const SIDE_CONVERSATION_TYPE = 'side-conversation'
 const BROWSER_CDP_TYPE = 'browser-cdp'
+const DESKTOP_CUA_TYPE = 'desktop-cua'
+const MOBILE_ADB_TYPE = 'mobile-adb'
+const CONVERSATION_GROUP_ID = 'group:conversation'
 const GROUP_PREFS_STORAGE_KEY = 'cordisx.conversations.rightDock.newPageGroups.v1'
 
 type GroupLayoutPrefs = {
   readonly order: readonly string[]
   readonly collapsed: Readonly<Record<string, boolean>>
+}
+
+type NewPageGroupAction = {
+  readonly key: string
+  readonly label: string
+  readonly providerType: string
+  readonly onClick: () => void
+}
+
+type NewPageCard = {
+  readonly key: string
+  readonly title: string
+  readonly subtitle?: string
+  readonly paneType: string
+  readonly icon?: string
+  readonly thumbnailDataUrl?: string
+  readonly faviconUrl?: string
+  readonly accountAvatarUrl?: string
+  readonly accountInitials?: string
+  readonly searchText: string
+  readonly dataLaunchTargetId?: string
+  readonly dataLaunchPaneType?: string
+  readonly dataProviderType?: string
+  readonly dataQuickLaunch?: string
+  readonly onClick: () => void
+}
+
+type NewPageSection = {
+  readonly id: string
+  readonly title: string
+  readonly headerActions: readonly NewPageGroupAction[]
+  readonly cards: readonly NewPageCard[]
 }
 
 let cachedLaunchTargetGroups: readonly ConversationPaneLaunchTargetGroup[] = []
@@ -137,6 +172,41 @@ export function clearLaunchTargetCacheForTest(): void {
   cachedLaunchTargetGroups = []
 }
 
+function resolveProviderEmptyCardCopy(
+  provider: ConversationPaneProvider,
+  t: Copy,
+): { readonly title: string; readonly subtitle: string } {
+  if (provider.type === BROWSER_CDP_TYPE) {
+    return {
+      title: t('right.dock.new.card.browser.title'),
+      subtitle: t('right.dock.new.card.browser.sub'),
+    }
+  }
+  if (provider.type === DESKTOP_CUA_TYPE) {
+    return {
+      title: t('right.dock.new.card.desktop.title'),
+      subtitle: t('right.dock.new.card.desktop.sub'),
+    }
+  }
+  if (provider.type === MOBILE_ADB_TYPE) {
+    return {
+      title: t('right.dock.new.card.mobile.title'),
+      subtitle: t('right.dock.new.card.mobile.sub'),
+    }
+  }
+  return {
+    title: provider.title,
+    subtitle: provider.description?.trim() || t('right.dock.new.card.generic.sub'),
+  }
+}
+
+function resolveProviderHeaderActionLabel(provider: ConversationPaneProvider, t: Copy): string {
+  if (provider.type === BROWSER_CDP_TYPE) return t('right.dock.new.group.add.browser')
+  if (provider.type === DESKTOP_CUA_TYPE) return t('right.dock.new.group.add.desktop')
+  if (provider.type === MOBILE_ADB_TYPE) return t('right.dock.new.group.add.mobile')
+  return t('right.dock.new.group.add.generic')
+}
+
 type Props = {
   readonly t: Copy
   readonly locale?: 'zh-CN' | 'en'
@@ -179,6 +249,10 @@ export function ConversationPaneNewPage({
   const otherProviders = useMemo(
     () => providers.filter(provider => provider.type !== SIDE_CONVERSATION_TYPE),
     [providers],
+  )
+  const providerByType = useMemo(
+    () => new Map(otherProviders.map(provider => [provider.type, provider])),
+    [otherProviders],
   )
 
   useEffect(() => {
@@ -245,10 +319,118 @@ export function ConversationPaneNewPage({
     [updateGroupPrefs],
   )
 
-  const orderedGroups = useMemo(() => {
-    if (groupPrefs.order.length === 0) return groups
+  const sections = useMemo<readonly NewPageSection[]>(() => {
+    const out: NewPageSection[] = []
+
+    if (hasSideProvider) {
+      const sideTitle = t('right.dock.new.action.side')
+      const sideSub = t('right.dock.new.action.side.sub')
+      const existingTitle = t('right.dock.new.action.existing')
+      const existingSub = t('right.dock.new.action.existing.sub')
+      out.push({
+        id: CONVERSATION_GROUP_ID,
+        title: t('right.dock.new.group.conversation'),
+        headerActions: [],
+        cards: [
+          {
+            key: 'side-new',
+            title: sideTitle,
+            subtitle: sideSub,
+            paneType: SIDE_CONVERSATION_TYPE,
+            icon: 'host:chat',
+            searchText: `${sideTitle} ${sideSub} ${SIDE_CONVERSATION_TYPE}`.toLowerCase(),
+            dataProviderType: SIDE_CONVERSATION_TYPE,
+            onClick: () => onOpenProvider(SIDE_CONVERSATION_TYPE),
+          },
+          {
+            key: 'side-existing',
+            title: existingTitle,
+            subtitle: existingSub,
+            paneType: 'side-conversation-browse',
+            icon: 'chat',
+            searchText: `${existingTitle} ${existingSub} side-conversation-browse`.toLowerCase(),
+            dataQuickLaunch: 'side-conversation-browse',
+            onClick: onOpenSideBrowse,
+          },
+        ],
+      })
+    }
+
+    const livePaneTypes = new Set<string>()
+    for (const group of groups) {
+      const groupProviderTypes: string[] = []
+      const seenGroupTypes = new Set<string>()
+      const cards: NewPageCard[] = group.items.map(item => {
+        livePaneTypes.add(item.paneType)
+        if (!seenGroupTypes.has(item.paneType) && providerByType.has(item.paneType)) {
+          seenGroupTypes.add(item.paneType)
+          groupProviderTypes.push(item.paneType)
+        }
+        const providerTitle = providerByType.get(item.paneType)?.title ?? ''
+        return {
+          key: `${item.paneType}:${item.id}`,
+          title: item.title,
+          ...(item.subtitle ? { subtitle: item.subtitle } : {}),
+          paneType: item.paneType,
+          ...(item.icon ? { icon: item.icon } : {}),
+          ...(item.thumbnailDataUrl ? { thumbnailDataUrl: item.thumbnailDataUrl } : {}),
+          ...(item.faviconUrl ? { faviconUrl: item.faviconUrl } : {}),
+          ...(item.accountAvatarUrl ? { accountAvatarUrl: item.accountAvatarUrl } : {}),
+          ...(item.accountInitials ? { accountInitials: item.accountInitials } : {}),
+          searchText: `${item.title} ${item.subtitle ?? ''} ${item.paneType} ${providerTitle}`.toLowerCase(),
+          dataLaunchTargetId: item.id,
+          dataLaunchPaneType: item.paneType,
+          onClick: () => onOpenLaunchTarget(item),
+        }
+      })
+
+      const headerActions: NewPageGroupAction[] = groupProviderTypes.map(type => {
+        const provider = providerByType.get(type)!
+        return {
+          key: `${group.id}:add:${type}`,
+          label: resolveProviderHeaderActionLabel(provider, t),
+          providerType: type,
+          onClick: () => onOpenProvider(type),
+        }
+      })
+
+      out.push({
+        id: group.id,
+        title: group.title,
+        headerActions,
+        cards,
+      })
+    }
+
+    for (const provider of otherProviders) {
+      if (livePaneTypes.has(provider.type)) continue
+      const copy = resolveProviderEmptyCardCopy(provider, t)
+      out.push({
+        id: `provider:${provider.type}`,
+        title: provider.title,
+        headerActions: [],
+        cards: [
+          {
+            key: `provider-card:${provider.type}`,
+            title: copy.title,
+            subtitle: copy.subtitle,
+            paneType: provider.type,
+            icon: provider.icon,
+            searchText: `${provider.title} ${copy.title} ${copy.subtitle} ${provider.type}`.toLowerCase(),
+            dataProviderType: provider.type,
+            onClick: () => onOpenProvider(provider.type),
+          },
+        ],
+      })
+    }
+
+    return out
+  }, [hasSideProvider, groups, otherProviders, providerByType, onOpenProvider, onOpenSideBrowse, onOpenLaunchTarget, t])
+
+  const orderedSections = useMemo(() => {
+    if (groupPrefs.order.length === 0) return sections
     const rank = new Map(groupPrefs.order.map((id, idx) => [id, idx]))
-    return [...groups].sort((a, b) => {
+    return [...sections].sort((a, b) => {
       const ra = rank.get(a.id)
       const rb = rank.get(b.id)
       if (ra !== undefined && rb !== undefined) return ra - rb
@@ -256,77 +438,24 @@ export function ConversationPaneNewPage({
       if (rb !== undefined) return 1
       return 0
     })
-  }, [groups, groupPrefs.order])
+  }, [sections, groupPrefs.order])
 
   const normalizedQuery = query.trim().toLowerCase()
 
-  const filteredQuickActions = useMemo(() => {
-    const items: Array<{
-      readonly key: string
-      readonly label: string
-      readonly icon: string
-      readonly paneType: string
-      readonly dataProviderType?: string
-      readonly dataQuickLaunch?: string
-      readonly onClick: () => void
-    }> = []
-
-    if (hasSideProvider) {
-      items.push({
-        key: 'side-new',
-        label: t('right.dock.new.action.side'),
-        icon: 'host:chat',
-        paneType: SIDE_CONVERSATION_TYPE,
-        dataProviderType: SIDE_CONVERSATION_TYPE,
-        onClick: () => onOpenProvider(SIDE_CONVERSATION_TYPE),
-      })
-      items.push({
-        key: 'side-existing',
-        label: t('right.dock.new.action.existing'),
-        icon: 'chat',
-        paneType: 'side-conversation-browse',
-        dataQuickLaunch: 'side-conversation-browse',
-        onClick: onOpenSideBrowse,
-      })
-    }
-
-    for (const provider of otherProviders) {
-      items.push({
-        key: `provider:${provider.type}`,
-        label: provider.title,
-        icon: provider.icon,
-        paneType: provider.type,
-        dataProviderType: provider.type,
-        onClick: () => onOpenProvider(provider.type),
-      })
-    }
-
-    if (!normalizedQuery) return items
-    return items.filter(
-      item =>
-        item.label.toLowerCase().includes(normalizedQuery)
-        || item.paneType.toLowerCase().includes(normalizedQuery),
-    )
-  }, [hasSideProvider, otherProviders, normalizedQuery, onOpenProvider, onOpenSideBrowse, t])
-
-  const filteredGroups = useMemo(() => {
-    if (!normalizedQuery) return orderedGroups
-    const out: ConversationPaneLaunchTargetGroup[] = []
-    for (const group of orderedGroups) {
-      const groupMatched = group.title.toLowerCase().includes(normalizedQuery)
-      const items = groupMatched
-        ? group.items
-        : group.items.filter(item =>
-          item.title.toLowerCase().includes(normalizedQuery)
-          || (item.subtitle ?? '').toLowerCase().includes(normalizedQuery)
-          || item.paneType.toLowerCase().includes(normalizedQuery)
-        )
-      if (items.length > 0) {
-        out.push({ ...group, items })
+  const filteredSections = useMemo(() => {
+    if (!normalizedQuery) return orderedSections
+    const out: NewPageSection[] = []
+    for (const section of orderedSections) {
+      const groupMatched = section.title.toLowerCase().includes(normalizedQuery)
+      const cards = groupMatched
+        ? section.cards
+        : section.cards.filter(card => card.searchText.includes(normalizedQuery))
+      if (cards.length > 0) {
+        out.push({ ...section, cards })
       }
     }
     return out
-  }, [orderedGroups, normalizedQuery])
+  }, [orderedSections, normalizedQuery])
 
   const directUrlCandidate = hasBrowserProvider && onOpenUrl ? normalizeDirectUrlInput(query) : undefined
 
@@ -339,7 +468,7 @@ export function ConversationPaneNewPage({
     }
   }
 
-  const orderedGroupIds = orderedGroups.map(g => g.id)
+  const orderedGroupIds = orderedSections.map(section => section.id)
 
   return (
     <div className='cx-right-dock-new-page' data-right-dock-new-page='true'>
@@ -358,51 +487,26 @@ export function ConversationPaneNewPage({
 
       <div className='cx-right-dock-new-scroll'>
         <div className='cx-right-dock-new-inner'>
-          {filteredQuickActions.length > 0 && (
-            <div className='cx-right-dock-quick-row' data-right-dock-quick-actions='true'>
-              {filteredQuickActions.map(action => (
-                <button
-                  key={action.key}
-                  type='button'
-                  className='cx-right-dock-quick-pill'
-                  data-provider-type={action.dataProviderType}
-                  data-launcher-type={action.dataProviderType}
-                  data-quick-launch={action.dataQuickLaunch}
-                  onClick={action.onClick}
-                >
-                  <span className='cx-right-dock-quick-icon' aria-hidden='true'>
-                    <PaneProviderIcon
-                      icon={action.icon}
-                      paneType={action.paneType}
-                      className='cx-right-dock-quick-svg'
-                    />
-                  </span>
-                  <span className='cx-right-dock-quick-label'>{action.label}</span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {filteredGroups.length > 0 && (
+          {filteredSections.length > 0 && (
             <div className='cx-right-dock-target-groups' data-right-dock-target-groups='true'>
-              {filteredGroups.map(group => {
-                const isCollapsed = !normalizedQuery && Boolean(groupPrefs.collapsed[group.id])
+              {filteredSections.map(section => {
+                const isCollapsed = !normalizedQuery && Boolean(groupPrefs.collapsed[section.id])
                 const onDragStart = (event: GroupDragEvent) => {
-                  setDraggingGroupId(group.id)
+                  setDraggingGroupId(section.id)
                   try {
                     event.dataTransfer.effectAllowed = 'move'
-                    event.dataTransfer.setData('text/plain', group.id)
+                    event.dataTransfer.setData('text/plain', section.id)
                   } catch {
                     /* Ignore synthetic DataTransfer restrictions. */
                   }
                 }
                 const onDragOver = (event: GroupDragEvent) => {
-                  if (!draggingGroupId || draggingGroupId === group.id) {
+                  if (!draggingGroupId || draggingGroupId === section.id) {
                     return
                   }
                   event.preventDefault()
-                  if (dragOverGroupId !== group.id) {
-                    setDragOverGroupId(group.id)
+                  if (dragOverGroupId !== section.id) {
+                    setDragOverGroupId(section.id)
                   }
                 }
                 const onDrop = (event: GroupDragEvent) => {
@@ -410,8 +514,8 @@ export function ConversationPaneNewPage({
                   const sourceId = draggingGroupId || event.dataTransfer?.getData('text/plain')
                   setDraggingGroupId(null)
                   setDragOverGroupId(null)
-                  if (sourceId && sourceId !== group.id) {
-                    reorderGroups(sourceId, group.id, orderedGroupIds)
+                  if (sourceId && sourceId !== section.id) {
+                    reorderGroups(sourceId, section.id, orderedGroupIds)
                   }
                 }
                 const onDragEnd = () => {
@@ -421,51 +525,73 @@ export function ConversationPaneNewPage({
 
                 return (
                   <section
-                    key={group.id}
+                    key={section.id}
                     className='cx-right-dock-target-group'
-                    data-target-group-id={group.id}
+                    data-target-group-id={section.id}
                     data-collapsed={isCollapsed ? 'true' : undefined}
-                    data-drag-over={dragOverGroupId === group.id ? 'true' : undefined}
+                    data-drag-over={dragOverGroupId === section.id ? 'true' : undefined}
                     draggable
                     onDragStart={onDragStart}
                     onDragOver={onDragOver}
                     onDrop={onDrop}
                     onDragEnd={onDragEnd}
                   >
-                    <button
-                      type='button'
-                      className='cx-right-dock-target-group-head'
-                      aria-expanded={!isCollapsed}
-                      onClick={() => toggleGroupCollapsed(group.id)}
-                    >
-                      <RightDockChevronIcon
-                        direction={isCollapsed ? 'right' : 'down'}
-                        className='cx-right-dock-target-group-chevron'
-                      />
-                      <span className='cx-right-dock-target-group-title'>{group.title}</span>
-                    </button>
+                    <div className='cx-right-dock-target-group-bar'>
+                      <button
+                        type='button'
+                        className='cx-right-dock-target-group-head'
+                        aria-expanded={!isCollapsed}
+                        onClick={() => toggleGroupCollapsed(section.id)}
+                      >
+                        <RightDockChevronIcon
+                          direction={isCollapsed ? 'right' : 'down'}
+                          className='cx-right-dock-target-group-chevron'
+                        />
+                        <span className='cx-right-dock-target-group-title'>{section.title}</span>
+                      </button>
+                      {section.headerActions.length > 0 && (
+                        <div className='cx-right-dock-target-group-actions'>
+                          {section.headerActions.map(action => (
+                            <button
+                              key={action.key}
+                              type='button'
+                              className='cx-right-dock-group-action'
+                              data-provider-type={action.providerType}
+                              data-launcher-type={action.providerType}
+                              onClick={action.onClick}
+                            >
+                              <RightDockPlusIcon className='cx-right-dock-group-action-icon' />
+                              <span>{action.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                     {!isCollapsed && (
                       <div className='cx-right-dock-target-grid'>
-                        {group.items.map(item => {
-                          const hasThumb = isSafeImageSrc(item.thumbnailDataUrl)
-                          const hasFavicon = isSafeImageSrc(item.faviconUrl)
-                          const hasAvatarImg = isSafeImageSrc(item.accountAvatarUrl)
-                          const initials = item.accountInitials?.trim().slice(0, 2).toUpperCase()
+                        {section.cards.map(card => {
+                          const hasThumb = isSafeImageSrc(card.thumbnailDataUrl)
+                          const hasFavicon = isSafeImageSrc(card.faviconUrl)
+                          const hasAvatarImg = isSafeImageSrc(card.accountAvatarUrl)
+                          const initials = card.accountInitials?.trim().slice(0, 2).toUpperCase()
                           const showAvatar = hasAvatarImg || Boolean(initials)
                           return (
                             <button
-                              key={`${item.paneType}:${item.id}`}
+                              key={card.key}
                               type='button'
                               className='cx-right-dock-target-card'
-                              data-launch-target-id={item.id}
-                              data-launch-pane-type={item.paneType}
-                              onClick={() => onOpenLaunchTarget(item)}
+                              data-launch-target-id={card.dataLaunchTargetId}
+                              data-launch-pane-type={card.dataLaunchPaneType}
+                              data-provider-type={card.dataProviderType}
+                              data-launcher-type={card.dataProviderType}
+                              data-quick-launch={card.dataQuickLaunch}
+                              onClick={card.onClick}
                             >
                               <span className='cx-right-dock-target-thumb' aria-hidden='true'>
                                 {hasThumb
                                   ? (
                                     <img
-                                      src={item.thumbnailDataUrl}
+                                      src={card.thumbnailDataUrl}
                                       alt=''
                                       className='cx-right-dock-target-thumb-img'
                                       loading='lazy'
@@ -474,7 +600,7 @@ export function ConversationPaneNewPage({
                                   : hasFavicon
                                   ? (
                                     <img
-                                      src={item.faviconUrl}
+                                      src={card.faviconUrl}
                                       alt=''
                                       className='cx-right-dock-target-favicon'
                                       loading='lazy'
@@ -482,16 +608,16 @@ export function ConversationPaneNewPage({
                                   )
                                   : (
                                     <PaneProviderIcon
-                                      icon={item.icon}
-                                      paneType={item.paneType}
+                                      icon={card.icon}
+                                      paneType={card.paneType}
                                       className='cx-right-dock-target-fallback-icon'
                                     />
                                   )}
                               </span>
                               <span className='cx-right-dock-target-meta'>
-                                <span className='cx-right-dock-target-title'>{item.title}</span>
-                                {item.subtitle && (
-                                  <span className='cx-right-dock-target-subtitle'>{item.subtitle}</span>
+                                <span className='cx-right-dock-target-title'>{card.title}</span>
+                                {card.subtitle && (
+                                  <span className='cx-right-dock-target-subtitle'>{card.subtitle}</span>
                                 )}
                               </span>
                               {showAvatar && (
@@ -499,7 +625,7 @@ export function ConversationPaneNewPage({
                                   {hasAvatarImg
                                     ? (
                                       <img
-                                        src={item.accountAvatarUrl}
+                                        src={card.accountAvatarUrl}
                                         alt=''
                                         className='cx-right-dock-target-avatar-img'
                                       />
@@ -518,7 +644,7 @@ export function ConversationPaneNewPage({
             </div>
           )}
 
-          {normalizedQuery && filteredQuickActions.length === 0 && filteredGroups.length === 0 && (
+          {normalizedQuery && filteredSections.length === 0 && (
             <div className='cx-right-dock-new-empty'>{t('right.dock.new.empty.search')}</div>
           )}
         </div>

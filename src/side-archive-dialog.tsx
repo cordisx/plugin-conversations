@@ -6,12 +6,12 @@ import type { OrganizationState } from './organization.js'
 import { resolveSessionDisplayTitle } from './prefix.js'
 import { key } from './session.js'
 
-const { Button } = cordisxUi
+const { Button, Icon } = cordisxUi
 
 type HostDialogComponent = ComponentType<{
   readonly open: boolean
-  readonly title: string
-  readonly description?: string
+  readonly title: ReactNode
+  readonly description?: ReactNode
   readonly tone?: 'neutral' | 'danger'
   readonly width?: 'small' | 'medium'
   readonly children?: ReactNode
@@ -22,6 +22,20 @@ type HostDialogComponent = ComponentType<{
 function resolveHostDialog(): HostDialogComponent | undefined {
   const candidate = Reflect.get(cordisxUi, 'Dialog')
   return typeof candidate === 'function' ? candidate as HostDialogComponent : undefined
+}
+
+function SideBranchIcon() {
+  return (
+    <svg className='cx-side-archive-row-icon' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M4 3.25V8.5C4 9.6 4.9 10.5 6 10.5H12M9.5 8L12 10.5L9.5 13'
+        stroke='currentColor'
+        strokeWidth='1.35'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
 }
 
 export type PendingSideArchiveState = {
@@ -57,15 +71,22 @@ export function SideArchiveDialog({
   if (!pending) return null
 
   const disabled = busy || submitting
-  const count = pending.linkedSessions.length
   const isArchive = pending.action === 'archive'
+  const actionIcon = isArchive ? 'host:archive' : 'host:restore'
 
-  const title = isArchive ? t('side.archive.title') : t('side.restore.title')
+  const titleText = isArchive ? t('side.archive.title') : t('side.restore.title')
   const description = isArchive ? t('side.archive.description') : t('side.restore.description')
-  const primaryLabel = isArchive
-    ? `${t('side.archive.confirm.all')}（主对话 + ${count} 个侧边对话）`
-    : `${t('side.restore.confirm.all')}（主对话 + ${count} 个侧边对话）`
+  const primaryLabel = isArchive ? t('side.archive.confirm.all') : t('side.restore.confirm.all')
   const mainOnlyLabel = isArchive ? t('side.archive.confirm.main') : t('side.restore.confirm.main')
+
+  const titleNode = (
+    <span className='cx-side-archive-title'>
+      <span className='cx-side-archive-title-icon' aria-hidden='true'>
+        <Icon name={actionIcon} className='cx-side-archive-title-svg' />
+      </span>
+      <span className='cx-side-archive-title-text'>{titleText}</span>
+    </span>
+  )
 
   const runAction = async (fn: (state: PendingSideArchiveState) => Promise<void>) => {
     if (disabled) return
@@ -97,7 +118,10 @@ export function SideArchiveDialog({
         data-side-archive-action='all'
         onClick={() => void runAction(onConfirmAll)}
       >
-        {primaryLabel}
+        <span className='cx-side-archive-btn-content'>
+          <Icon name={actionIcon} className='cx-side-archive-btn-icon' aria-hidden='true' />
+          <span>{primaryLabel}</span>
+        </span>
       </Button>
     </>
   )
@@ -109,16 +133,23 @@ export function SideArchiveDialog({
 
   const body = (
     <div className='cx-side-archive-body' data-side-archive-dialog={pending.action}>
-      <p className='cx-delete-confirm-target'>
-        <strong>{resolveTitle(pending.parent)}</strong>
-      </p>
-      <ul className='cx-side-archive-list'>
+      <div className='cx-side-archive-card' role='list'>
+        <div className='cx-side-archive-row' data-role='parent' role='listitem'>
+          <span className='cx-side-archive-row-icon-wrap' aria-hidden='true'>
+            <Icon name='host:chat' className='cx-side-archive-row-icon' />
+          </span>
+          <span className='cx-side-archive-row-title'>{resolveTitle(pending.parent)}</span>
+          <span className='cx-side-archive-role-tag'>{t('side.archive.role.main')}</span>
+        </div>
         {pending.linkedSessions.map(session => (
-          <li key={key(session.ref)} className='cx-side-archive-item'>
-            <span>{resolveTitle(session)}</span>
-          </li>
+          <div key={key(session.ref)} className='cx-side-archive-row' data-role='side' role='listitem'>
+            <span className='cx-side-archive-row-icon-wrap' aria-hidden='true'>
+              <SideBranchIcon />
+            </span>
+            <span className='cx-side-archive-row-title'>{resolveTitle(session)}</span>
+          </div>
         ))}
-      </ul>
+      </div>
     </div>
   )
 
@@ -128,8 +159,8 @@ export function SideArchiveDialog({
       <HostDialog
         open
         tone='neutral'
-        width='small'
-        title={title}
+        width='medium'
+        title={titleNode}
         description={description}
         actions={actions}
         onClose={() => {
@@ -146,13 +177,15 @@ export function SideArchiveDialog({
       className='cx-fallback-dialog-backdrop'
       role='dialog'
       aria-modal='true'
-      aria-label={title}
+      aria-label={titleText}
     >
-      <div className='cx-fallback-dialog'>
-        <h3 className='cx-pane-title'>{title}</h3>
-        <p className='cx-menu-section-hint'>{description}</p>
-        {body}
-        <div className='cx-queued-actions'>{actions}</div>
+      <div className='cx-fallback-dialog cx-side-archive-fallback'>
+        <div className='cx-side-archive-fallback-header'>
+          <h2 className='cx-side-archive-fallback-title'>{titleNode}</h2>
+          <p className='cx-side-archive-fallback-desc'>{description}</p>
+        </div>
+        <div className='cx-side-archive-fallback-body'>{body}</div>
+        <div className='cx-side-archive-fallback-actions'>{actions}</div>
       </div>
     </div>
   )

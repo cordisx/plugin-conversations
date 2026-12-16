@@ -411,28 +411,174 @@
   box-shadow: 0 18px 54px var(--cx-shadow, rgb(0 0 0 / 36%));
 }
 
+.cx-side-archive-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cx-side-archive-title-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--cx-hover, color-mix(in srgb, currentColor 7%, transparent));
+  color: var(--cx-text, inherit);
+  flex-shrink: 0;
+}
+
+.cx-side-archive-title-svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+
+.cx-side-archive-title-text {
+  min-width: 0;
+}
+
 .cx-side-archive-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
-.cx-side-archive-list {
-  margin: 0;
-  padding: 6px 10px 6px 24px;
-  border-radius: 8px;
-  border: 1px solid
-    var(--cx-border, color-mix(in srgb, currentColor 12%, transparent));
-  background: var(--cx-hover, color-mix(in srgb, currentColor 4%, transparent));
-  max-height: 180px;
-  overflow-y: auto;
+.cx-side-archive-card {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 12%, transparent));
+  border-radius: var(--cx-action-radius, 8px);
+  background: var(
+    --cx-surface,
+    color-mix(in srgb, currentColor 2.5%, transparent)
+  );
+  overflow: hidden;
+  max-height: 220px;
+  overflow-y: auto;
 }
 
-.cx-side-archive-item {
-  font-size: 12.5px;
+.cx-side-archive-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  font-size: 13px;
   line-height: 1.4;
   color: var(--cx-text, inherit);
+}
+
+.cx-side-archive-row + .cx-side-archive-row {
+  border-top: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 9%, transparent));
+}
+
+.cx-side-archive-row[data-role="parent"] {
+  background: var(
+    --cx-hover,
+    color-mix(in srgb, currentColor 3.5%, transparent)
+  );
+  font-weight: 600;
+}
+
+.cx-side-archive-row[data-role="side"] {
+  padding-inline-start: 28px;
+  font-size: 12.5px;
+}
+
+.cx-side-archive-row-icon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  color: var(--cx-muted, color-mix(in srgb, currentColor 62%, transparent));
+  flex-shrink: 0;
+}
+
+.cx-side-archive-row-icon {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.cx-side-archive-row-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-side-archive-role-tag {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 12%, transparent));
+  background: var(--cx-surface-raised, transparent);
+  color: var(--cx-muted, color-mix(in srgb, currentColor 68%, transparent));
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.cx-side-archive-btn-content {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cx-side-archive-btn-icon {
+  width: 14px;
+  height: 14px;
+  display: block;
+  flex-shrink: 0;
+}
+
+.cx-fallback-dialog.cx-side-archive-fallback {
+  width: min(520px, calc(100vw - 32px));
+  padding: 0;
+  gap: 0;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.cx-side-archive-fallback-header {
+  padding: 18px 18px 12px;
+}
+
+.cx-side-archive-fallback-title {
+  margin: 0;
+  color: var(--cx-text, inherit);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.cx-side-archive-fallback-desc {
+  margin: 8px 0 0;
+  color: var(--cx-muted, color-mix(in srgb, currentColor 64%, transparent));
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.cx-side-archive-fallback-body {
+  padding: 4px 18px 18px;
+}
+
+.cx-side-archive-fallback-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px 18px;
+  border-top: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 12%, transparent));
+  background: var(--cx-surface-raised, var(--cx-surface, Canvas));
 }

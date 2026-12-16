@@ -45,14 +45,22 @@ export const EmptyState = ({ title, action }) => (
   <div className='cx-empty-card'><p className='cx-empty-text'>{title}</p>{action}</div>
 )
 export const LoadingState = ({ label }) => <div className='cx-shim-loading'>{label ?? 'Loading…'}</div>
-export const SearchField = ({ value, onChange, className, ...rest }) => (
-  <input
-    type='search'
-    className={['cx-shim-search', className].filter(Boolean).join(' ')}
-    value={value ?? ''}
-    onChange={e => onChange?.(e.target.value)}
-    {...rest}
-  />
+export const SearchField = ({ value, onChange, className, placeholder, 'aria-label': ariaLabel, ...rest }) => (
+  <span className={['cxh-search-field', className].filter(Boolean).join(' ')} {...rest}>
+    <span className='cxh-search-icon' aria-hidden='true'>
+      <svg viewBox='0 0 16 16' fill='none'>
+        <circle cx='7.25' cy='7.25' r='4.5' stroke='currentColor' strokeWidth='1.35' />
+        <path d='M10.75 10.75L13.5 13.5' stroke='currentColor' strokeWidth='1.35' strokeLinecap='round' />
+      </svg>
+    </span>
+    <input
+      type='search'
+      aria-label={ariaLabel}
+      placeholder={placeholder}
+      value={value ?? ''}
+      onChange={e => onChange?.(e.target.value)}
+    />
+  </span>
 )
 export const MarkdownViewer = ({ source }) => <div className='cx-shim-md'>{String(source ?? '')}</div>
 export const StatusBadge = ({ children, label, className, ...rest }) => (
@@ -81,14 +89,16 @@ export const MarkdownEditor = React.forwardRef(function MarkdownEditor(
     />
   )
 })
-export const Dialog = ({ open, title, description, children, actions, onClose }) => open
+export const Dialog = ({ open, title, description, width = 'small', tone = 'neutral', children, actions, onClose }) => open
   ? (
-    <div className='cx-fallback-dialog-backdrop' role='dialog' aria-modal='true' aria-label={title} onClick={e => { if (e.target === e.currentTarget) onClose?.('backdrop') }}>
-      <div className='cx-fallback-dialog'>
-        <h3 className='cx-pane-title'>{title}</h3>
-        {description && <p className='cx-menu-section-hint'>{description}</p>}
-        {children}
-        <div className='cx-queued-actions'>{actions}</div>
+    <div className='cxhd-backdrop' onClick={e => { if (e.target === e.currentTarget) onClose?.('backdrop') }}>
+      <div className='cxhd-dialog' data-width={width} data-tone={tone} role='dialog' aria-modal='true'>
+        <div className='cxhd-header'>
+          <h2 className='cxhd-title'>{title}</h2>
+          {description && <p className='cxhd-description'>{description}</p>}
+        </div>
+        {children !== undefined && <div className='cxhd-body'>{children}</div>}
+        {actions !== undefined && <div className='cxhd-actions'>{actions}</div>}
       </div>
     </div>
   )
@@ -110,13 +120,18 @@ export const Popover = ({ open, onOpenChange, trigger, content, role, 'aria-labe
     </div>
   )
 }
+const ICON_PATHS = {
+  create: 'M8 3.25V12.75M3.25 8H12.75',
+  'host:back': 'M10 3.5L5.5 8L10 12.5',
+  'host:archive': 'M2 2.75H14V5.75H2ZM3.25 5.75V12.5C3.25 13.05 3.7 13.5 4.25 13.5H11.75C12.3 13.5 12.75 13.05 12.75 12.5V5.75M6.5 8.5H9.5',
+  'host:restore': 'M3.25 6.5A5.25 5.25 0 1 1 4.2 11.25M3.25 3.25V6.75H6.75',
+  'host:chat': 'M2.5 4.25C2.5 3.28 3.28 2.5 4.25 2.5H11.75C12.72 2.5 13.5 3.28 13.5 4.25V9.5C13.5 10.47 12.72 11.25 11.75 11.25H6.5L3.5 13.5V11.25H4.25C3.28 11.25 2.5 10.47 2.5 9.5V4.25Z',
+}
 export const Icon = ({ name, className, ...rest }) => (
   <span className={['cxr-ui-icon', className].filter(Boolean).join(' ')} data-icon-name={name} {...rest}>
     <svg viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-      {name === 'create'
-        ? <path d='M8 3.25V12.75M3.25 8H12.75' stroke='currentColor' strokeWidth='1.45' strokeLinecap='round' />
-        : name === 'host:back'
-        ? <path d='M10 3.5L5.5 8L10 12.5' stroke='currentColor' strokeWidth='1.45' strokeLinecap='round' strokeLinejoin='round' />
+      {ICON_PATHS[name]
+        ? <path d={ICON_PATHS[name]} stroke='currentColor' strokeWidth='1.35' strokeLinecap='round' strokeLinejoin='round' />
         : <rect x='2.5' y='3' width='11' height='10' rx='2' stroke='currentColor' strokeWidth='1.35' />}
     </svg>
   </span>
@@ -177,7 +192,7 @@ registerConversationPaneProvider({
   order: 20,
   supportsDetachHide: true,
   canDetachHide: pane => Boolean(pane.params?.targetId),
-  listLaunchTargets: async () => [
+  listLaunchTargets: async () => window.__EMPTY_LAUNCH_TARGETS__ ? [] : [
     {
       id: 'local',
       title: '本机 · MacBook Pro',
@@ -220,7 +235,7 @@ registerConversationPaneProvider({
   order: 30,
   supportsDetachHide: true,
   canDetachHide: pane => Boolean(pane.params?.windowId),
-  listLaunchTargets: async () => [
+  listLaunchTargets: async () => window.__EMPTY_LAUNCH_TARGETS__ ? [] : [
     {
       id: 'local',
       title: '本机 · MacBook Pro',
@@ -250,7 +265,7 @@ registerConversationPaneProvider({
   order: 40,
   supportsDetachHide: true,
   canDetachHide: pane => Boolean(pane.params?.serial),
-  listLaunchTargets: async () => [
+  listLaunchTargets: async () => window.__EMPTY_LAUNCH_TARGETS__ ? [] : [
     {
       id: 'android-pixel-9',
       title: 'Pixel 9 Pro',
@@ -564,11 +579,27 @@ createRoot(document.getElementById('root')).render(<App />)
         background: #141518;
         color: #f3f4f6;
       }
-      .cx-shim-btn { appearance: none; border: 1px solid var(--cx-border); border-radius: 8px; background: var(--cx-surface-raised); color: var(--cx-text); padding: 6px 12px; font: inherit; font-size: 12.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
-      .cx-shim-btn-primary { background: var(--cx-primary); color: var(--cx-surface); border-color: transparent; }
+      .cx-shim-btn { appearance: none; min-height: 34px; border: 1px solid var(--cx-border); border-radius: 8px; background: var(--cx-surface-raised); color: var(--cx-text); padding: 6px 13px; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box; }
+      .cx-shim-btn-primary { background: var(--cx-primary); color: var(--cx-surface); border-color: transparent; font-weight: 600; }
       .cx-shim-btn-ghost { background: transparent; border-color: transparent; }
-      .cx-shim-btn-icon { width: 32px; height: 32px; padding: 0; justify-content: center; }
-      .cx-shim-search { width: 100%; height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--cx-border); background: var(--cx-surface-raised); color: var(--cx-text); font: inherit; font-size: 13px; box-sizing: border-box; }
+      .cx-shim-btn-icon { width: 32px; min-height: 32px; height: 32px; padding: 0; justify-content: center; }
+      .cxr-ui-icon { display: inline-flex; align-items: center; justify-content: center; }
+      .cxr-ui-icon svg { width: 100%; height: 100%; display: block; }
+      .cxh-search-field { display: flex; width: 100%; min-width: 0; height: 36px; flex: none; align-items: center; color: var(--cx-text); font: 13px/1.45 inherit; border: 1px solid transparent; border-radius: 9px; background: transparent; gap: 8px; padding: 0 8px; }
+      .cxh-search-icon { display: grid; width: 16px; height: 16px; flex: none; place-items: center; color: var(--cx-muted); }
+      .cxh-search-icon svg { width: 16px; height: 16px; display: block; }
+      .cxh-search-field input { width: 100%; min-width: 0; height: 100%; flex: 1; appearance: none; border: 0; outline: 0; padding: 0; background: transparent; color: inherit; font: inherit; }
+      .cxh-search-field input::placeholder { color: var(--cx-muted); }
+      .cxhd-backdrop,.cxhd-backdrop *,.cxhd-backdrop *::before,.cxhd-backdrop *::after{box-sizing:border-box}
+      .cxhd-backdrop{position:fixed;z-index:2147483605;inset:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);place-items:center;padding:16px;overflow:hidden;background:rgb(0 0 0 / 46%)}
+      .cxhd-dialog{display:flex;flex-direction:column;width:min(460px,100%,calc(100vw - 32px));max-width:100%;min-width:0;min-height:0;max-height:min(680px,100%,calc(100vh - 32px));overflow:hidden;border:1px solid var(--cx-border);border-radius:10px;padding:0;background:var(--cx-surface-raised,var(--cx-surface));color:var(--cx-text);box-shadow:0 18px 54px rgb(0 0 0 / 36%);outline:0}
+      .cxhd-dialog[data-width="small"]{width:min(380px,100%,calc(100vw - 32px))}
+      .cxhd-dialog[data-width="medium"]{width:min(520px,100%,calc(100vw - 32px))}
+      .cxhd-header{flex:none;padding:18px 18px 12px}
+      .cxhd-title{margin:0;color:var(--cx-text);font:inherit;font-size:16px;font-weight:650;line-height:1.35}
+      .cxhd-description{margin:8px 0 0;color:var(--cx-muted);font-size:13px;line-height:1.5}
+      .cxhd-body{flex:1 1 auto;min-width:0;min-height:0;overflow:auto;padding:4px 18px 18px}
+      .cxhd-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;flex:none;margin-top:0;padding:12px 18px 18px;border-top:1px solid var(--cx-border);background:var(--cx-surface-raised,var(--cx-surface))}
     </style></head><body><div id="root"></div><script type="module" src="/bundle.js"></script></body></html>`,
     'utf8',
   )
@@ -770,7 +801,7 @@ test('Headless Chrome 2x E2E: unified side-by-side real ChatPane, open-in-right-
     await evalJson(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
     await new Promise(r => setTimeout(r, 80))
 
-    // 3. Visual [+] New Page: sticky search, minimal quick actions, merged device screenshot cards, avatar-only
+    // 3. Visual [+] New Page: sticky bordered search, exact left-axis alignment, grouped visual cards
     await evalJson(`document.querySelector('[data-right-dock-action="add"]').click()`)
     await waitForSelector('[data-right-dock-target-groups="true"]')
     await new Promise(r => setTimeout(r, 150))
@@ -778,27 +809,52 @@ test('Headless Chrome 2x E2E: unified side-by-side real ChatPane, open-in-right-
     const newPage = await evalJson(`(() => {
       const page = document.querySelector('[data-right-dock-new-page="true"]')
       const text = page?.textContent || ''
-      const quickLabels = Array.from(page.querySelectorAll('.cx-right-dock-quick-label')).map(el => el.textContent.trim())
+      const tabRect = document.querySelector('.cx-right-dock-tab')?.getBoundingClientRect()
+      const searchRect = page.querySelector('[data-right-dock-new-search="true"]')?.getBoundingClientRect()
+      const groupRect = page.querySelector('.cx-right-dock-target-group-head')?.getBoundingClientRect()
+      const cardRect = page.querySelector('.cx-right-dock-target-card')?.getBoundingClientRect()
       const groups = Array.from(page.querySelectorAll('.cx-right-dock-target-group')).map(g => ({
         id: g.dataset.targetGroupId,
         title: g.querySelector('.cx-right-dock-target-group-title')?.textContent?.trim(),
-        cards: Array.from(g.querySelectorAll('.cx-right-dock-target-card')).map(c => c.dataset.launchTargetId),
+        cards: Array.from(g.querySelectorAll('.cx-right-dock-target-card')).map(c => c.dataset.launchTargetId || c.dataset.providerType || c.dataset.quickLaunch),
+        headerActions: Array.from(g.querySelectorAll('.cx-right-dock-group-action')).map(a => a.dataset.providerType),
       }))
-      const thumbRect = page.querySelector('.cx-right-dock-target-thumb')?.getBoundingClientRect()
+      const liveThumbRect = page.querySelector('[data-launch-target-id="gh-pr-115"] .cx-right-dock-target-thumb')?.getBoundingClientRect()
       return {
-        quickLabels,
+        pillCount: page.querySelectorAll('.cx-right-dock-quick-pill').length,
         groups,
         hasJunkCopy: text.includes('继承当前上下文') || text.includes('右侧多窗口工作区') || text.includes('可批注'),
-        thumbWidth: Math.round(thumbRect?.width ?? 0),
-        thumbHeight: Math.round(thumbRect?.height ?? 0),
+        thumbWidth: Math.round(liveThumbRect?.width ?? 0),
+        thumbHeight: Math.round(liveThumbRect?.height ?? 0),
         avatarCount: page.querySelectorAll('.cx-right-dock-target-avatar').length,
+        tabLeft: tabRect?.left ?? -1,
+        searchLeft: searchRect?.left ?? -1,
+        groupLeft: groupRect?.left ?? -1,
+        cardLeft: cardRect?.left ?? -1,
       }
     })()`)
+    assert.equal(newPage.pillCount, 0, 'Must render grouped cards, zero bare quick pill buttons')
     assert.equal(newPage.hasJunkCopy, false)
-    assert.deepEqual(newPage.quickLabels, ['新建侧边对话', '已有对话', '浏览器', '桌面应用', '安卓手机'])
-    assert.equal(newPage.groups.length, 2)
-    assert.deepEqual(newPage.groups[0].cards, ['gh-pr-115', 'cordisx-docs', 'win-figma'])
-    assert.deepEqual(newPage.groups[1].cards, ['adb-pixel-9'])
+    assert.ok(
+      Math.abs(newPage.tabLeft - newPage.searchLeft) <= 1,
+      `Tab left (${newPage.tabLeft}) must align with search box left (${newPage.searchLeft})`,
+    )
+    assert.ok(
+      Math.abs(newPage.searchLeft - newPage.groupLeft) <= 1,
+      `Search box left (${newPage.searchLeft}) must align with group header left (${newPage.groupLeft})`,
+    )
+    assert.ok(
+      Math.abs(newPage.searchLeft - newPage.cardLeft) <= 1,
+      `Search box left (${newPage.searchLeft}) must align with card left (${newPage.cardLeft})`,
+    )
+    assert.equal(newPage.groups.length, 3)
+    assert.equal(newPage.groups[0].id, 'group:conversation')
+    assert.deepEqual(newPage.groups[0].cards, ['side-conversation', 'side-conversation-browse'])
+    assert.equal(newPage.groups[1].id, 'local')
+    assert.deepEqual(newPage.groups[1].cards, ['gh-pr-115', 'cordisx-docs', 'win-figma'])
+    assert.deepEqual(newPage.groups[1].headerActions, ['browser-cdp', 'desktop-cua'])
+    assert.equal(newPage.groups[2].id, 'android-pixel-9')
+    assert.deepEqual(newPage.groups[2].cards, ['adb-pixel-9'])
     assert.equal(newPage.thumbWidth, 84)
     assert.equal(newPage.thumbHeight, 54)
     assert.equal(newPage.avatarCount, 2)
@@ -807,7 +863,57 @@ test('Headless Chrome 2x E2E: unified side-by-side real ChatPane, open-in-right-
     await evalJson(`document.documentElement.setAttribute('data-theme', 'dark')`)
     await new Promise(r => setTimeout(r, 140))
     await saveShot('desktop-visual-new-page-dark.png')
+
+    // 3b. Headless / 0-live-targets state: STILL renders crisp grouped provider cards + exact left vertical axis!
+    await evalJson(`(() => {
+      window.__EMPTY_LAUNCH_TARGETS__ = true
+      document.querySelector('[data-right-dock-action="add"]').click()
+    })()`)
+    await new Promise(r => setTimeout(r, 80))
+    await evalJson(`document.querySelector('[data-right-dock-action="add"]').click()`)
+    await waitForSelector('[data-target-group-id="provider:browser-cdp"]')
+    await new Promise(r => setTimeout(r, 140))
+
+    const emptyNewPage = await evalJson(`(() => {
+      const page = document.querySelector('[data-right-dock-new-page="true"]')
+      const tabRect = document.querySelector('.cx-right-dock-tab')?.getBoundingClientRect()
+      const searchRect = page.querySelector('[data-right-dock-new-search="true"]')?.getBoundingClientRect()
+      const groupRect = page.querySelector('.cx-right-dock-target-group-head')?.getBoundingClientRect()
+      const cardRect = page.querySelector('.cx-right-dock-target-card')?.getBoundingClientRect()
+      const groupIds = Array.from(page.querySelectorAll('.cx-right-dock-target-group')).map(g => g.dataset.targetGroupId)
+      return {
+        pillCount: page.querySelectorAll('.cx-right-dock-quick-pill').length,
+        groupIds,
+        tabLeft: tabRect?.left ?? -1,
+        searchLeft: searchRect?.left ?? -1,
+        groupLeft: groupRect?.left ?? -1,
+        cardLeft: cardRect?.left ?? -1,
+      }
+    })()`)
+    assert.equal(emptyNewPage.pillCount, 0)
+    assert.deepEqual(emptyNewPage.groupIds, [
+      'group:conversation',
+      'provider:browser-cdp',
+      'provider:desktop-cua',
+      'provider:mobile-adb',
+    ])
+    assert.ok(Math.abs(emptyNewPage.tabLeft - emptyNewPage.searchLeft) <= 1)
+    assert.ok(Math.abs(emptyNewPage.searchLeft - emptyNewPage.groupLeft) <= 1)
+    assert.ok(Math.abs(emptyNewPage.searchLeft - emptyNewPage.cardLeft) <= 1)
+
+    await saveShot('new-page-grouped-empty-dark.png')
     await evalJson(`document.documentElement.setAttribute('data-theme', 'light')`)
+    await new Promise(r => setTimeout(r, 140))
+    await saveShot('new-page-grouped-empty-light.png')
+
+    // Restore live targets & reopen [+] to verify live target card click
+    await evalJson(`(() => {
+      window.__EMPTY_LAUNCH_TARGETS__ = false
+      document.querySelector('[data-right-dock-action="add"]').click()
+    })()`)
+    await new Promise(r => setTimeout(r, 80))
+    await evalJson(`document.querySelector('[data-right-dock-action="add"]').click()`)
+    await waitForSelector('[data-launch-target-id="gh-pr-115"]')
     await new Promise(r => setTimeout(r, 100))
 
     // Clicking a live screenshot card opens it immediately as a Right Dock tab
@@ -841,13 +947,33 @@ test('Headless Chrome 2x E2E: unified side-by-side real ChatPane, open-in-right-
       archiveItem.click()
     })()`)
     await waitForSelector('[data-side-archive-dialog="archive"]')
-    await new Promise(r => setTimeout(r, 120))
+    await new Promise(r => setTimeout(r, 140))
     await saveShot('desktop-unified-archive-dialog-light.png')
+    await evalJson(`document.documentElement.setAttribute('data-theme', 'dark')`)
+    await new Promise(r => setTimeout(r, 140))
+    await saveShot('desktop-unified-archive-dialog-dark.png')
+    await evalJson(`document.documentElement.setAttribute('data-theme', 'light')`)
+    await new Promise(r => setTimeout(r, 100))
 
-    const dialogText = await evalJson(`document.querySelector('[role="dialog"]')?.textContent || ''`)
-    assert.ok(dialogText.includes('统一归档（主对话 + 2 个侧边对话）'), dialogText)
-    assert.ok(dialogText.includes('仅归档主对话'), dialogText)
-    assert.ok(dialogText.includes('发布时间线核对'), dialogText)
+    const dialogInfo = await evalJson(`(() => {
+      const dlg = document.querySelector('[role="dialog"]')
+      return {
+        width: dlg?.dataset.width,
+        text: dlg?.textContent || '',
+        hasArchiveIcon: Boolean(dlg?.querySelector('[data-icon-name="host:archive"]')),
+        hasChatIcon: Boolean(dlg?.querySelector('[data-icon-name="host:chat"]')),
+        rowCount: dlg?.querySelectorAll('.cx-side-archive-row').length ?? 0,
+        bulletListCount: dlg?.querySelectorAll('ul').length ?? 0,
+      }
+    })()`)
+    assert.equal(dialogInfo.width, 'medium')
+    assert.equal(dialogInfo.hasArchiveIcon, true)
+    assert.equal(dialogInfo.hasChatIcon, true)
+    assert.equal(dialogInfo.rowCount, 3)
+    assert.equal(dialogInfo.bulletListCount, 0)
+    assert.ok(dialogInfo.text.includes('统一归档'), dialogInfo.text)
+    assert.ok(dialogInfo.text.includes('仅归档主对话'), dialogInfo.text)
+    assert.ok(dialogInfo.text.includes('发布时间线核对'), dialogInfo.text)
 
     // Confirm Unified Archive -> archives main-100 + side-200 + side-201 AND closes the side-200 right dock tab!
     await evalJson(`document.querySelector('[data-side-archive-action="all"]').click()`)
