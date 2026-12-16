@@ -129,6 +129,7 @@ function DemoApp() {
         group: 'browser',
         order: 10,
         supportsDetachHide: true,
+        canDetachHide: pane => pane.params?.view !== 'manage' && pane.params?.supportsDetachHide !== false,
         onClosePane: (pane, mode) => {
           closeEventsRef.current.push({ paneId: pane.paneId, mode })
         },
@@ -184,6 +185,11 @@ function DemoApp() {
       paneId: 'pane-ff',
       title: 'Firefox DevTools',
       iconStack: STACK_3_FIREFOX,
+    })
+    controller.openProvider('browser-cdp', {
+      paneId: 'pane-manage',
+      title: '设备与账号管理',
+      params: { view: 'manage' },
     })
     controller.openProvider('side-conversation', {
       paneId: 'pane-side',
@@ -566,6 +572,7 @@ test('Headless Chrome 2x E2E: composite tab iconStack (4-layer + 3-layer incogni
     // 4. Verify Hide vs Close buttons on detachable browser-cdp tab ([×] then [🙈] on far right), context menu items, setting toggle, and onClosePane(pane, 'hide' | 'close')
     const detachButtons = await evalJson(`(() => {
       const ghTab = document.querySelector('.cx-right-dock-tab[data-pane-id="pane-gh"]')
+      const manageTab = document.querySelector('.cx-right-dock-tab[data-pane-id="pane-manage"]')
       const sideTab = document.querySelector('.cx-right-dock-tab[data-pane-id="pane-side"]')
       const closeBtn = ghTab.querySelector('[data-tab-action="close"]')
       const hideBtn = ghTab.querySelector('[data-tab-action="hide"]')
@@ -575,13 +582,39 @@ test('Headless Chrome 2x E2E: composite tab iconStack (4-layer + 3-layer incogni
         hasClose: Boolean(closeBtn),
         hasHide: Boolean(hideBtn),
         hideIsRightOfClose: hideRect.left > closeRect.left,
+        manageHasClose: Boolean(manageTab.querySelector('[data-tab-action="close"]')),
+        manageHasHide: Boolean(manageTab.querySelector('[data-tab-action="hide"]')),
+        manageDetachable: manageTab.dataset.detachable ?? null,
         sideHasHide: Boolean(sideTab.querySelector('[data-tab-action="hide"]')),
       }
     })()`)
     assert.equal(detachButtons.hasClose, true)
     assert.equal(detachButtons.hasHide, true)
     assert.equal(detachButtons.hideIsRightOfClose, true, 'Hide button must sit strictly on the far right of Close')
+    assert.equal(detachButtons.manageHasClose, true, 'Management tab must still render Close button')
+    assert.equal(
+      detachButtons.manageHasHide,
+      false,
+      'Management tab with canDetachHide=false must NOT render Hide button',
+    )
+    assert.equal(detachButtons.manageDetachable, null, 'Management tab must NOT set data-detachable')
     assert.equal(detachButtons.sideHasHide, false, 'Non-detachable tabs must not render Hide button')
+
+    // Right-click menu on management tab omits Hide and shows simple Close
+    await evalJson(`(() => {
+      const tab = document.querySelector('.cx-right-dock-tab[data-pane-id="pane-manage"]')
+      const r = tab.getBoundingClientRect()
+      tab.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: Math.round(r.left + 40), clientY: Math.round(r.top + 16) }))
+    })()`)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    const ctxManage = await evalJson(`({
+      hasHideItem: Boolean(document.querySelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="hide"]')),
+      closeText: document.querySelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="close"]')?.textContent ?? '',
+    })`)
+    assert.equal(ctxManage.hasHideItem, false, 'Management tab context menu must NOT show Hide item')
+    assert.equal(ctxManage.closeText.includes('同时关闭真实窗口'), false, ctxManage.closeText)
+    await evalJson(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+    await new Promise(resolve => setTimeout(resolve, 80))
 
     // Right-click menu on browser-cdp shows BOTH Hide (keep real window) and Close (close real window) with icons
     await evalJson(`(() => {

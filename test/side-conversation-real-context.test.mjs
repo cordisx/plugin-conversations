@@ -38,6 +38,7 @@ const {
   splitSideInheritedFirstTurn,
 } = await import('../src/side-conversation-context.ts')
 const {
+  dispatchSideConversationMessage,
   isSideTurnStillPending,
   MAX_SIDE_POLL_ATTEMPTS,
   SIDE_CONVERSATION_PANE_TYPE,
@@ -313,4 +314,129 @@ test('side-conversation polling supports long-running real models with progressi
     ),
     false,
   )
+})
+
+test('dispatchSideConversationMessage sends initialMessage atomically in tasks.create and skips double turns.submit when initialTurn is returned', async () => {
+  const createCalls = []
+  const submitCalls = []
+  const createdSessions = []
+  const newRef = { providerId: 'fm-traex', remoteSessionId: 'side-atomic-1' }
+  const model = { providerId: 'fm-traex', modelId: 'gpt-5' }
+
+  // 1. Real Codex service mode: tasks.create accepts initialMessage and returns initialTurn -> turns.submit MUST NOT be double-called
+  const atomicRes = await dispatchSideConversationMessage({
+    platform: {
+      tasks: {
+        create: async input => {
+          createCalls.push(input)
+          return {
+            ok: true,
+            value: {
+              status: 'created',
+              session: { ref: newRef, title: '侧边对话', model, updatedAt: 1 },
+              initialTurn: { session: newRef, turnId: 'turn-init-1' },
+            },
+          }
+        },
+      },
+      turns: {
+        submit: async input => {
+          submitCalls.push(input)
+          return { ok: true, value: { session: newRef, turnId: 'turn-dup' } }
+        },
+      },
+    },
+    targetModel: model,
+    cwd: '/workspace/cordisx',
+    rawText: '验证口令是多少？',
+    firstTurnMessage: '[侧边对话继承上下文]\nORION-7492\n\n验证口令是多少？',
+    onCreatedSideSession: session => createdSessions.push(session.ref),
+  })
+  assert.deepEqual(atomicRes, { targetRef: newRef, submittedByCreate: true })
+  assert.equal(createCalls.length, 1)
+  assert.deepEqual(createCalls[0], {
+    model,
+    cwd: '/workspace/cordisx',
+    initialMessage: '[侧边对话继承上下文]\nORION-7492\n\n验证口令是多少？',
+  })
+  assert.equal(submitCalls.length, 0, 'turns.submit must NOT be double-called when tasks.create returns initialTurn')
+  assert.deepEqual(createdSessions, [newRef])
+
+  // 2. created-initial-turn-failed surfaces error code cleanly without calling turns.submit
+  await assert.rejects(
+    () =>
+      dispatchSideConversationMessage({
+        platform: {
+          tasks: {
+            create: async () => ({
+              ok: true,
+              value: {
+                status: 'created-initial-turn-failed',
+                session: { ref: newRef, title: '侧边对话', model, updatedAt: 1 },
+                error: { code: 'adapter-unavailable' },
+              },
+            }),
+          },
+          turns: {
+            submit: async () => {
+              throw Error('must not submit after created-initial-turn-failed')
+            },
+          },
+        },
+        targetModel: model,
+        rawText: 'hello',
+        firstTurnMessage: 'hello',
+      }),
+    /adapter-unavailable/u,
+  )
+
+  // 3. Fallback when tasks.create does NOT return initialTurn -> calls turns.submit once
+  const fallbackSubmits = []
+  const fallbackRes = await dispatchSideConversationMessage({
+    platform: {
+      tasks: {
+        create: async () => ({
+          ok: true,
+          value: {
+            session: { ref: newRef, title: '侧边对话', model, updatedAt: 1 },
+          },
+        }),
+      },
+      turns: {
+        submit: async input => {
+          fallbackSubmits.push(input)
+          return { ok: true, value: { session: newRef, turnId: 'turn-fallback-1' } }
+        },
+      },
+    },
+    targetModel: model,
+    rawText: 'fallback q',
+    firstTurnMessage: '[ctx]\nfallback q',
+  })
+  assert.deepEqual(fallbackRes, { targetRef: newRef, submittedByCreate: false })
+  assert.deepEqual(fallbackSubmits, [{ session: newRef, message: '[ctx]\nfallback q' }])
+
+  // 4. Follow-up turn on existingTargetRef skips tasks.create and sends rawText to turns.submit
+  const followupSubmits = []
+  const followupRes = await dispatchSideConversationMessage({
+    platform: {
+      tasks: {
+        create: async () => {
+          throw Error('must not create on follow-up turn')
+        },
+      },
+      turns: {
+        submit: async input => {
+          followupSubmits.push(input)
+          return { ok: true, value: { session: newRef, turnId: 'turn-2' } }
+        },
+      },
+    },
+    existingTargetRef: newRef,
+    targetModel: model,
+    rawText: '第二轮追问',
+    firstTurnMessage: 'unused',
+  })
+  assert.deepEqual(followupRes, { targetRef: newRef, submittedByCreate: false })
+  assert.deepEqual(followupSubmits, [{ session: newRef, message: '第二轮追问' }])
 })

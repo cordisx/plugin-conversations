@@ -80,6 +80,7 @@ export type ConversationPaneProvider = {
   readonly supportsRemoteNode?: boolean
   readonly supportsReviewComments?: boolean
   readonly supportsDetachHide?: boolean
+  readonly canDetachHide?: (pane: ConversationPaneInstance) => boolean
   readonly defaultScope?: ConversationPaneScope
   readonly defaultParams?: Readonly<Record<string, unknown>>
   readonly onClosePane?: (pane: ConversationPaneInstance, mode: ConversationPaneCloseMode) => void | Promise<void>
@@ -140,6 +141,7 @@ function normalizeProvider(raw: unknown): ConversationPaneProvider | undefined {
     supportsReviewComments: Boolean(candidate.supportsReviewComments),
     supportsDetachHide: Boolean(candidate.supportsDetachHide),
     defaultScope,
+    ...(typeof candidate.canDetachHide === 'function' ? { canDetachHide: candidate.canDetachHide } : {}),
     ...(description ? { description } : {}),
     ...(defaultParams ? { defaultParams } : {}),
     ...(typeof candidate.onClosePane === 'function' ? { onClosePane: candidate.onClosePane } : {}),
@@ -149,6 +151,32 @@ function normalizeProvider(raw: unknown): ConversationPaneProvider | undefined {
 
 export function isConversationPaneProvider(value: unknown): value is ConversationPaneProvider {
   return normalizeProvider(value) !== undefined
+}
+
+/**
+ * Determine whether a specific right-dock tab represents a live detachable/hideable stream
+ * (e.g., an active browser/device/app-window connection) rather than a static settings/management
+ * or unconnected view.
+ *
+ * Precedence:
+ * 1. `provider.canDetachHide(pane)` predicate (when provided)
+ * 2. `pane.params.supportsDetachHide` boolean override (when provided)
+ * 3. `provider.supportsDetachHide` static default
+ */
+export function isPaneDetachHideable(
+  pane: ConversationPaneInstance,
+  provider?: ConversationPaneProvider,
+): boolean {
+  if (typeof provider?.canDetachHide === 'function') {
+    try {
+      return Boolean(provider.canDetachHide(pane))
+    } catch {
+      return false
+    }
+  }
+  const paramFlag = pane.params?.supportsDetachHide
+  if (typeof paramFlag === 'boolean') return paramFlag
+  return Boolean(provider?.supportsDetachHide)
 }
 
 /** Create an isolated extensible registry for `cordisx.conversation-pane/v1` pane providers. */

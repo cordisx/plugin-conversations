@@ -47,7 +47,66 @@ type CreateTaskCompat = {
   create(input: {
     readonly model: { readonly providerId: string; readonly modelId: string }
     readonly cwd?: string
-  }): ReturnType<CordisXPlatform['tasks']['create']>
+    readonly initialMessage?: string
+  }): Promise<
+    | {
+      readonly ok: true
+      readonly value: {
+        readonly status?: 'created' | 'created-initial-turn-failed'
+        readonly session: CordisXSessionSummary
+        readonly initialTurn?: unknown
+        readonly error?: { readonly code: string; readonly message?: string }
+      }
+    }
+    | { readonly ok: false; readonly error: { readonly code: string } }
+  >
+}
+
+export async function dispatchSideConversationMessage(input: {
+  readonly platform: Pick<CordisXPlatform, 'tasks' | 'turns'>
+  readonly existingTargetRef?: Ref
+  readonly targetModel?: { readonly providerId: string; readonly modelId: string }
+  readonly cwd?: string
+  readonly rawText: string
+  readonly firstTurnMessage: string
+  readonly onCreatedSideSession?: (session: CordisXSessionSummary) => void
+}): Promise<{ readonly targetRef: Ref; readonly submittedByCreate: boolean }> {
+  let targetRef = input.existingTargetRef
+  let messageToSend = input.rawText
+  let submittedByCreate = false
+
+  if (!targetRef) {
+    if (!input.targetModel || typeof input.platform.tasks?.create !== 'function') {
+      throw Error('target.unavailable')
+    }
+    messageToSend = input.firstTurnMessage
+    const tasksCompat = input.platform.tasks as unknown as CreateTaskCompat
+    const created = await tasksCompat.create({
+      model: input.targetModel,
+      ...(input.cwd ? { cwd: input.cwd } : {}),
+      initialMessage: messageToSend,
+    })
+    if (!created.ok) throw Error(created.error.code)
+    if (created.value.status === 'created-initial-turn-failed') {
+      throw Error(created.value.error?.code ?? 'initial-turn-failed')
+    }
+    targetRef = created.value.session.ref
+    input.onCreatedSideSession?.(created.value.session)
+    submittedByCreate = Boolean(created.value.initialTurn)
+  }
+
+  if (!submittedByCreate) {
+    if (typeof input.platform.turns?.submit !== 'function') {
+      throw Error('turns.unavailable')
+    }
+    const submitted = await input.platform.turns.submit({
+      session: targetRef,
+      message: messageToSend,
+    })
+    if (!submitted.ok) throw Error(submitted.error.code)
+  }
+
+  return { targetRef, submittedByCreate }
 }
 
 function fallbackCopy(locale?: 'zh-CN' | 'en'): Copy {
@@ -563,20 +622,8 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
       }
 
       const shouldPrependContext = !targetRef && attachInheritedContext && Boolean(effectiveInheritedSummary)
-
-      if (!targetRef) {
-        if (!targetModel || typeof runtime.platform.tasks?.create !== 'function') {
-          throw Error('target.unavailable')
-        }
-        const tasksCompat = runtime.platform.tasks as unknown as CreateTaskCompat
-        const created = await tasksCompat.create({
-          model: targetModel,
-          ...(effectiveParentCwd ? { cwd: effectiveParentCwd } : {}),
-        })
-        if (!created.ok) throw Error(created.error.code)
-        targetRef = created.value.session.ref
-        runtime.onCreatedSideSession?.(created.value.session)
-        messageToSend = formatSideConversationFirstTurnPrompt({
+      const firstTurnMessage = !targetRef
+        ? formatSideConversationFirstTurnPrompt({
           userMessage: rawText,
           includeInheritedContext: shouldPrependContext,
           parentTitle: effectiveParentTitle,
@@ -588,16 +635,18 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
           inheritedContextSummary: effectiveInheritedSummary,
           focusedExcerpt,
         })
-      }
+        : rawText
 
-      if (typeof runtime.platform.turns?.submit !== 'function') {
-        throw Error('turns.unavailable')
-      }
-      const submitted = await runtime.platform.turns.submit({
-        session: targetRef,
-        message: messageToSend,
+      const dispatched = await dispatchSideConversationMessage({
+        platform: runtime.platform,
+        existingTargetRef: targetRef,
+        targetModel,
+        ...(effectiveParentCwd ? { cwd: effectiveParentCwd } : {}),
+        rawText,
+        firstTurnMessage,
+        onCreatedSideSession: runtime.onCreatedSideSession,
       })
-      if (!submitted.ok) throw Error(submitted.error.code)
+      targetRef = dispatched.targetRef
       pendingTurnSessionKeyRef.current = key(targetRef)
 
       if (!selectedRef && targetRef) {

@@ -12,7 +12,7 @@ import {
 type DivDragEvent = Parameters<NonNullable<ComponentProps<'div'>['onDragStart']>>[0]
 type DivWheelEvent = Parameters<NonNullable<ComponentProps<'div'>['onWheel']>>[0]
 import { Button, Icon, SearchField } from 'cordisx/ui'
-import type { ConversationPaneInstance } from './conversation-pane-contract.js'
+import { type ConversationPaneInstance, isPaneDetachHideable } from './conversation-pane-contract.js'
 import { ConversationPaneIconStack } from './conversation-pane-icon-stack.js'
 import {
   PaneProviderIcon,
@@ -304,7 +304,7 @@ export function ConversationPaneTabBar({
     ? controller.visiblePanes.find(pane => pane.paneId === contextMenu.paneId)
     : undefined
   const menuProvider = menuPane ? controller.providerByType.get(menuPane.type) : undefined
-  const menuSupportsDetachHide = Boolean(menuProvider?.supportsDetachHide)
+  const menuSupportsDetachHide = menuPane ? isPaneDetachHideable(menuPane, menuProvider) : false
   const menuPaneIndex = menuPane
     ? controller.visiblePanes.findIndex(pane => pane.paneId === menuPane.paneId)
     : -1
@@ -417,7 +417,7 @@ export function ConversationPaneTabBar({
                 && (mobileOverlay || !fullscreen || !fullscreenMainActive)
                 && pane.paneId === controller.activePaneId
               const provider = controller.providerByType.get(pane.type)
-              const supportsDetachHide = Boolean(provider?.supportsDetachHide)
+              const supportsDetachHide = isPaneDetachHideable(pane, provider)
               const showHideButton = supportsDetachHide && uiPrefs.showRightDockHideButton
               const isRenaming = renamingPaneId === pane.paneId
               return (

@@ -39,6 +39,7 @@ import {
   createScopedConversationPaneService,
   ensureDefaultConversationPaneProviders,
   getDefaultConversationPaneRegistry,
+  isPaneDetachHideable,
   registerConversationPaneProvider,
   unregisterConversationPaneProvider,
 } from './conversation-pane-contract.js'
@@ -99,6 +100,7 @@ export {
   createConversationPaneRegistry,
   createScopedConversationPaneService,
   getDefaultConversationPaneRegistry,
+  isPaneDetachHideable,
   registerConversationPaneProvider,
   unregisterConversationPaneProvider,
 }
