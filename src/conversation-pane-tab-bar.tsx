@@ -15,10 +15,15 @@ import { Button, SearchField } from 'cordisx/ui'
 import type { ConversationPaneInstance } from './conversation-pane-contract.js'
 import {
   PaneProviderIcon,
+  RightDockBatchCloseIcon,
   RightDockCheckIcon,
   RightDockChevronIcon,
+  RightDockCloseAllIcon,
   RightDockCloseIcon,
+  RightDockCloseOthersIcon,
+  RightDockCloseRightIcon,
   RightDockPinIcon,
+  RightDockRenameIcon,
 } from './conversation-pane-runtime-context.js'
 import { ComposerPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
@@ -37,8 +42,9 @@ export type ConversationPaneTabBarProps = {
   readonly controller: RightPaneDockController
 }
 
-const CONTEXT_MENU_ESTIMATED_WIDTH = 204
-const CONTEXT_MENU_ESTIMATED_HEIGHT = 232
+const CONTEXT_MENU_ESTIMATED_WIDTH = 212
+const CONTEXT_MENU_ESTIMATED_HEIGHT = 172
+const CONTEXT_SUBMENU_ESTIMATED_WIDTH = 188
 const SCROLL_STEP_PX = 180
 
 export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBarProps) {
@@ -54,6 +60,7 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
   const [allTabsOpen, setAllTabsOpen] = useState(false)
   const [tabSearch, setTabSearch] = useState('')
   const [contextMenu, setContextMenu] = useState<TabContextMenuState | null>(null)
+  const [batchSubmenuOpen, setBatchSubmenuOpen] = useState(false)
   const [renamingPaneId, setRenamingPaneId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
   const [draggingPaneId, setDraggingPaneId] = useState<string | null>(null)
@@ -119,16 +126,21 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
     }
   }, [renamingPaneId])
 
+  const closeContextMenu = useCallback(() => {
+    setContextMenu(null)
+    setBatchSubmenuOpen(false)
+  }, [])
+
   useEffect(() => {
     if (!contextMenu) return
     const handleDismiss = (event: Event) => {
       if (event.type === 'keydown') {
-        if ((event as KeyboardEvent).key === 'Escape') setContextMenu(null)
+        if ((event as KeyboardEvent).key === 'Escape') closeContextMenu()
         return
       }
       const target = event.target as Node | null
       if (target && menuRef.current?.contains(target)) return
-      setContextMenu(null)
+      closeContextMenu()
     }
     window.addEventListener('pointerdown', handleDismiss, true)
     window.addEventListener('keydown', handleDismiss, true)
@@ -138,7 +150,7 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
       window.removeEventListener('keydown', handleDismiss, true)
       window.removeEventListener('resize', handleDismiss)
     }
-  }, [contextMenu])
+  }, [contextMenu, closeContextMenu])
 
   const scrollStripBy = (delta: number) => {
     const el = stripRef.current
@@ -161,7 +173,7 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
   }
 
   const startRename = (pane: ConversationPaneInstance) => {
-    setContextMenu(null)
+    closeContextMenu()
     setRenamingPaneId(pane.paneId)
     setRenameDraft(pane.title)
   }
@@ -211,6 +223,7 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
   const handleTabContextMenu = (event: ReactMouseEvent<HTMLElement>, paneId: string) => {
     event.preventDefault()
     event.stopPropagation()
+    setBatchSubmenuOpen(false)
     setContextMenu({ paneId, x: event.clientX, y: event.clientY })
   }
 
@@ -276,6 +289,10 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
     : contextMenu
     ? { left: contextMenu.x, top: contextMenu.y }
     : undefined
+  const submenuSide: 'left' | 'right' = menuPosition && typeof window !== 'undefined'
+      && menuPosition.left + CONTEXT_MENU_ESTIMATED_WIDTH + CONTEXT_SUBMENU_ESTIMATED_WIDTH + 12 > window.innerWidth
+    ? 'left'
+    : 'right'
 
   return (
     <div className='cx-right-dock-tabstrip-wrap'>
@@ -525,21 +542,31 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
             role='menuitem'
             className='cx-right-dock-context-item'
             data-tab-menu-action='toggle-pin'
+            onMouseEnter={() => setBatchSubmenuOpen(false)}
             onClick={() => {
               controller.togglePinPane(menuPane.paneId)
-              setContextMenu(null)
+              closeContextMenu()
             }}
           >
-            {menuPane.scope === 'global' ? t('right.dock.menu.unpin') : t('right.dock.menu.pin')}
+            <span className='cx-right-dock-context-icon-wrap' aria-hidden='true'>
+              <RightDockPinIcon pinned={menuPane.scope === 'global'} className='cx-right-dock-context-icon' />
+            </span>
+            <span className='cx-right-dock-context-label'>
+              {menuPane.scope === 'global' ? t('right.dock.menu.unpin') : t('right.dock.menu.pin')}
+            </span>
           </button>
           <button
             type='button'
             role='menuitem'
             className='cx-right-dock-context-item'
             data-tab-menu-action='rename'
+            onMouseEnter={() => setBatchSubmenuOpen(false)}
             onClick={() => startRename(menuPane)}
           >
-            {t('right.dock.menu.rename')}
+            <span className='cx-right-dock-context-icon-wrap' aria-hidden='true'>
+              <RightDockRenameIcon />
+            </span>
+            <span className='cx-right-dock-context-label'>{t('right.dock.menu.rename')}</span>
           </button>
           <div className='cx-right-dock-context-divider' role='separator' />
           <button
@@ -547,51 +574,105 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
             role='menuitem'
             className='cx-right-dock-context-item'
             data-tab-menu-action='close'
+            onMouseEnter={() => setBatchSubmenuOpen(false)}
             onClick={() => {
               controller.closePane(menuPane.paneId)
-              setContextMenu(null)
+              closeContextMenu()
             }}
           >
-            {t('right.dock.menu.close')}
+            <span className='cx-right-dock-context-icon-wrap' aria-hidden='true'>
+              <RightDockCloseIcon className='cx-right-dock-context-icon' />
+            </span>
+            <span className='cx-right-dock-context-label'>{t('right.dock.menu.close')}</span>
           </button>
-          <button
-            type='button'
-            role='menuitem'
-            className='cx-right-dock-context-item'
-            data-tab-menu-action='close-others'
-            disabled={controller.visiblePanes.length <= 1}
-            onClick={() => {
-              controller.closeOtherPanes(menuPane.paneId)
-              setContextMenu(null)
-            }}
+          <div
+            className='cx-right-dock-context-submenu-wrap'
+            onMouseEnter={() => setBatchSubmenuOpen(true)}
+            onMouseLeave={() => setBatchSubmenuOpen(false)}
           >
-            {t('right.dock.menu.close.others')}
-          </button>
-          <button
-            type='button'
-            role='menuitem'
-            className='cx-right-dock-context-item'
-            data-tab-menu-action='close-right'
-            disabled={menuPaneIndex < 0 || menuPaneIndex >= controller.visiblePanes.length - 1}
-            onClick={() => {
-              controller.closePanesToRight(menuPane.paneId)
-              setContextMenu(null)
-            }}
-          >
-            {t('right.dock.menu.close.right')}
-          </button>
-          <button
-            type='button'
-            role='menuitem'
-            className='cx-right-dock-context-item'
-            data-tab-menu-action='close-all'
-            onClick={() => {
-              controller.closeAllVisiblePanes()
-              setContextMenu(null)
-            }}
-          >
-            {t('right.dock.menu.close.all')}
-          </button>
+            <button
+              type='button'
+              role='menuitem'
+              aria-haspopup='menu'
+              aria-expanded={batchSubmenuOpen}
+              className='cx-right-dock-context-item'
+              data-tab-menu-action='close-batch'
+              data-submenu-open={batchSubmenuOpen ? 'true' : undefined}
+              onClick={() => setBatchSubmenuOpen(open => !open)}
+              onKeyDown={event => {
+                if (event.key === 'ArrowRight' || event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault()
+                  setBatchSubmenuOpen(true)
+                } else if (event.key === 'ArrowLeft') {
+                  event.preventDefault()
+                  setBatchSubmenuOpen(false)
+                }
+              }}
+            >
+              <span className='cx-right-dock-context-icon-wrap' aria-hidden='true'>
+                <RightDockBatchCloseIcon />
+              </span>
+              <span className='cx-right-dock-context-label'>{t('right.dock.menu.close.batch')}</span>
+              <RightDockChevronIcon direction='right' className='cx-right-dock-context-chevron' />
+            </button>
+            {batchSubmenuOpen && (
+              <div
+                className='cx-right-dock-tab-submenu'
+                role='menu'
+                data-right-dock-tab-submenu='true'
+                data-side={submenuSide}
+                aria-label={t('right.dock.menu.close.batch')}
+              >
+                <button
+                  type='button'
+                  role='menuitem'
+                  className='cx-right-dock-context-item'
+                  data-tab-menu-action='close-others'
+                  disabled={controller.visiblePanes.length <= 1}
+                  onClick={() => {
+                    controller.closeOtherPanes(menuPane.paneId)
+                    closeContextMenu()
+                  }}
+                >
+                  <span className='cx-right-dock-context-icon-wrap' aria-hidden='true'>
+                    <RightDockCloseOthersIcon />
+                  </span>
+                  <span className='cx-right-dock-context-label'>{t('right.dock.menu.close.others')}</span>
+                </button>
+                <button
+                  type='button'
+                  role='menuitem'
+                  className='cx-right-dock-context-item'
+                  data-tab-menu-action='close-right'
+                  disabled={menuPaneIndex < 0 || menuPaneIndex >= controller.visiblePanes.length - 1}
+                  onClick={() => {
+                    controller.closePanesToRight(menuPane.paneId)
+                    closeContextMenu()
+                  }}
+                >
+                  <span className='cx-right-dock-context-icon-wrap' aria-hidden='true'>
+                    <RightDockCloseRightIcon />
+                  </span>
+                  <span className='cx-right-dock-context-label'>{t('right.dock.menu.close.right')}</span>
+                </button>
+                <button
+                  type='button'
+                  role='menuitem'
+                  className='cx-right-dock-context-item'
+                  data-tab-menu-action='close-all'
+                  onClick={() => {
+                    controller.closeAllVisiblePanes()
+                    closeContextMenu()
+                  }}
+                >
+                  <span className='cx-right-dock-context-icon-wrap' aria-hidden='true'>
+                    <RightDockCloseAllIcon />
+                  </span>
+                  <span className='cx-right-dock-context-label'>{t('right.dock.menu.close.all')}</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

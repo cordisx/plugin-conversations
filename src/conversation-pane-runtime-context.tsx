@@ -110,6 +110,100 @@ export function RightDockCloseIcon({ className = 'cx-right-dock-tab-action-icon'
   )
 }
 
+export function RightDockRenameIcon({ className = 'cx-right-dock-context-icon' }: { readonly className?: string }) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M10.75 2.75L13.25 5.25L6.25 12.25H3.75V9.75L10.75 2.75Z'
+        stroke='currentColor'
+        strokeWidth='1.3'
+        strokeLinejoin='round'
+      />
+      <path d='M9.25 4.25L11.75 6.75' stroke='currentColor' strokeWidth='1.25' strokeLinecap='round' />
+    </svg>
+  )
+}
+
+export function RightDockBatchCloseIcon({
+  className = 'cx-right-dock-context-icon',
+}: {
+  readonly className?: string
+}) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <rect x='2.25' y='4.25' width='9.5' height='9' rx='1.6' stroke='currentColor' strokeWidth='1.3' />
+      <path
+        d='M4.75 4.25V3.5C4.75 2.81 5.31 2.25 6 2.25H12.5C13.19 2.25 13.75 2.81 13.75 3.5V9.75C13.75 10.44 13.19 11 12.5 11H11.75'
+        stroke='currentColor'
+        strokeWidth='1.25'
+        strokeLinecap='round'
+      />
+      <path
+        d='M5.4 7.15L8.6 10.35M8.6 7.15L5.4 10.35'
+        stroke='currentColor'
+        strokeWidth='1.25'
+        strokeLinecap='round'
+      />
+    </svg>
+  )
+}
+
+export function RightDockCloseOthersIcon({
+  className = 'cx-right-dock-context-icon',
+}: {
+  readonly className?: string
+}) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <rect x='5.5' y='3.25' width='5' height='9.5' rx='1.25' stroke='currentColor' strokeWidth='1.3' />
+      <path
+        d='M2.25 6.5L3.75 8L2.25 9.5M13.75 6.5L12.25 8L13.75 9.5'
+        stroke='currentColor'
+        strokeWidth='1.3'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}
+
+export function RightDockCloseRightIcon({
+  className = 'cx-right-dock-context-icon',
+}: {
+  readonly className?: string
+}) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path d='M3.25 3V13' stroke='currentColor' strokeWidth='1.35' strokeLinecap='round' />
+      <path
+        d='M6.25 8H13M10.25 5.25L13 8L10.25 10.75'
+        stroke='currentColor'
+        strokeWidth='1.35'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}
+
+export function RightDockCloseAllIcon({
+  className = 'cx-right-dock-context-icon',
+}: {
+  readonly className?: string
+}) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <circle cx='8' cy='8' r='5.75' stroke='currentColor' strokeWidth='1.3' />
+      <path
+        d='M5.75 5.75L10.25 10.25M10.25 5.75L5.75 10.25'
+        stroke='currentColor'
+        strokeWidth='1.35'
+        strokeLinecap='round'
+      />
+    </svg>
+  )
+}
+
 export function RightDockChevronIcon({
   direction,
   className = 'cx-right-dock-tab-action-icon',

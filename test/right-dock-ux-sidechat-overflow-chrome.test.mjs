@@ -289,9 +289,25 @@ test('Headless Chrome 2x E2E: inherited side chat + live composer, 12+ tabs over
       ),
       '固定到全部对话',
     )
+    // Every top-level item has a semantic icon and batch close opens cascading submenu with icons
+    const topItemsHaveIcons = await evalJson(`(() => {
+      const items = Array.from(document.querySelectorAll('[data-right-dock-tab-menu="true"] > [role="menuitem"], [data-right-dock-tab-menu="true"] > .cx-right-dock-context-submenu-wrap > [role="menuitem"]'))
+      return items.length === 4 && items.every(item => Boolean(item.querySelector('svg')))
+    })()`)
+    assert.equal(topItemsHaveIcons, true)
+
+    await evalJson(`document.querySelector('[data-tab-menu-action="close-batch"]').click()`)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    const subItemsHaveIcons = await evalJson(`(() => {
+      const items = Array.from(document.querySelectorAll('[data-right-dock-tab-submenu="true"] [role="menuitem"]'))
+      return items.length === 3 && items.every(item => Boolean(item.querySelector('svg')))
+    })()`)
+    assert.equal(subItemsHaveIcons, true)
 
     // Close tabs to the right of index 2 -> leaves 3 tabs (indices 0, 1, 2)
-    await evalJson(`document.querySelector('[data-tab-menu-action="close-right"]').click()`)
+    await evalJson(
+      `document.querySelector('[data-right-dock-tab-submenu="true"] [data-tab-menu-action="close-right"]').click()`,
+    )
     await new Promise(resolve => setTimeout(resolve, 120))
     assert.equal(await evalJson(`window.__UX_DEMO__.getState().visiblePanes.length`), 3)
 

@@ -16,6 +16,7 @@ export const rightPaneStrings = {
   'right.dock.menu.unpin': ['取消固定（仅当前对话）', 'Unpin (current conversation only)'],
   'right.dock.menu.rename': ['重命名标签页', 'Rename tab'],
   'right.dock.menu.close': ['关闭当前', 'Close tab'],
+  'right.dock.menu.close.batch': ['批量关闭', 'Close multiple'],
   'right.dock.menu.close.others': ['关闭其他标签页', 'Close other tabs'],
   'right.dock.menu.close.right': ['关闭右侧标签页', 'Close tabs to the right'],
   'right.dock.menu.close.all': ['关闭全部标签页', 'Close all tabs'],

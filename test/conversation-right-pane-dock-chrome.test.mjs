@@ -245,6 +245,39 @@ test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split
       `document.querySelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="toggle-pin"]')?.textContent ?? ''`,
     )
     assert.equal(pinLabel, '固定到全部对话')
+
+    // Verify single 1px vertical split divider with zero horizontal gap and zero double border on desktop split mode
+    const dividerGeometry = await evalJson(`(() => {
+      const primary = document.querySelector('.cx-chat-split-primary').getBoundingClientRect()
+      const resizer = document.querySelector('.cx-right-dock-resizer').getBoundingClientRect()
+      const dock = document.querySelector('.cx-right-dock')
+      const dockRect = dock.getBoundingClientRect()
+      const dockBorderLeft = getComputedStyle(dock).borderLeftWidth
+      return {
+        resizerWidth: Math.round(resizer.width),
+        leftGap: Math.round(Math.abs(primary.right - resizer.left)),
+        rightGap: Math.round(Math.abs(dockRect.left - resizer.right)),
+        dockBorderLeft,
+      }
+    })()`)
+    assert.equal(dividerGeometry.resizerWidth, 1)
+    assert.equal(dividerGeometry.leftGap, 0)
+    assert.equal(dividerGeometry.rightGap, 0)
+    assert.equal(dividerGeometry.dockBorderLeft, '0px')
+
+    // Verify every primary item and cascading batch-close submenu item has a semantic icon
+    const menuIconsOk = await evalJson(`(() => {
+      const topItems = Array.from(document.querySelectorAll('[data-right-dock-tab-menu="true"] > [role="menuitem"], [data-right-dock-tab-menu="true"] > .cx-right-dock-context-submenu-wrap > [role="menuitem"]'))
+      return topItems.length === 4 && topItems.every(item => Boolean(item.querySelector('svg')))
+    })()`)
+    assert.equal(menuIconsOk, true)
+    await evalJson(`document.querySelector('[data-tab-menu-action="close-batch"]').click()`)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    const submenuIconsOk = await evalJson(`(() => {
+      const subItems = Array.from(document.querySelectorAll('[data-right-dock-tab-submenu="true"] [role="menuitem"]'))
+      return subItems.length === 3 && subItems.every(item => Boolean(item.querySelector('svg')))
+    })()`)
+    assert.equal(submenuIconsOk, true)
     await saveShot('right-dock-light-tab-context-menu.png')
     await evalJson(
       `document.querySelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="toggle-pin"]').click()`,
