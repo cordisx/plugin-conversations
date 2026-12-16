@@ -22,8 +22,10 @@ import type {
 } from './conversation-pane-contract.js'
 import {
   PaneProviderIcon,
-  RightDockCollapseIcon,
+  RightDockExitFullscreenIcon,
+  RightDockFullscreenIcon,
   RightDockPlusIcon,
+  RightDockToggleIcon,
   useConversationDockRuntime,
 } from './conversation-pane-runtime-context.js'
 import {
@@ -119,6 +121,15 @@ export type ConversationPaneDockProps = {
   readonly narrow: boolean
   readonly splitContainerRef: RefObject<HTMLDivElement | null>
   readonly onSubmitReviewComment: (payload: ConversationPaneReviewComment) => Promise<void>
+  readonly fullscreen?: boolean
+  readonly fullscreenMainActive?: boolean
+  readonly mainTabTitle?: string
+  readonly onToggleFullscreen?: () => void
+  readonly onSelectMainTab?: () => void
+  readonly onSelectRightPane?: (paneId: string) => void
+  readonly showSidebarToggle?: boolean
+  readonly sidebarCollapsed?: boolean
+  readonly onToggleSidebar?: () => void
 }
 
 export function ConversationPaneDock({
@@ -128,6 +139,15 @@ export function ConversationPaneDock({
   narrow,
   splitContainerRef,
   onSubmitReviewComment,
+  fullscreen = false,
+  fullscreenMainActive = false,
+  mainTabTitle,
+  onToggleFullscreen,
+  onSelectMainTab,
+  onSelectRightPane,
+  showSidebarToggle = false,
+  sidebarCollapsed = false,
+  onToggleSidebar,
 }: ConversationPaneDockProps) {
   const runtime = useConversationDockRuntime()
   const [addMenuOpen, setAddMenuOpen] = useState(false)
@@ -178,24 +198,36 @@ export function ConversationPaneDock({
     }
   }, [splitContainerRef, controller.open])
 
-  const effectiveSlideOver = narrow
+  const effectiveSlideOver = !fullscreen && (
+    narrow
     || (typeof viewportWidthPx === 'number' && viewportWidthPx < RIGHT_DOCK_NARROW_BREAKPOINT_PX)
     || (typeof containerWidthPx === 'number' && containerWidthPx > 0 && containerWidthPx < 700)
+  )
 
   const clampedWidthPx = useMemo(
     () => clampRightDockWidth(controller.widthPx, containerWidthPx),
     [controller.widthPx, containerWidthPx],
   )
 
-  // Close slide-over panel on Escape key for clean keyboard ergonomics on narrow viewports.
+  // Close slide-over panel or exit fullscreen workspace on Escape key.
   useEffect(() => {
-    if (!controller.open || !effectiveSlideOver) return
+    if (!controller.open) return
+    if (!effectiveSlideOver && !(fullscreen && onToggleFullscreen)) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') controller.setOpen(false)
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (effectiveSlideOver) {
+        controller.setOpen(false)
+        return
+      }
+      const target = event.target as HTMLElement | null
+      const tag = target?.tagName?.toLowerCase()
+      if (tag === 'input' || tag === 'textarea' || target?.isContentEditable) return
+      if (document.querySelector('[data-right-dock-tab-menu="true"], [data-right-dock-provider-menu="true"]')) return
+      onToggleFullscreen?.()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [controller.open, effectiveSlideOver, controller.setOpen])
+  }, [controller.open, effectiveSlideOver, controller.setOpen, fullscreen, onToggleFullscreen])
 
   if (!controller.open) return null
 
@@ -446,7 +478,7 @@ export function ConversationPaneDock({
     )
   }
 
-  const dockStyle: CSSProperties | undefined = effectiveSlideOver
+  const dockStyle: CSSProperties | undefined = effectiveSlideOver || fullscreen
     ? undefined
     : ({ '--cx-right-dock-width': `${clampedWidthPx}px` } as CSSProperties)
 
@@ -461,7 +493,7 @@ export function ConversationPaneDock({
           onClick={() => controller.setOpen(false)}
         />
       )}
-      {!effectiveSlideOver && (
+      {!effectiveSlideOver && !fullscreen && (
         <div
           className='cx-right-dock-resizer'
           role='separator'
@@ -484,11 +516,24 @@ export function ConversationPaneDock({
         aria-label={t('right.dock.title')}
         data-narrow={effectiveSlideOver ? 'true' : undefined}
         data-slide-over={effectiveSlideOver ? 'true' : undefined}
+        data-fullscreen={fullscreen ? 'true' : undefined}
+        data-fullscreen-main={fullscreen && fullscreenMainActive ? 'true' : undefined}
         data-resizing={resizing ? 'true' : undefined}
         style={dockStyle}
       >
         <div className='cx-right-dock-bar'>
-          <ConversationPaneTabBar t={t} controller={controller} />
+          <ConversationPaneTabBar
+            t={t}
+            controller={controller}
+            fullscreen={fullscreen}
+            fullscreenMainActive={fullscreenMainActive}
+            mainTabTitle={mainTabTitle}
+            onSelectMainTab={onSelectMainTab}
+            onSelectRightPane={onSelectRightPane}
+            showSidebarToggle={showSidebarToggle}
+            sidebarCollapsed={sidebarCollapsed}
+            onToggleSidebar={onToggleSidebar}
+          />
           <div className='cx-right-dock-controls'>
             <ComposerPopover
               open={addMenuOpen}
@@ -514,6 +559,23 @@ export function ConversationPaneDock({
               }
               content={renderProviderMenu()}
             />
+            {!effectiveSlideOver && onToggleFullscreen && (
+              <Button
+                variant='ghost'
+                presentation='icon'
+                className='cx-right-dock-icon-btn'
+                data-right-dock-action='fullscreen'
+                data-active={fullscreen ? 'true' : undefined}
+                aria-label={fullscreen ? t('right.dock.fullscreen.exit') : t('right.dock.fullscreen.enter')}
+                title={fullscreen ? t('right.dock.fullscreen.exit') : t('right.dock.fullscreen.enter')}
+                aria-pressed={fullscreen}
+                onClick={onToggleFullscreen}
+              >
+                {fullscreen
+                  ? <RightDockExitFullscreenIcon className='cx-btn-icon' />
+                  : <RightDockFullscreenIcon className='cx-btn-icon' />}
+              </Button>
+            )}
             <Button
               variant='ghost'
               presentation='icon'
@@ -523,7 +585,7 @@ export function ConversationPaneDock({
               title={t('right.dock.toggle.close')}
               onClick={() => controller.setOpen(false)}
             >
-              <RightDockCollapseIcon className='cx-btn-icon' />
+              <RightDockToggleIcon className='cx-btn-icon' />
             </Button>
           </div>
         </div>

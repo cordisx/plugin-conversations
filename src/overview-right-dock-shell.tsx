@@ -4,7 +4,7 @@ import type {
   CordisXSessionProjection,
   CordisXSessionSummary,
 } from 'cordisx/contracts'
-import { type ReactNode, useCallback, useEffect, useMemo, useRef } from 'cordisx/react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import type { ProviderIconMap } from './brand-icons.js'
 import {
   type ConversationPaneReviewComment,
@@ -18,9 +18,10 @@ import {
 } from './conversation-pane-runtime-context.js'
 import type { Copy } from './locales.js'
 import type { OrganizationState } from './organization.js'
+import { resolveSessionDisplayTitle } from './prefix.js'
 import type { QuoteChip } from './quote-attachment.js'
 import type { RuntimeTarget } from './runtime-targets.js'
-import type { Draft, Ref } from './session.js'
+import { type Draft, key, type Ref } from './session.js'
 import { buildSideConversationInheritedContext } from './side-conversation-context.js'
 import { BUILTIN_CONVERSATION_PANE_PROVIDERS, SIDE_CONVERSATION_PANE_TYPE } from './side-conversation-pane.js'
 import { pushToast } from './toast-notifications.js'
@@ -46,6 +47,8 @@ type Props = {
   readonly activeDraftModel?: CordisXModelDescriptor['ref']
   readonly creating: boolean
   readonly narrow: boolean
+  readonly listCollapsed?: boolean
+  readonly onToggleListSidebar?: () => void
   readonly sessions: readonly CordisXSessionSummary[]
   readonly models: readonly CordisXModelDescriptor[]
   readonly runtimeTargets: readonly RuntimeTarget[]
@@ -75,6 +78,8 @@ export function OverviewRightDockShell({
   activeDraftModel,
   creating,
   narrow,
+  listCollapsed = false,
+  onToggleListSidebar,
   sessions,
   models,
   runtimeTargets,
@@ -126,6 +131,59 @@ export function OverviewRightDockShell({
     activeConversationId,
     narrow,
   })
+  const [fullscreen, setFullscreen] = useState(false)
+  const [fullscreenMainActive, setFullscreenMainActive] = useState(false)
+  const prevVisibleCountRef = useRef(dock.visiblePanes.length)
+
+  useEffect(() => {
+    if (!dock.open && fullscreen) {
+      setFullscreen(false)
+      setFullscreenMainActive(false)
+    }
+  }, [dock.open, fullscreen])
+
+  useEffect(() => {
+    if (fullscreen && dock.visiblePanes.length > prevVisibleCountRef.current) {
+      setFullscreenMainActive(false)
+    }
+    prevVisibleCountRef.current = dock.visiblePanes.length
+  }, [dock.visiblePanes.length, fullscreen])
+
+  const isFullscreen = fullscreen && dock.open && !narrow
+
+  const mainTabTitle = useMemo(() => {
+    if (creating) return t('new.chat')
+    const activeKey = activeSessionRef ? key(activeSessionRef) : undefined
+    const customTitle = activeKey ? org?.sessions?.[activeKey]?.customTitle?.trim() : undefined
+    if (customTitle) return customTitle
+    if (activeSessionProjection) {
+      return resolveSessionDisplayTitle(activeSessionProjection) || t('right.dock.main.tab.fallback')
+    }
+    const matched = activeKey ? sessions.find(item => key(item.ref) === activeKey) : undefined
+    if (matched) return resolveSessionDisplayTitle(matched) || t('right.dock.main.tab.fallback')
+    return t('right.dock.main.tab.fallback')
+  }, [activeSessionProjection, activeSessionRef, creating, org?.sessions, sessions, t])
+
+  const handleToggleFullscreen = useCallback(() => {
+    setFullscreen(prev => {
+      const next = !prev
+      if (!next) setFullscreenMainActive(false)
+      else setFullscreenMainActive(false)
+      return next
+    })
+  }, [])
+
+  const handleSelectMainTab = useCallback(() => {
+    setFullscreenMainActive(true)
+  }, [])
+
+  const handleSelectRightPane = useCallback(
+    (paneId: string) => {
+      setFullscreenMainActive(false)
+      dock.selectPane(paneId)
+    },
+    [dock.selectPane],
+  )
 
   const handleOpenSideConversation = useCallback(
     (options?: OpenSideConversationOptions) => {
@@ -264,6 +322,8 @@ export function OverviewRightDockShell({
         ref={splitContainerRef}
         className='cx-chat-split-body'
         data-right-dock-open={dock.open ? 'true' : undefined}
+        data-right-dock-fullscreen={isFullscreen ? 'true' : undefined}
+        data-right-dock-fullscreen-main={isFullscreen && fullscreenMainActive ? 'true' : undefined}
       >
         <div className='cx-chat-split-primary'>{children(controls)}</div>
         <ConversationPaneDock
@@ -273,6 +333,15 @@ export function OverviewRightDockShell({
           narrow={narrow}
           splitContainerRef={splitContainerRef}
           onSubmitReviewComment={handleSubmitReviewComment}
+          fullscreen={isFullscreen}
+          fullscreenMainActive={fullscreenMainActive}
+          mainTabTitle={mainTabTitle}
+          onToggleFullscreen={handleToggleFullscreen}
+          onSelectMainTab={handleSelectMainTab}
+          onSelectRightPane={handleSelectRightPane}
+          showSidebarToggle={!narrow && Boolean(listCollapsed) && Boolean(onToggleListSidebar)}
+          sidebarCollapsed={listCollapsed}
+          onToggleSidebar={onToggleListSidebar}
         />
       </div>
     </ConversationDockRuntimeContext.Provider>

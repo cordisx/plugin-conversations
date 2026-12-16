@@ -799,6 +799,8 @@ function OwnerOverviewPage({
         activeDraftModel={selectedModel?.ref}
         creating={effectiveCreating}
         narrow={narrow}
+        listCollapsed={org.listCollapsed}
+        onToggleListSidebar={() => (org.listCollapsed ? expandList() : collapseList())}
         sessions={chainIndex.sessions}
         models={models}
         runtimeTargets={runtimeTargets}

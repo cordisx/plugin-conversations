@@ -269,24 +269,21 @@ export function OverviewCreatePane({
             <h2 className='cx-pane-title' title={t('new.chat')}>{t('new.chat')}</h2>
           </div>
         </div>
-        {rightDock && (
+        {rightDock && !rightDock.rightDockOpen && (
           <div className='cx-header-actions'>
             <Button
               variant='ghost'
               presentation='icon'
               className='cx-header-quick-btn cx-header-dock-btn'
               data-header-action='right-dock'
-              data-active={rightDock.rightDockOpen ? 'true' : undefined}
-              aria-label={rightDock.rightDockOpen ? t('right.dock.toggle.close') : t('right.dock.toggle.open')}
-              title={rightDock.rightDockOpen ? t('right.dock.toggle.close') : t('right.dock.toggle.open')}
-              aria-pressed={rightDock.rightDockOpen}
+              aria-label={t('right.dock.toggle.open')}
+              title={t('right.dock.toggle.open')}
+              aria-pressed={false}
               onClick={rightDock.onToggleRightDock}
             >
               <span className='cx-header-trace-icon-wrap'>
                 <RightDockToggleIcon className='cx-btn-icon' />
-                {!rightDock.rightDockOpen && rightDock.rightDockHasTabs && (
-                  <span className='cx-header-dock-indicator' aria-hidden='true' />
-                )}
+                {rightDock.rightDockHasTabs && <span className='cx-header-dock-indicator' aria-hidden='true' />}
               </span>
             </Button>
           </div>

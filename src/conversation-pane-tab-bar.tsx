@@ -11,7 +11,7 @@ import {
 
 type DivDragEvent = Parameters<NonNullable<ComponentProps<'div'>['onDragStart']>>[0]
 type DivWheelEvent = Parameters<NonNullable<ComponentProps<'div'>['onWheel']>>[0]
-import { Button, SearchField } from 'cordisx/ui'
+import { Button, Icon, SearchField } from 'cordisx/ui'
 import type { ConversationPaneInstance } from './conversation-pane-contract.js'
 import { ConversationPaneIconStack } from './conversation-pane-icon-stack.js'
 import {
@@ -43,6 +43,14 @@ type TabContextMenuState = {
 export type ConversationPaneTabBarProps = {
   readonly t: Copy
   readonly controller: RightPaneDockController
+  readonly fullscreen?: boolean
+  readonly fullscreenMainActive?: boolean
+  readonly mainTabTitle?: string
+  readonly onSelectMainTab?: () => void
+  readonly onSelectRightPane?: (paneId: string) => void
+  readonly showSidebarToggle?: boolean
+  readonly sidebarCollapsed?: boolean
+  readonly onToggleSidebar?: () => void
 }
 
 const CONTEXT_MENU_ESTIMATED_WIDTH = 228
@@ -50,7 +58,18 @@ const CONTEXT_MENU_ESTIMATED_HEIGHT = 208
 const CONTEXT_SUBMENU_ESTIMATED_WIDTH = 188
 const SCROLL_STEP_PX = 180
 
-export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBarProps) {
+export function ConversationPaneTabBar({
+  t,
+  controller,
+  fullscreen = false,
+  fullscreenMainActive = false,
+  mainTabTitle,
+  onSelectMainTab,
+  onSelectRightPane,
+  showSidebarToggle = false,
+  sidebarCollapsed = false,
+  onToggleSidebar,
+}: ConversationPaneTabBarProps) {
   const uiPrefs = useConversationsUiPreferences()
   const stripRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -300,8 +319,31 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
     ? 'left'
     : 'right'
 
+  const selectRightPane = (paneId: string) => {
+    if (onSelectRightPane) onSelectRightPane(paneId)
+    else controller.selectPane(paneId)
+  }
+
   return (
     <div className='cx-right-dock-tabstrip-wrap'>
+      {fullscreen && showSidebarToggle && onToggleSidebar && (
+        <Button
+          variant='ghost'
+          presentation='icon'
+          className='cx-right-dock-icon-btn cx-right-dock-sidebar-toggle-btn'
+          data-right-dock-action='toggle-sidebar'
+          aria-label={sidebarCollapsed ? t('expand.list') : t('collapse.list')}
+          title={sidebarCollapsed ? t('expand.list') : t('collapse.list')}
+          aria-expanded={!sidebarCollapsed}
+          onClick={onToggleSidebar}
+        >
+          <Icon
+            name={sidebarCollapsed ? 'host:sidebar-expand' : 'host:sidebar-collapse'}
+            className='cx-btn-icon'
+            aria-hidden='true'
+          />
+        </Button>
+      )}
       {overflowState.canScrollLeft && (
         <Button
           variant='ghost'
@@ -327,10 +369,31 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
           aria-label={t('right.dock.tabs.label')}
           onWheel={handleStripWheel}
         >
+          {fullscreen && onSelectMainTab && (
+            <div
+              className='cx-right-dock-tab cx-right-dock-main-tab'
+              role='tab'
+              aria-selected={fullscreenMainActive}
+              data-active={fullscreenMainActive ? 'true' : undefined}
+              data-main-conversation-tab='true'
+            >
+              <button
+                type='button'
+                className='cx-right-dock-tab-main'
+                title={mainTabTitle || t('right.dock.main.tab.fallback')}
+                onClick={onSelectMainTab}
+              >
+                <PaneProviderIcon icon='host:chat' paneType='side-conversation' className='cx-right-dock-tab-icon' />
+                <span className='cx-right-dock-tab-title'>
+                  {mainTabTitle || t('right.dock.main.tab.fallback')}
+                </span>
+              </button>
+            </div>
+          )}
           {controller.visiblePanes.length === 0
-            ? <span className='cx-right-dock-bar-placeholder'>{t('right.dock.title')}</span>
+            ? (!fullscreen && <span className='cx-right-dock-bar-placeholder'>{t('right.dock.title')}</span>)
             : controller.visiblePanes.map((pane, index) => {
-              const isActive = pane.paneId === controller.activePaneId
+              const isActive = (!fullscreen || !fullscreenMainActive) && pane.paneId === controller.activePaneId
               const provider = controller.providerByType.get(pane.type)
               const supportsDetachHide = Boolean(provider?.supportsDetachHide)
               const showHideButton = supportsDetachHide && uiPrefs.showRightDockHideButton
@@ -398,7 +461,7 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
                         type='button'
                         className='cx-right-dock-tab-main'
                         title={pane.title}
-                        onClick={() => controller.selectPane(pane.paneId)}
+                        onClick={() => selectRightPane(pane.paneId)}
                         onDoubleClick={() => startRename(pane)}
                         onKeyDown={event => handleTabKeyDown(event, pane, index)}
                       >
@@ -510,7 +573,7 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
                           role='menuitem'
                           className='cx-right-dock-all-tabs-item'
                           onClick={() => {
-                            controller.selectPane(pane.paneId)
+                            selectRightPane(pane.paneId)
                             setAllTabsOpen(false)
                             setTabSearch('')
                           }}

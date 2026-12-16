@@ -744,7 +744,23 @@ test(
       // 2. Verify ZERO visible <input type="file"> on New Conversation composer!
       await assertNoVisibleFileInputs('New Conversation')
 
-      // 3. Open right dock from OverviewCreatePane header & verify 53px hairline + button geometry
+      // 3. Measure expand button geometry & icon before opening, then open right dock from OverviewCreatePane header
+      const beforeOpenBtn = await evalJson(`(() => {
+      const btn = document.querySelector('.cx-create-pane [data-header-action="right-dock"]')
+      const btnRect = btn.getBoundingClientRect()
+      const btnStyle = getComputedStyle(btn)
+      const svg = btn.querySelector('svg')
+      return {
+        btnWidth: Math.round(btnRect.width),
+        btnHeight: Math.round(btnRect.height),
+        btnRadius: btnStyle.borderRadius,
+        svgMarkup: svg ? svg.innerHTML.trim() : '',
+      }
+    })()`)
+      assert.equal(beforeOpenBtn.btnWidth, 32)
+      assert.equal(beforeOpenBtn.btnHeight, 32)
+      assert.equal(beforeOpenBtn.btnRadius, '8px')
+
       await evalJson(`document.querySelector('.cx-create-pane [data-header-action="right-dock"]').click()`)
       await waitForSelector('.cx-right-dock')
       await new Promise(r => setTimeout(r, 120))
@@ -752,24 +768,41 @@ test(
       const headerGeometry = await evalJson(`(() => {
       const left = document.querySelector('.cx-create-pane > .cx-pane-header').getBoundingClientRect()
       const right = document.querySelector('.cx-right-dock-bar').getBoundingClientRect()
-      const btn = document.querySelector('.cx-create-pane [data-header-action="right-dock"]')
-      const btnRect = btn.getBoundingClientRect()
-      const btnStyle = getComputedStyle(btn)
+      const duplicateLeftBtn = document.querySelector('.cx-create-pane [data-header-action="right-dock"]')
+      const collapseBtn = document.querySelector('.cx-right-dock [data-right-dock-action="collapse"]')
+      const collapseRect = collapseBtn.getBoundingClientRect()
+      const collapseStyle = getComputedStyle(collapseBtn)
+      const collapseSvg = collapseBtn.querySelector('svg')
+      const hasFullscreenBtn = Boolean(document.querySelector('.cx-right-dock [data-right-dock-action="fullscreen"]'))
       return {
         leftHeight: Math.round(left.height),
         rightHeight: Math.round(right.height),
         bottomDelta: Math.abs(left.bottom - right.bottom),
-        btnWidth: Math.round(btnRect.width),
-        btnHeight: Math.round(btnRect.height),
-        btnRadius: btnStyle.borderRadius,
+        hasDuplicateLeftBtn: Boolean(duplicateLeftBtn),
+        btnWidth: Math.round(collapseRect.width),
+        btnHeight: Math.round(collapseRect.height),
+        btnRadius: collapseStyle.borderRadius,
+        collapseSvgMarkup: collapseSvg ? collapseSvg.innerHTML.trim() : '',
+        hasFullscreenBtn,
       }
     })()`)
       assert.equal(headerGeometry.leftHeight, 53)
       assert.equal(headerGeometry.rightHeight, 53)
       assert.ok(headerGeometry.bottomDelta <= 1, `Header hairline mismatch: ${headerGeometry.bottomDelta}`)
+      assert.equal(
+        headerGeometry.hasDuplicateLeftBtn,
+        false,
+        'Duplicate left header right-dock button must hide when Right Dock is open',
+      )
       assert.equal(headerGeometry.btnWidth, 32)
       assert.equal(headerGeometry.btnHeight, 32)
       assert.equal(headerGeometry.btnRadius, '8px')
+      assert.equal(
+        headerGeometry.collapseSvgMarkup,
+        beforeOpenBtn.svgMarkup,
+        'Collapse button must use the exact same PanelRight icon as Expand button',
+      )
+      assert.equal(headerGeometry.hasFullscreenBtn, true)
 
       // 4. Configure multiple right-side tabs directly on New Conversation:
       //    Tab 1: Side Conversation (pick conv-ref-1)

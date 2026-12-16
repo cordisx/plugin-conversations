@@ -76,6 +76,34 @@ export function RightDockCollapseIcon({ className = 'cx-btn-icon' }: { readonly 
   )
 }
 
+export function RightDockFullscreenIcon({ className = 'cx-btn-icon' }: { readonly className?: string }) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M9.75 2.75H13.25V6.25M13.25 2.75L9.25 6.75M6.25 13.25H2.75V9.75M2.75 13.25L6.75 9.25'
+        stroke='currentColor'
+        strokeWidth='1.4'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}
+
+export function RightDockExitFullscreenIcon({ className = 'cx-btn-icon' }: { readonly className?: string }) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M13.25 6.25H9.75V2.75M9.75 6.25L13.5 2.5M2.75 9.75H6.25V13.25M6.25 9.75L2.5 13.5'
+        stroke='currentColor'
+        strokeWidth='1.4'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}
+
 export function RightDockPinIcon({
   pinned = false,
   className = 'cx-right-dock-tab-action-icon',
