@@ -2,6 +2,7 @@ import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, u
 import type { CordisXSessionSummary } from 'cordisx/contracts'
 import { Button, Icon } from 'cordisx/ui'
 import { SelectedCheck } from './brand-icons.js'
+import { RightDockToggleIcon } from './conversation-pane-runtime-context.js'
 import type { Copy } from './locales.js'
 import { normalizeCustomTitle, normalizeTag, type UserGroup } from './organization.js'
 import { OverlayPortal } from './overlay-portal.js'
@@ -41,6 +42,7 @@ type Props = {
   readonly initialMode?: 'menu' | 'tags'
   readonly resolveSessionLink?: (ref: Ref) => Promise<string | undefined>
   readonly onClose: (restoreFocus: boolean) => void
+  readonly onOpenInRightDock?: () => void
   readonly onTogglePin: () => void
   readonly onSetCustomTitle?: (title: string) => void
   readonly onSetGroup: (groupId: string | null) => void
@@ -73,6 +75,7 @@ export function ConversationCardMenu({
   initialMode = 'menu',
   resolveSessionLink,
   onClose,
+  onOpenInRightDock,
   onTogglePin,
   onSetCustomTitle,
   onSetGroup,
@@ -270,6 +273,21 @@ export function ConversationCardMenu({
         {mode === 'menu' && (
           <>
             <div className='cx-menu-section-label'>{t('session.menu.view.section')}</div>
+            {onOpenInRightDock && (
+              <button
+                type='button'
+                role='menuitem'
+                className='cx-card-menu-item'
+                data-card-menu-action='open-in-right-dock'
+                onClick={() => {
+                  onOpenInRightDock()
+                  onClose(false)
+                }}
+              >
+                <RightDockToggleIcon className='cx-menu-icon' />
+                <span className='cx-card-menu-label'>{t('card.open.right.dock')}</span>
+              </button>
+            )}
             {onSetCustomTitle && (
               <button
                 type='button'

@@ -105,6 +105,7 @@ type Props = {
   readonly onRefreshList?: () => void
   readonly onOpenCreate: (intent?: CreateChatIntent) => void
   readonly onSelectSession: (ref: Ref) => void
+  readonly onOpenInRightDock?: (session: CordisXSessionSummary) => void
   readonly resolveSessionLink?: (ref: Ref) => Promise<string | undefined>
   readonly onArchiveOrRestore: (session: CordisXSessionSummary) => void
   readonly onRenameSessionNative?: (session: CordisXSessionSummary, title: string) => void
@@ -182,6 +183,7 @@ export function ConversationList({
   onRefreshList,
   onOpenCreate,
   onSelectSession,
+  onOpenInRightDock,
   resolveSessionLink,
   onArchiveOrRestore,
   onRenameSessionNative,
@@ -851,6 +853,7 @@ export function ConversationList({
               setOpenCardMenu(null)
               if (restoreFocus) requestAnimationFrame(() => restore?.())
             }}
+            onOpenInRightDock={onOpenInRightDock ? () => onOpenInRightDock(openCardMenu.session) : undefined}
             onTogglePin={() => onTogglePin(openCardMenu.session.ref, nativePinned)}
             onSetCustomTitle={onSetSessionCustomTitle
               ? title => onSetSessionCustomTitle(openCardMenu.session.ref, title)

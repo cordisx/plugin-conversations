@@ -32,6 +32,7 @@ import {
   ToggleSwitch,
 } from './conversations-settings-legacy.js'
 import {
+  setShowRightDockHideButton,
   setShowSessionTimeline,
   useConversationsUiPreferences,
   writeConversationsUiPreferences,
@@ -135,6 +136,7 @@ export function buildConversationsSettingsFields(
   const collapsedLocked = locked?.defaultCollapsed === true
   const listLocked = locked?.listCollapsed === true
   const timelineLocked = locked?.showSessionTimeline === true
+  const hideBtnLocked = locked?.showRightDockHideButton === true
 
   return [
     {
@@ -195,6 +197,15 @@ export function buildConversationsSettingsFields(
       ...(timelineLocked ? { disabled: true } : {}),
       group: layoutGroup,
     },
+    {
+      key: 'showRightDockHideButton',
+      type: 'boolean',
+      label: t('settings.layout.right.dock.hide.btn'),
+      description: withLockedCue(t('settings.layout.right.dock.hide.btn.desc'), hideBtnLocked, t),
+      defaultValue: true,
+      ...(hideBtnLocked ? { disabled: true } : {}),
+      group: layoutGroup,
+    },
   ]
 }
 
@@ -202,6 +213,7 @@ export function buildConversationsSettingsValue(
   layout: ComposerStatusLayoutState,
   orgState: OrganizationState,
   showSessionTimeline: boolean,
+  showRightDockHideButton = true,
 ): Readonly<Record<string, unknown>> {
   return {
     defaultTopCollapsed: Boolean(layout.defaultTopCollapsed),
@@ -210,6 +222,7 @@ export function buildConversationsSettingsValue(
     defaultCollapsed: orgState.defaultCollapsed === true,
     listCollapsed: orgState.listCollapsed,
     showSessionTimeline,
+    showRightDockHideButton,
   }
 }
 
@@ -443,8 +456,14 @@ export function ConversationsSettingsPage({
   )
 
   const schemaValue = useMemo(
-    () => buildConversationsSettingsValue(layout, orgState, uiPrefs.showSessionTimeline),
-    [layout, orgState, uiPrefs.showSessionTimeline],
+    () =>
+      buildConversationsSettingsValue(
+        layout,
+        orgState,
+        uiPrefs.showSessionTimeline,
+        uiPrefs.showRightDockHideButton,
+      ),
+    [layout, orgState, uiPrefs.showSessionTimeline, uiPrefs.showRightDockHideButton],
   )
 
   const handleResetPlatformDefaults = useCallback(async () => {
@@ -541,10 +560,26 @@ export function ConversationsSettingsPage({
     const nextShowTimeline = typeof next.showSessionTimeline === 'boolean' && !locked?.showSessionTimeline
       ? next.showSessionTimeline
       : uiPrefsRef.current.showSessionTimeline
-    if (nextShowTimeline !== uiPrefsRef.current.showSessionTimeline) {
-      writeConversationsUiPreferences(setShowSessionTimeline(uiPrefsRef.current, nextShowTimeline))
-      if (layeredRef.current.synced) {
-        void saveLayeredConversationsPrefs({ showSessionTimeline: nextShowTimeline })
+    const nextShowHideBtn = typeof next.showRightDockHideButton === 'boolean' && !locked?.showRightDockHideButton
+      ? next.showRightDockHideButton
+      : uiPrefsRef.current.showRightDockHideButton
+    let updatedUi = uiPrefsRef.current
+    const timelineChanged = nextShowTimeline !== updatedUi.showSessionTimeline
+    const hideBtnChanged = nextShowHideBtn !== updatedUi.showRightDockHideButton
+    if (timelineChanged) {
+      updatedUi = setShowSessionTimeline(updatedUi, nextShowTimeline)
+    }
+    if (hideBtnChanged) {
+      updatedUi = setShowRightDockHideButton(updatedUi, nextShowHideBtn)
+    }
+    if (updatedUi !== uiPrefsRef.current) {
+      writeConversationsUiPreferences(updatedUi)
+      if (layeredRef.current.synced && (timelineChanged || hideBtnChanged)) {
+        const layeredUiPatch: Partial<ConversationsLayeredValues> = {
+          ...(timelineChanged ? { showSessionTimeline: nextShowTimeline } : {}),
+          ...(hideBtnChanged ? { showRightDockHideButton: nextShowHideBtn } : {}),
+        }
+        void saveLayeredConversationsPrefs(layeredUiPatch)
       }
     }
   }, [mutateOrg, orgDisabled, updateLayout])
@@ -618,6 +653,7 @@ export function ConversationsSettingsPage({
             orgDisabled={orgDisabled}
             locked={activeLocked}
             showSessionTimeline={uiPrefs.showSessionTimeline}
+            showRightDockHideButton={uiPrefs.showRightDockHideButton}
             onToggleDefaultTop={next => {
               if (activeLocked?.defaultTopCollapsed) return
               updateLayout(cur => setDefaultTopBarCollapsed(cur, next), { defaultTopCollapsed: next })
@@ -643,6 +679,13 @@ export function ConversationsSettingsPage({
               writeConversationsUiPreferences(setShowSessionTimeline(uiPrefsRef.current, next))
               if (layeredRef.current.synced) {
                 void saveLayeredConversationsPrefs({ showSessionTimeline: next })
+              }
+            }}
+            onToggleRightDockHideButton={next => {
+              if (activeLocked?.showRightDockHideButton) return
+              writeConversationsUiPreferences(setShowRightDockHideButton(uiPrefsRef.current, next))
+              if (layeredRef.current.synced) {
+                void saveLayeredConversationsPrefs({ showRightDockHideButton: next })
               }
             }}
           />

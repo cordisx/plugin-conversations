@@ -11,15 +11,25 @@ import {
 
 type DivDragEvent = Parameters<NonNullable<ComponentProps<'div'>['onDragStart']>>[0]
 type DivWheelEvent = Parameters<NonNullable<ComponentProps<'div'>['onWheel']>>[0]
-import { Button, SearchField } from 'cordisx/ui'
-import type { ConversationPaneInstance } from './conversation-pane-contract.js'
+import { Button, Icon, SearchField } from 'cordisx/ui'
+import { type ConversationPaneInstance, isPaneDetachHideable } from './conversation-pane-contract.js'
+import { ConversationPaneIconStack } from './conversation-pane-icon-stack.js'
+import { useConversationDockRuntime } from './conversation-pane-runtime-context.js'
+import { readSideParamSessionRef } from './side-conversation-context.js'
 import {
   PaneProviderIcon,
+  RightDockBatchCloseIcon,
   RightDockCheckIcon,
   RightDockChevronIcon,
+  RightDockCloseAllIcon,
   RightDockCloseIcon,
+  RightDockCloseOthersIcon,
+  RightDockCloseRightIcon,
+  RightDockHideIcon,
   RightDockPinIcon,
-} from './conversation-pane-runtime-context.js'
+  RightDockRenameIcon,
+} from './conversation-pane-icons.js'
+import { useConversationsUiPreferences } from './conversations-ui-preferences.js'
 import { ComposerPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
 import { clampContextMenuPosition } from './message-ui-geometry.js'
@@ -35,13 +45,41 @@ type TabContextMenuState = {
 export type ConversationPaneTabBarProps = {
   readonly t: Copy
   readonly controller: RightPaneDockController
+  readonly fullscreen?: boolean
+  readonly fullscreenMainActive?: boolean
+  readonly mainTabTitle?: string
+  readonly onSelectMainTab?: () => void
+  readonly onSelectRightPane?: (paneId: string) => void
+  readonly showSidebarToggle?: boolean
+  readonly sidebarCollapsed?: boolean
+  readonly onToggleSidebar?: () => void
+  readonly mobileOverlay?: boolean
+  readonly onMobileBack?: () => void
+  readonly newPageActive?: boolean
 }
 
-const CONTEXT_MENU_ESTIMATED_WIDTH = 204
-const CONTEXT_MENU_ESTIMATED_HEIGHT = 232
+const CONTEXT_MENU_ESTIMATED_WIDTH = 228
+const CONTEXT_MENU_ESTIMATED_HEIGHT = 208
+const CONTEXT_SUBMENU_ESTIMATED_WIDTH = 188
 const SCROLL_STEP_PX = 180
 
-export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBarProps) {
+export function ConversationPaneTabBar({
+  t,
+  controller,
+  fullscreen = false,
+  fullscreenMainActive = false,
+  mainTabTitle,
+  onSelectMainTab,
+  onSelectRightPane,
+  showSidebarToggle = false,
+  sidebarCollapsed = false,
+  onToggleSidebar,
+  mobileOverlay = false,
+  onMobileBack,
+  newPageActive = false,
+}: ConversationPaneTabBarProps) {
+  const uiPrefs = useConversationsUiPreferences()
+  const dockRuntime = useConversationDockRuntime()
   const stripRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const renameInputRef = useRef<HTMLInputElement>(null)
@@ -54,6 +92,7 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
   const [allTabsOpen, setAllTabsOpen] = useState(false)
   const [tabSearch, setTabSearch] = useState('')
   const [contextMenu, setContextMenu] = useState<TabContextMenuState | null>(null)
+  const [batchSubmenuOpen, setBatchSubmenuOpen] = useState(false)
   const [renamingPaneId, setRenamingPaneId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
   const [draggingPaneId, setDraggingPaneId] = useState<string | null>(null)
@@ -119,16 +158,21 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
     }
   }, [renamingPaneId])
 
+  const closeContextMenu = useCallback(() => {
+    setContextMenu(null)
+    setBatchSubmenuOpen(false)
+  }, [])
+
   useEffect(() => {
     if (!contextMenu) return
     const handleDismiss = (event: Event) => {
       if (event.type === 'keydown') {
-        if ((event as KeyboardEvent).key === 'Escape') setContextMenu(null)
+        if ((event as KeyboardEvent).key === 'Escape') closeContextMenu()
         return
       }
       const target = event.target as Node | null
       if (target && menuRef.current?.contains(target)) return
-      setContextMenu(null)
+      closeContextMenu()
     }
     window.addEventListener('pointerdown', handleDismiss, true)
     window.addEventListener('keydown', handleDismiss, true)
@@ -138,7 +182,7 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
       window.removeEventListener('keydown', handleDismiss, true)
       window.removeEventListener('resize', handleDismiss)
     }
-  }, [contextMenu])
+  }, [contextMenu, closeContextMenu])
 
   const scrollStripBy = (delta: number) => {
     const el = stripRef.current
@@ -161,7 +205,7 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
   }
 
   const startRename = (pane: ConversationPaneInstance) => {
-    setContextMenu(null)
+    closeContextMenu()
     setRenamingPaneId(pane.paneId)
     setRenameDraft(pane.title)
   }
@@ -211,6 +255,7 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
   const handleTabContextMenu = (event: ReactMouseEvent<HTMLElement>, paneId: string) => {
     event.preventDefault()
     event.stopPropagation()
+    setBatchSubmenuOpen(false)
     setContextMenu({ paneId, x: event.clientX, y: event.clientY })
   }
 
@@ -261,6 +306,11 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
   const menuPane = contextMenu
     ? controller.visiblePanes.find(pane => pane.paneId === contextMenu.paneId)
     : undefined
+  const menuProvider = menuPane ? controller.providerByType.get(menuPane.type) : undefined
+  const menuSupportsDetachHide = menuPane ? isPaneDetachHideable(menuPane, menuProvider) : false
+  const menuSideSessionRef = menuPane && menuPane.type === 'side-conversation'
+    ? readSideParamSessionRef(menuPane.params)
+    : undefined
   const menuPaneIndex = menuPane
     ? controller.visiblePanes.findIndex(pane => pane.paneId === menuPane.paneId)
     : -1
@@ -276,20 +326,61 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
     : contextMenu
     ? { left: contextMenu.x, top: contextMenu.y }
     : undefined
+  const submenuSide: 'left' | 'right' = menuPosition && typeof window !== 'undefined'
+      && menuPosition.left + CONTEXT_MENU_ESTIMATED_WIDTH + CONTEXT_SUBMENU_ESTIMATED_WIDTH + 12 > window.innerWidth
+    ? 'left'
+    : 'right'
+
+  const selectRightPane = (paneId: string) => {
+    if (onSelectRightPane) onSelectRightPane(paneId)
+    else controller.selectPane(paneId)
+  }
 
   return (
     <div className='cx-right-dock-tabstrip-wrap'>
-      {overflowState.canScrollLeft && (
-        <button
-          type='button'
+      {mobileOverlay && onMobileBack && (
+        <Button
+          variant='ghost'
+          presentation='icon'
+          className='cx-right-dock-icon-btn cx-right-dock-back-btn'
+          data-right-dock-action='back'
+          aria-label={t('right.dock.mobile.back')}
+          title={t('right.dock.mobile.back')}
+          onClick={onMobileBack}
+        >
+          <Icon name='host:back' className='cx-btn-icon' aria-hidden='true' />
+        </Button>
+      )}
+      {!mobileOverlay && fullscreen && showSidebarToggle && onToggleSidebar && (
+        <Button
+          variant='ghost'
+          presentation='icon'
+          className='cx-right-dock-icon-btn cx-right-dock-sidebar-toggle-btn'
+          data-right-dock-action='toggle-sidebar'
+          aria-label={sidebarCollapsed ? t('expand.list') : t('collapse.list')}
+          title={sidebarCollapsed ? t('expand.list') : t('collapse.list')}
+          aria-expanded={!sidebarCollapsed}
+          onClick={onToggleSidebar}
+        >
+          <Icon
+            name={sidebarCollapsed ? 'host:sidebar-expand' : 'host:sidebar-collapse'}
+            className='cx-btn-icon'
+            aria-hidden='true'
+          />
+        </Button>
+      )}
+      {!mobileOverlay && overflowState.canScrollLeft && (
+        <Button
+          variant='ghost'
+          presentation='icon'
           className='cx-right-dock-scroll-btn'
           data-right-dock-scroll='left'
           aria-label={t('right.dock.tabs.scroll.left')}
           title={t('right.dock.tabs.scroll.left')}
           onClick={() => scrollStripBy(-SCROLL_STEP_PX)}
         >
-          <RightDockChevronIcon direction='left' />
-        </button>
+          <RightDockChevronIcon direction='left' className='cx-btn-icon' />
+        </Button>
       )}
       <div
         className='cx-right-dock-tabs-viewport'
@@ -303,12 +394,37 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
           aria-label={t('right.dock.tabs.label')}
           onWheel={handleStripWheel}
         >
+          {!mobileOverlay && fullscreen && onSelectMainTab && (
+            <div
+              className='cx-right-dock-tab cx-right-dock-main-tab'
+              role='tab'
+              aria-selected={fullscreenMainActive && !newPageActive}
+              data-active={fullscreenMainActive && !newPageActive ? 'true' : undefined}
+              data-main-conversation-tab='true'
+            >
+              <button
+                type='button'
+                className='cx-right-dock-tab-main'
+                title={mainTabTitle || t('right.dock.main.tab.fallback')}
+                onClick={onSelectMainTab}
+              >
+                <PaneProviderIcon icon='host:chat' paneType='side-conversation' className='cx-right-dock-tab-icon' />
+                <span className='cx-right-dock-tab-title'>
+                  {mainTabTitle || t('right.dock.main.tab.fallback')}
+                </span>
+              </button>
+            </div>
+          )}
           {controller.visiblePanes.length === 0
-            ? <span className='cx-right-dock-bar-placeholder'>{t('right.dock.title')}</span>
+            ? ((!fullscreen || mobileOverlay)
+              && <span className='cx-right-dock-bar-placeholder'>{t('right.dock.title')}</span>)
             : controller.visiblePanes.map((pane, index) => {
-              const isActive = pane.paneId === controller.activePaneId
+              const isActive = !newPageActive
+                && (mobileOverlay || !fullscreen || !fullscreenMainActive)
+                && pane.paneId === controller.activePaneId
               const provider = controller.providerByType.get(pane.type)
-              const isGlobal = pane.scope === 'global'
+              const supportsDetachHide = isPaneDetachHideable(pane, provider)
+              const showHideButton = supportsDetachHide && uiPrefs.showRightDockHideButton
               const isRenaming = renamingPaneId === pane.paneId
               return (
                 <div
@@ -321,6 +437,7 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
                   data-scope={pane.scope}
                   data-pane-id={pane.paneId}
                   data-pane-type={pane.type}
+                  data-detachable={showHideButton ? 'true' : undefined}
                   data-dragging={draggingPaneId === pane.paneId ? 'true' : undefined}
                   data-drag-over={dragOverPaneId === pane.paneId ? 'true' : undefined}
                   data-provider-status={provider ? 'ready' : controller.awaitingProviders ? 'loading' : 'missing'}
@@ -335,11 +452,15 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
                   {isRenaming
                     ? (
                       <div className='cx-right-dock-tab-rename-wrap'>
-                        <PaneProviderIcon
-                          icon={provider?.icon}
-                          paneType={pane.type}
-                          className='cx-right-dock-tab-icon'
-                        />
+                        {pane.iconStack && pane.iconStack.length > 0
+                          ? <ConversationPaneIconStack layers={pane.iconStack} interactive={false} />
+                          : (
+                            <PaneProviderIcon
+                              icon={provider?.icon}
+                              paneType={pane.type}
+                              className='cx-right-dock-tab-icon'
+                            />
+                          )}
                         <input
                           ref={renameInputRef}
                           type='text'
@@ -368,54 +489,61 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
                         type='button'
                         className='cx-right-dock-tab-main'
                         title={pane.title}
-                        onClick={() => controller.selectPane(pane.paneId)}
+                        onClick={() => selectRightPane(pane.paneId)}
                         onDoubleClick={() => startRename(pane)}
                         onKeyDown={event => handleTabKeyDown(event, pane, index)}
                       >
-                        <PaneProviderIcon
-                          icon={provider?.icon}
-                          paneType={pane.type}
-                          className='cx-right-dock-tab-icon'
-                        />
+                        {pane.iconStack && pane.iconStack.length > 0
+                          ? <ConversationPaneIconStack layers={pane.iconStack} interactive />
+                          : (
+                            <PaneProviderIcon
+                              icon={provider?.icon}
+                              paneType={pane.type}
+                              className='cx-right-dock-tab-icon'
+                            />
+                          )}
                         <span className='cx-right-dock-tab-title'>{pane.title}</span>
                       </button>
                     )}
                   <button
                     type='button'
-                    className='cx-right-dock-tab-pin'
-                    data-pinned={isGlobal ? 'true' : undefined}
-                    aria-label={isGlobal ? t('right.dock.tab.unpin') : t('right.dock.tab.pin')}
-                    title={isGlobal ? t('right.dock.tab.unpin') : t('right.dock.tab.pin')}
-                    aria-pressed={isGlobal}
-                    onClick={() => controller.togglePinPane(pane.paneId)}
-                  >
-                    <RightDockPinIcon pinned={isGlobal} />
-                  </button>
-                  <button
-                    type='button'
                     className='cx-right-dock-tab-close'
-                    aria-label={t('right.dock.tab.close')}
-                    title={t('right.dock.tab.close')}
-                    onClick={() => controller.closePane(pane.paneId)}
+                    data-tab-action='close'
+                    aria-label={supportsDetachHide ? t('right.dock.tab.close.real') : t('right.dock.tab.close')}
+                    title={supportsDetachHide ? t('right.dock.tab.close.real') : t('right.dock.tab.close')}
+                    onClick={() => controller.closePane(pane.paneId, 'close')}
                   >
                     <RightDockCloseIcon />
                   </button>
+                  {showHideButton && (
+                    <button
+                      type='button'
+                      className='cx-right-dock-tab-hide'
+                      data-tab-action='hide'
+                      aria-label={t('right.dock.tab.hide')}
+                      title={t('right.dock.tab.hide')}
+                      onClick={() => controller.closePane(pane.paneId, 'hide')}
+                    >
+                      <RightDockHideIcon />
+                    </button>
+                  )}
                 </div>
               )
             })}
         </div>
       </div>
-      {overflowState.canScrollRight && (
-        <button
-          type='button'
+      {!mobileOverlay && overflowState.canScrollRight && (
+        <Button
+          variant='ghost'
+          presentation='icon'
           className='cx-right-dock-scroll-btn'
           data-right-dock-scroll='right'
           aria-label={t('right.dock.tabs.scroll.right')}
           title={t('right.dock.tabs.scroll.right')}
           onClick={() => scrollStripBy(SCROLL_STEP_PX)}
         >
-          <RightDockChevronIcon direction='right' />
-        </button>
+          <RightDockChevronIcon direction='right' className='cx-btn-icon' />
+        </Button>
       )}
       {showAllTabsTrigger && (
         <ComposerPopover
@@ -432,16 +560,15 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
           trigger={
             <Button
               variant='ghost'
-              className='cx-right-dock-all-tabs-btn'
+              presentation='icon'
+              className='cx-right-dock-icon-btn cx-right-dock-all-tabs-btn'
               data-right-dock-action='all-tabs'
-              data-tab-count={controller.visiblePanes.length}
               aria-label={t('right.dock.tabs.all')}
               title={t('right.dock.tabs.all')}
               aria-expanded={allTabsOpen}
               onClick={() => setAllTabsOpen(open => !open)}
             >
-              <span className='cx-right-dock-all-tabs-count'>{controller.visiblePanes.length}</span>
-              <RightDockChevronIcon direction='down' className='cx-right-dock-all-tabs-caret' />
+              <RightDockChevronIcon direction='down' className='cx-btn-icon' />
             </Button>
           }
           content={
@@ -473,16 +600,20 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
                           role='menuitem'
                           className='cx-right-dock-all-tabs-item'
                           onClick={() => {
-                            controller.selectPane(pane.paneId)
+                            selectRightPane(pane.paneId)
                             setAllTabsOpen(false)
                             setTabSearch('')
                           }}
                         >
-                          <PaneProviderIcon
-                            icon={provider?.icon}
-                            paneType={pane.type}
-                            className='cx-right-dock-tab-icon'
-                          />
+                          {pane.iconStack && pane.iconStack.length > 0
+                            ? <ConversationPaneIconStack layers={pane.iconStack} interactive={false} />
+                            : (
+                              <PaneProviderIcon
+                                icon={provider?.icon}
+                                paneType={pane.type}
+                                className='cx-right-dock-tab-icon'
+                              />
+                            )}
                           <span className='cx-right-dock-all-tabs-item-text'>
                             <span className='cx-right-dock-all-tabs-item-title'>{pane.title}</span>
                             <span className='cx-right-dock-all-tabs-item-meta'>
@@ -530,78 +661,180 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
           data-context-pane-id={menuPane.paneId}
           style={{ left: `${menuPosition.left}px`, top: `${menuPosition.top}px` }}
         >
+          {menuSideSessionRef && dockRuntime?.onOpenSessionInMain && (
+            <button
+              type='button'
+              role='menuitem'
+              className='cx-right-dock-context-item'
+              data-tab-menu-action='open-in-main'
+              onMouseEnter={() => setBatchSubmenuOpen(false)}
+              onClick={() => {
+                dockRuntime.onOpenSessionInMain?.(menuSideSessionRef)
+                closeContextMenu()
+              }}
+            >
+              <span className='cx-right-dock-context-icon-wrap' aria-hidden='true'>
+                <Icon name='host:external-link' className='cx-right-dock-context-icon' />
+              </span>
+              <span className='cx-right-dock-context-label'>{t('right.dock.menu.open.main')}</span>
+            </button>
+          )}
           <button
             type='button'
             role='menuitem'
             className='cx-right-dock-context-item'
             data-tab-menu-action='toggle-pin'
+            onMouseEnter={() => setBatchSubmenuOpen(false)}
             onClick={() => {
               controller.togglePinPane(menuPane.paneId)
-              setContextMenu(null)
+              closeContextMenu()
             }}
           >
-            {menuPane.scope === 'global' ? t('right.dock.menu.unpin') : t('right.dock.menu.pin')}
+            <span className='cx-right-dock-context-icon-wrap' aria-hidden='true'>
+              <RightDockPinIcon pinned={menuPane.scope === 'global'} className='cx-right-dock-context-icon' />
+            </span>
+            <span className='cx-right-dock-context-label'>
+              {menuPane.scope === 'global' ? t('right.dock.menu.unpin') : t('right.dock.menu.pin')}
+            </span>
           </button>
           <button
             type='button'
             role='menuitem'
             className='cx-right-dock-context-item'
             data-tab-menu-action='rename'
+            onMouseEnter={() => setBatchSubmenuOpen(false)}
             onClick={() => startRename(menuPane)}
           >
-            {t('right.dock.menu.rename')}
+            <span className='cx-right-dock-context-icon-wrap' aria-hidden='true'>
+              <RightDockRenameIcon />
+            </span>
+            <span className='cx-right-dock-context-label'>{t('right.dock.menu.rename')}</span>
           </button>
           <div className='cx-right-dock-context-divider' role='separator' />
+          {menuSupportsDetachHide && (
+            <button
+              type='button'
+              role='menuitem'
+              className='cx-right-dock-context-item'
+              data-tab-menu-action='hide'
+              onMouseEnter={() => setBatchSubmenuOpen(false)}
+              onClick={() => {
+                controller.closePane(menuPane.paneId, 'hide')
+                closeContextMenu()
+              }}
+            >
+              <span className='cx-right-dock-context-icon-wrap' aria-hidden='true'>
+                <RightDockHideIcon className='cx-right-dock-context-icon' />
+              </span>
+              <span className='cx-right-dock-context-label'>{t('right.dock.menu.hide')}</span>
+            </button>
+          )}
           <button
             type='button'
             role='menuitem'
             className='cx-right-dock-context-item'
             data-tab-menu-action='close'
+            onMouseEnter={() => setBatchSubmenuOpen(false)}
             onClick={() => {
-              controller.closePane(menuPane.paneId)
-              setContextMenu(null)
+              controller.closePane(menuPane.paneId, 'close')
+              closeContextMenu()
             }}
           >
-            {t('right.dock.menu.close')}
+            <span className='cx-right-dock-context-icon-wrap' aria-hidden='true'>
+              <RightDockCloseIcon className='cx-right-dock-context-icon' />
+            </span>
+            <span className='cx-right-dock-context-label'>
+              {menuSupportsDetachHide ? t('right.dock.menu.close.real') : t('right.dock.menu.close')}
+            </span>
           </button>
-          <button
-            type='button'
-            role='menuitem'
-            className='cx-right-dock-context-item'
-            data-tab-menu-action='close-others'
-            disabled={controller.visiblePanes.length <= 1}
-            onClick={() => {
-              controller.closeOtherPanes(menuPane.paneId)
-              setContextMenu(null)
-            }}
+          <div
+            className='cx-right-dock-context-submenu-wrap'
+            onMouseEnter={() => setBatchSubmenuOpen(true)}
+            onMouseLeave={() => setBatchSubmenuOpen(false)}
           >
-            {t('right.dock.menu.close.others')}
-          </button>
-          <button
-            type='button'
-            role='menuitem'
-            className='cx-right-dock-context-item'
-            data-tab-menu-action='close-right'
-            disabled={menuPaneIndex < 0 || menuPaneIndex >= controller.visiblePanes.length - 1}
-            onClick={() => {
-              controller.closePanesToRight(menuPane.paneId)
-              setContextMenu(null)
-            }}
-          >
-            {t('right.dock.menu.close.right')}
-          </button>
-          <button
-            type='button'
-            role='menuitem'
-            className='cx-right-dock-context-item'
-            data-tab-menu-action='close-all'
-            onClick={() => {
-              controller.closeAllVisiblePanes()
-              setContextMenu(null)
-            }}
-          >
-            {t('right.dock.menu.close.all')}
-          </button>
+            <button
+              type='button'
+              role='menuitem'
+              aria-haspopup='menu'
+              aria-expanded={batchSubmenuOpen}
+              className='cx-right-dock-context-item'
+              data-tab-menu-action='close-batch'
+              data-submenu-open={batchSubmenuOpen ? 'true' : undefined}
+              onClick={() => setBatchSubmenuOpen(open => !open)}
+              onKeyDown={event => {
+                if (event.key === 'ArrowRight' || event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault()
+                  setBatchSubmenuOpen(true)
+                } else if (event.key === 'ArrowLeft') {
+                  event.preventDefault()
+                  setBatchSubmenuOpen(false)
+                }
+              }}
+            >
+              <span className='cx-right-dock-context-icon-wrap' aria-hidden='true'>
+                <RightDockBatchCloseIcon />
+              </span>
+              <span className='cx-right-dock-context-label'>{t('right.dock.menu.close.batch')}</span>
+              <RightDockChevronIcon direction='right' className='cx-right-dock-context-chevron' />
+            </button>
+            {batchSubmenuOpen && (
+              <div
+                className='cx-right-dock-tab-submenu'
+                role='menu'
+                data-right-dock-tab-submenu='true'
+                data-side={submenuSide}
+                aria-label={t('right.dock.menu.close.batch')}
+              >
+                <button
+                  type='button'
+                  role='menuitem'
+                  className='cx-right-dock-context-item'
+                  data-tab-menu-action='close-others'
+                  disabled={controller.visiblePanes.length <= 1}
+                  onClick={() => {
+                    controller.closeOtherPanes(menuPane.paneId)
+                    closeContextMenu()
+                  }}
+                >
+                  <span className='cx-right-dock-context-icon-wrap' aria-hidden='true'>
+                    <RightDockCloseOthersIcon />
+                  </span>
+                  <span className='cx-right-dock-context-label'>{t('right.dock.menu.close.others')}</span>
+                </button>
+                <button
+                  type='button'
+                  role='menuitem'
+                  className='cx-right-dock-context-item'
+                  data-tab-menu-action='close-right'
+                  disabled={menuPaneIndex < 0 || menuPaneIndex >= controller.visiblePanes.length - 1}
+                  onClick={() => {
+                    controller.closePanesToRight(menuPane.paneId)
+                    closeContextMenu()
+                  }}
+                >
+                  <span className='cx-right-dock-context-icon-wrap' aria-hidden='true'>
+                    <RightDockCloseRightIcon />
+                  </span>
+                  <span className='cx-right-dock-context-label'>{t('right.dock.menu.close.right')}</span>
+                </button>
+                <button
+                  type='button'
+                  role='menuitem'
+                  className='cx-right-dock-context-item'
+                  data-tab-menu-action='close-all'
+                  onClick={() => {
+                    controller.closeAllVisiblePanes()
+                    closeContextMenu()
+                  }}
+                >
+                  <span className='cx-right-dock-context-icon-wrap' aria-hidden='true'>
+                    <RightDockCloseAllIcon />
+                  </span>
+                  <span className='cx-right-dock-context-label'>{t('right.dock.menu.close.all')}</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

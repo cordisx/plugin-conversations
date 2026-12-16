@@ -10,6 +10,17 @@ const CONVERSATION_PANE_REGISTRY_SYMBOL = Symbol.for(CONVERSATION_PANE_CONTRACT_
 
 export type ConversationPaneScope = 'conversation' | 'global'
 export type ConversationPaneGroup = 'builtin' | 'browser' | 'workspace' | 'device' | 'extension'
+export type ConversationPaneCloseMode = 'hide' | 'close'
+export type ConversationPaneIconLayerKind = 'favicon' | 'account' | 'browser' | 'device' | 'app' | 'custom'
+
+export type ConversationPaneIconLayer = {
+  readonly id: string
+  readonly kind: ConversationPaneIconLayerKind
+  readonly label: string
+  readonly imageUrl?: string
+  readonly icon?: string
+  readonly initials?: string
+}
 
 export type ConversationPaneReviewBounds = {
   readonly x: number
@@ -38,6 +49,7 @@ export type ConversationPaneInstance = {
   readonly type: string
   readonly title: string
   readonly targetNodeId?: string
+  readonly iconStack?: readonly ConversationPaneIconLayer[]
   readonly params: Readonly<Record<string, unknown>>
   readonly scope: ConversationPaneScope
   readonly conversationId?: string | null
@@ -45,7 +57,7 @@ export type ConversationPaneInstance = {
 }
 
 export type ConversationPaneInstancePatch = Partial<
-  Pick<ConversationPaneInstance, 'title' | 'targetNodeId' | 'params' | 'scope'>
+  Pick<ConversationPaneInstance, 'title' | 'targetNodeId' | 'iconStack' | 'params' | 'scope'>
 >
 
 export type ConversationPaneRenderContext = {
@@ -55,6 +67,29 @@ export type ConversationPaneRenderContext = {
   readonly updatePane: (patch: ConversationPaneInstancePatch) => void
   readonly closePane: () => void
   readonly submitReviewComment: (payload: ConversationPaneReviewComment) => Promise<void>
+}
+
+export type ConversationPaneLaunchTarget = {
+  readonly id: string
+  readonly paneType: string
+  readonly title: string
+  readonly subtitle?: string
+  readonly thumbnailDataUrl?: string
+  readonly faviconUrl?: string
+  readonly icon?: string
+  readonly browserBrand?: string
+  readonly accountAvatarUrl?: string
+  readonly accountInitials?: string
+  readonly paneTitle?: string
+  readonly params: Readonly<Record<string, unknown>>
+}
+
+export type ConversationPaneLaunchTargetGroup = {
+  readonly id: string
+  readonly title: string
+  readonly icon?: string
+  readonly order?: number
+  readonly items: readonly ConversationPaneLaunchTarget[]
 }
 
 export type ConversationPaneProvider = {
@@ -67,8 +102,14 @@ export type ConversationPaneProvider = {
   readonly keepAlive?: boolean
   readonly supportsRemoteNode?: boolean
   readonly supportsReviewComments?: boolean
+  readonly supportsDetachHide?: boolean
+  readonly canDetachHide?: (pane: ConversationPaneInstance) => boolean
   readonly defaultScope?: ConversationPaneScope
   readonly defaultParams?: Readonly<Record<string, unknown>>
+  readonly listLaunchTargets?: (
+    ctx: { readonly locale?: 'zh-CN' | 'en' },
+  ) => Promise<readonly ConversationPaneLaunchTargetGroup[]>
+  readonly onClosePane?: (pane: ConversationPaneInstance, mode: ConversationPaneCloseMode) => void | Promise<void>
   readonly render: (ctx: ConversationPaneRenderContext) => ReactNode
 }
 
@@ -124,15 +165,45 @@ function normalizeProvider(raw: unknown): ConversationPaneProvider | undefined {
     keepAlive: candidate.keepAlive ?? true,
     supportsRemoteNode: Boolean(candidate.supportsRemoteNode),
     supportsReviewComments: Boolean(candidate.supportsReviewComments),
+    supportsDetachHide: Boolean(candidate.supportsDetachHide),
     defaultScope,
+    ...(typeof candidate.canDetachHide === 'function' ? { canDetachHide: candidate.canDetachHide } : {}),
+    ...(typeof candidate.listLaunchTargets === 'function' ? { listLaunchTargets: candidate.listLaunchTargets } : {}),
     ...(description ? { description } : {}),
     ...(defaultParams ? { defaultParams } : {}),
+    ...(typeof candidate.onClosePane === 'function' ? { onClosePane: candidate.onClosePane } : {}),
     render: candidate.render,
   }
 }
 
 export function isConversationPaneProvider(value: unknown): value is ConversationPaneProvider {
   return normalizeProvider(value) !== undefined
+}
+
+/**
+ * Determine whether a specific right-dock tab represents a live detachable/hideable stream
+ * (e.g., an active browser/device/app-window connection) rather than a static settings/management
+ * or unconnected view.
+ *
+ * Precedence:
+ * 1. `provider.canDetachHide(pane)` predicate (when provided)
+ * 2. `pane.params.supportsDetachHide` boolean override (when provided)
+ * 3. `provider.supportsDetachHide` static default
+ */
+export function isPaneDetachHideable(
+  pane: ConversationPaneInstance,
+  provider?: ConversationPaneProvider,
+): boolean {
+  if (typeof provider?.canDetachHide === 'function') {
+    try {
+      return Boolean(provider.canDetachHide(pane))
+    } catch {
+      return false
+    }
+  }
+  const paramFlag = pane.params?.supportsDetachHide
+  if (typeof paramFlag === 'boolean') return paramFlag
+  return Boolean(provider?.supportsDetachHide)
 }
 
 /** Create an isolated extensible registry for `cordisx.conversation-pane/v1` pane providers. */

@@ -345,7 +345,7 @@ export function ChatHeader({
             )}
           </div>
         </div>
-        {(chat || (!readOnly && onToggleRightDock) || (readOnly && onOpenInteractiveChat)) && (
+        {(chat || (!readOnly && onToggleRightDock && !rightDockOpen) || (readOnly && onOpenInteractiveChat)) && (
           <div className='cx-header-actions'>
             {chat && !readOnly && archiveSupport.canRestore && (
               <Button
@@ -426,23 +426,20 @@ export function ChatHeader({
                 </span>
               </Button>
             )}
-            {!readOnly && onToggleRightDock && (
+            {!readOnly && onToggleRightDock && !rightDockOpen && (
               <Button
                 variant='ghost'
                 presentation='icon'
                 className='cx-header-quick-btn cx-header-dock-btn'
                 data-header-action='right-dock'
-                data-active={rightDockOpen ? 'true' : undefined}
-                aria-label={rightDockOpen ? t('right.dock.toggle.close') : t('right.dock.toggle.open')}
-                title={rightDockOpen ? t('right.dock.toggle.close') : t('right.dock.toggle.open')}
-                aria-pressed={rightDockOpen}
+                aria-label={t('right.dock.toggle.open')}
+                title={t('right.dock.toggle.open')}
+                aria-pressed={false}
                 onClick={onToggleRightDock}
               >
                 <span className='cx-header-trace-icon-wrap'>
                   <RightDockToggleIcon className='cx-btn-icon' />
-                  {!rightDockOpen && rightDockHasTabs && (
-                    <span className='cx-header-dock-indicator' aria-hidden='true' />
-                  )}
+                  {rightDockHasTabs && <span className='cx-header-dock-indicator' aria-hidden='true' />}
                 </span>
               </Button>
             )}

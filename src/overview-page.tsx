@@ -84,8 +84,10 @@ import {
 } from './optimistic-create-state.js'
 import { resolveCreateHydrationDefaults } from './create-hydration.js'
 import { OverviewEmptyPane } from './overview-empty-pane.js'
-import { OverviewRightDockShell } from './overview-right-dock-shell.js'
+import { type OverviewRightDockActionsHandle, OverviewRightDockShell } from './overview-right-dock-shell.js'
 import { OverviewWorkspaceLayout } from './overview-workspace-layout.js'
+import { SideArchiveDialog } from './side-archive-dialog.js'
+import { linkSideConversation } from './side-conversation-relations.js'
 import { useProviderIcons, useWebChatHeaderBridge } from './overview-header-bridge.js'
 import { useOverviewSearch } from './overview-search.js'
 import {
@@ -168,7 +170,8 @@ function OwnerOverviewPage({
     orgStoreRef = useRef<OrganizationStore | undefined>(undefined),
     pendingOrgEditsRef = useRef<Array<(state: OrganizationState) => OrganizationState>>([]),
     archiveGuardRef = useRef<ArchivedMutationTracker>(new ArchivedMutationTracker()),
-    createIntentRef = useRef<CreateChatIntent | undefined>(undefined)
+    createIntentRef = useRef<CreateChatIntent | undefined>(undefined),
+    rightDockActionsRef = useRef<OverviewRightDockActionsHandle>({})
   chosenRef.current = chosen
 
   const chooseModel = (next: string) => {
@@ -565,6 +568,9 @@ function OwnerOverviewPage({
     platform,
     caps,
     org,
+    activeSessions: sessions,
+    archivedCatalogSessions: catalog.archivedCatalogSessions,
+    onCloseRightDockPanesForSessions: keys => rightDockActionsRef.current.closePanesForSessionKeys?.(keys),
     selected,
     liveRef: live,
     orgStoreRef,
@@ -667,9 +673,10 @@ function OwnerOverviewPage({
         onRecoveredDraft: recovered => {
           userInteractedRef.current = true
           setCreateDraft(recovered)
-          if (navigateTo({ kind: 'create' })) return
-          createMode(true)
-          setMobileList(false)
+          if (!navigateTo({ kind: 'create' })) {
+            createMode(true)
+            setMobileList(false)
+          }
         },
         onClearedPending: () => {
           setPending(false)
@@ -755,6 +762,7 @@ function OwnerOverviewPage({
         setOptimisticCreate(undefined)
         activateSession(ref)
       }}
+      onOpenInRightDock={session => rightDockActionsRef.current.openSessionInRightDock?.(session)}
       resolveSessionLink={effectiveResolveSessionLink}
       onArchiveOrRestore={lifecycle.archiveOrRestoreFromList}
       onRenameSessionNative={lifecycle.renameSessionFromList}
@@ -785,12 +793,20 @@ function OwnerOverviewPage({
     else if (resolvedSelected) void loadChatPane()
   }, [effectiveCreating, resolvedSelected])
 
+  const sharedCatalogProps = {
+    models,
+    runtimeTargets,
+    runtimeDefaultPolicies: catalog.runtimeDefaultPolicies,
+    providerIcons,
+  }
+
   const mainPane = (
     <main className='cx-chat-main'>
       {useHostColumns && ((narrow && showingDetail) || (!narrow && org.listCollapsed)) ? notices : null}
       <OverviewRightDockShell
         t={t}
         platform={platform}
+        documents={documents}
         hostId={status.hostId}
         activeConversationId={!effectiveCreating && selectedKey ? selectedKey : null}
         activeSessionRef={!effectiveCreating ? resolvedSelected : undefined}
@@ -799,22 +815,28 @@ function OwnerOverviewPage({
         activeDraftModel={selectedModel?.ref}
         creating={effectiveCreating}
         narrow={narrow}
+        listCollapsed={org.listCollapsed}
+        onToggleListSidebar={() => (org.listCollapsed ? expandList() : collapseList())}
         sessions={chainIndex.sessions}
-        models={models}
-        runtimeTargets={runtimeTargets}
+        {...sharedCatalogProps}
         org={chainIndex.org}
-        providerIcons={providerIcons}
         createDraft={createDraft}
         createQuotes={createQuotes}
         createFiles={createFiles}
         canCreateAndSend={caps.includes('tasks.create') && caps.includes('turns.submit')}
+        resolveSessionLink={effectiveResolveSessionLink}
         onEditCreateDraft={editCreateDraft}
         onSetCreateQuotes={updateCreateQuotes}
         onOpenCreate={() => openCreate()}
         onSendCreate={create}
         onOpenSessionInMain={ref => activateSession(ref)}
+        onUpdateSessionSummary={lifecycle.handleObservedChatSummary}
         onCreatedSideSession={summary =>
           setSessions(old => [summary, ...old.filter(v => key(v.ref) !== key(summary.ref))])}
+        onLinkSideConversation={(childRef, parentKey, relation) =>
+          mutateOrg(state => linkSideConversation(state, childRef, parentKey, relation))}
+        {...lifecycle.sharedSessionHandlers}
+        actionsRef={rightDockActionsRef}
       >
         {rightDock =>
           effectiveCreating
@@ -824,11 +846,8 @@ function OwnerOverviewPage({
                   t={t}
                   platform={platform}
                   showExpandListButton={showExpandListButton}
-                  models={models}
                   sessions={sessions}
-                  runtimeTargets={runtimeTargets}
-                  runtimeDefaultPolicies={catalog.runtimeDefaultPolicies}
-                  providerIcons={providerIcons}
+                  {...sharedCatalogProps}
                   providerFilter={providerFilter}
                   setProviderFilter={setProviderFilter}
                   chosen={chosen}
@@ -890,24 +909,16 @@ function OwnerOverviewPage({
                   org={chainIndex.org}
                   {...chatOrgHandlers}
                   archiveGuard={archiveGuardRef.current}
-                  onArchiveSession={chat =>
-                    lifecycle.executeTwoPhaseArchiveOrRestore(projectionToSummary(chat), 'archive')}
-                  onRestoreSession={chat =>
-                    lifecycle.executeTwoPhaseArchiveOrRestore(projectionToSummary(chat), 'restore')}
-                  onForkedSession={lifecycle.handleForkedSession}
-                  onDeletedSession={lifecycle.handleDeletedSession}
+                  {...lifecycle.sharedSessionHandlers}
                   onContinuedSession={(destination, notice) => {
                     const summary = projectionToSummary(destination)
-                    const discovered = [
-                      ...extractLinkedEdgesFromSession(destination),
-                      ...(resolvedSelected && key(resolvedSelected) !== key(destination.ref)
-                        ? [{
-                          source: normalizeSessionRef(resolvedSelected),
-                          destination: normalizeSessionRef(destination.ref),
-                        }]
-                        : []),
-                    ]
-                    observeContinuationLinks(discovered)
+                    const extra = resolvedSelected && key(resolvedSelected) !== key(destination.ref)
+                      ? [{
+                        source: normalizeSessionRef(resolvedSelected),
+                        destination: normalizeSessionRef(destination.ref),
+                      }]
+                      : []
+                    observeContinuationLinks([...extractLinkedEdgesFromSession(destination), ...extra])
                     setSessions(old => [summary, ...old.filter(v => key(v.ref) !== key(summary.ref))])
                     if (notice === undefined) {
                       setRecentLiveTurn(
@@ -925,17 +936,13 @@ function OwnerOverviewPage({
                   onStartNewChatWithQuotes={startNewChatWithQuotes}
                   updateSummary={lifecycle.handleObservedChatSummary}
                   onLiveProjectionChange={(ref, projection) => {
-                    setActiveSessionProjection(prev => {
-                      if (projection) return projection
-                      return prev && key(prev.ref) === key(ref) ? undefined : prev
-                    })
+                    setActiveSessionProjection(
+                      prev => (projection ?? (prev && key(prev.ref) === key(ref) ? undefined : prev)),
+                    )
                     if (projection) lifecycle.handleObservedChatSummary(projection)
                   }}
-                  models={models}
                   catalogSessions={sessions}
-                  runtimeTargets={runtimeTargets}
-                  runtimeDefaultPolicies={catalog.runtimeDefaultPolicies}
-                  providerIcons={providerIcons}
+                  {...sharedCatalogProps}
                   platform={platform}
                   documents={documents}
                   rightDock={rightDock}
@@ -960,21 +967,32 @@ function OwnerOverviewPage({
   )
 
   return (
-    <OverviewWorkspaceLayout
-      t={t}
-      embedded={embedded}
-      narrow={narrow}
-      showingDetail={showingDetail}
-      listCollapsed={org.listCollapsed}
-      useHostColumns={useHostColumns}
-      notices={notices}
-      HostWorkspaceColumns={HostWorkspaceColumns}
-      middlePane={middlePane}
-      mainPane={mainPane}
-      onReturnToList={returnToList}
-      onShowDetailMobile={() => setMobileList(false)}
-      onNarrowModeChange={setNarrow}
-      onMiddleCollapsedChange={collapsed => mutateOrg(state => setListCollapsed(state, collapsed))}
-    />
+    <>
+      <OverviewWorkspaceLayout
+        t={t}
+        embedded={embedded}
+        narrow={narrow}
+        showingDetail={showingDetail}
+        listCollapsed={org.listCollapsed}
+        useHostColumns={useHostColumns}
+        notices={notices}
+        HostWorkspaceColumns={HostWorkspaceColumns}
+        middlePane={middlePane}
+        mainPane={mainPane}
+        onReturnToList={returnToList}
+        onShowDetailMobile={() => setMobileList(false)}
+        onNarrowModeChange={setNarrow}
+        onMiddleCollapsedChange={collapsed => mutateOrg(state => setListCollapsed(state, collapsed))}
+      />
+      <SideArchiveDialog
+        t={t}
+        pending={lifecycle.pendingSideArchive}
+        org={org}
+        busy={busy}
+        onClose={lifecycle.closePendingSideArchive}
+        onConfirmAll={lifecycle.confirmSideArchiveAll}
+        onConfirmMainOnly={lifecycle.confirmSideArchiveMainOnly}
+      />
+    </>
   )
 }

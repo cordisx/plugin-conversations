@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import {
+  type ConversationPaneCloseMode,
+  type ConversationPaneIconLayer,
   type ConversationPaneInstance,
   type ConversationPaneInstancePatch,
   type ConversationPaneProvider,
@@ -55,6 +57,7 @@ export type RightPaneDockController = {
       readonly paneId?: string
       readonly title?: string
       readonly targetNodeId?: string
+      readonly iconStack?: readonly ConversationPaneIconLayer[]
       readonly params?: Readonly<Record<string, unknown>>
       readonly scope?: ConversationPaneScope
     },
@@ -63,7 +66,7 @@ export type RightPaneDockController = {
   readonly updatePane: (paneId: string, patch: ConversationPaneInstancePatch) => void
   readonly renamePane: (paneId: string, nextTitle: string) => void
   readonly reorderPane: (fromPaneId: string, toPaneId: string) => void
-  readonly closePane: (paneId: string) => void
+  readonly closePane: (paneId: string, mode?: ConversationPaneCloseMode) => void
   readonly closeOtherPanes: (keepPaneId: string) => void
   readonly closePanesToRight: (pivotPaneId: string) => void
   readonly closeAllVisiblePanes: () => void
@@ -210,6 +213,7 @@ export function useRightPaneDock(input: {
         readonly paneId?: string
         readonly title?: string
         readonly targetNodeId?: string
+        readonly iconStack?: readonly ConversationPaneIconLayer[]
         readonly params?: Readonly<Record<string, unknown>>
         readonly scope?: ConversationPaneScope
       },
@@ -291,8 +295,24 @@ export function useRightPaneDock(input: {
     [updateAndPersist],
   )
 
+  const notifyClosedPanes = useCallback(
+    (removed: readonly ConversationPaneInstance[], mode: ConversationPaneCloseMode) => {
+      for (const pane of removed) {
+        const provider = registry.get(pane.type)
+        if (typeof provider?.onClosePane === 'function') {
+          try {
+            void Promise.resolve(provider.onClosePane(pane, mode)).catch(() => {
+              /* Isolate provider close callback failures. */
+            })
+          } catch { /* Isolate synchronous provider close callback failures. */ }
+        }
+      }
+    },
+    [registry],
+  )
+
   const closePane = useCallback(
-    (paneId: string) => {
+    (paneId: string, mode: ConversationPaneCloseMode = 'close') => {
       const convId = activeConversationIdRef.current
       let closed: ConversationPaneInstance | undefined
       updateAndPersist(current => {
@@ -300,38 +320,60 @@ export function useRightPaneDock(input: {
         return closePaneTab(current, paneId, convId)
       })
       if (closed) {
+        notifyClosedPanes([closed], mode)
         emitPaneObservabilityEvent({
           conversationId: convId,
           paneId: closed.paneId,
           paneType: closed.type,
           ...(closed.targetNodeId ? { targetNodeId: closed.targetNodeId } : {}),
           action: 'pane.close',
-          summary: `Closed right pane: ${closed.title}`,
+          summary: mode === 'hide' ? `Hid right pane: ${closed.title}` : `Closed right pane: ${closed.title}`,
           ...(readPaneUrl(closed) ? { url: readPaneUrl(closed) } : {}),
-          metadata: { scope: closed.scope, title: closed.title },
+          metadata: { scope: closed.scope, title: closed.title, mode },
         })
       }
     },
-    [updateAndPersist],
+    [notifyClosedPanes, updateAndPersist],
   )
 
   const closeOtherPanes = useCallback(
     (keepPaneId: string) => {
-      updateAndPersist(current => closeOtherPaneTabs(current, keepPaneId, activeConversationIdRef.current))
+      let removed: ConversationPaneInstance[] = []
+      updateAndPersist(current => {
+        const next = closeOtherPaneTabs(current, keepPaneId, activeConversationIdRef.current)
+        const remainingIds = new Set(next.panes.map(pane => pane.paneId))
+        removed = current.panes.filter(pane => !remainingIds.has(pane.paneId))
+        return next
+      })
+      if (removed.length > 0) notifyClosedPanes(removed, 'close')
     },
-    [updateAndPersist],
+    [notifyClosedPanes, updateAndPersist],
   )
 
   const closePanesToRight = useCallback(
     (pivotPaneId: string) => {
-      updateAndPersist(current => closePaneTabsToRight(current, pivotPaneId, activeConversationIdRef.current))
+      let removed: ConversationPaneInstance[] = []
+      updateAndPersist(current => {
+        const next = closePaneTabsToRight(current, pivotPaneId, activeConversationIdRef.current)
+        const remainingIds = new Set(next.panes.map(pane => pane.paneId))
+        removed = current.panes.filter(pane => !remainingIds.has(pane.paneId))
+        return next
+      })
+      if (removed.length > 0) notifyClosedPanes(removed, 'close')
     },
-    [updateAndPersist],
+    [notifyClosedPanes, updateAndPersist],
   )
 
   const closeAllVisiblePanes = useCallback(() => {
-    updateAndPersist(current => closeAllVisiblePaneTabs(current, activeConversationIdRef.current))
-  }, [updateAndPersist])
+    let removed: ConversationPaneInstance[] = []
+    updateAndPersist(current => {
+      const next = closeAllVisiblePaneTabs(current, activeConversationIdRef.current)
+      const remainingIds = new Set(next.panes.map(pane => pane.paneId))
+      removed = current.panes.filter(pane => !remainingIds.has(pane.paneId))
+      return next
+    })
+    if (removed.length > 0) notifyClosedPanes(removed, 'close')
+  }, [notifyClosedPanes, updateAndPersist])
 
   const togglePinPane = useCallback(
     (paneId: string) => {

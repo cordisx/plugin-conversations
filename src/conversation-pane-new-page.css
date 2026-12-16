@@ -1,0 +1,327 @@
+/* Unified Right Dock [+] New Page — sticky bordered search and grouped visual cards */
+
+.cx-right-dock-new-page {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  background: var(--cx-surface, transparent);
+  color: var(--cx-text, inherit);
+}
+
+.cx-right-dock-new-sticky {
+  flex: 0 0 auto;
+  padding: 14px 16px 10px;
+  background: var(--cx-surface, transparent);
+}
+
+.cx-right-dock-new-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 16px 24px;
+}
+
+.cx-right-dock-new-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 680px;
+  margin-inline: auto;
+  min-width: 0;
+}
+
+.cx-right-dock-new-sticky .cx-right-dock-new-search {
+  box-sizing: border-box;
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 14%, transparent));
+  border-radius: var(--cx-action-radius, 8px);
+  background: var(
+    --cx-surface-raised,
+    color-mix(in srgb, currentColor 3%, transparent)
+  );
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.cx-right-dock-new-sticky .cx-right-dock-new-search:hover {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-text, currentColor) 22%,
+    var(--cx-border, transparent)
+  );
+}
+
+.cx-right-dock-new-sticky .cx-right-dock-new-search:focus-within {
+  border-color: var(
+    --cx-focus,
+    var(--cx-primary, color-mix(in srgb, currentColor 36%, transparent))
+  );
+  background: var(--cx-surface-raised, var(--cx-surface, transparent));
+}
+
+.cx-right-dock-target-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.cx-right-dock-target-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: var(--cx-action-radius, 8px);
+  transition: background-color 120ms ease;
+}
+
+.cx-right-dock-target-group[data-drag-over="true"] {
+  outline: 1.5px dashed
+    var(--cx-focus, color-mix(in srgb, currentColor 36%, transparent));
+  outline-offset: 4px;
+}
+
+.cx-right-dock-target-group-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cx-right-dock-target-group-head {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px 2px 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cx-muted, color-mix(in srgb, currentColor 66%, transparent));
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.cx-right-dock-target-group-head:hover {
+  color: var(--cx-text, inherit);
+}
+
+.cx-right-dock-target-group-head:focus-visible,
+.cx-right-dock-group-action:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 2px;
+}
+
+.cx-right-dock-target-group-chevron {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  opacity: 0.72;
+}
+
+.cx-right-dock-target-group-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-right-dock-target-group-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.cx-right-dock-group-action {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cx-muted, color-mix(in srgb, currentColor 66%, transparent));
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.cx-right-dock-group-action:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 7%, transparent));
+  border-color: var(
+    --cx-border,
+    color-mix(in srgb, currentColor 12%, transparent)
+  );
+  color: var(--cx-text, inherit);
+}
+
+.cx-right-dock-group-action-icon {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+.cx-right-dock-target-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cx-right-dock-target-card {
+  box-sizing: border-box;
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 11%, transparent));
+  border-radius: var(--cx-action-radius, 8px);
+  background: var(
+    --cx-surface-raised,
+    color-mix(in srgb, currentColor 2.5%, transparent)
+  );
+  color: var(--cx-text, inherit);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.cx-right-dock-target-card:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 6%, transparent));
+  border-color: var(
+    --cx-border,
+    color-mix(in srgb, currentColor 20%, transparent)
+  );
+}
+
+.cx-right-dock-target-card:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 2px;
+}
+
+.cx-right-dock-target-thumb {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 84px;
+  height: 54px;
+  border-radius: 6px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 10%, transparent));
+  background: var(--cx-hover, color-mix(in srgb, currentColor 5%, transparent));
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.cx-right-dock-target-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cx-right-dock-target-favicon {
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  object-fit: contain;
+}
+
+.cx-right-dock-target-fallback-icon {
+  width: 20px;
+  height: 20px;
+  opacity: 0.72;
+}
+
+.cx-right-dock-target-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.cx-right-dock-target-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--cx-text, inherit);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-right-dock-target-subtitle {
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--cx-muted, color-mix(in srgb, currentColor 60%, transparent));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-right-dock-target-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(
+    --cx-hover,
+    color-mix(in srgb, currentColor 10%, transparent)
+  );
+  color: var(--cx-text, inherit);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.cx-right-dock-target-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cx-right-dock-target-avatar-initials {
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.cx-right-dock-new-empty {
+  padding: 28px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--cx-muted, color-mix(in srgb, currentColor 60%, transparent));
+}
+
+.cx-right-dock-add-btn[data-active="true"] {
+  background: var(
+    --cx-hover,
+    color-mix(in srgb, currentColor 10%, transparent)
+  );
+  color: var(--cx-text, inherit);
+}

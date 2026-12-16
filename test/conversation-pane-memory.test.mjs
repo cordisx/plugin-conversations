@@ -21,8 +21,11 @@ registerHooks({
         source: `
           import React from 'react'
           export const Button = ({ children, ...rest }) => React.createElement('button', { type: 'button', ...rest }, children)
+          export const IconButton = ({ children, ...rest }) => React.createElement('button', { type: 'button', ...rest }, children)
+          export const StatusBadge = ({ children, ...rest }) => React.createElement('span', rest, children)
           export const Icon = ({ name, ...rest }) => React.createElement('span', { 'data-icon-name': name, ...rest })
           export const SearchField = ({ value, onChange, ...rest }) => React.createElement('input', { type: 'search', value, onChange: () => {}, ...rest })
+          export const MarkdownEditor = React.forwardRef(({ value, placeholder, ...rest }, ref) => React.createElement('textarea', { ref, value, placeholder, readOnly: true, ...rest }))
           export const MarkdownViewer = ({ source }) => React.createElement('div', null, source)
           export const LoadingState = ({ label }) => React.createElement('div', { 'data-loading-label': label }, label ?? 'Loading')
         `,
@@ -548,7 +551,9 @@ test('graceful placeholder renders loading vs missing states for unloaded plugin
       },
     }),
   )
-  assert.ok(sideHtml.includes('子代理：历史评审线程'))
+  assert.ok(sideHtml.includes('data-side-conversation-mode="chat"'))
+  assert.ok(sideHtml.includes('data-side-session-key="[&quot;codex&quot;,&quot;sub-agent-9&quot;]"'))
+  assert.ok(sideHtml.includes('data-embedded-right-dock="true"'))
   assert.ok(!sideHtml.includes('选择要对照的对话'))
 })
 

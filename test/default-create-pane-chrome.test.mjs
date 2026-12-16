@@ -744,7 +744,23 @@ test(
       // 2. Verify ZERO visible <input type="file"> on New Conversation composer!
       await assertNoVisibleFileInputs('New Conversation')
 
-      // 3. Open right dock from OverviewCreatePane header & verify 53px hairline + button geometry
+      // 3. Measure expand button geometry & icon before opening, then open right dock from OverviewCreatePane header
+      const beforeOpenBtn = await evalJson(`(() => {
+      const btn = document.querySelector('.cx-create-pane [data-header-action="right-dock"]')
+      const btnRect = btn.getBoundingClientRect()
+      const btnStyle = getComputedStyle(btn)
+      const svg = btn.querySelector('svg')
+      return {
+        btnWidth: Math.round(btnRect.width),
+        btnHeight: Math.round(btnRect.height),
+        btnRadius: btnStyle.borderRadius,
+        svgMarkup: svg ? svg.innerHTML.trim() : '',
+      }
+    })()`)
+      assert.equal(beforeOpenBtn.btnWidth, 32)
+      assert.equal(beforeOpenBtn.btnHeight, 32)
+      assert.equal(beforeOpenBtn.btnRadius, '8px')
+
       await evalJson(`document.querySelector('.cx-create-pane [data-header-action="right-dock"]').click()`)
       await waitForSelector('.cx-right-dock')
       await new Promise(r => setTimeout(r, 120))
@@ -752,41 +768,62 @@ test(
       const headerGeometry = await evalJson(`(() => {
       const left = document.querySelector('.cx-create-pane > .cx-pane-header').getBoundingClientRect()
       const right = document.querySelector('.cx-right-dock-bar').getBoundingClientRect()
-      const btn = document.querySelector('.cx-create-pane [data-header-action="right-dock"]')
-      const btnRect = btn.getBoundingClientRect()
-      const btnStyle = getComputedStyle(btn)
+      const duplicateLeftBtn = document.querySelector('.cx-create-pane [data-header-action="right-dock"]')
+      const collapseBtn = document.querySelector('.cx-right-dock [data-right-dock-action="collapse"]')
+      const collapseRect = collapseBtn.getBoundingClientRect()
+      const collapseStyle = getComputedStyle(collapseBtn)
+      const collapseSvg = collapseBtn.querySelector('svg')
+      const hasFullscreenBtn = Boolean(document.querySelector('.cx-right-dock [data-right-dock-action="fullscreen"]'))
       return {
         leftHeight: Math.round(left.height),
         rightHeight: Math.round(right.height),
         bottomDelta: Math.abs(left.bottom - right.bottom),
-        btnWidth: Math.round(btnRect.width),
-        btnHeight: Math.round(btnRect.height),
-        btnRadius: btnStyle.borderRadius,
+        hasDuplicateLeftBtn: Boolean(duplicateLeftBtn),
+        btnWidth: Math.round(collapseRect.width),
+        btnHeight: Math.round(collapseRect.height),
+        btnRadius: collapseStyle.borderRadius,
+        collapseSvgMarkup: collapseSvg ? collapseSvg.innerHTML.trim() : '',
+        hasFullscreenBtn,
       }
     })()`)
       assert.equal(headerGeometry.leftHeight, 53)
       assert.equal(headerGeometry.rightHeight, 53)
       assert.ok(headerGeometry.bottomDelta <= 1, `Header hairline mismatch: ${headerGeometry.bottomDelta}`)
+      assert.equal(
+        headerGeometry.hasDuplicateLeftBtn,
+        false,
+        'Duplicate left header right-dock button must hide when Right Dock is open',
+      )
       assert.equal(headerGeometry.btnWidth, 32)
       assert.equal(headerGeometry.btnHeight, 32)
       assert.equal(headerGeometry.btnRadius, '8px')
+      assert.equal(
+        headerGeometry.collapseSvgMarkup,
+        beforeOpenBtn.svgMarkup,
+        'Collapse button must use the exact same PanelRight icon as Expand button',
+      )
+      assert.equal(headerGeometry.hasFullscreenBtn, true)
 
       // 4. Configure multiple right-side tabs directly on New Conversation:
-      //    Tab 1: Side Conversation (pick conv-ref-1)
+      //    Tab 1: Side Conversation (pick conv-ref-1 via existing-conversation browse picker)
       //    Tab 2: CDP Browser (custom URL)
       //    Tab 3: Desktop App (pinned globally)
-      await evalJson(`document.querySelector('[data-launcher-type="side-conversation"]').click()`)
-      await waitForSelector('[data-quick-session-id="conv-ref-1"]')
-      await evalJson(`document.querySelector('[data-quick-session-id="conv-ref-1"]').click()`)
+      await evalJson(`document.querySelector('[data-quick-launch="side-conversation-browse"]').click()`)
+      await waitForSelector('[data-side-pick-session="conv-ref-1"]')
+      await evalJson(`document.querySelector('[data-side-pick-session="conv-ref-1"]').click()`)
       await new Promise(r => setTimeout(r, 150))
 
-      // Open + menu and verify all registered providers appear, then open CDP Browser
+      // Click [+] -> activates [+] and opens in-pane New Page (zero dropdown popover menu!), then open CDP Browser
       await evalJson(`document.querySelector('[data-right-dock-action="add"]').click()`)
-      await waitForSelector('[data-right-dock-provider-menu="true"]')
-      const menuProviders = await evalJson(
-        `Array.from(document.querySelectorAll('[data-right-dock-provider-menu="true"] [data-provider-type]')).map(el => el.dataset.providerType)`,
-      )
-      assert.deepEqual(menuProviders, ['side-conversation', 'browser-cdp', 'desktop-app'])
+      await waitForSelector('[data-right-dock-new-page="true"]')
+      const newPageCheck = await evalJson(`({
+        addActive: document.querySelector('[data-right-dock-action="add"]')?.dataset.active || '',
+        hasOldPopover: Boolean(document.querySelector('[data-right-dock-provider-menu="true"]')),
+        providers: Array.from(document.querySelectorAll('[data-right-dock-new-page="true"] [data-provider-type]')).map(el => el.dataset.providerType),
+      })`)
+      assert.equal(newPageCheck.addActive, 'true')
+      assert.equal(newPageCheck.hasOldPopover, false)
+      assert.deepEqual(newPageCheck.providers, ['side-conversation', 'browser-cdp', 'desktop-app'])
 
       await evalJson(`document.querySelector('[data-provider-type="browser-cdp"]').click()`)
       await waitForSelector('[data-pane-active="true"] [data-browser-url-input="true"]')
@@ -798,14 +835,32 @@ test(
     })()`)
       await new Promise(r => setTimeout(r, 100))
 
-      // Add Desktop App and pin it globally, then switch active tab back to CDP Browser
+      // Add Desktop App and pin it globally via tab right-click context menu, then switch active tab back to CDP Browser
       await evalJson(`document.querySelector('[data-right-dock-action="add"]').click()`)
       await waitForSelector('[data-provider-type="desktop-app"]')
       await evalJson(`document.querySelector('[data-provider-type="desktop-app"]').click()`)
-      await waitForSelector('.cx-right-dock-tab[data-pane-type="desktop-app"] .cx-right-dock-tab-pin')
-      await evalJson(
-        `document.querySelector('.cx-right-dock-tab[data-pane-type="desktop-app"] .cx-right-dock-tab-pin').click()`,
+      await waitForSelector('.cx-right-dock-tab[data-pane-type="desktop-app"]')
+      const inlinePinCount = await evalJson(`document.querySelectorAll('.cx-right-dock-tab-pin').length`)
+      assert.equal(inlinePinCount, 0, 'Tab chips must not render an inline pin button')
+      await evalJson(`(() => {
+        const tab = document.querySelector('.cx-right-dock-tab[data-pane-type="desktop-app"]')
+        const rect = tab.getBoundingClientRect()
+        tab.dispatchEvent(new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX: Math.round(rect.left + rect.width / 2),
+          clientY: Math.round(rect.top + rect.height / 2),
+        }))
+      })()`)
+      await waitForSelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="toggle-pin"]')
+      const pinMenuText = await evalJson(
+        `document.querySelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="toggle-pin"]').textContent`,
       )
+      assert.ok(pinMenuText.includes('固定到全部对话'), `Expected pin menu item, got: ${pinMenuText}`)
+      await evalJson(
+        `document.querySelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="toggle-pin"]').click()`,
+      )
+      await waitForSelector('.cx-right-dock-tab[data-pane-type="desktop-app"][data-scope="global"]')
       await evalJson(
         `document.querySelector('.cx-right-dock-tab[data-pane-type="browser-cdp"] .cx-right-dock-tab-main').click()`,
       )

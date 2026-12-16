@@ -36,7 +36,7 @@ test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split
     const target = path.join(outDir, path.basename(reqPath))
     try {
       const data = await readFile(target)
-      const mime = target.endsWith('.js')
+      const mime = target.endsWith('.js') || target.endsWith('.mjs')
         ? 'text/javascript; charset=utf-8'
         : target.endsWith('.css')
         ? 'text/css; charset=utf-8'
@@ -131,7 +131,14 @@ test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split
       mobile: false,
     })
     await cdp('Page.navigate', { url: `http://127.0.0.1:${port}/` })
-    await new Promise(resolve => setTimeout(resolve, 600))
+    {
+      const deadline = Date.now() + 10_000
+      while (Date.now() < deadline) {
+        const ready = await evalJson(`Boolean(document.querySelector('[data-header-action="right-dock"]'))`)
+        if (ready) break
+        await new Promise(resolve => setTimeout(resolve, 80))
+      }
+    }
 
     // 1. Open right dock via ChatHeader toggle button
     await evalJson(`(() => {
@@ -142,18 +149,18 @@ test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split
     })()`)
     await new Promise(resolve => setTimeout(resolve, 150))
 
-    // 2. Open built-in Side Conversation from empty launcher & pick a thread
+    // 2. Open built-in Side Conversation browse picker from empty launcher & pick a thread
     await evalJson(`(() => {
-      const item = document.querySelector('[data-launcher-type="side-conversation"]')
-      if (!item) throw new Error('Missing side-conversation launcher')
+      const item = document.querySelector('[data-quick-launch="side-conversation-browse"]')
+      if (!item) throw new Error('Missing side-conversation browse launcher')
       item.click()
       return true
     })()`)
     await new Promise(resolve => setTimeout(resolve, 150))
 
     await evalJson(`(() => {
-      const quick = document.querySelector('[data-quick-session-id="conv-side-review"]')
-      if (!quick) throw new Error('Missing quick side-conversation session')
+      const quick = document.querySelector('[data-side-pick-session="conv-side-review"]')
+      if (!quick) throw new Error('Missing side-conversation session in browse picker')
       quick.click()
       return true
     })()`)
@@ -173,13 +180,19 @@ test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split
     assert.equal(alignment.rightHeight, 53)
     assert.ok(alignment.bottomDelta <= 1, `Header hairline mismatch: ${alignment.bottomDelta}`)
 
-    // 3. Open + provider menu and capture Light screenshot showing built-in + external plugin providers
+    // 3. Click [+] -> enters in-pane New Page with active [+] state (zero popover menu) and capture screenshot
     await evalJson(`document.querySelector('[data-right-dock-action="add"]').click()`)
     await new Promise(resolve => setTimeout(resolve, 150))
-    const providerMenuVisible = await evalJson(
-      `Boolean(document.querySelector('[data-right-dock-provider-menu="true"]') && document.querySelector('[data-provider-type="browser-cdp"]'))`,
-    )
-    assert.equal(providerMenuVisible, true)
+    const newPageState = await evalJson(`({
+      hasNewPage: Boolean(document.querySelector('[data-right-dock-new-page="true"]') && document.querySelector('[data-provider-type="browser-cdp"]')),
+      addActive: document.querySelector('[data-right-dock-action="add"]')?.dataset.active || '',
+      hasPopover: Boolean(document.querySelector('[data-right-dock-provider-menu="true"]')),
+      activeTabCount: document.querySelectorAll('.cx-right-dock-tab[data-active="true"]').length,
+    })`)
+    assert.equal(newPageState.hasNewPage, true)
+    assert.equal(newPageState.addActive, 'true')
+    assert.equal(newPageState.hasPopover, false)
+    assert.equal(newPageState.activeTabCount, 0)
     await saveShot('right-dock-light-provider-menu.png')
 
     // 4. Open external mock CDP Browser pane, increment its state counter, switch tabs, and verify keepAlive preserves counter!
@@ -188,21 +201,19 @@ test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split
     await evalJson(`document.querySelector('[data-browser-counter="true"]').click()`)
     await evalJson(`document.querySelector('[data-browser-counter="true"]').click()`)
 
-    // Switch back to Side Conversation tab, submit a review comment into left draft
+    // Switch back to Side Conversation tab -> verify real embedded ChatPane (no bespoke toolbar or sticky banner!)
     await evalJson(
       `document.querySelector('.cx-right-dock-tab[data-pane-type="side-conversation"] .cx-right-dock-tab-main').click()`,
     )
     await new Promise(resolve => setTimeout(resolve, 150))
-    await evalJson(`document.querySelector('[data-side-comment-trigger="s-a1"]').click()`)
-    await new Promise(resolve => setTimeout(resolve, 100))
-    await evalJson(`(() => {
-      const textarea = document.querySelector('.cx-side-conv-comment-input')
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
-      setter.call(textarea, '请按单色基线标准复用这个 53px 顶栏对齐方案。')
-      textarea.dispatchEvent(new Event('input', { bubbles: true }))
-    })()`)
-    await evalJson(`document.querySelector('[data-side-comment-submit="draft"]').click()`)
-    await new Promise(resolve => setTimeout(resolve, 150))
+    const embeddedSideCheck = await evalJson(`({
+      hasEmbeddedChat: Boolean(document.querySelector('[data-side-conversation-pane="true"] .cx-chat-pane[data-embedded-right-dock="true"]')),
+      hasOldToolbar: Boolean(document.querySelector('.cx-side-conv-toolbar')),
+      hasOldBanner: Boolean(document.querySelector('.cx-side-conv-context-bar')),
+    })`)
+    assert.equal(embeddedSideCheck.hasEmbeddedChat, true)
+    assert.equal(embeddedSideCheck.hasOldToolbar, false)
+    assert.equal(embeddedSideCheck.hasOldBanner, false)
 
     // Switch back to CDP Browser tab -> verify keepAlive kept counter at 2, then send browser review comment + PNG screenshot!
     await evalJson(
@@ -215,17 +226,104 @@ test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split
     await evalJson(`document.querySelector('[data-browser-send-review="true"]').click()`)
     await new Promise(resolve => setTimeout(resolve, 250))
 
-    // Verify left composer now holds BOTH review quotes + comment text + attached PNG screenshot!
+    // Verify left composer now holds browser review quote + comment text + attached PNG screenshot!
     const composerState = await evalJson(`window.__RIGHT_DOCK_DEMO__.getState()`)
-    assert.equal(composerState.quoteCount, 2)
+    assert.equal(composerState.quoteCount, 1)
     assert.equal(composerState.fileCount, 1)
-    assert.ok(composerState.draftText.includes('请按单色基线标准复用这个 53px 顶栏对齐方案。'))
     assert.ok(composerState.draftText.includes('请把工具栏操作按钮统一为 8px 圆角'))
 
-    // Pin CDP Browser tab globally & verify keyboard split-pane resize persists width
-    await evalJson(
-      `document.querySelector('.cx-right-dock-tab[data-pane-type="browser-cdp"] .cx-right-dock-tab-pin').click()`,
+    // Verify NO inline pin button is rendered on tab chips, and pin/unpin works via tab right-click context menu
+    const inlinePinCount = await evalJson(`document.querySelectorAll('.cx-right-dock-tab-pin').length`)
+    assert.equal(inlinePinCount, 0, 'Tab chips must not render an inline pin button')
+
+    const openBrowserTabContextMenu = async () => {
+      await evalJson(`(() => {
+        const tab = document.querySelector('.cx-right-dock-tab[data-pane-type="browser-cdp"]')
+        const rect = tab.getBoundingClientRect()
+        tab.dispatchEvent(new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX: Math.round(rect.left + rect.width / 2),
+          clientY: Math.round(rect.top + rect.height / 2),
+        }))
+      })()`)
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+
+    await openBrowserTabContextMenu()
+    const pinLabel = await evalJson(
+      `document.querySelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="toggle-pin"]')?.textContent ?? ''`,
     )
+    assert.equal(pinLabel, '固定到全部对话')
+
+    // Verify single 1px vertical split divider with zero horizontal gap and zero double border on desktop split mode
+    const dividerGeometry = await evalJson(`(() => {
+      const primary = document.querySelector('.cx-chat-split-primary').getBoundingClientRect()
+      const resizer = document.querySelector('.cx-right-dock-resizer').getBoundingClientRect()
+      const dock = document.querySelector('.cx-right-dock')
+      const dockRect = dock.getBoundingClientRect()
+      const dockBorderLeft = getComputedStyle(dock).borderLeftWidth
+      return {
+        resizerWidth: Math.round(resizer.width),
+        leftGap: Math.round(Math.abs(primary.right - resizer.left)),
+        rightGap: Math.round(Math.abs(dockRect.left - resizer.right)),
+        dockBorderLeft,
+      }
+    })()`)
+    assert.equal(dividerGeometry.resizerWidth, 1)
+    assert.equal(dividerGeometry.leftGap, 0)
+    assert.equal(dividerGeometry.rightGap, 0)
+    assert.equal(dividerGeometry.dockBorderLeft, '0px')
+
+    // Verify every primary item and cascading batch-close submenu item has a semantic icon
+    const menuIconsOk = await evalJson(`(() => {
+      const topItems = Array.from(document.querySelectorAll('[data-right-dock-tab-menu="true"] > [role="menuitem"], [data-right-dock-tab-menu="true"] > .cx-right-dock-context-submenu-wrap > [role="menuitem"]'))
+      return topItems.length === 4 && topItems.every(item => Boolean(item.querySelector('svg')))
+    })()`)
+    assert.equal(menuIconsOk, true)
+    await evalJson(`document.querySelector('[data-tab-menu-action="close-batch"]').click()`)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    const submenuIconsOk = await evalJson(`(() => {
+      const subItems = Array.from(document.querySelectorAll('[data-right-dock-tab-submenu="true"] [role="menuitem"]'))
+      return subItems.length === 3 && subItems.every(item => Boolean(item.querySelector('svg')))
+    })()`)
+    assert.equal(submenuIconsOk, true)
+    await saveShot('right-dock-light-tab-context-menu.png')
+    await evalJson(
+      `document.querySelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="toggle-pin"]').click()`,
+    )
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.equal(
+      await evalJson(`document.querySelector('.cx-right-dock-tab[data-pane-type="browser-cdp"]').dataset.scope`),
+      'global',
+    )
+
+    // Re-open context menu to verify unpin label toggles cleanly, unpin, then pin again for cross-conversation check
+    await openBrowserTabContextMenu()
+    const unpinLabel = await evalJson(
+      `document.querySelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="toggle-pin"]')?.textContent ?? ''`,
+    )
+    assert.equal(unpinLabel, '取消固定（仅当前对话）')
+    await evalJson(
+      `document.querySelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="toggle-pin"]').click()`,
+    )
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.equal(
+      await evalJson(`document.querySelector('.cx-right-dock-tab[data-pane-type="browser-cdp"]').dataset.scope`),
+      'conversation',
+    )
+
+    await openBrowserTabContextMenu()
+    await evalJson(
+      `document.querySelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="toggle-pin"]').click()`,
+    )
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.equal(
+      await evalJson(`document.querySelector('.cx-right-dock-tab[data-pane-type="browser-cdp"]').dataset.scope`),
+      'global',
+    )
+
+    // Verify keyboard split-pane resize persists width
     await evalJson(`(() => {
       const resizer = document.querySelector('.cx-right-dock-resizer')
       resizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', shiftKey: true, bubbles: true }))
@@ -248,7 +346,55 @@ test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split
       `document.querySelector('.cx-right-dock-tab[data-pane-type="side-conversation"] .cx-right-dock-tab-main').click()`,
     )
     await new Promise(resolve => setTimeout(resolve, 150))
+
+    // Verify unified 53px top bar height, 32px dock controls, 16px icons, <= 0.5px center-axis alignment, AND zero bespoke inner side toolbar!
+    const barMetrics = await evalJson(`(() => {
+      const centerY = el => {
+        const r = el.getBoundingClientRect()
+        return r.top + r.height / 2
+      }
+      const chatHeader = document.querySelector('.cx-pane-header')
+      const dockBar = document.querySelector('.cx-right-dock-bar')
+      const dockBarRect = dockBar.getBoundingClientRect()
+      const dockBarCenter = dockBarRect.top + dockBarRect.height / 2
+      const dockControls = Array.from(dockBar.querySelectorAll('.cx-right-dock-tab, .cx-right-dock-icon-btn'))
+      const dockToolbarSvgs = Array.from(dockBar.querySelectorAll('.cx-right-dock-icon-btn svg, .cx-right-dock-tab-icon'))
+      const closeSvgs = Array.from(dockBar.querySelectorAll('.cx-right-dock-tab-close svg'))
+
+      return {
+        chatHeaderHeight: Math.round(chatHeader.getBoundingClientRect().height),
+        dockBarHeight: Math.round(dockBarRect.height),
+        dockControlHeights: dockControls.map(el => Math.round(el.getBoundingClientRect().height)),
+        dockMaxControlDeltaY: Math.max(...dockControls.map(el => Math.abs(centerY(el) - dockBarCenter))),
+        dockIconSizes: dockToolbarSvgs.map(el => {
+          const r = el.getBoundingClientRect()
+          return [Math.round(r.width), Math.round(r.height)]
+        }),
+        dockMaxIconDeltaY: Math.max(...dockToolbarSvgs.map(el => Math.abs(centerY(el) - dockBarCenter))),
+        closeIconSizes: closeSvgs.map(el => {
+          const r = el.getBoundingClientRect()
+          return [Math.round(r.width), Math.round(r.height)]
+        }),
+        hasOldSideToolbar: Boolean(document.querySelector('.cx-side-conv-toolbar')),
+        hasOldContextBar: Boolean(document.querySelector('.cx-side-conv-context-bar')),
+        hasEmbeddedChatPane: Boolean(document.querySelector('[data-side-conversation-pane="true"] .cx-chat-pane[data-embedded-right-dock="true"]')),
+      }
+    })()`)
+    assert.equal(barMetrics.chatHeaderHeight, 53)
+    assert.equal(barMetrics.dockBarHeight, 53)
+    assert.ok(barMetrics.dockControlHeights.every(h => h === 32), JSON.stringify(barMetrics))
+    assert.ok(barMetrics.dockMaxControlDeltaY <= 0.5, JSON.stringify(barMetrics))
+    assert.ok(barMetrics.dockIconSizes.every(([w, h]) => w === 16 && h === 16), JSON.stringify(barMetrics))
+    assert.ok(barMetrics.dockMaxIconDeltaY <= 0.5, JSON.stringify(barMetrics))
+    assert.ok(barMetrics.closeIconSizes.every(([w, h]) => w === 14 && h === 14), JSON.stringify(barMetrics))
+    assert.equal(barMetrics.hasOldSideToolbar, false)
+    assert.equal(barMetrics.hasOldContextBar, false)
+    assert.equal(barMetrics.hasEmbeddedChatPane, true)
+
     await saveShot('right-dock-dark-side-conversation.png')
+    await evalJson(`document.documentElement.setAttribute('data-theme', 'light')`)
+    await new Promise(resolve => setTimeout(resolve, 120))
+    await saveShot('right-dock-light-side-conversation.png')
 
     // Switch active conversation -> verify global pinned CDP Browser stays visible while conversation-bound Side Conversation scopes cleanly!
     await evalJson(`window.__RIGHT_DOCK_DEMO__.switchConversation('claude:conv-cdp-notes')`)

@@ -9,6 +9,7 @@ import {
 } from './composer-status-layout.js'
 import {
   readConversationsUiPreferences,
+  setShowRightDockHideButton,
   setShowSessionTimeline,
   writeConversationsUiPreferences,
 } from './conversations-ui-preferences.js'
@@ -23,6 +24,7 @@ export const CONVERSATIONS_UI_PREF_KEYS = [
   'defaultCollapsed',
   'listCollapsed',
   'showSessionTimeline',
+  'showRightDockHideButton',
   'statusDockLayout',
 ] as const
 
@@ -45,6 +47,7 @@ export type ConversationsLayeredValues = {
   readonly defaultCollapsed: boolean
   readonly listCollapsed: boolean
   readonly showSessionTimeline: boolean
+  readonly showRightDockHideButton: boolean
   readonly statusDockLayout: ConversationsStatusDockLayoutPref
 }
 
@@ -92,6 +95,7 @@ export const DEFAULT_CONVERSATIONS_LAYERED_VALUES: ConversationsLayeredValues = 
   defaultCollapsed: false,
   listCollapsed: false,
   showSessionTimeline: true,
+  showRightDockHideButton: true,
   statusDockLayout: DEFAULT_STATUS_DOCK_LAYOUT_PREF,
 })
 
@@ -102,6 +106,7 @@ const DEFAULT_PROVENANCE: Readonly<Record<ConversationsLayeredPrefKey, LayeredCo
   defaultCollapsed: 'default',
   listCollapsed: 'default',
   showSessionTimeline: 'default',
+  showRightDockHideButton: 'default',
   statusDockLayout: 'default',
 })
 
@@ -112,6 +117,7 @@ const DEFAULT_LOCKED: Readonly<Record<ConversationsLayeredPrefKey, boolean>> = O
   defaultCollapsed: false,
   listCollapsed: false,
   showSessionTimeline: false,
+  showRightDockHideButton: false,
   statusDockLayout: false,
 })
 
@@ -222,6 +228,9 @@ export function parseConversationsLayeredValues(raw: unknown): ConversationsLaye
     defaultCollapsed: record.defaultCollapsed === true,
     listCollapsed: record.listCollapsed === true,
     showSessionTimeline: typeof record.showSessionTimeline === 'boolean' ? record.showSessionTimeline : true,
+    showRightDockHideButton: typeof record.showRightDockHideButton === 'boolean'
+      ? record.showRightDockHideButton
+      : true,
     statusDockLayout: Object.freeze(extractStatusDockLayoutPref(dockNormalized)),
   })
 }
@@ -235,6 +244,7 @@ function parseLayeredResponse(payload: LayeredApiResponse): ConversationsLayered
     defaultCollapsed: normalizeLayerName(payload.provenance?.defaultCollapsed),
     listCollapsed: normalizeLayerName(payload.provenance?.listCollapsed),
     showSessionTimeline: normalizeLayerName(payload.provenance?.showSessionTimeline),
+    showRightDockHideButton: normalizeLayerName(payload.provenance?.showRightDockHideButton),
     statusDockLayout: normalizeLayerName(payload.provenance?.statusDockLayout),
   }
   const locked: Record<ConversationsLayeredPrefKey, boolean> = {
@@ -244,6 +254,7 @@ function parseLayeredResponse(payload: LayeredApiResponse): ConversationsLayered
     defaultCollapsed: payload.locked?.defaultCollapsed === true,
     listCollapsed: payload.locked?.listCollapsed === true,
     showSessionTimeline: payload.locked?.showSessionTimeline === true,
+    showRightDockHideButton: payload.locked?.showRightDockHideButton === true,
     statusDockLayout: payload.locked?.statusDockLayout === true,
   }
   const lockedKeys = Array.isArray(payload.lockedKeys)
@@ -284,8 +295,15 @@ function getFetch(win?: Window | null): typeof fetch | undefined {
 
 function syncEffectiveToLocalStores(effective: ConversationsLayeredValues): void {
   const currentUi = readConversationsUiPreferences()
-  if (currentUi.showSessionTimeline !== effective.showSessionTimeline) {
-    writeConversationsUiPreferences(setShowSessionTimeline(currentUi, effective.showSessionTimeline))
+  let nextUi = currentUi
+  if (nextUi.showSessionTimeline !== effective.showSessionTimeline) {
+    nextUi = setShowSessionTimeline(nextUi, effective.showSessionTimeline)
+  }
+  if (nextUi.showRightDockHideButton !== effective.showRightDockHideButton) {
+    nextUi = setShowRightDockHideButton(nextUi, effective.showRightDockHideButton)
+  }
+  if (nextUi !== currentUi) {
+    writeConversationsUiPreferences(nextUi)
   }
   const currentLayout = readPersistedStatusLayout()
   const nextLayout = applyLayeredPrefsToStatusLayout(currentLayout, effective)

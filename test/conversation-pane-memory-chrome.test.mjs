@@ -37,7 +37,7 @@ test('Headless Chrome E2E: per-conversation dock memory across switches, close/r
     const target = path.join(outDir, path.basename(reqPath))
     try {
       const data = await readFile(target)
-      const mime = target.endsWith('.js')
+      const mime = target.endsWith('.js') || target.endsWith('.mjs')
         ? 'text/javascript; charset=utf-8'
         : target.endsWith('.css')
         ? 'text/css; charset=utf-8'
@@ -118,10 +118,10 @@ test('Headless Chrome E2E: per-conversation dock memory across switches, close/r
     }
 
     const waitForReady = async () => {
-      for (let i = 0; i < 40; i += 1) {
+      for (let i = 0; i < 200; i += 1) {
         const ready = await evalJson(`Boolean(window.__RIGHT_DOCK_DEMO__)`)
         if (ready) return
-        await new Promise(resolve => setTimeout(resolve, 50))
+        await new Promise(resolve => setTimeout(resolve, 60))
       }
       throw new Error('Timed out waiting for __RIGHT_DOCK_DEMO__')
     }
@@ -151,9 +151,9 @@ test('Headless Chrome E2E: per-conversation dock memory across switches, close/r
     await waitForReady()
     await evalJson(`document.querySelector('[data-header-action="right-dock"]').click()`)
     await new Promise(resolve => setTimeout(resolve, 100))
-    await evalJson(`document.querySelector('[data-launcher-type="side-conversation"]').click()`)
+    await evalJson(`document.querySelector('[data-quick-launch="side-conversation-browse"]').click()`)
     await new Promise(resolve => setTimeout(resolve, 100))
-    await evalJson(`document.querySelector('[data-quick-session-id="conv-side-review"]').click()`)
+    await evalJson(`document.querySelector('[data-side-pick-session="conv-side-review"]').click()`)
     await new Promise(resolve => setTimeout(resolve, 150))
 
     await evalJson(`document.querySelector('[data-right-dock-action="add"]').click()`)
@@ -196,9 +196,9 @@ test('Headless Chrome E2E: per-conversation dock memory across switches, close/r
     await setBrowserUrl('https://app.example.com/conv-b-docs')
     await evalJson(`document.querySelector('[data-right-dock-action="add"]').click()`)
     await new Promise(resolve => setTimeout(resolve, 100))
-    await evalJson(`document.querySelector('[data-provider-type="side-conversation"]').click()`)
+    await evalJson(`document.querySelector('[data-quick-launch="side-conversation-browse"]').click()`)
     await new Promise(resolve => setTimeout(resolve, 120))
-    await evalJson(`document.querySelector('[data-quick-session-id="conv-main"]').click()`)
+    await evalJson(`document.querySelector('[data-side-pick-session="conv-main"]').click()`)
     await new Promise(resolve => setTimeout(resolve, 150))
     // Collapse Conv B's dock
     await evalJson(`document.querySelector('[data-right-dock-action="collapse"]').click()`)
@@ -262,12 +262,12 @@ test('Headless Chrome E2E: per-conversation dock memory across switches, close/r
     assert.equal(afterReloadBCollapsed.activePaneId, convBSideId)
     await evalJson(`document.querySelector('[data-header-action="right-dock"]').click()`)
     await new Promise(resolve => setTimeout(resolve, 150))
-    assert.equal(
-      await evalJson(
-        `document.querySelector('[data-pane-active="true"] [data-side-conversation-pane="true"] .cx-side-conv-picker-label').textContent`,
-      ),
-      '右侧多窗口工作区架构设计与交互评审',
-    )
+    const restoredSideB = await evalJson(`({
+      hasEmbeddedChat: Boolean(document.querySelector('[data-pane-active="true"] [data-side-conversation-pane="true"] .cx-chat-pane[data-embedded-right-dock="true"]')),
+      sessionKey: document.querySelector('[data-pane-active="true"] [data-side-conversation-pane="true"]')?.dataset.sideSessionKey ?? '',
+    })`)
+    assert.equal(restoredSideB.hasEmbeddedChat, true)
+    assert.equal(restoredSideB.sessionKey, JSON.stringify(['codex', 'conv-main']))
     await evalJson(
       `document.querySelector('.cx-right-dock-tab[data-pane-type="browser-cdp"] .cx-right-dock-tab-main').click()`,
     )

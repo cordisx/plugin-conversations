@@ -12,6 +12,9 @@
   overflow: visible;
   padding: 0.5rem 22px 1.1rem;
 }
+.cx-create-pane[data-embedded-right-dock="true"] .cx-create-stage {
+  padding-bottom: 1.1rem;
+}
 .cx-create-composer-frame {
   display: flex;
   flex-direction: column;

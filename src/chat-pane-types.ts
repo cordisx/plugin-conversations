@@ -86,4 +86,6 @@ export type ChatPaneProps = {
   onStartNewChatWithQuotes?: (quotes: readonly QuoteChip[]) => void
   knownContinuationLinks?: readonly LinkedContinuationEdge[]
   rightDock?: ChatPaneRightDockBinding
+  /** Omit outer ChatHeader and avoid hijacking the primary review-comment bridge when mounted in a Right Dock tab. */
+  embeddedInRightDock?: boolean
 }

@@ -59,6 +59,14 @@ export const settingsStrings = {
     '在多轮对话右侧显示快速跳转时间线导轨。',
     'Display the quick-jump turn timeline rail alongside multi-turn conversations.',
   ],
+  'settings.layout.right.dock.hide.btn': [
+    '标签页显示「隐藏」图标按钮',
+    'Show "Hide" icon button on right-dock tabs',
+  ],
+  'settings.layout.right.dock.hide.btn.desc': [
+    '在支持保留原窗口的右侧标签页最右侧显示隐藏图标按钮，点击仅从侧边栏移出而不关闭真实浏览器窗口。',
+    'Show a Hide icon button on the far right of detachable right-dock tabs to remove the tab from the sidebar without closing the real browser window.',
+  ],
   'settings.layout.org.unavailable': [
     '当前环境未启用会话组织存储，分组与列表偏好暂不可修改。',
     'Organization document storage is unavailable in this environment; sidebar grouping preferences are read-only.',

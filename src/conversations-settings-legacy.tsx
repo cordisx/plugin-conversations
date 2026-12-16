@@ -57,12 +57,14 @@ export function LegacyConversationsSettingsForm({
   orgDisabled,
   locked,
   showSessionTimeline,
+  showRightDockHideButton = true,
   onToggleDefaultTop,
   onToggleDefaultBottom,
   onSelectGroupMode,
   onToggleDefaultGroupsCollapsed,
   onToggleListCollapsed,
   onToggleTimeline,
+  onToggleRightDockHideButton,
 }: {
   readonly t: Copy
   readonly layout: ComposerStatusLayoutState
@@ -70,12 +72,14 @@ export function LegacyConversationsSettingsForm({
   readonly orgDisabled: boolean
   readonly locked?: ConversationsSettingsLockedMap
   readonly showSessionTimeline: boolean
+  readonly showRightDockHideButton?: boolean
   readonly onToggleDefaultTop: (next: boolean) => void
   readonly onToggleDefaultBottom: (next: boolean) => void
   readonly onSelectGroupMode: (mode: GroupMode) => void
   readonly onToggleDefaultGroupsCollapsed: (next: boolean) => void
   readonly onToggleListCollapsed: (next: boolean) => void
   readonly onToggleTimeline: (next: boolean) => void
+  readonly onToggleRightDockHideButton?: (next: boolean) => void
 }) {
   const lockedBadge = (isLocked?: boolean) =>
     isLocked
@@ -91,6 +95,7 @@ export function LegacyConversationsSettingsForm({
   const groupsCollapsedLocked = locked?.defaultCollapsed === true
   const listLocked = locked?.listCollapsed === true
   const timelineLocked = locked?.showSessionTimeline === true
+  const hideBtnLocked = locked?.showRightDockHideButton === true
 
   return (
     <>
@@ -229,6 +234,23 @@ export function LegacyConversationsSettingsForm({
               label={t('settings.layout.timeline.show')}
               testId='toggle-show-session-timeline'
               onChange={onToggleTimeline}
+            />
+          </div>
+
+          <div className='cx-settings-row' data-disabled={hideBtnLocked ? 'true' : undefined}>
+            <div className='cx-settings-row-info'>
+              <div className='cx-settings-row-title-line'>
+                <span className='cx-settings-row-title'>{t('settings.layout.right.dock.hide.btn')}</span>
+                {lockedBadge(hideBtnLocked)}
+              </div>
+              <span className='cx-settings-row-desc'>{t('settings.layout.right.dock.hide.btn.desc')}</span>
+            </div>
+            <ToggleSwitch
+              checked={showRightDockHideButton}
+              disabled={hideBtnLocked}
+              label={t('settings.layout.right.dock.hide.btn')}
+              testId='toggle-show-right-dock-hide-button'
+              onChange={next => onToggleRightDockHideButton?.(next)}
             />
           </div>
         </div>

@@ -37,7 +37,7 @@ test('Headless Chrome 2x E2E: inherited side chat + live composer, 12+ tabs over
     const target = path.join(outDir, path.basename(reqPath))
     try {
       const data = await readFile(target)
-      const mime = target.endsWith('.js')
+      const mime = target.endsWith('.js') || target.endsWith('.mjs')
         ? 'text/javascript; charset=utf-8'
         : target.endsWith('.css')
         ? 'text/css; charset=utf-8'
@@ -147,27 +147,24 @@ test('Headless Chrome 2x E2E: inherited side chat + live composer, 12+ tabs over
     await new Promise(resolve => setTimeout(resolve, 180))
 
     const inheritedUi = await evalJson(`(() => {
-      const pill = document.querySelector('[data-side-inherited-pill="true"]')
-      const modelChip = document.querySelector('[data-inherited-model]')
-      const cwdChip = document.querySelector('[data-inherited-cwd]')
-      const preview = document.querySelector('[data-side-context-preview="true"]')
+      const pane = document.querySelector('[data-side-conversation-pane="true"]')
       return {
-        pillText: pill?.textContent || '',
-        parentId: pill?.getAttribute('data-parent-conversation-id') || '',
-        model: modelChip?.getAttribute('data-inherited-model') || '',
-        cwd: cwdChip?.getAttribute('data-inherited-cwd') || '',
-        hasPreview: Boolean(preview),
+        hasCreatePane: Boolean(pane?.querySelector('.cx-create-pane[data-embedded-right-dock="true"]')),
+        hasComposerBox: Boolean(pane?.querySelector('.cx-composer-box')),
+        hasOldToolbar: Boolean(pane?.querySelector('.cx-side-conv-toolbar')),
+        hasOldBanner: Boolean(pane?.querySelector('.cx-side-conv-context-bar')),
+        hasOuterHeader: Boolean(pane?.querySelector('.cx-pane-header')),
       }
     })()`)
-    assert.equal(inheritedUi.parentId, '["codex","conv-main"]')
-    assert.ok(inheritedUi.pillText.includes('继承自左侧对话'))
-    assert.equal(inheritedUi.model, 'gpt-5.4')
-    assert.equal(inheritedUi.cwd, '/workspace/cordisx-app')
-    assert.equal(inheritedUi.hasPreview, true)
+    assert.equal(inheritedUi.hasCreatePane, true)
+    assert.equal(inheritedUi.hasComposerBox, true)
+    assert.equal(inheritedUi.hasOldToolbar, false)
+    assert.equal(inheritedUi.hasOldBanner, false)
+    assert.equal(inheritedUi.hasOuterHeader, false)
 
-    // 2. Type & send follow-up question in SideConversationPane embedded composer
+    // 2. Type & send follow-up question in unified real CreateComposer
     await evalJson(`(() => {
-      const textarea = document.querySelector('[data-side-conv-input="true"]')
+      const textarea = document.querySelector('[data-side-conversation-pane="true"] textarea')
       if (!textarea) throw new Error('Missing side composer input')
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
       setter.call(textarea, '窄屏下右侧工作区应该用什么断点切换为滑出抽屉？')
@@ -175,16 +172,19 @@ test('Headless Chrome 2x E2E: inherited side chat + live composer, 12+ tabs over
       return true
     })()`)
     await new Promise(resolve => setTimeout(resolve, 80))
-    await evalJson(`document.querySelector('[data-side-conv-send="true"]').click()`)
-    await new Promise(resolve => setTimeout(resolve, 300))
+    await evalJson(`document.querySelector('[data-side-conversation-pane="true"] .cx-composer-send').click()`)
+    await new Promise(resolve => setTimeout(resolve, 400))
 
     const afterSideSend = await evalJson(`(() => {
       const telemetry = window.__UX_DEMO__.getTelemetry()
-      const msgs = Array.from(document.querySelectorAll('[data-side-conversation-pane="true"] [data-message-id]')).map(el => el.textContent)
+      const pane = document.querySelector('[data-side-conversation-pane="true"]')
+      const msgs = Array.from(pane?.querySelectorAll('.cx-chat-message .cx-message-selectable') ?? []).map(el => el.textContent)
       const state = window.__UX_DEMO__.getState()
       return {
         createCall: telemetry.createCalls[0] || null,
         submitCall: telemetry.submitCalls[0] || null,
+        hasEmbeddedChatPane: Boolean(pane?.querySelector('.cx-chat-pane[data-embedded-right-dock="true"]')),
+        hasFoldPill: Boolean(pane?.querySelector('[data-side-inherited-fold="true"]')),
         msgCount: msgs.length,
         hasReply: msgs.some(m => m.includes('960px')),
         paneParams: state.visiblePanes[0]?.params || {},
@@ -192,27 +192,15 @@ test('Headless Chrome 2x E2E: inherited side chat + live composer, 12+ tabs over
     })()`)
     assert.equal(afterSideSend.createCall?.cwd, '/workspace/cordisx-app')
     assert.equal(afterSideSend.createCall?.model?.modelId, 'gpt-5.4')
-    assert.ok(afterSideSend.submitCall?.message.includes('[侧边对话继承上下文'))
+    assert.ok(afterSideSend.createCall?.initialMessage?.includes('[侧边对话继承上下文'))
     assert.ok(afterSideSend.submitCall?.message.includes('窄屏下右侧工作区应该用什么断点'))
+    assert.equal(afterSideSend.hasEmbeddedChatPane, true)
+    assert.equal(afterSideSend.hasFoldPill, true)
     assert.equal(afterSideSend.hasReply, true)
     assert.equal(afterSideSend.paneParams.mode, 'chat')
     assert.equal(afterSideSend.paneParams.contextApplied, true)
 
-    // 3. Cite assistant reply from Side Conversation back to left composer draft
-    await evalJson(`(() => {
-      const trigger = document.querySelector('[data-side-comment-trigger="side-a-1"]')
-      if (!trigger) throw new Error('Missing side comment trigger')
-      trigger.click()
-      return true
-    })()`)
-    await new Promise(resolve => setTimeout(resolve, 80))
-    await evalJson(`document.querySelector('[data-side-comment-submit="draft"]').click()`)
-    await new Promise(resolve => setTimeout(resolve, 150))
-
-    const afterCite = await evalJson(`window.__UX_DEMO__.getState()`)
-    assert.ok(afterCite.quoteCount >= 1)
-
-    // Capture 2x Retina Light & Dark screenshots of inherited Side Conversation with live reply & composer
+    // Capture 2x Retina Light & Dark screenshots of unified Side Conversation with real ChatPane & composer
     await saveShot('sidechat-inherited-light.png')
     await evalJson(`document.documentElement.setAttribute('data-theme', 'dark')`)
     await new Promise(resolve => setTimeout(resolve, 120))
@@ -227,15 +215,20 @@ test('Headless Chrome 2x E2E: inherited side chat + live composer, 12+ tabs over
     const overflowCheck = await evalJson(`(() => {
       const strip = document.querySelector('.cx-right-dock-tabs')
       const allBtn = document.querySelector('[data-right-dock-action="all-tabs"]')
+      const rect = allBtn?.getBoundingClientRect()
       return {
         tabCount: document.querySelectorAll('.cx-right-dock-tab').length,
         overflowing: Boolean(strip && strip.scrollWidth > strip.clientWidth),
-        badgeCount: allBtn?.getAttribute('data-tab-count') || '',
+        allBtnText: allBtn?.textContent?.trim() || '',
+        allBtnWidth: rect ? Math.round(rect.width) : 0,
+        allBtnHeight: rect ? Math.round(rect.height) : 0,
       }
     })()`)
     assert.equal(overflowCheck.tabCount, 13)
     assert.equal(overflowCheck.overflowing, true)
-    assert.equal(overflowCheck.badgeCount, '13')
+    assert.equal(overflowCheck.allBtnText, '', 'All-tabs switcher must be icon-only with zero numeric count')
+    assert.equal(overflowCheck.allBtnWidth, 32)
+    assert.equal(overflowCheck.allBtnHeight, 32)
 
     // Open All-Tabs dropdown & capture Light & Dark screenshots
     await evalJson(`document.querySelector('[data-right-dock-action="all-tabs"]').click()`)
@@ -266,7 +259,12 @@ test('Headless Chrome 2x E2E: inherited side chat + live composer, 12+ tabs over
     )
     await new Promise(resolve => setTimeout(resolve, 150))
 
-    // 5. Right-click tab context menu: rename inline, close-right, close-others; middle-click close; Alt+Shift+ArrowLeft reorder
+    // 5. Right-click tab context menu: no inline pin button on tab chips; toggle pin, close-right; middle-click close; Alt+Shift+ArrowLeft reorder
+    assert.equal(
+      await evalJson(`document.querySelectorAll('.cx-right-dock-tab-pin').length`),
+      0,
+      'Tab chips must not render an inline pin button',
+    )
     const rightClickTargetId = await evalJson(`window.__UX_DEMO__.getState().visiblePanes[2].paneId`)
     await evalJson(`(() => {
       const tab = document.querySelector('.cx-right-dock-tab[data-pane-id="' + ${
@@ -278,9 +276,31 @@ test('Headless Chrome 2x E2E: inherited side chat + live composer, 12+ tabs over
     await new Promise(resolve => setTimeout(resolve, 100))
     const hasCtxMenu = await evalJson(`Boolean(document.querySelector('[data-right-dock-tab-menu="true"]'))`)
     assert.equal(hasCtxMenu, true)
+    assert.equal(
+      await evalJson(
+        `document.querySelector('[data-right-dock-tab-menu="true"] [data-tab-menu-action="toggle-pin"]')?.textContent ?? ''`,
+      ),
+      '固定到全部对话',
+    )
+    // Every top-level item has a semantic icon and batch close opens cascading submenu with icons
+    const topItemsHaveIcons = await evalJson(`(() => {
+      const items = Array.from(document.querySelectorAll('[data-right-dock-tab-menu="true"] > [role="menuitem"], [data-right-dock-tab-menu="true"] > .cx-right-dock-context-submenu-wrap > [role="menuitem"]'))
+      return items.length === 4 && items.every(item => Boolean(item.querySelector('svg')))
+    })()`)
+    assert.equal(topItemsHaveIcons, true)
+
+    await evalJson(`document.querySelector('[data-tab-menu-action="close-batch"]').click()`)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    const subItemsHaveIcons = await evalJson(`(() => {
+      const items = Array.from(document.querySelectorAll('[data-right-dock-tab-submenu="true"] [role="menuitem"]'))
+      return items.length === 3 && items.every(item => Boolean(item.querySelector('svg')))
+    })()`)
+    assert.equal(subItemsHaveIcons, true)
 
     // Close tabs to the right of index 2 -> leaves 3 tabs (indices 0, 1, 2)
-    await evalJson(`document.querySelector('[data-tab-menu-action="close-right"]').click()`)
+    await evalJson(
+      `document.querySelector('[data-right-dock-tab-submenu="true"] [data-tab-menu-action="close-right"]').click()`,
+    )
     await new Promise(resolve => setTimeout(resolve, 120))
     assert.equal(await evalJson(`window.__UX_DEMO__.getState().visiblePanes.length`), 3)
 
