@@ -4,14 +4,17 @@ import type {
   CordisXSessionProjection,
   CordisXSessionSummary,
 } from 'cordisx/contracts'
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
+import { lazy, type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import type { ProviderIconMap } from './brand-icons.js'
 import {
   type ConversationPaneReviewComment,
   ensureDefaultConversationPaneProviders,
 } from './conversation-pane-contract.js'
-import { ConversationPaneDock } from './conversation-pane-dock.js'
 import { RIGHT_DOCK_MOBILE_BREAKPOINT_PX } from './conversation-pane-state.js'
+
+const LazyConversationPaneDock = lazy(async () => ({
+  default: (await import('./conversation-pane-dock.js')).ConversationPaneDock,
+}))
 import {
   ConversationDockRuntimeContext,
   type ConversationDockRuntimeValue,
@@ -24,8 +27,11 @@ import type { QuoteChip } from './quote-attachment.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import { type Draft, key, type Ref } from './session.js'
 import { buildSideConversationInheritedContext } from './side-conversation-context.js'
-import { BUILTIN_CONVERSATION_PANE_PROVIDERS, SIDE_CONVERSATION_PANE_TYPE } from './side-conversation-pane.js'
+import { LAZY_SIDE_CONVERSATION_PANE_PROVIDER } from './side-conversation-pane-builtin.js'
 import { pushToast } from './toast-notifications.js'
+
+const SIDE_CONVERSATION_PANE_TYPE = 'side-conversation' as const
+const BUILTIN_CONVERSATION_PANE_PROVIDERS = [LAZY_SIDE_CONVERSATION_PANE_PROVIDER] as const
 import { applyReviewCommentToCreateComposer, type ReviewCommentBridgeRef } from './use-chat-review-bridge.js'
 import type { ComposerFilesController } from './use-composer-files.js'
 import { useRightPaneDock } from './use-right-pane-dock.js'
@@ -134,6 +140,7 @@ export function OverviewRightDockShell({
   })
   const [fullscreen, setFullscreen] = useState(false)
   const [fullscreenMainActive, setFullscreenMainActive] = useState(false)
+  const [hasOpenedDockOnce, setHasOpenedDockOnce] = useState(() => dock.open)
   const [mobileViewport, setMobileViewport] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false
     if (typeof window.matchMedia === 'function') {
@@ -158,6 +165,10 @@ export function OverviewRightDockShell({
       mql?.removeEventListener?.('change', handleChange)
     }
   }, [])
+
+  useEffect(() => {
+    if (dock.open && !hasOpenedDockOnce) setHasOpenedDockOnce(true)
+  }, [dock.open, hasOpenedDockOnce])
 
   useEffect(() => {
     if (!dock.open && fullscreen) {
@@ -353,23 +364,27 @@ export function OverviewRightDockShell({
         data-right-dock-fullscreen-main={isFullscreen && fullscreenMainActive ? 'true' : undefined}
       >
         <div className='cx-chat-split-primary'>{children(controls)}</div>
-        <ConversationPaneDock
-          t={t}
-          controller={dock}
-          activeConversationId={activeConversationId}
-          narrow={narrow}
-          splitContainerRef={splitContainerRef}
-          onSubmitReviewComment={handleSubmitReviewComment}
-          fullscreen={isFullscreen}
-          fullscreenMainActive={fullscreenMainActive}
-          mainTabTitle={mainTabTitle}
-          onToggleFullscreen={handleToggleFullscreen}
-          onSelectMainTab={handleSelectMainTab}
-          onSelectRightPane={handleSelectRightPane}
-          showSidebarToggle={!narrow && Boolean(listCollapsed) && Boolean(onToggleListSidebar)}
-          sidebarCollapsed={listCollapsed}
-          onToggleSidebar={onToggleListSidebar}
-        />
+        {(dock.open || hasOpenedDockOnce) && (
+          <Suspense fallback={null}>
+            <LazyConversationPaneDock
+              t={t}
+              controller={dock}
+              activeConversationId={activeConversationId}
+              narrow={narrow}
+              splitContainerRef={splitContainerRef}
+              onSubmitReviewComment={handleSubmitReviewComment}
+              fullscreen={isFullscreen}
+              fullscreenMainActive={fullscreenMainActive}
+              mainTabTitle={mainTabTitle}
+              onToggleFullscreen={handleToggleFullscreen}
+              onSelectMainTab={handleSelectMainTab}
+              onSelectRightPane={handleSelectRightPane}
+              showSidebarToggle={!narrow && Boolean(listCollapsed) && Boolean(onToggleListSidebar)}
+              sidebarCollapsed={listCollapsed}
+              onToggleSidebar={onToggleListSidebar}
+            />
+          </Suspense>
+        )}
       </div>
     </ConversationDockRuntimeContext.Provider>
   )
