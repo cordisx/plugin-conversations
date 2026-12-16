@@ -548,7 +548,7 @@ createRoot(document.getElementById('root')).render(<App />)
         --cx-header-height: 53px;
         --cx-header-padding-block: 10px;
         --cx-header-control-size: 32px;
-        --cx-column-inset: 14px;
+        --cx-column-inset: 12px;
         --cx-action-radius: 8px;
       }
       :root[data-theme="light"] {
@@ -831,22 +831,15 @@ test('Headless Chrome 2x E2E: unified side-by-side real ChatPane, open-in-right-
         searchLeft: searchRect?.left ?? -1,
         groupLeft: groupRect?.left ?? -1,
         cardLeft: cardRect?.left ?? -1,
+        insets: ['.cx-pane-header', '.cx-right-dock-bar', '.cx-right-dock-new-sticky', '.cx-right-dock-new-scroll'].map(s => getComputedStyle(document.querySelector(s)).paddingLeft),
       }
     })()`)
     assert.equal(newPage.pillCount, 0, 'Must render grouped cards, zero bare quick pill buttons')
     assert.equal(newPage.hasJunkCopy, false)
-    assert.ok(
-      Math.abs(newPage.tabLeft - newPage.searchLeft) <= 1,
-      `Tab left (${newPage.tabLeft}) must align with search box left (${newPage.searchLeft})`,
-    )
-    assert.ok(
-      Math.abs(newPage.searchLeft - newPage.groupLeft) <= 1,
-      `Search box left (${newPage.searchLeft}) must align with group header left (${newPage.groupLeft})`,
-    )
-    assert.ok(
-      Math.abs(newPage.searchLeft - newPage.cardLeft) <= 1,
-      `Search box left (${newPage.searchLeft}) must align with card left (${newPage.cardLeft})`,
-    )
+    assert.deepEqual(newPage.insets, ['12px', '12px', '12px', '12px'])
+    assert.ok(Math.abs(newPage.tabLeft - newPage.searchLeft) <= 0.5)
+    assert.ok(Math.abs(newPage.searchLeft - newPage.groupLeft) <= 0.5)
+    assert.ok(Math.abs(newPage.searchLeft - newPage.cardLeft) <= 0.5)
     assert.equal(newPage.groups.length, 3)
     assert.equal(newPage.groups[0].id, 'group:conversation')
     assert.deepEqual(newPage.groups[0].cards, ['side-conversation', 'side-conversation-browse'])

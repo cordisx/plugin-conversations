@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 import React from 'react'
@@ -390,4 +391,14 @@ test('listLaunchTargets contract, group merging, URL normalization, and ultra-cl
   )
   assert.ok(phoneIconHtml.includes('<svg'), phoneIconHtml)
   assert.equal(phoneIconHtml.includes('data-icon-name="host:smartphone"'), false, phoneIconHtml)
+})
+
+test('right-dock top bar and New Page align horizontal inset to canonical --cx-column-inset (12px)', async () => {
+  const [dockCss, newPageCss] = await Promise.all([
+    readFile(new URL('../src/conversation-pane-dock.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/conversation-pane-new-page.css', import.meta.url), 'utf8'),
+  ])
+  assert.match(dockCss, /\.cx-right-dock-bar\s*\{[^}]*padding:\s*0 var\(--cx-column-inset, 12px\);/u)
+  assert.match(newPageCss, /\.cx-right-dock-new-sticky\s*\{[^}]*padding:\s*14px var\(--cx-column-inset, 12px\) 10px;/u)
+  assert.match(newPageCss, /\.cx-right-dock-new-scroll\s*\{[^}]*padding:\s*6px var\(--cx-column-inset, 12px\) 24px;/u)
 })
