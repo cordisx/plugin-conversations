@@ -155,6 +155,12 @@
   border-radius: 50%;
 }
 
+.cx-right-dock-icon-layer[data-icon-brand] {
+  border-color: transparent;
+  border-radius: 50%;
+  background: var(--cx-surface, Canvas);
+}
+
 .cx-right-dock-icon-layer + .cx-right-dock-icon-layer {
   margin-inline-start: -9px;
 }
@@ -169,6 +175,13 @@
 .cx-right-dock-icon-layer-svg {
   width: 11px;
   height: 11px;
+  display: block;
+  flex-shrink: 0;
+}
+
+.cx-right-dock-icon-layer-brand-svg {
+  width: 15px;
+  height: 15px;
   display: block;
   flex-shrink: 0;
 }

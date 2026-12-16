@@ -102,8 +102,14 @@ const STACK_4_LAYERS = [
 
 const STACK_3_INCOGNITO = [
   { id: 'favicon', kind: 'favicon', label: 'MDN Web Docs', imageUrl: MDN_FAVICON, icon: 'globe' },
-  { id: 'browser', kind: 'browser', label: 'Edge (匿名模式)', icon: 'edge' },
-  { id: 'device', kind: 'device', label: 'Linux Dev Box', icon: 'server' },
+  { id: 'browser', kind: 'browser', label: 'Safari (无痕模式)', icon: 'safari' },
+  { id: 'device', kind: 'device', label: 'Mac Studio', icon: 'desktop' },
+]
+
+const STACK_3_FIREFOX = [
+  { id: 'favicon', kind: 'favicon', label: 'Firefox Dev', icon: 'globe' },
+  { id: 'browser', kind: 'browser', label: 'Firefox', icon: 'firefox' },
+  { id: 'device', kind: 'device', label: 'Linux Server', icon: 'server' },
 ]
 
 function DemoApp() {
@@ -154,6 +160,11 @@ function DemoApp() {
       paneId: 'pane-mdn',
       title: 'MDN Web Docs',
       iconStack: STACK_3_INCOGNITO,
+    })
+    controller.openProvider('browser-cdp', {
+      paneId: 'pane-ff',
+      title: 'Firefox DevTools',
+      iconStack: STACK_3_FIREFOX,
     })
     controller.openProvider('side-conversation', {
       paneId: 'pane-side',
@@ -208,7 +219,7 @@ createRoot(document.getElementById('root')).render(<DemoApp />)
       --cx-header-height: 53px;
       --cx-header-control-size: 32px;
       --cx-action-radius: 8px;
-      --cx-right-dock-width: 560px;
+      --cx-right-dock-width: 680px;
     }
     html[data-theme="dark"] {
       --cx-surface: #141517;
@@ -225,7 +236,7 @@ createRoot(document.getElementById('root')).render(<DemoApp />)
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
     }
     .demo-shell { display: flex; flex-direction: column; }
-    .cx-right-dock { flex-basis: 560px !important; width: 560px !important; }
+    .cx-right-dock { flex-basis: 680px !important; width: 680px !important; }
     .cx-shim-btn {
       appearance: none; border: 0; background: transparent; color: inherit;
       display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
@@ -382,7 +393,7 @@ test('Headless Chrome 2x E2E: composite tab iconStack (4-layer + 3-layer incogni
 
     await cdp('Page.enable')
     await cdp('Emulation.setDeviceMetricsOverride', {
-      width: 1120,
+      width: 1240,
       height: 520,
       deviceScaleFactor: 2,
       mobile: false,
@@ -394,6 +405,7 @@ test('Headless Chrome 2x E2E: composite tab iconStack (4-layer + 3-layer incogni
     const collapsed = await evalJson(`(() => {
       const ghTab = document.querySelector('.cx-right-dock-tab[data-pane-id="pane-gh"]')
       const mdnTab = document.querySelector('.cx-right-dock-tab[data-pane-id="pane-mdn"]')
+      const ffTab = document.querySelector('.cx-right-dock-tab[data-pane-id="pane-ff"]')
       const sideTab = document.querySelector('.cx-right-dock-tab[data-pane-id="pane-side"]')
       const ghSlot = ghTab.querySelector('[data-icon-stack="true"]')
       const ghStack = ghTab.querySelector('.cx-right-dock-icon-stack')
@@ -402,6 +414,7 @@ test('Headless Chrome 2x E2E: composite tab iconStack (4-layer + 3-layer incogni
         const r = el.getBoundingClientRect()
         return {
           kind: el.dataset.iconLayerKind,
+          brand: el.dataset.iconBrand || '',
           label: el.getAttribute('title'),
           zIndex: Number(getComputedStyle(el).zIndex),
           width: Math.round(r.width),
@@ -410,6 +423,8 @@ test('Headless Chrome 2x E2E: composite tab iconStack (4-layer + 3-layer incogni
         }
       })
       const mdnLayers = Array.from(mdnTab.querySelectorAll('.cx-right-dock-icon-layer')).map(el => el.dataset.iconLayerKind)
+      const mdnBrand = mdnTab.querySelector('[data-icon-layer-kind="browser"]')?.dataset.iconBrand || ''
+      const ffBrand = ffTab.querySelector('[data-icon-layer-kind="browser"]')?.dataset.iconBrand || ''
       return {
         ghTabWidth: Math.round(ghTab.getBoundingClientRect().width),
         mdnTabLeft: Math.round(mdnTab.getBoundingClientRect().left),
@@ -420,6 +435,8 @@ test('Headless Chrome 2x E2E: composite tab iconStack (4-layer + 3-layer incogni
         ghTitleLeft: Math.round(ghTitle.getBoundingClientRect().left),
         ghLayers,
         mdnLayers,
+        mdnBrand,
+        ffBrand,
         mdnSlotWidth: Math.round(mdnTab.querySelector('[data-icon-stack="true"]').getBoundingClientRect().width),
         sideHasStack: Boolean(sideTab.querySelector('[data-icon-stack="true"]')),
         sideHasFallbackIcon: Boolean(sideTab.querySelector('.cx-right-dock-tab-icon')),
@@ -430,6 +447,9 @@ test('Headless Chrome 2x E2E: composite tab iconStack (4-layer + 3-layer incogni
       collapsed.ghLayers.map(l => l.kind),
       ['favicon', 'account', 'browser', 'device'],
     )
+    assert.equal(collapsed.ghLayers[2].brand, 'chrome')
+    assert.equal(collapsed.mdnBrand, 'safari')
+    assert.equal(collapsed.ffBrand, 'firefox')
     assert.deepEqual(
       collapsed.ghLayers.map(l => l.zIndex),
       [4, 3, 2, 1],
