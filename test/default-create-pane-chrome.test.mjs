@@ -813,13 +813,17 @@ test(
       await evalJson(`document.querySelector('[data-quick-session-id="conv-ref-1"]').click()`)
       await new Promise(r => setTimeout(r, 150))
 
-      // Open + menu and verify all registered providers appear, then open CDP Browser
+      // Click [+] -> activates [+] and opens in-pane New Page (zero dropdown popover menu!), then open CDP Browser
       await evalJson(`document.querySelector('[data-right-dock-action="add"]').click()`)
-      await waitForSelector('[data-right-dock-provider-menu="true"]')
-      const menuProviders = await evalJson(
-        `Array.from(document.querySelectorAll('[data-right-dock-provider-menu="true"] [data-provider-type]')).map(el => el.dataset.providerType)`,
-      )
-      assert.deepEqual(menuProviders, ['side-conversation', 'browser-cdp', 'desktop-app'])
+      await waitForSelector('[data-right-dock-new-page="true"]')
+      const newPageCheck = await evalJson(`({
+        addActive: document.querySelector('[data-right-dock-action="add"]')?.dataset.active || '',
+        hasOldPopover: Boolean(document.querySelector('[data-right-dock-provider-menu="true"]')),
+        providers: Array.from(document.querySelectorAll('[data-right-dock-new-page="true"] [data-provider-type]')).map(el => el.dataset.providerType),
+      })`)
+      assert.equal(newPageCheck.addActive, 'true')
+      assert.equal(newPageCheck.hasOldPopover, false)
+      assert.deepEqual(newPageCheck.providers, ['side-conversation', 'browser-cdp', 'desktop-app'])
 
       await evalJson(`document.querySelector('[data-provider-type="browser-cdp"]').click()`)
       await waitForSelector('[data-pane-active="true"] [data-browser-url-input="true"]')

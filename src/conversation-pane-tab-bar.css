@@ -256,35 +256,7 @@
 }
 
 .cx-right-dock-all-tabs-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  height: var(--cx-header-control-size, 32px);
-  min-height: var(--cx-header-control-size, 32px);
-  padding: 0 7px;
-  border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
-  border-radius: var(--cx-action-radius, 8px);
-  background: color-mix(in srgb, currentColor 3%, transparent);
-  color: var(--cx-text, inherit);
-  line-height: 1;
-  box-sizing: border-box;
   flex-shrink: 0;
-}
-
-.cx-right-dock-all-tabs-count {
-  font-size: 11.5px;
-  font-weight: 600;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-}
-
-.cx-right-dock-all-tabs-caret {
-  width: 16px;
-  height: 16px;
-  display: block;
-  flex-shrink: 0;
-  opacity: 0.72;
 }
 
 .cx-right-dock-all-tabs-popover {

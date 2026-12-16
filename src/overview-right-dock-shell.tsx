@@ -378,6 +378,7 @@ export function OverviewRightDockShell({
               mainTabTitle={mainTabTitle}
               onToggleFullscreen={handleToggleFullscreen}
               onSelectMainTab={handleSelectMainTab}
+              onExitFullscreenMain={() => setFullscreenMainActive(false)}
               onSelectRightPane={handleSelectRightPane}
               showSidebarToggle={!narrow && Boolean(listCollapsed) && Boolean(onToggleListSidebar)}
               sidebarCollapsed={listCollapsed}

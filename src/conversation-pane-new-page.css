@@ -1,0 +1,115 @@
+/* In-pane New Page / launcher cards shown for 0 tabs or when [+] is active. */
+
+.cx-right-dock-new-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 6px;
+}
+
+.cx-right-dock-new-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cx-right-dock-new-group-label {
+  padding: 0 2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-align: start;
+  color: var(--cx-muted, inherit);
+  opacity: 0.72;
+}
+
+.cx-right-dock-launcher-list,
+.cx-right-dock-launcher-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cx-right-dock-launcher-item {
+  appearance: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, currentColor 11%, transparent);
+  border-radius: var(--cx-right-dock-radius);
+  background: color-mix(in srgb, currentColor 2.5%, transparent);
+  color: var(--cx-text, inherit);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.cx-right-dock-launcher-item:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 6%, transparent));
+  border-color: color-mix(in srgb, currentColor 20%, transparent);
+}
+
+.cx-right-dock-launcher-featured {
+  border-color: color-mix(in srgb, currentColor 20%, transparent);
+  background: color-mix(in srgb, currentColor 4.5%, transparent);
+}
+
+.cx-right-dock-launcher-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--cx-right-dock-radius);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  flex-shrink: 0;
+}
+
+.cx-right-dock-launcher-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.cx-right-dock-launcher-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cx-right-dock-launcher-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cx-right-dock-launcher-cap {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  background: color-mix(in srgb, currentColor 4%, transparent);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--cx-muted, inherit);
+}
+
+.cx-right-dock-launcher-desc {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--cx-muted, inherit);
+  opacity: 0.76;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-right-dock-launcher-item {
+    transition: none;
+  }
+}

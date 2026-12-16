@@ -227,15 +227,20 @@ test('Headless Chrome 2x E2E: inherited side chat + live composer, 12+ tabs over
     const overflowCheck = await evalJson(`(() => {
       const strip = document.querySelector('.cx-right-dock-tabs')
       const allBtn = document.querySelector('[data-right-dock-action="all-tabs"]')
+      const rect = allBtn?.getBoundingClientRect()
       return {
         tabCount: document.querySelectorAll('.cx-right-dock-tab').length,
         overflowing: Boolean(strip && strip.scrollWidth > strip.clientWidth),
-        badgeCount: allBtn?.getAttribute('data-tab-count') || '',
+        allBtnText: allBtn?.textContent?.trim() || '',
+        allBtnWidth: rect ? Math.round(rect.width) : 0,
+        allBtnHeight: rect ? Math.round(rect.height) : 0,
       }
     })()`)
     assert.equal(overflowCheck.tabCount, 13)
     assert.equal(overflowCheck.overflowing, true)
-    assert.equal(overflowCheck.badgeCount, '13')
+    assert.equal(overflowCheck.allBtnText, '', 'All-tabs switcher must be icon-only with zero numeric count')
+    assert.equal(overflowCheck.allBtnWidth, 32)
+    assert.equal(overflowCheck.allBtnHeight, 32)
 
     // Open All-Tabs dropdown & capture Light & Dark screenshots
     await evalJson(`document.querySelector('[data-right-dock-action="all-tabs"]').click()`)

@@ -173,13 +173,19 @@ test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split
     assert.equal(alignment.rightHeight, 53)
     assert.ok(alignment.bottomDelta <= 1, `Header hairline mismatch: ${alignment.bottomDelta}`)
 
-    // 3. Open + provider menu and capture Light screenshot showing built-in + external plugin providers
+    // 3. Click [+] -> enters in-pane New Page with active [+] state (zero popover menu) and capture screenshot
     await evalJson(`document.querySelector('[data-right-dock-action="add"]').click()`)
     await new Promise(resolve => setTimeout(resolve, 150))
-    const providerMenuVisible = await evalJson(
-      `Boolean(document.querySelector('[data-right-dock-provider-menu="true"]') && document.querySelector('[data-provider-type="browser-cdp"]'))`,
-    )
-    assert.equal(providerMenuVisible, true)
+    const newPageState = await evalJson(`({
+      hasNewPage: Boolean(document.querySelector('[data-right-dock-new-page="true"]') && document.querySelector('[data-provider-type="browser-cdp"]')),
+      addActive: document.querySelector('[data-right-dock-action="add"]')?.dataset.active || '',
+      hasPopover: Boolean(document.querySelector('[data-right-dock-provider-menu="true"]')),
+      activeTabCount: document.querySelectorAll('.cx-right-dock-tab[data-active="true"]').length,
+    })`)
+    assert.equal(newPageState.hasNewPage, true)
+    assert.equal(newPageState.addActive, 'true')
+    assert.equal(newPageState.hasPopover, false)
+    assert.equal(newPageState.activeTabCount, 0)
     await saveShot('right-dock-light-provider-menu.png')
 
     // 4. Open external mock CDP Browser pane, increment its state counter, switch tabs, and verify keepAlive preserves counter!

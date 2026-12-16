@@ -409,7 +409,12 @@ test('ConversationPaneDock SSR renders All-Tabs count dropdown for 12 tabs, quic
     }),
   )
   assert.ok(manyTabsHtml.includes('data-right-dock-action="all-tabs"'))
-  assert.ok(manyTabsHtml.includes('data-tab-count="12"'))
+  assert.equal(
+    manyTabsHtml.includes('cx-right-dock-all-tabs-count'),
+    false,
+    'All-tabs trigger must be icon-only without numeric count',
+  )
+  assert.equal(manyTabsHtml.includes('data-tab-count='), false)
   assert.ok(!manyTabsHtml.includes('cx-right-dock-tab-pin'), 'Tab chips must not render an inline pin button')
 
   const narrowHtml = renderToStaticMarkup(

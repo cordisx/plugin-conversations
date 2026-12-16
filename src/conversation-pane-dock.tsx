@@ -36,12 +36,12 @@ import {
 } from './conversation-pane-state.js'
 import { ConversationPaneTabBar } from './conversation-pane-tab-bar.js'
 import { HostLoadingState } from './host-loading-state.js'
-import { ComposerPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
 import { emitPaneObservabilityEvent } from './pane-observability-telemetry.js'
 import { buildSideConversationInheritedContext } from './side-conversation-context.js'
 import type { RightPaneDockController } from './use-right-pane-dock.js'
 import './conversation-pane-dock.css'
+import './conversation-pane-new-page.css'
 
 const GROUP_ORDER: readonly ConversationPaneGroup[] = ['builtin', 'browser', 'workspace', 'device', 'extension']
 const SIDE_CONVERSATION_TYPE = 'side-conversation'
@@ -127,6 +127,7 @@ export type ConversationPaneDockProps = {
   readonly mainTabTitle?: string
   readonly onToggleFullscreen?: () => void
   readonly onSelectMainTab?: () => void
+  readonly onExitFullscreenMain?: () => void
   readonly onSelectRightPane?: (paneId: string) => void
   readonly showSidebarToggle?: boolean
   readonly sidebarCollapsed?: boolean
@@ -145,13 +146,14 @@ export function ConversationPaneDock({
   mainTabTitle,
   onToggleFullscreen,
   onSelectMainTab,
+  onExitFullscreenMain,
   onSelectRightPane,
   showSidebarToggle = false,
   sidebarCollapsed = false,
   onToggleSidebar,
 }: ConversationPaneDockProps) {
   const runtime = useConversationDockRuntime()
-  const [addMenuOpen, setAddMenuOpen] = useState(false)
+  const [launcherRequested, setLauncherRequested] = useState(false)
   const [resizing, setResizing] = useState(false)
   const [hasOpenedOnce, setHasOpenedOnce] = useState(() => controller.open)
   const [containerWidthPx, setContainerWidthPx] = useState<number | undefined>(undefined)
@@ -167,18 +169,28 @@ export function ConversationPaneDock({
     }
     return window.innerWidth <= RIGHT_DOCK_MOBILE_BREAKPOINT_PX
   })
+  const dockRef = useRef<HTMLElement>(null)
   const dragOriginRef = useRef<{ readonly startX: number; readonly startWidth: number } | null>(null)
   const locale = resolveLocaleFromCopy(t)
 
   const groupedProviders = useMemo(() => groupProviders(controller.providers), [controller.providers])
-  const hasSideProvider = controller.providerByType.has(SIDE_CONVERSATION_TYPE)
-  const nonSideProviders = useMemo(
-    () => controller.providers.filter(provider => provider.type !== SIDE_CONVERSATION_TYPE),
-    [controller.providers],
-  )
 
   useEffect(() => {
     if (controller.open && !hasOpenedOnce) setHasOpenedOnce(true)
+    if (!controller.open) setLauncherRequested(false)
+  }, [controller.open, hasOpenedOnce])
+
+  useEffect(() => {
+    if (fullscreenMainActive) setLauncherRequested(false)
+  }, [fullscreenMainActive])
+
+  useEffect(() => {
+    setLauncherRequested(false)
+  }, [activeConversationId])
+
+  useEffect(() => {
+    const el = dockRef.current as (HTMLElement & { inert: boolean }) | null
+    if (el) el.inert = !controller.open
   }, [controller.open, hasOpenedOnce])
 
   useEffect(() => {
@@ -240,21 +252,25 @@ export function ConversationPaneDock({
     [controller.widthPx, containerWidthPx],
   )
 
-  // Close mobile overlay / slide-over panel or exit fullscreen workspace on Escape key.
+  const isNewPageActive = controller.visiblePanes.length === 0 || launcherRequested
+
+  // Close new-page, mobile overlay, slide-over panel, or exit fullscreen workspace on Escape key.
   useEffect(() => {
     if (!controller.open) return
-    if (!isMobileOverlay && !effectiveSlideOver && !(effectiveFullscreen && onToggleFullscreen)) return
+    if (!launcherRequested && !isMobileOverlay && !effectiveSlideOver && !(effectiveFullscreen && onToggleFullscreen)) {
+      return
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
-      if (effectiveSlideOver) {
-        controller.setOpen(false)
-        return
-      }
       const target = event.target as HTMLElement | null
       const tag = target?.tagName?.toLowerCase()
       if (tag === 'input' || tag === 'textarea' || target?.isContentEditable) return
-      if (document.querySelector('[data-right-dock-tab-menu="true"], [data-right-dock-provider-menu="true"]')) return
-      if (isMobileOverlay) {
+      if (document.querySelector('[data-right-dock-tab-menu="true"]')) return
+      if (launcherRequested && controller.visiblePanes.length > 0) {
+        setLauncherRequested(false)
+        return
+      }
+      if (effectiveSlideOver || isMobileOverlay) {
         controller.setOpen(false)
         return
       }
@@ -264,6 +280,8 @@ export function ConversationPaneDock({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [
     controller.open,
+    controller.visiblePanes.length,
+    launcherRequested,
     isMobileOverlay,
     effectiveSlideOver,
     controller.setOpen,
@@ -271,10 +289,11 @@ export function ConversationPaneDock({
     onToggleFullscreen,
   ])
 
-  if (!controller.open && (!hasOpenedOnce || controller.visiblePanes.length === 0)) return null
+  if (!controller.open && !hasOpenedOnce) return null
 
   const openSideConversation = (mode: 'new-inherited' | 'browse') => {
-    setAddMenuOpen(false)
+    setLauncherRequested(false)
+    onExitFullscreenMain?.()
     if (mode === 'browse') {
       controller.openProvider(SIDE_CONVERSATION_TYPE, {
         title: t('side.conv.title'),
@@ -301,6 +320,12 @@ export function ConversationPaneDock({
           mode: 'new-inherited',
           parentConversationId: inherited.parentConversationId,
           parentTitle: inherited.parentTitle,
+          ...(inherited.parentUrl ? { parentUrl: inherited.parentUrl } : {}),
+          ...(inherited.parentJsonCliCommand ? { parentJsonCliCommand: inherited.parentJsonCliCommand } : {}),
+          ...(inherited.parentJsonApiPath ? { parentJsonApiPath: inherited.parentJsonApiPath } : {}),
+          ...(inherited.parentControlPlaneDiscovery
+            ? { parentControlPlaneDiscovery: inherited.parentControlPlaneDiscovery }
+            : {}),
           ...(inherited.parentCwd ? { parentCwd: inherited.parentCwd } : {}),
           ...(inherited.parentModel ? { parentModel: inherited.parentModel } : {}),
           inheritedContextSummary: inherited.inheritedContextSummary,
@@ -315,8 +340,30 @@ export function ConversationPaneDock({
       openSideConversation('new-inherited')
       return
     }
-    setAddMenuOpen(false)
+    setLauncherRequested(false)
+    onExitFullscreenMain?.()
     controller.openProvider(type)
+  }
+
+  const handleToggleNewPage = () => {
+    if (effectiveFullscreen && fullscreenMainActive) {
+      onExitFullscreenMain?.()
+      setLauncherRequested(true)
+      return
+    }
+    if (controller.visiblePanes.length === 0) return
+    setLauncherRequested(prev => !prev)
+  }
+
+  const handleSelectTab = (paneId: string) => {
+    setLauncherRequested(false)
+    if (onSelectRightPane) onSelectRightPane(paneId)
+    else controller.selectPane(paneId)
+  }
+
+  const handleSelectMainTabClick = () => {
+    setLauncherRequested(false)
+    onSelectMainTab?.()
   }
 
   const handlePointerDownResizer: DivPointerDownHandler = event => {
@@ -367,76 +414,81 @@ export function ConversationPaneDock({
     ? t('right.dock.quick.new.side')
     : t('right.dock.quick.new.side.plain')
 
-  const renderProviderMenu = () => (
-    <div className='cx-right-dock-provider-menu' data-right-dock-provider-menu='true'>
-      {groupedProviders.map(({ group, items }, idx) => (
-        <div
-          key={group}
-          className='cx-right-dock-provider-group'
-          data-first={idx === 0 ? 'true' : undefined}
-        >
-          <div className='cx-right-dock-provider-group-label'>{resolveGroupLabel(group, t)}</div>
-          <div className='cx-right-dock-provider-list'>
-            {items.map(provider => {
-              const isSide = provider.type === SIDE_CONVERSATION_TYPE
-              return (
-                <div key={provider.type} className='cx-right-dock-provider-slot'>
-                  <button
-                    type='button'
-                    role='menuitem'
-                    className='cx-right-dock-provider-option'
-                    data-provider-type={provider.type}
-                    onClick={() => handleOpenProvider(provider.type)}
-                  >
-                    <span className='cx-right-dock-provider-option-icon'>
-                      <PaneProviderIcon icon={provider.icon} paneType={provider.type} />
-                    </span>
-                    <span className='cx-right-dock-provider-option-body'>
-                      <span className='cx-right-dock-provider-option-head'>
-                        <span className='cx-right-dock-provider-option-title'>
-                          {isSide ? newSideTitle : provider.title}
+  const renderNewPage = () => (
+    <div className='cx-right-dock-empty' data-right-dock-new-page='true'>
+      <div className='cx-right-dock-empty-card'>
+        <h3 className='cx-right-dock-empty-title'>{t('right.dock.empty.title')}</h3>
+        <p className='cx-right-dock-empty-desc'>{t('right.dock.empty.desc')}</p>
+        <div className='cx-right-dock-new-groups'>
+          {groupedProviders.map(({ group, items }, idx) => (
+            <section
+              key={group}
+              className='cx-right-dock-new-group'
+              data-first={idx === 0 ? 'true' : undefined}
+            >
+              <div className='cx-right-dock-new-group-label'>{resolveGroupLabel(group, t)}</div>
+              <div className='cx-right-dock-launcher-list'>
+                {items.map(provider => {
+                  const isSide = provider.type === SIDE_CONVERSATION_TYPE
+                  return (
+                    <div key={provider.type} className='cx-right-dock-launcher-slot'>
+                      <button
+                        type='button'
+                        className={`cx-right-dock-launcher-item${isSide ? ' cx-right-dock-launcher-featured' : ''}`}
+                        data-launcher-type={provider.type}
+                        data-provider-type={provider.type}
+                        onClick={() => handleOpenProvider(provider.type)}
+                      >
+                        <span className='cx-right-dock-launcher-icon'>
+                          <PaneProviderIcon icon={provider.icon} paneType={provider.type} />
                         </span>
-                        {provider.supportsReviewComments && (
-                          <span className='cx-right-dock-provider-cap'>{t('right.dock.cap.review')}</span>
-                        )}
-                        {provider.supportsRemoteNode && (
-                          <span className='cx-right-dock-provider-cap'>{t('right.dock.cap.remote')}</span>
-                        )}
-                      </span>
-                      <span className='cx-right-dock-provider-option-desc'>
-                        {isSide ? t('right.dock.quick.new.side.desc') : provider.description}
-                      </span>
-                    </span>
-                  </button>
-                  {isSide && (
-                    <button
-                      type='button'
-                      role='menuitem'
-                      className='cx-right-dock-provider-option'
-                      data-quick-launch='side-conversation-browse'
-                      onClick={() => openSideConversation('browse')}
-                    >
-                      <span className='cx-right-dock-provider-option-icon'>
-                        <PaneProviderIcon icon='chat' paneType='side-conversation-browse' />
-                      </span>
-                      <span className='cx-right-dock-provider-option-body'>
-                        <span className='cx-right-dock-provider-option-head'>
-                          <span className='cx-right-dock-provider-option-title'>
-                            {t('right.dock.quick.open.existing')}
+                        <span className='cx-right-dock-launcher-text'>
+                          <span className='cx-right-dock-launcher-head'>
+                            <span className='cx-right-dock-launcher-title'>
+                              {isSide ? newSideTitle : provider.title}
+                            </span>
+                            {provider.supportsReviewComments && (
+                              <span className='cx-right-dock-launcher-cap'>{t('right.dock.cap.review')}</span>
+                            )}
+                            {provider.supportsRemoteNode && (
+                              <span className='cx-right-dock-launcher-cap'>{t('right.dock.cap.remote')}</span>
+                            )}
                           </span>
+                          {(isSide || provider.description) && (
+                            <span className='cx-right-dock-launcher-desc'>
+                              {isSide ? t('right.dock.quick.new.side.desc') : provider.description}
+                            </span>
+                          )}
                         </span>
-                        <span className='cx-right-dock-provider-option-desc'>
-                          {t('right.dock.quick.open.existing.desc')}
-                        </span>
-                      </span>
-                    </button>
-                  )}
-                </div>
-              )
-            })}
-          </div>
+                      </button>
+                      {isSide && (
+                        <button
+                          type='button'
+                          className='cx-right-dock-launcher-item'
+                          data-quick-launch='side-conversation-browse'
+                          onClick={() => openSideConversation('browse')}
+                        >
+                          <span className='cx-right-dock-launcher-icon'>
+                            <PaneProviderIcon icon='chat' paneType='side-conversation-browse' />
+                          </span>
+                          <span className='cx-right-dock-launcher-text'>
+                            <span className='cx-right-dock-launcher-title'>
+                              {t('right.dock.quick.open.existing')}
+                            </span>
+                            <span className='cx-right-dock-launcher-desc'>
+                              {t('right.dock.quick.open.existing.desc')}
+                            </span>
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            </section>
+          ))}
         </div>
-      ))}
+      </div>
     </div>
   )
 
@@ -526,23 +578,25 @@ export function ConversationPaneDock({
 
   return (
     <>
-      {controller.open && effectiveSlideOver && (
+      {effectiveSlideOver && (
         <div
           className='cx-right-dock-backdrop'
           data-right-dock-backdrop='true'
+          data-dock-open={controller.open ? 'true' : 'false'}
           aria-hidden='true'
           title={t('right.dock.backdrop.close')}
           onClick={() => controller.setOpen(false)}
         />
       )}
-      {controller.open && !isMobileOverlay && !effectiveSlideOver && !effectiveFullscreen && (
+      {!isMobileOverlay && !effectiveSlideOver && !effectiveFullscreen && (
         <div
           className='cx-right-dock-resizer'
           role='separator'
           aria-orientation='vertical'
           aria-label={t('right.dock.resizer.label')}
           aria-valuenow={clampedWidthPx}
-          tabIndex={0}
+          tabIndex={controller.open ? 0 : -1}
+          data-dock-open={controller.open ? 'true' : 'false'}
           data-resizing={resizing ? 'true' : undefined}
           title={t('right.dock.resizer.label')}
           onPointerDown={handlePointerDownResizer}
@@ -554,162 +608,88 @@ export function ConversationPaneDock({
         />
       )}
       <aside
+        ref={dockRef}
         className='cx-right-dock'
         aria-label={t('right.dock.title')}
-        hidden={!controller.open}
+        aria-hidden={!controller.open ? true : undefined}
         data-dock-open={controller.open ? 'true' : 'false'}
-        data-mobile-overlay={controller.open && isMobileOverlay ? 'true' : undefined}
-        data-narrow={controller.open && effectiveSlideOver ? 'true' : undefined}
-        data-slide-over={controller.open && effectiveSlideOver ? 'true' : undefined}
+        data-mobile-overlay={isMobileOverlay ? 'true' : undefined}
+        data-narrow={effectiveSlideOver ? 'true' : undefined}
+        data-slide-over={effectiveSlideOver ? 'true' : undefined}
         data-fullscreen={controller.open && effectiveFullscreen ? 'true' : undefined}
         data-fullscreen-main={controller.open && effectiveFullscreen && fullscreenMainActive ? 'true' : undefined}
         data-resizing={resizing ? 'true' : undefined}
         style={dockStyle}
       >
-        <div className='cx-right-dock-bar'>
-          <ConversationPaneTabBar
-            t={t}
-            controller={controller}
-            fullscreen={effectiveFullscreen}
-            fullscreenMainActive={fullscreenMainActive}
-            mainTabTitle={mainTabTitle}
-            onSelectMainTab={onSelectMainTab}
-            onSelectRightPane={onSelectRightPane}
-            showSidebarToggle={showSidebarToggle}
-            sidebarCollapsed={sidebarCollapsed}
-            onToggleSidebar={onToggleSidebar}
-            mobileOverlay={isMobileOverlay}
-            onMobileBack={() => controller.setOpen(false)}
-          />
-          <div className='cx-right-dock-controls'>
-            <ComposerPopover
-              open={addMenuOpen}
-              onOpenChange={setAddMenuOpen}
-              placement='bottom'
-              align='end'
-              role='menu'
-              aria-label={t('right.dock.add.menu')}
-              className='cx-right-dock-popover'
-              trigger={
+        <div className='cx-right-dock-inner'>
+          <div className='cx-right-dock-bar'>
+            <ConversationPaneTabBar
+              t={t}
+              controller={controller}
+              fullscreen={effectiveFullscreen}
+              fullscreenMainActive={fullscreenMainActive}
+              mainTabTitle={mainTabTitle}
+              onSelectMainTab={handleSelectMainTabClick}
+              onSelectRightPane={handleSelectTab}
+              showSidebarToggle={showSidebarToggle}
+              sidebarCollapsed={sidebarCollapsed}
+              onToggleSidebar={onToggleSidebar}
+              mobileOverlay={isMobileOverlay}
+              onMobileBack={() => controller.setOpen(false)}
+              newPageActive={isNewPageActive}
+            />
+            <div className='cx-right-dock-controls'>
+              <Button
+                variant='ghost'
+                presentation='icon'
+                className='cx-right-dock-icon-btn'
+                data-right-dock-action='add'
+                data-active={isNewPageActive ? 'true' : undefined}
+                aria-label={t('right.dock.add')}
+                title={t('right.dock.add')}
+                aria-pressed={isNewPageActive}
+                onClick={handleToggleNewPage}
+              >
+                <RightDockPlusIcon className='cx-btn-icon' />
+              </Button>
+              {!isMobileOverlay && !effectiveSlideOver && onToggleFullscreen && (
                 <Button
                   variant='ghost'
                   presentation='icon'
                   className='cx-right-dock-icon-btn'
-                  data-right-dock-action='add'
-                  aria-label={t('right.dock.add')}
-                  title={t('right.dock.add')}
-                  aria-expanded={addMenuOpen}
-                  onClick={() => setAddMenuOpen(open => !open)}
+                  data-right-dock-action='fullscreen'
+                  data-active={effectiveFullscreen ? 'true' : undefined}
+                  aria-label={effectiveFullscreen ? t('right.dock.fullscreen.exit') : t('right.dock.fullscreen.enter')}
+                  title={effectiveFullscreen ? t('right.dock.fullscreen.exit') : t('right.dock.fullscreen.enter')}
+                  aria-pressed={effectiveFullscreen}
+                  onClick={onToggleFullscreen}
                 >
-                  <RightDockPlusIcon className='cx-btn-icon' />
+                  {effectiveFullscreen
+                    ? <RightDockExitFullscreenIcon className='cx-btn-icon' />
+                    : <RightDockFullscreenIcon className='cx-btn-icon' />}
                 </Button>
-              }
-              content={renderProviderMenu()}
-            />
-            {!isMobileOverlay && !effectiveSlideOver && onToggleFullscreen && (
-              <Button
-                variant='ghost'
-                presentation='icon'
-                className='cx-right-dock-icon-btn'
-                data-right-dock-action='fullscreen'
-                data-active={effectiveFullscreen ? 'true' : undefined}
-                aria-label={effectiveFullscreen ? t('right.dock.fullscreen.exit') : t('right.dock.fullscreen.enter')}
-                title={effectiveFullscreen ? t('right.dock.fullscreen.exit') : t('right.dock.fullscreen.enter')}
-                aria-pressed={effectiveFullscreen}
-                onClick={onToggleFullscreen}
-              >
-                {effectiveFullscreen
-                  ? <RightDockExitFullscreenIcon className='cx-btn-icon' />
-                  : <RightDockFullscreenIcon className='cx-btn-icon' />}
-              </Button>
-            )}
-            {!isMobileOverlay && (
-              <Button
-                variant='ghost'
-                presentation='icon'
-                className='cx-right-dock-icon-btn'
-                data-right-dock-action='collapse'
-                aria-label={t('right.dock.toggle.close')}
-                title={t('right.dock.toggle.close')}
-                onClick={() => controller.setOpen(false)}
-              >
-                <RightDockToggleIcon className='cx-btn-icon' />
-              </Button>
+              )}
+              {!isMobileOverlay && (
+                <Button
+                  variant='ghost'
+                  presentation='icon'
+                  className='cx-right-dock-icon-btn'
+                  data-right-dock-action='collapse'
+                  aria-label={t('right.dock.toggle.close')}
+                  title={t('right.dock.toggle.close')}
+                  onClick={() => controller.setOpen(false)}
+                >
+                  <RightDockToggleIcon className='cx-btn-icon' />
+                </Button>
+              )}
+            </div>
+          </div>
+          <div className='cx-right-dock-stage'>
+            {isNewPageActive && renderNewPage()}
+            {controller.visiblePanes.map(pane =>
+              renderPaneContent(pane, controller.open && !isNewPageActive && pane.paneId === controller.activePaneId)
             )}
           </div>
-        </div>
-        <div className='cx-right-dock-stage'>
-          {controller.visiblePanes.length === 0
-            ? (
-              <div className='cx-right-dock-empty'>
-                <div className='cx-right-dock-empty-card'>
-                  <h3 className='cx-right-dock-empty-title'>{t('right.dock.empty.title')}</h3>
-                  <p className='cx-right-dock-empty-desc'>{t('right.dock.empty.desc')}</p>
-                  <div className='cx-right-dock-launcher-list'>
-                    {hasSideProvider && (
-                      <>
-                        <button
-                          type='button'
-                          className='cx-right-dock-launcher-item cx-right-dock-launcher-featured'
-                          data-launcher-type={SIDE_CONVERSATION_TYPE}
-                          onClick={() => openSideConversation('new-inherited')}
-                        >
-                          <span className='cx-right-dock-launcher-icon'>
-                            <PaneProviderIcon icon='host:chat' paneType={SIDE_CONVERSATION_TYPE} />
-                          </span>
-                          <span className='cx-right-dock-launcher-text'>
-                            <span className='cx-right-dock-launcher-title'>{newSideTitle}</span>
-                            <span className='cx-right-dock-launcher-desc'>
-                              {t('right.dock.quick.new.side.desc')}
-                            </span>
-                          </span>
-                        </button>
-                        <button
-                          type='button'
-                          className='cx-right-dock-launcher-item'
-                          data-quick-launch='side-conversation-browse'
-                          onClick={() => openSideConversation('browse')}
-                        >
-                          <span className='cx-right-dock-launcher-icon'>
-                            <PaneProviderIcon icon='chat' paneType='side-conversation-browse' />
-                          </span>
-                          <span className='cx-right-dock-launcher-text'>
-                            <span className='cx-right-dock-launcher-title'>
-                              {t('right.dock.quick.open.existing')}
-                            </span>
-                            <span className='cx-right-dock-launcher-desc'>
-                              {t('right.dock.quick.open.existing.desc')}
-                            </span>
-                          </span>
-                        </button>
-                      </>
-                    )}
-                    {nonSideProviders.map(provider => (
-                      <button
-                        key={provider.type}
-                        type='button'
-                        className='cx-right-dock-launcher-item'
-                        data-launcher-type={provider.type}
-                        onClick={() => handleOpenProvider(provider.type)}
-                      >
-                        <span className='cx-right-dock-launcher-icon'>
-                          <PaneProviderIcon icon={provider.icon} paneType={provider.type} />
-                        </span>
-                        <span className='cx-right-dock-launcher-text'>
-                          <span className='cx-right-dock-launcher-title'>{provider.title}</span>
-                          {provider.description && (
-                            <span className='cx-right-dock-launcher-desc'>{provider.description}</span>
-                          )}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )
-            : controller.visiblePanes.map(pane =>
-              renderPaneContent(pane, controller.open && pane.paneId === controller.activePaneId)
-            )}
         </div>
       </aside>
     </>

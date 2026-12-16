@@ -714,16 +714,19 @@ test('Headless Chrome 2x E2E: mobile 390x844 secondary overlay page with Back bu
     await evalJson(`document.documentElement.setAttribute('data-theme', 'light')`)
     await new Promise(resolve => setTimeout(resolve, 100))
 
-    // 3. Multiple tabs / overflow on mobile
+    // 3. Multiple tabs / overflow on mobile + icon-only [v] switcher (#1671) + [+] New Page (#1672)
     await evalJson(`window.__MOBILE_DEMO__.openExtraTabs()`)
     await new Promise(resolve => setTimeout(resolve, 140))
     const manyTabsMobile = await evalJson(`(() => {
       const backRect = document.querySelector('[data-right-dock-action="back"]').getBoundingClientRect()
       const addRect = document.querySelector('[data-right-dock-action="add"]').getBoundingClientRect()
       const allTabsBtn = document.querySelector('[data-right-dock-action="all-tabs"]')
+      const allRect = allTabsBtn?.getBoundingClientRect()
       return {
         paneCount: window.__MOBILE_DEMO__.getPaneCount(),
         hasAllTabs: Boolean(allTabsBtn),
+        allTabsText: allTabsBtn?.textContent?.trim() || '',
+        allTabsSize: allRect ? [Math.round(allRect.width), Math.round(allRect.height)] : [0, 0],
         scrollBtnCount: document.querySelectorAll('.cx-right-dock-scroll-btn').length,
         backLeft: Math.round(backRect.left),
         addRight: Math.round(addRect.right),
@@ -731,22 +734,63 @@ test('Headless Chrome 2x E2E: mobile 390x844 secondary overlay page with Back bu
     })()`)
     assert.equal(manyTabsMobile.paneCount, 6)
     assert.equal(manyTabsMobile.hasAllTabs, true)
+    assert.equal(manyTabsMobile.allTabsText, '', 'All-tabs button must be icon-only without numeric count')
+    assert.deepEqual(manyTabsMobile.allTabsSize, [32, 32])
     assert.equal(manyTabsMobile.scrollBtnCount, 0, 'Mobile overlay must hide desktop < / > scroll buttons')
     assert.ok(manyTabsMobile.backLeft >= 0 && manyTabsMobile.addRight <= 390)
     await saveShot('mobile-overlay-many-tabs-light.png')
 
-    // 4. Click Back -> returns cleanly to conversation view while preserving all open tabs & keepAlive state
+    // Click [+] on mobile -> activates [+] and enters in-pane New Page (no popover!), existing tabs inactive
+    await evalJson(`document.querySelector('[data-right-dock-action="add"]').click()`)
+    await waitForSelector('[data-right-dock-new-page="true"]')
+    await new Promise(resolve => setTimeout(resolve, 120))
+    const mobileNewPage = await evalJson(`({
+      addActive: document.querySelector('[data-right-dock-action="add"]')?.dataset.active || '',
+      addPressed: document.querySelector('[data-right-dock-action="add"]')?.getAttribute('aria-pressed') || '',
+      hasPopover: Boolean(document.querySelector('[data-right-dock-provider-menu="true"]')),
+      activeTabCount: document.querySelectorAll('.cx-right-dock-tab[data-active="true"]').length,
+    })`)
+    assert.equal(mobileNewPage.addActive, 'true')
+    assert.equal(mobileNewPage.addPressed, 'true')
+    assert.equal(mobileNewPage.hasPopover, false)
+    assert.equal(mobileNewPage.activeTabCount, 0)
+    await saveShot('mobile-new-page-light.png')
+    await evalJson(`document.documentElement.setAttribute('data-theme', 'dark')`)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    await saveShot('mobile-new-page-dark.png')
+    await evalJson(`document.documentElement.setAttribute('data-theme', 'light')`)
+    await new Promise(resolve => setTimeout(resolve, 100))
+
+    // Toggle [+] again -> returns smoothly back to previous active tab (pane-gh)
+    await evalJson(`document.querySelector('[data-right-dock-action="add"]').click()`)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.equal(await evalJson(`Boolean(document.querySelector('[data-right-dock-new-page="true"]'))`), false)
+    assert.equal(
+      await evalJson(`document.querySelector('.cx-right-dock-tab[data-pane-id="pane-gh"]')?.dataset.active`),
+      'true',
+    )
+
+    // 4. Click Back -> smoothly slides overlay out (keeps mounted with transition > 0s) while preserving tabs & keepAlive state
     await evalJson(`document.querySelector('[data-right-dock-action="back"]').click()`)
     await waitForSelector('[data-header-action="right-dock"]')
-    assert.equal(
-      await evalJson(`getComputedStyle(document.querySelector('.cx-right-dock')).display`),
-      'none',
-    )
+    const closedMobile = await evalJson(`(() => {
+      const dock = document.querySelector('.cx-right-dock')
+      const st = getComputedStyle(dock)
+      return {
+        dockOpenAttr: dock.dataset.dockOpen,
+        pointerEvents: st.pointerEvents,
+        transitionDuration: st.transitionDuration,
+      }
+    })()`)
+    assert.equal(closedMobile.dockOpenAttr, 'false')
+    assert.equal(closedMobile.pointerEvents, 'none')
+    assert.notEqual(closedMobile.transitionDuration, '0s')
     assert.equal(await evalJson(`window.__MOBILE_DEMO__.getPaneCount()`), 6)
 
     // Reopen -> exact active tab and counter state preserved!
     await evalJson(`document.querySelector('[data-header-action="right-dock"]').click()`)
     await waitForSelector('[data-browser-counter="true"]')
+    await new Promise(resolve => setTimeout(resolve, 260))
     assert.equal(
       await evalJson(`document.querySelector('[data-browser-counter="true"]').textContent.trim()`),
       'State Counter: 2',
@@ -812,24 +856,44 @@ test('Headless Chrome 2x E2E: mobile 390x844 secondary overlay page with Back bu
     assert.equal(sideResult.stillReplying, false)
     await saveShot('mobile-side-conv-real-context-light.png')
 
-    // 6. Resize mobile (390x844) -> desktop (1440x860): desktop controls & fullscreen seamlessly restored
+    // 6. Resize mobile (390x844) -> desktop (1440x860): verify push-out transition, resizing transition disable, icon-only [v] & desktop [+] New Page
     await cdp('Emulation.setDeviceMetricsOverride', {
       width: 1440,
       height: 860,
       deviceScaleFactor: 2,
       mobile: false,
     })
-    await new Promise(resolve => setTimeout(resolve, 220))
-    const desktopAfterResize = await evalJson(`({
-      isMobileOverlay: document.querySelector('.cx-right-dock')?.hasAttribute('data-mobile-overlay') ?? false,
-      hasBackBtn: Boolean(document.querySelector('[data-right-dock-action="back"]')),
-      hasFullscreenBtn: Boolean(document.querySelector('[data-right-dock-action="fullscreen"]')),
-      hasCollapseBtn: Boolean(document.querySelector('[data-right-dock-action="collapse"]')),
-    })`)
+    await new Promise(resolve => setTimeout(resolve, 260))
+    const desktopAfterResize = await evalJson(`(() => {
+      const dock = document.querySelector('.cx-right-dock')
+      const normalDuration = getComputedStyle(dock).transitionDuration
+      dock.setAttribute('data-resizing', 'true')
+      const resizingDuration = getComputedStyle(dock).transitionDuration
+      dock.removeAttribute('data-resizing')
+      return {
+        isMobileOverlay: dock?.hasAttribute('data-mobile-overlay') ?? false,
+        hasBackBtn: Boolean(document.querySelector('[data-right-dock-action="back"]')),
+        hasFullscreenBtn: Boolean(document.querySelector('[data-right-dock-action="fullscreen"]')),
+        hasCollapseBtn: Boolean(document.querySelector('[data-right-dock-action="collapse"]')),
+        normalDuration,
+        resizingDuration,
+      }
+    })()`)
     assert.equal(desktopAfterResize.isMobileOverlay, false)
     assert.equal(desktopAfterResize.hasBackBtn, false)
     assert.equal(desktopAfterResize.hasFullscreenBtn, true)
     assert.equal(desktopAfterResize.hasCollapseBtn, true)
+    assert.notEqual(desktopAfterResize.normalDuration, '0s')
+    assert.equal(desktopAfterResize.resizingDuration, '0s', 'Active drag resizing must disable width transition')
+
+    // Open [+] New Page on desktop & capture Light + Dark screenshots
+    await evalJson(`document.querySelector('[data-right-dock-action="add"]').click()`)
+    await waitForSelector('[data-right-dock-new-page="true"]')
+    await new Promise(resolve => setTimeout(resolve, 120))
+    await saveShot('desktop-new-page-light.png')
+    await evalJson(`document.documentElement.setAttribute('data-theme', 'dark')`)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    await saveShot('desktop-new-page-dark.png')
 
     ws.close()
   } finally {

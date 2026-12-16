@@ -10,6 +10,11 @@ import {
 } from './conversation-pane-runtime-context.js'
 import { HostLoadingState } from './host-loading-state.js'
 import { ComposerPopover } from './host-popover.js'
+import {
+  applyStreamEventToProjection,
+  getPlatformTasksSubscribe,
+  isTerminalTurnStatus,
+} from './live-session-stream-reducer.js'
 import { type Copy, diagnostic, messages } from './locales.js'
 import { readTaskPaginated } from './native-session-metadata.js'
 import { resolveSessionDisplayTitle } from './prefix.js'
@@ -262,56 +267,51 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
     window.addEventListener('focus', revalidate)
     document.addEventListener('visibilitychange', revalidate)
 
-    // Subscribe to real-time task stream events when supported by the Host (lazy-loaded to keep L0 bundle lean).
+    // Subscribe to real-time task stream events when supported by the Host so replies stream immediately.
     let unsubscribeStream: (() => void) | undefined
-    const tasksWithSubscribe = runtime.platform.tasks as { readonly subscribe?: unknown } | undefined
-    if (tasksWithSubscribe && typeof tasksWithSubscribe.subscribe === 'function') {
+    const subscribe = getPlatformTasksSubscribe(runtime.platform)
+    if (subscribe) {
       let cancelled = false
-      void import('./live-session-stream-reducer.js').then(mod => {
-        if (cancelled || !aliveRef.current) return
-        const subscribe = mod.getPlatformTasksSubscribe(runtime.platform)
-        if (!subscribe) return
-        return Promise.resolve(
-          subscribe(
-            {
-              kind: 'session',
-              session: { providerId: selectedRef.providerId, sessionId: selectedRef.remoteSessionId },
-            },
-            event => {
-              if (!aliveRef.current || cancelled) return
-              if (event.kind === 'snapshot' && same(event.chat.ref, selectedRef)) {
-                setProjection(event.chat)
-                writeCachedSessionProjection(runtime.hostId, {
-                  ...event.chat,
-                  hasOlderTurns: Boolean(event.chat.hasOlderTurns),
-                })
-                const lastTurn = event.chat.turns[event.chat.turns.length - 1]
-                if (lastTurn && lastTurn.state !== 'in-progress') {
-                  pendingTurnSessionKeyRef.current = undefined
-                  setAwaitingReply(false)
-                }
-                return
+      void Promise.resolve(
+        subscribe(
+          {
+            kind: 'session',
+            session: { providerId: selectedRef.providerId, sessionId: selectedRef.remoteSessionId },
+          },
+          event => {
+            if (!aliveRef.current || cancelled) return
+            if (event.kind === 'snapshot' && same(event.chat.ref, selectedRef)) {
+              setProjection(event.chat)
+              writeCachedSessionProjection(runtime.hostId, {
+                ...event.chat,
+                hasOlderTurns: Boolean(event.chat.hasOlderTurns),
+              })
+              const lastTurn = event.chat.turns[event.chat.turns.length - 1]
+              if (lastTurn && lastTurn.state !== 'in-progress') {
+                pendingTurnSessionKeyRef.current = undefined
+                setAwaitingReply(false)
               }
-              if (event.kind === 'delta' || event.kind === 'item' || event.kind === 'turn') {
-                setProjection(prev => (prev ? mod.applyStreamEventToProjection(prev, event) : prev))
-                if (event.kind === 'turn' && mod.isTerminalTurnStatus(event.status)) {
-                  pendingTurnSessionKeyRef.current = undefined
-                  setAwaitingReply(false)
-                  void loadSession(selectedRef, true)
-                }
-              } else if (event.kind === 'resync') {
+              return
+            }
+            if (event.kind === 'delta' || event.kind === 'item' || event.kind === 'turn') {
+              setProjection(prev => (prev ? applyStreamEventToProjection(prev, event) : prev))
+              if (event.kind === 'turn' && isTerminalTurnStatus(event.status)) {
+                pendingTurnSessionKeyRef.current = undefined
+                setAwaitingReply(false)
                 void loadSession(selectedRef, true)
               }
-            },
-          ),
-        ).then(result => {
-          if (!result || !result.ok) return
-          if (cancelled || !aliveRef.current) {
-            result.value.unsubscribe()
-            return
-          }
-          unsubscribeStream = result.value.unsubscribe
-        })
+            } else if (event.kind === 'resync') {
+              void loadSession(selectedRef, true)
+            }
+          },
+        ),
+      ).then(result => {
+        if (!result || !result.ok) return
+        if (cancelled || !aliveRef.current) {
+          result.value.unsubscribe()
+          return
+        }
+        unsubscribeStream = result.value.unsubscribe
       }).catch(() => {/* Fall back cleanly to polling when stream subscription is unavailable. */})
       return () => {
         cancelled = true

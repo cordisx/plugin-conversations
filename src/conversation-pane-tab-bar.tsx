@@ -53,6 +53,7 @@ export type ConversationPaneTabBarProps = {
   readonly onToggleSidebar?: () => void
   readonly mobileOverlay?: boolean
   readonly onMobileBack?: () => void
+  readonly newPageActive?: boolean
 }
 
 const CONTEXT_MENU_ESTIMATED_WIDTH = 228
@@ -73,6 +74,7 @@ export function ConversationPaneTabBar({
   onToggleSidebar,
   mobileOverlay = false,
   onMobileBack,
+  newPageActive = false,
 }: ConversationPaneTabBarProps) {
   const uiPrefs = useConversationsUiPreferences()
   const stripRef = useRef<HTMLDivElement>(null)
@@ -390,8 +392,8 @@ export function ConversationPaneTabBar({
             <div
               className='cx-right-dock-tab cx-right-dock-main-tab'
               role='tab'
-              aria-selected={fullscreenMainActive}
-              data-active={fullscreenMainActive ? 'true' : undefined}
+              aria-selected={fullscreenMainActive && !newPageActive}
+              data-active={fullscreenMainActive && !newPageActive ? 'true' : undefined}
               data-main-conversation-tab='true'
             >
               <button
@@ -411,7 +413,8 @@ export function ConversationPaneTabBar({
             ? ((!fullscreen || mobileOverlay)
               && <span className='cx-right-dock-bar-placeholder'>{t('right.dock.title')}</span>)
             : controller.visiblePanes.map((pane, index) => {
-              const isActive = (mobileOverlay || !fullscreen || !fullscreenMainActive)
+              const isActive = !newPageActive
+                && (mobileOverlay || !fullscreen || !fullscreenMainActive)
                 && pane.paneId === controller.activePaneId
               const provider = controller.providerByType.get(pane.type)
               const supportsDetachHide = Boolean(provider?.supportsDetachHide)
@@ -551,16 +554,15 @@ export function ConversationPaneTabBar({
           trigger={
             <Button
               variant='ghost'
-              className='cx-right-dock-all-tabs-btn'
+              presentation='icon'
+              className='cx-right-dock-icon-btn cx-right-dock-all-tabs-btn'
               data-right-dock-action='all-tabs'
-              data-tab-count={controller.visiblePanes.length}
               aria-label={t('right.dock.tabs.all')}
               title={t('right.dock.tabs.all')}
               aria-expanded={allTabsOpen}
               onClick={() => setAllTabsOpen(open => !open)}
             >
-              <span className='cx-right-dock-all-tabs-count'>{controller.visiblePanes.length}</span>
-              <RightDockChevronIcon direction='down' className='cx-right-dock-all-tabs-caret' />
+              <RightDockChevronIcon direction='down' className='cx-btn-icon' />
             </Button>
           }
           content={
