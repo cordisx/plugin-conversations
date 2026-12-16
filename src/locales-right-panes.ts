@@ -145,7 +145,7 @@ export const rightPaneStrings = {
   ],
   'right.dock.new.group.conversation': ['对话', 'Conversations'],
   'right.dock.new.action.side': ['新建侧边对话', 'New side chat'],
-  'right.dock.new.action.side.sub': ['继承当前对话上下文', 'Inherit current chat context'],
+  'right.dock.new.action.side.sub': ['开启独立侧边讨论', 'Start an independent side chat'],
   'right.dock.new.action.existing': ['打开已有对话', 'Open existing chat'],
   'right.dock.new.action.existing.sub': ['并排对照历史对话', 'Browse existing conversations'],
   'right.dock.new.card.browser.title': ['新建浏览器标签', 'New browser tab'],

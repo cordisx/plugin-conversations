@@ -38,6 +38,7 @@ registerHooks({
   },
 })
 
+const { PaneProviderIcon } = await import('../src/conversation-pane-icons.tsx')
 const { createConversationPaneRegistry } = await import('../src/conversation-pane-contract.ts')
 const {
   clearLaunchTargetCacheForTest,
@@ -378,7 +379,15 @@ test('listLaunchTargets contract, group merging, URL normalization, and ultra-cl
   )
   assert.equal(html.includes('右侧多窗口工作区'), false, 'Must omit verbose workspace heading')
   assert.equal(html.includes('继承当前上下文'), false, 'Must omit verbose inherited-context copy')
+  assert.equal(html.includes('继承当前对话上下文'), false, 'Must omit verbose inherited-context subtitle')
   assert.equal(html.includes('通过 CDP 连接本机或远端 Chrome'), false, 'Must omit verbose provider descriptions')
   assert.equal(html.includes('可批注'), false, 'Must omit capability badge clutter')
   assert.equal(html.includes('远端节点'), false, 'Must omit remote badge clutter')
+
+  // host:smartphone must render crisp smartphone SVG directly rather than falling through to Host Icon
+  const phoneIconHtml = renderToStaticMarkup(
+    React.createElement(PaneProviderIcon, { icon: 'host:smartphone', paneType: 'mobile-adb' }),
+  )
+  assert.ok(phoneIconHtml.includes('<svg'), phoneIconHtml)
+  assert.equal(phoneIconHtml.includes('data-icon-name="host:smartphone"'), false, phoneIconHtml)
 })

@@ -265,10 +265,18 @@ export function PaneProviderIcon({
   readonly className?: string
 }) {
   const rawIcon = (icon || '').trim()
+  const key = `${rawIcon} ${paneType || ''}`.toLowerCase()
+  if (key.includes('mobile') || key.includes('phone') || key.includes('smartphone')) {
+    return (
+      <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+        <rect x='4.25' y='1.75' width='7.5' height='12.5' rx='1.8' stroke='currentColor' strokeWidth='1.3' />
+        <path d='M7 11.75H9' stroke='currentColor' strokeWidth='1.3' strokeLinecap='round' />
+      </svg>
+    )
+  }
   if (rawIcon.toLowerCase().startsWith('host:')) {
     return <Icon name={rawIcon as 'host:chat'} className={className} aria-hidden='true' />
   }
-  const key = `${rawIcon} ${paneType || ''}`.toLowerCase()
   if (key.includes('browser') || key.includes('globe') || key.includes('web') || key.includes('cdp')) {
     return (
       <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
@@ -289,14 +297,6 @@ export function PaneProviderIcon({
           strokeLinecap='round'
           strokeLinejoin='round'
         />
-      </svg>
-    )
-  }
-  if (key.includes('mobile') || key.includes('phone') || key.includes('smartphone')) {
-    return (
-      <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-        <rect x='4.25' y='1.75' width='7.5' height='12.5' rx='1.8' stroke='currentColor' strokeWidth='1.3' />
-        <path d='M7 11.75H9' stroke='currentColor' strokeWidth='1.3' strokeLinecap='round' />
       </svg>
     )
   }
