@@ -14,13 +14,19 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 12px;
+  height: var(--cx-pane-bar-height, 44px);
+  min-height: var(--cx-pane-bar-height, 44px);
+  flex: 0 0 var(--cx-pane-bar-height, 44px);
+  box-sizing: border-box;
+  padding: 0 12px;
   border-bottom: 1px solid color-mix(in srgb, currentColor 8%, transparent);
-  flex-shrink: 0;
   min-width: 0;
 }
 
 .cx-side-conv-toolbar > .cx-menu-anchor {
+  display: flex;
+  align-items: center;
+  height: 30px;
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -33,7 +39,8 @@
   gap: 8px;
   width: 100%;
   min-width: 0;
-  height: 32px;
+  height: 30px;
+  min-height: 30px;
   padding: 0 10px;
   border: 1px solid color-mix(in srgb, currentColor 13%, transparent);
   border-radius: var(--cx-side-conv-radius);
@@ -42,6 +49,8 @@
   font: inherit;
   font-size: 12.5px;
   font-weight: 500;
+  line-height: 1;
+  box-sizing: border-box;
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease;
 }
@@ -71,22 +80,43 @@
 }
 
 .cx-side-conv-caret {
-  width: 12px;
-  height: 12px;
+  width: 16px;
+  height: 16px;
   flex-shrink: 0;
   opacity: 0.65;
   display: block;
 }
 
-.cx-side-conv-open-btn {
-  width: 32px;
-  min-width: 32px;
-  height: 32px;
-  min-height: 32px;
+.cx-side-conv-toolbar .cx-side-conv-open-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  min-height: 30px;
   padding: 0;
   border: 0;
   border-radius: var(--cx-side-conv-radius);
+  box-sizing: border-box;
+  line-height: 1;
   flex-shrink: 0;
+}
+
+.cx-side-conv-toolbar .cx-side-conv-open-btn .cx-btn-icon {
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cx-side-conv-toolbar .cx-side-conv-open-btn svg {
+  width: 16px;
+  height: 16px;
+  display: block;
 }
 
 .cx-side-conv-picker-popover {

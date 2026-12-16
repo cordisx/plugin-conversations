@@ -46,15 +46,26 @@
 }
 
 .cx-right-dock-scroll-btn {
-  width: 24px;
-  min-width: 24px;
-  height: 28px;
-  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--cx-header-control-size, 32px);
+  min-width: var(--cx-header-control-size, 32px);
+  height: var(--cx-header-control-size, 32px);
+  min-height: var(--cx-header-control-size, 32px);
   padding: 0;
   border: 0;
   border-radius: var(--cx-action-radius, 8px);
   box-shadow: none;
+  line-height: 1;
   color: var(--cx-muted, inherit);
+  flex-shrink: 0;
+}
+
+.cx-right-dock-scroll-btn .cx-btn-icon {
+  width: 16px;
+  height: 16px;
+  display: block;
   flex-shrink: 0;
 }
 
@@ -114,6 +125,8 @@
   border-radius: var(--cx-action-radius, 8px);
   background: color-mix(in srgb, currentColor 3%, transparent);
   color: var(--cx-text, inherit);
+  line-height: 1;
+  box-sizing: border-box;
   flex-shrink: 0;
 }
 
@@ -125,9 +138,10 @@
 }
 
 .cx-right-dock-all-tabs-caret {
-  width: 12px;
-  height: 12px;
+  width: 16px;
+  height: 16px;
   display: block;
+  flex-shrink: 0;
   opacity: 0.72;
 }
 

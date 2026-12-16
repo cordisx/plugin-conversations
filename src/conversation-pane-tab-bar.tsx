@@ -306,7 +306,7 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
           title={t('right.dock.tabs.scroll.left')}
           onClick={() => scrollStripBy(-SCROLL_STEP_PX)}
         >
-          <RightDockChevronIcon direction='left' />
+          <RightDockChevronIcon direction='left' className='cx-btn-icon' />
         </Button>
       )}
       <div
@@ -421,7 +421,7 @@ export function ConversationPaneTabBar({ t, controller }: ConversationPaneTabBar
           title={t('right.dock.tabs.scroll.right')}
           onClick={() => scrollStripBy(SCROLL_STEP_PX)}
         >
-          <RightDockChevronIcon direction='right' />
+          <RightDockChevronIcon direction='right' className='cx-btn-icon' />
         </Button>
       )}
       {showAllTabsTrigger && (

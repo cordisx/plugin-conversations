@@ -9,6 +9,7 @@ import { Button, Icon, SearchField } from 'cordisx/ui'
 import type { ConversationPaneProvider, ConversationPaneRenderContext } from './conversation-pane-contract.js'
 import {
   type ConversationDockRuntimeValue,
+  RightDockChevronIcon,
   RightDockPlusIcon,
   useConversationDockRuntime,
 } from './conversation-pane-runtime-context.js'
@@ -153,20 +154,6 @@ function buildCompactSideTitle(userPrompt: string, fallbackPrefix: string): stri
   const cleaned = userPrompt.replace(/\s+/gu, ' ').trim()
   if (!cleaned) return fallbackPrefix
   return cleaned.length > 28 ? `${cleaned.slice(0, 27).trimEnd()}…` : cleaned
-}
-
-function ChevronDownGlyph() {
-  return (
-    <svg className='cx-side-conv-caret' viewBox='0 0 12 12' fill='none' aria-hidden='true'>
-      <path
-        d='M3 4.5L6 7.5L9 4.5'
-        stroke='currentColor'
-        strokeWidth='1.4'
-        strokeLinecap='round'
-        strokeLinejoin='round'
-      />
-    </svg>
-  )
 }
 
 export type SideConversationPaneProps = {
@@ -617,7 +604,7 @@ export function SideConversationPane({ ctx, runtimeOverride }: SideConversationP
               onClick={() => setPickerOpen(open => !open)}
             >
               <span className='cx-side-conv-picker-label'>{selectedTitle}</span>
-              <ChevronDownGlyph />
+              <RightDockChevronIcon direction='down' className='cx-side-conv-caret' />
             </button>
           }
           content={

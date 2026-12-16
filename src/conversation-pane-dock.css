@@ -97,10 +97,11 @@
   justify-content: space-between;
   gap: 6px;
   height: var(--cx-header-height, 53px);
+  min-height: var(--cx-header-height, 53px);
+  flex: 0 0 var(--cx-header-height, 53px);
   box-sizing: border-box;
-  padding: var(--cx-header-padding-block, 10px) 10px;
+  padding: 0 10px;
   border-bottom: 1px solid color-mix(in srgb, currentColor 8%, transparent);
-  flex-shrink: 0;
   min-width: 0;
 }
 
@@ -133,7 +134,7 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  height: 32px;
+  height: var(--cx-header-control-size, 32px);
   min-width: 112px;
   max-width: 196px;
   padding: 0 4px 0 8px;
@@ -192,13 +193,18 @@
 
 .cx-right-dock-tab-icon,
 .cx-right-dock-provider-icon {
-  width: 14px;
-  height: 14px;
-  font-size: 14px;
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+svg.cx-right-dock-tab-icon,
+svg.cx-right-dock-provider-icon {
+  display: block;
 }
 
 .cx-right-dock-tab-title {
@@ -213,13 +219,14 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: inherit;
+  line-height: 1;
   opacity: 0;
   cursor: pointer;
   flex-shrink: 0;
@@ -241,9 +248,10 @@
 }
 
 .cx-right-dock-tab-action-icon {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   display: block;
+  flex-shrink: 0;
 }
 
 .cx-right-dock-controls {
@@ -254,6 +262,9 @@
 }
 
 .cx-right-dock-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: var(--cx-header-control-size, 32px);
   min-width: var(--cx-header-control-size, 32px);
   height: var(--cx-header-control-size, 32px);
@@ -262,6 +273,7 @@
   border: 0;
   border-radius: var(--cx-right-dock-radius);
   box-shadow: none;
+  line-height: 1;
   flex-shrink: 0;
 }
 
@@ -271,10 +283,11 @@
 }
 
 .cx-right-dock-icon-btn .cx-btn-icon {
-  width: 15px;
-  height: 15px;
-  font-size: 15px;
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
   display: block;
+  flex-shrink: 0;
 }
 
 .cx-right-dock-popover {

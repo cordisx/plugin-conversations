@@ -336,7 +336,68 @@ test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split
       `document.querySelector('.cx-right-dock-tab[data-pane-type="side-conversation"] .cx-right-dock-tab-main').click()`,
     )
     await new Promise(resolve => setTimeout(resolve, 150))
+
+    // Verify unified bar heights (53px top bar, 44px inner pane bar), button heights (32px / 30px), 16px icons, and <= 0.5px center-axis alignment
+    const barMetrics = await evalJson(`(() => {
+      const centerY = el => {
+        const r = el.getBoundingClientRect()
+        return r.top + r.height / 2
+      }
+      const chatHeader = document.querySelector('.cx-pane-header')
+      const dockBar = document.querySelector('.cx-right-dock-bar')
+      const dockBarRect = dockBar.getBoundingClientRect()
+      const dockBarCenter = dockBarRect.top + dockBarRect.height / 2
+      const dockControls = Array.from(dockBar.querySelectorAll('.cx-right-dock-tab, .cx-right-dock-icon-btn'))
+      const dockToolbarSvgs = Array.from(dockBar.querySelectorAll('.cx-right-dock-icon-btn svg, .cx-right-dock-tab-icon'))
+      const closeSvgs = Array.from(dockBar.querySelectorAll('.cx-right-dock-tab-close svg'))
+
+      const sideBar = document.querySelector('.cx-side-conv-toolbar')
+      const sideBarRect = sideBar.getBoundingClientRect()
+      const sideBarCenter = sideBarRect.top + sideBarRect.height / 2
+      const sideControls = Array.from(sideBar.querySelectorAll('.cx-side-conv-picker-trigger, .cx-side-conv-open-btn'))
+      const sideIcons = Array.from(sideBar.querySelectorAll('.cx-side-conv-caret, .cx-side-conv-open-btn .cx-btn-icon'))
+
+      return {
+        chatHeaderHeight: Math.round(chatHeader.getBoundingClientRect().height),
+        dockBarHeight: Math.round(dockBarRect.height),
+        dockControlHeights: dockControls.map(el => Math.round(el.getBoundingClientRect().height)),
+        dockMaxControlDeltaY: Math.max(...dockControls.map(el => Math.abs(centerY(el) - dockBarCenter))),
+        dockIconSizes: dockToolbarSvgs.map(el => {
+          const r = el.getBoundingClientRect()
+          return [Math.round(r.width), Math.round(r.height)]
+        }),
+        dockMaxIconDeltaY: Math.max(...dockToolbarSvgs.map(el => Math.abs(centerY(el) - dockBarCenter))),
+        closeIconSizes: closeSvgs.map(el => {
+          const r = el.getBoundingClientRect()
+          return [Math.round(r.width), Math.round(r.height)]
+        }),
+        sideBarHeight: Math.round(sideBarRect.height),
+        sideControlHeights: sideControls.map(el => Math.round(el.getBoundingClientRect().height)),
+        sideMaxControlDeltaY: Math.max(...sideControls.map(el => Math.abs(centerY(el) - sideBarCenter))),
+        sideIconSizes: sideIcons.map(el => {
+          const r = el.getBoundingClientRect()
+          return [Math.round(r.width), Math.round(r.height)]
+        }),
+        sideMaxIconDeltaY: Math.max(...sideIcons.map(el => Math.abs(centerY(el) - sideBarCenter))),
+      }
+    })()`)
+    assert.equal(barMetrics.chatHeaderHeight, 53)
+    assert.equal(barMetrics.dockBarHeight, 53)
+    assert.ok(barMetrics.dockControlHeights.every(h => h === 32), JSON.stringify(barMetrics))
+    assert.ok(barMetrics.dockMaxControlDeltaY <= 0.5, JSON.stringify(barMetrics))
+    assert.ok(barMetrics.dockIconSizes.every(([w, h]) => w === 16 && h === 16), JSON.stringify(barMetrics))
+    assert.ok(barMetrics.dockMaxIconDeltaY <= 0.5, JSON.stringify(barMetrics))
+    assert.ok(barMetrics.closeIconSizes.every(([w, h]) => w === 14 && h === 14), JSON.stringify(barMetrics))
+    assert.equal(barMetrics.sideBarHeight, 44)
+    assert.ok(barMetrics.sideControlHeights.every(h => h === 30), JSON.stringify(barMetrics))
+    assert.ok(barMetrics.sideMaxControlDeltaY <= 0.5, JSON.stringify(barMetrics))
+    assert.ok(barMetrics.sideIconSizes.every(([w, h]) => w === 16 && h === 16), JSON.stringify(barMetrics))
+    assert.ok(barMetrics.sideMaxIconDeltaY <= 0.5, JSON.stringify(barMetrics))
+
     await saveShot('right-dock-dark-side-conversation.png')
+    await evalJson(`document.documentElement.setAttribute('data-theme', 'light')`)
+    await new Promise(resolve => setTimeout(resolve, 120))
+    await saveShot('right-dock-light-side-conversation.png')
 
     // Switch active conversation -> verify global pinned CDP Browser stays visible while conversation-bound Side Conversation scopes cleanly!
     await evalJson(`window.__RIGHT_DOCK_DEMO__.switchConversation('claude:conv-cdp-notes')`)
