@@ -425,12 +425,8 @@ export function apply(ctx: Context) {
       reflect.provide('conversationsPanes', conversationsPanes)
       reflect.provide('conversationsSidebarFilters', conversationsSidebarFilters)
       if (typeof reflect.notify === 'function') {
-        reflect.notify([
-          'conversationsToolRenderers',
-          'conversationsComposerStatusBar',
-          'conversationsPanes',
-          'conversationsSidebarFilters',
-        ])
+        reflect.notify(['conversationsToolRenderers', 'conversationsComposerStatusBar', 'conversationsPanes'])
+        reflect.notify(['conversationsSidebarFilters'])
       }
     }
     ctx.effect?.(() => () => {
