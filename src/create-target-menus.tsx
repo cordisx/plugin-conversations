@@ -1,5 +1,6 @@
 import type { CordisXModelDescriptor } from 'cordisx/contracts'
 import type { RefObject } from 'cordisx/react'
+import { Icon } from 'cordisx/ui'
 import { ModelGlyph, ProviderGlyph, type ProviderIconMap, resolveServiceDisplayLabel } from './brand-icons.js'
 import { type Choices, defaults } from './create-settings.js'
 import type { Copy } from './locales.js'
@@ -98,6 +99,9 @@ export function CreateTargetMenus({
       t,
     )
     : t('choose')
+  const modelAccessibleTitle = selectedModelDisplay
+    ? modelTriggerDisplay(selectedModelDisplay.fullIdentity, choices.effort || undefined, t)
+    : undefined
   const fastPolicy = resolveCreateFastPolicy(selectedModel)
   const activeServiceEntry = activeServiceId ? services.find(s => s.id === activeServiceId) : undefined
   const providerLabelText = hasRuntimeCatalog
@@ -281,23 +285,25 @@ export function CreateTargetMenus({
             ref={modelBtnRef}
             type='button'
             className='cx-model-trigger'
-            aria-label={selectedModelDisplay
-              ? `${t('model')}: ${selectedModelDisplay.fullIdentity}`
+            aria-label={modelAccessibleTitle
+              ? `${t('model')}: ${modelAccessibleTitle}`
               : t('model')}
-            title={selectedModelDisplay?.fullIdentity ?? t('choose')}
+            title={modelAccessibleTitle ?? t('choose')}
             aria-haspopup='dialog'
             aria-expanded={openMenu === 'model'}
             disabled={busy || filteredModels.length === 0}
             onClick={() => setOpenMenu(current => current === 'model' ? null : 'model')}
           >
-            {selectedModel && (
-              <ModelGlyph
-                providerId={selectedModel.ref.providerId}
-                modelId={selectedModel.ref.modelId}
-                label={selectedModelDisplay?.modelName ?? selectedModel.label}
-                size={16}
-              />
-            )}
+            {selectedModel
+              ? (
+                <ModelGlyph
+                  providerId={selectedModel.ref.providerId}
+                  modelId={selectedModel.ref.modelId}
+                  label={selectedModelDisplay?.modelName ?? selectedModel.label}
+                  size={16}
+                />
+              )
+              : <Icon name='host:chat' className='cx-brand-icon' aria-hidden='true' />}
             <span className='cx-model-trigger-label'>{modelButtonText}</span>
           </button>
         }

@@ -216,6 +216,7 @@ export function OptimisticCreateChatPane({
                     className='cx-composer-plus'
                     disabled
                     aria-label={t('more.actions')}
+                    title={t('more.actions')}
                   >
                     <PlusGlyph />
                   </Button>
@@ -257,6 +258,7 @@ export function OptimisticCreateChatPane({
                     className='cx-composer-send'
                     disabled
                     aria-label={t('create.send')}
+                    title={t('create.send')}
                   >
                     <SendArrow />
                   </Button>
