@@ -1,4 +1,5 @@
 import type { CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/contracts'
+import { channelTaskStatusTone } from './channel-task.js'
 import type { Copy } from './locales.js'
 import { formatModelDisplay } from './model-display.js'
 import { readNativeSessionMetadata } from './native-session-metadata.js'
@@ -168,6 +169,10 @@ export function resolveSessionIndicatorTone(
   }
   if (rawStatus === 'interrupted') {
     return 'interrupted'
+  }
+
+  if (native.channelTask?.role === 'task' && native.channelTask.status) {
+    return channelTaskStatusTone(native.channelTask.status)
   }
 
   const connectionState = readStringField(session, ['connectionState'])

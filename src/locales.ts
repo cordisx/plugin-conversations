@@ -1,4 +1,5 @@
 import { attachmentStrings } from './locales-attachments.js'
+import { channelTaskStrings } from './locales-channel-tasks.js'
 import { codexCommentStrings } from './locales-codex-comments.js'
 import { composerStatusStrings } from './locales-composer-status.js'
 import { envelopeStrings } from './locales-envelope.js'
@@ -21,6 +22,7 @@ import { workspacePickerStrings } from './locales-workspace-picker.js'
 
 const strings = {
   ...attachmentStrings,
+  ...channelTaskStrings,
   ...codexCommentStrings,
   ...composerStatusStrings,
   ...envelopeStrings,

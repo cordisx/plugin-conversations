@@ -1,6 +1,8 @@
 import { type ComponentType, type ReactNode, useState } from 'cordisx/react'
 import type { CordisXSessionSummary } from 'cordisx/contracts'
 import * as cordisxUi from 'cordisx/ui'
+import { isChannelTaskChildSession } from './channel-task.js'
+import { CoordinatorBranchIcon } from './channel-task-ui.js'
 import type { Copy } from './locales.js'
 import type { OrganizationState } from './organization.js'
 import { resolveSessionDisplayTitle } from './prefix.js'
@@ -73,11 +75,34 @@ export function SideArchiveDialog({
   const disabled = busy || submitting
   const isArchive = pending.action === 'archive'
   const actionIcon = isArchive ? 'host:archive' : 'host:restore'
+  const hasChannelTasks = pending.linkedSessions.some(isChannelTaskChildSession)
+  const hasSideChats = pending.linkedSessions.some(session => !isChannelTaskChildSession(session))
+  const linkedCount = pending.linkedSessions.length
 
-  const titleText = isArchive ? t('side.archive.title') : t('side.restore.title')
-  const description = isArchive ? t('side.archive.description') : t('side.restore.description')
-  const primaryLabel = isArchive ? t('side.archive.confirm.all') : t('side.restore.confirm.all')
-  const mainOnlyLabel = isArchive ? t('side.archive.confirm.main') : t('side.restore.confirm.main')
+  const titleText = !hasChannelTasks
+    ? (isArchive ? t('side.archive.title') : t('side.restore.title'))
+    : hasSideChats
+    ? (isArchive ? t('channel.task.archive.title.mixed') : t('channel.task.restore.title.mixed'))
+    : (isArchive ? t('channel.task.archive.title.tasks') : t('channel.task.restore.title.tasks'))
+  const description = !hasChannelTasks
+    ? (isArchive ? t('side.archive.description') : t('side.restore.description'))
+    : hasSideChats
+    ? (isArchive ? t('channel.task.archive.desc.mixed') : t('channel.task.restore.desc.mixed'))
+    : (isArchive ? t('channel.task.archive.desc.tasks') : t('channel.task.restore.desc.tasks'))
+  const taskUnit = hasSideChats
+    ? t('channel.task.archive.confirm.all.mixed')
+    : linkedCount === 1
+    ? t('channel.task.archive.confirm.all.tasks.one')
+    : t('channel.task.archive.confirm.all.tasks')
+  const primaryLabel = !hasChannelTasks
+    ? (isArchive ? t('side.archive.confirm.all') : t('side.restore.confirm.all'))
+    : `${
+      isArchive ? t('channel.task.archive.confirm.all.prefix') : t('channel.task.restore.confirm.all.prefix')
+    } ${linkedCount} ${taskUnit}`
+  const mainOnlyLabel = !hasChannelTasks
+    ? (isArchive ? t('side.archive.confirm.main') : t('side.restore.confirm.main'))
+    : (isArchive ? t('channel.task.archive.confirm.main') : t('channel.task.restore.confirm.main'))
+  const parentRoleLabel = hasChannelTasks ? t('channel.task.archive.role.coordinator') : t('side.archive.role.main')
 
   const titleNode = (
     <span className='cx-side-archive-title'>
@@ -139,16 +164,31 @@ export function SideArchiveDialog({
             <Icon name='host:chat' className='cx-side-archive-row-icon' />
           </span>
           <span className='cx-side-archive-row-title'>{resolveTitle(pending.parent)}</span>
-          <span className='cx-side-archive-role-tag'>{t('side.archive.role.main')}</span>
+          <span className='cx-side-archive-role-tag'>{parentRoleLabel}</span>
         </div>
-        {pending.linkedSessions.map(session => (
-          <div key={key(session.ref)} className='cx-side-archive-row' data-role='side' role='listitem'>
-            <span className='cx-side-archive-row-icon-wrap' aria-hidden='true'>
-              <SideBranchIcon />
-            </span>
-            <span className='cx-side-archive-row-title'>{resolveTitle(session)}</span>
-          </div>
-        ))}
+        {pending.linkedSessions.map(session => {
+          const isTask = isChannelTaskChildSession(session)
+          return (
+            <div
+              key={key(session.ref)}
+              className='cx-side-archive-row'
+              data-role={isTask ? 'task' : 'side'}
+              role='listitem'
+            >
+              <span className='cx-side-archive-row-icon-wrap' aria-hidden='true'>
+                {isTask
+                  ? <CoordinatorBranchIcon className='cx-side-archive-row-icon' />
+                  : <SideBranchIcon />}
+              </span>
+              <span className='cx-side-archive-row-title'>{resolveTitle(session)}</span>
+              {hasChannelTasks && (
+                <span className='cx-side-archive-role-tag'>
+                  {isTask ? t('channel.task.archive.role.task') : t('channel.task.archive.role.side')}
+                </span>
+              )}
+            </div>
+          )
+        })}
       </div>
     </div>
   )

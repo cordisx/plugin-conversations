@@ -6,8 +6,11 @@ import type {
 } from 'cordisx/contracts'
 import { useEffect, useRef, useState } from 'cordisx/react'
 import { Button, Icon } from 'cordisx/ui'
-import { isLocalArchivedRecord } from './archived-sessions.js'
+import { filterLocallyArchivedSessions, isLocalArchivedRecord } from './archived-sessions.js'
 import { SelectedCheck } from './brand-icons.js'
+import { listLinkedChannelTasksForParent } from './channel-task.js'
+import { CoordinatorTasksHeaderPopover } from './channel-task-ui.js'
+import type { ChatPaneRightDockBinding } from './chat-pane-types.js'
 import { RightDockToggleIcon } from './conversation-pane-runtime-context.js'
 import { resolveSessionArchiveSupport } from './local-archive.js'
 import { type Copy, diagnostic } from './locales.js'
@@ -16,6 +19,7 @@ import { MeshNodeBadge } from './mesh-peer-ui.js'
 import { TraceAnalyticsIcon } from './message-action-icons.js'
 import { collectAllTags, isSessionPinned, type OrganizationState } from './organization.js'
 import { resolveSessionDisplayTitle } from './prefix.js'
+import type { RuntimeTarget } from './runtime-targets.js'
 import { SessionHeaderMenu } from './session-header-menu.js'
 import { canManageSessionShares, readSessionPrincipal } from './session-principal.js'
 import { SessionSharePopover } from './session-share-popover.js'
@@ -76,6 +80,15 @@ type Props = {
   readonly rightDockOpen?: boolean
   readonly rightDockHasTabs?: boolean
   readonly onToggleRightDock?: () => void
+  readonly rightDock?: Pick<
+    ChatPaneRightDockBinding,
+    'rightDockOpen' | 'rightDockHasTabs' | 'onToggleRightDock' | 'onOpenSessionInRightDock'
+  >
+  readonly channelTasks?: {
+    readonly sessions: readonly CordisXSessionSummary[]
+    readonly runtimeTargets?: readonly RuntimeTarget[]
+    readonly onOpenInMain?: (ref: Ref) => Promise<void> | void
+  }
 }
 
 export function ChatHeader({
@@ -118,10 +131,23 @@ export function ChatHeader({
   canManageShares,
   shareFetchFn,
   shareWriteClipboard,
-  rightDockOpen = false,
-  rightDockHasTabs = false,
+  rightDockOpen,
+  rightDockHasTabs,
   onToggleRightDock,
+  rightDock,
+  channelTasks,
 }: Props) {
+  const effectiveRightDockOpen = rightDockOpen ?? rightDock?.rightDockOpen ?? false
+  const effectiveRightDockHasTabs = rightDockHasTabs ?? rightDock?.rightDockHasTabs ?? false
+  const effectiveToggleRightDock = onToggleRightDock ?? rightDock?.onToggleRightDock
+  const openTaskInRightDock = rightDock?.onOpenSessionInRightDock
+  const linkedChannelTasks = !readOnly && channelTasks
+    ? listLinkedChannelTasksForParent(
+      (org ? filterLocallyArchivedSessions(channelTasks.sessions, org.archivedSessions) : channelTasks.sessions)
+        .filter(item => item.state !== 'archived'),
+      key(chat?.ref ?? target),
+    )
+    : []
   const effectiveCanManageShares = !readOnly && (canManageShares ?? canManageSessionShares(readSessionPrincipal()))
   const [safeSessionUrl, setSafeSessionUrl] = useState<string | undefined>(undefined)
   const [linkCopied, setLinkCopied] = useState(false)
@@ -345,7 +371,10 @@ export function ChatHeader({
             )}
           </div>
         </div>
-        {(chat || (!readOnly && onToggleRightDock && !rightDockOpen) || (readOnly && onOpenInteractiveChat)) && (
+        {(chat
+          || (!readOnly && effectiveToggleRightDock && !effectiveRightDockOpen)
+          || (!readOnly && linkedChannelTasks.length > 0 && openTaskInRightDock)
+          || (readOnly && onOpenInteractiveChat)) && (
           <div className='cx-header-actions'>
             {chat && !readOnly && archiveSupport.canRestore && (
               <Button
@@ -426,7 +455,19 @@ export function ChatHeader({
                 </span>
               </Button>
             )}
-            {!readOnly && onToggleRightDock && !rightDockOpen && (
+            {!readOnly && linkedChannelTasks.length > 0 && openTaskInRightDock && (
+              <CoordinatorTasksHeaderPopover
+                t={t}
+                tasks={linkedChannelTasks}
+                org={org}
+                runtimeTargets={channelTasks?.runtimeTargets}
+                onOpenTaskInRightDock={openTaskInRightDock}
+                onOpenTaskInMain={channelTasks?.onOpenInMain
+                  ? ref => void channelTasks.onOpenInMain?.(ref)
+                  : undefined}
+              />
+            )}
+            {!readOnly && effectiveToggleRightDock && !effectiveRightDockOpen && (
               <Button
                 variant='ghost'
                 presentation='icon'
@@ -435,11 +476,11 @@ export function ChatHeader({
                 aria-label={t('right.dock.toggle.open')}
                 title={t('right.dock.toggle.open')}
                 aria-pressed={false}
-                onClick={onToggleRightDock}
+                onClick={effectiveToggleRightDock}
               >
                 <span className='cx-header-trace-icon-wrap'>
                   <RightDockToggleIcon className='cx-btn-icon' />
-                  {rightDockHasTabs && <span className='cx-header-dock-indicator' aria-hidden='true' />}
+                  {effectiveRightDockHasTabs && <span className='cx-header-dock-indicator' aria-hidden='true' />}
                 </span>
               </Button>
             )}

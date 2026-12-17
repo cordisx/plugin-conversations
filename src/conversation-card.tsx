@@ -9,6 +9,8 @@ import {
 import type { CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/contracts'
 import { Icon, StatusBadge } from 'cordisx/ui'
 import { attachCardGestureController, type CardGestureController } from './card-gesture-controller.js'
+import { SectionChevron } from './brand-icons.js'
+import { CoordinatorTaskBadge } from './channel-task-ui.js'
 import type { CardMenuAnchor } from './conversation-card-menu.js'
 import { createInlineArchiveConfirmController, type InlineArchiveConfirmController } from './inline-archive-confirm.js'
 import { type Copy, stateLabel } from './locales.js'
@@ -55,6 +57,12 @@ type Props = {
   readonly onOpenMenu: (anchor: CardMenuAnchor) => void
   readonly onStartDrag: (input: { pointerId: number; x: number; y: number }) => void
   readonly onMoveDelta: (delta: -1 | 1) => void
+  readonly coordinatorTasks?: {
+    readonly activeCount: number
+    readonly totalCount: number
+    readonly collapsed: boolean
+    readonly onToggleCollapsed?: () => void
+  }
 }
 
 export function ConversationCard({
@@ -85,6 +93,7 @@ export function ConversationCard({
   onOpenMenu,
   onStartDrag,
   onMoveDelta,
+  coordinatorTasks,
 }: Props) {
   const surfaceRef = useRef<HTMLDivElement>(null)
   const rowBtnRef = useRef<HTMLButtonElement>(null)
@@ -100,7 +109,13 @@ export function ConversationCard({
 
   const showArchiveAction = canTaskControl && (session.state === 'active' || session.state === 'archived')
   const requiresArchiveConfirm = session.state === 'active'
-  const actionCount = showArchiveAction ? 3 : 2
+  const showCoordinatorToggle = Boolean(
+    coordinatorTasks && coordinatorTasks.totalCount > 0 && coordinatorTasks.onToggleCollapsed,
+  )
+  const showCoordinatorBadge = Boolean(
+    coordinatorTasks && (coordinatorTasks.activeCount > 0 || coordinatorTasks.totalCount > 0),
+  )
+  const actionCount = (showArchiveAction ? 3 : 2) + (showCoordinatorToggle ? 1 : 0)
   const maxSwipeOffset = actionCount * ACTION_BUTTON_WIDTH + ACTION_TRAY_PADDING
     + (confirmingArchive ? ARCHIVE_CONFIRM_EXTRA_WIDTH : 0)
 
@@ -285,6 +300,7 @@ export function ConversationCard({
       data-section-id={sectionId}
       data-card-index={cardIndex}
       data-action-count={actionCount}
+      data-channel-role={native.channelTask?.role}
       data-mesh-node={meshPeer?.nodeId}
       data-mesh-offline={meshPeer && !meshPeer.available ? 'true' : undefined}
       onContextMenu={handleContextMenu}
@@ -327,8 +343,15 @@ export function ConversationCard({
               />
             )}
           </span>
-          {(meshPeer || firstTag || session.state !== 'active') && (
+          {(showCoordinatorBadge || meshPeer || firstTag || session.state !== 'active') && (
             <span className='cx-row-trailing'>
+              {showCoordinatorBadge && coordinatorTasks && (
+                <CoordinatorTaskBadge
+                  t={t}
+                  activeCount={coordinatorTasks.activeCount}
+                  totalCount={coordinatorTasks.totalCount}
+                />
+              )}
               {meshPeer && <MeshNodeBadge t={t} peer={meshPeer} variant='card' />}
               {firstTag && (
                 <span className='cx-row-tags' aria-label={t('tags.heading')}>
@@ -353,6 +376,28 @@ export function ConversationCard({
         data-open={activeSwipeOffset > 0 || isMenuOpen || confirmingArchive ? 'true' : undefined}
         data-confirming={confirmingArchive ? 'true' : undefined}
       >
+        {showCoordinatorToggle && coordinatorTasks && (
+          <button
+            type='button'
+            className='cx-row-action-btn'
+            data-coordinator-toggle='true'
+            aria-label={coordinatorTasks.collapsed
+              ? t('channel.task.toggle.expand')
+              : t('channel.task.toggle.collapse')}
+            title={coordinatorTasks.collapsed
+              ? t('channel.task.toggle.expand')
+              : t('channel.task.toggle.collapse')}
+            aria-expanded={!coordinatorTasks.collapsed}
+            onClick={event => {
+              event.stopPropagation()
+              archiveConfirmRef.current?.disarm()
+              onSwipeOpenChange(false)
+              coordinatorTasks.onToggleCollapsed?.()
+            }}
+          >
+            <SectionChevron collapsed={coordinatorTasks.collapsed} />
+          </button>
+        )}
         <button
           type='button'
           className='cx-row-action-btn'

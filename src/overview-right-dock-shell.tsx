@@ -17,6 +17,7 @@ import {
   useState,
 } from 'cordisx/react'
 import type { ProviderIconMap } from './brand-icons.js'
+import { isChannelTaskChildSession, listLinkedChannelTasksForParent } from './channel-task.js'
 import {
   type ConversationPaneReviewComment,
   ensureDefaultConversationPaneProviders,
@@ -54,6 +55,7 @@ export type OverviewRightDockControls = {
   readonly rightDockOpen: boolean
   readonly rightDockHasTabs: boolean
   readonly onToggleRightDock: () => void
+  readonly onOpenSessionInRightDock: (session: CordisXSessionSummary) => void
   readonly reviewCommentBridgeRef: ReviewCommentBridgeRef
 }
 
@@ -277,7 +279,7 @@ export function OverviewRightDockShell({
       const customTitle = org?.sessions?.[targetKey]?.customTitle?.trim()
       const title = customTitle || resolveSessionDisplayTitle(session) || session.ref.remoteSessionId
       const parentKey = activeSessionRef ? key(activeSessionRef) : undefined
-      if (parentKey && parentKey !== targetKey) {
+      if (parentKey && parentKey !== targetKey && !isChannelTaskChildSession(session)) {
         onLinkSideConversation?.(session.ref, parentKey, 'attached-tab')
       }
       setFullscreenMainActive(false)
@@ -486,10 +488,16 @@ export function OverviewRightDockShell({
     }
   }, [dock.open, dock.visiblePanes.length, dock.providers.length])
 
+  const linkedChannelTasks = useMemo(() => {
+    if (creating || !activeSessionRef) return []
+    return listLinkedChannelTasksForParent(sessions, key(activeSessionRef))
+  }, [creating, activeSessionRef, sessions])
+
   const controls: OverviewRightDockControls = {
     rightDockOpen: dock.open,
     rightDockHasTabs: dock.visiblePanes.length > 0,
     onToggleRightDock: dock.toggleOpen,
+    onOpenSessionInRightDock: handleOpenSessionInRightDock,
     reviewCommentBridgeRef,
   }
 
@@ -522,6 +530,8 @@ export function OverviewRightDockShell({
               showSidebarToggle={!narrow && Boolean(listCollapsed) && Boolean(onToggleListSidebar)}
               sidebarCollapsed={listCollapsed}
               onToggleSidebar={onToggleListSidebar}
+              linkedChannelTasks={linkedChannelTasks}
+              onOpenLinkedTask={handleOpenSessionInRightDock}
             />
           </Suspense>
         )}

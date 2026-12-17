@@ -12,6 +12,7 @@ import {
 } from 'cordisx/react'
 
 type DivPointerDownHandler = NonNullable<ComponentProps<'div'>['onPointerDown']>
+import type { CordisXSessionSummary } from 'cordisx/contracts'
 import { Button } from 'cordisx/ui'
 import type {
   ConversationPaneInstance,
@@ -103,6 +104,8 @@ export type ConversationPaneDockProps = {
   readonly showSidebarToggle?: boolean
   readonly sidebarCollapsed?: boolean
   readonly onToggleSidebar?: () => void
+  readonly linkedChannelTasks?: readonly CordisXSessionSummary[]
+  readonly onOpenLinkedTask?: (session: CordisXSessionSummary) => void
 }
 
 export function ConversationPaneDock({
@@ -122,6 +125,8 @@ export function ConversationPaneDock({
   showSidebarToggle = false,
   sidebarCollapsed = false,
   onToggleSidebar,
+  linkedChannelTasks,
+  onOpenLinkedTask,
 }: ConversationPaneDockProps) {
   const runtime = useConversationDockRuntime()
   const [launcherRequested, setLauncherRequested] = useState(false)
@@ -397,15 +402,25 @@ export function ConversationPaneDock({
     })
   }
 
+  const handleOpenLinkedTaskCard = (session: CordisXSessionSummary) => {
+    setLauncherRequested(false)
+    onExitFullscreenMain?.()
+    onOpenLinkedTask?.(session)
+  }
+
   const renderNewPage = () => (
     <ConversationPaneNewPage
       t={t}
       locale={locale}
       active={controller.open && isNewPageActive}
       providers={controller.providers}
+      linkedChannelTasks={linkedChannelTasks}
+      org={runtime?.org}
+      runtimeTargets={runtime?.runtimeTargets}
       onOpenProvider={handleOpenProvider}
       onOpenSideBrowse={() => openSideConversation('browse')}
       onOpenLaunchTarget={handleOpenLaunchTarget}
+      onOpenLinkedTask={onOpenLinkedTask ? handleOpenLinkedTaskCard : undefined}
       onOpenUrl={handleOpenUrl}
     />
   )

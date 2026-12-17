@@ -22,6 +22,7 @@ export type ChatPaneRightDockBinding = {
   readonly rightDockOpen: boolean
   readonly rightDockHasTabs: boolean
   readonly onToggleRightDock: () => void
+  readonly onOpenSessionInRightDock?: (session: CordisXSessionSummary) => void
   readonly reviewCommentBridgeRef: ReviewCommentBridgeRef
 }
 

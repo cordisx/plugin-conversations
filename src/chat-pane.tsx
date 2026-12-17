@@ -662,9 +662,8 @@ export function ChatPane(
           traceIssueCount={tracePanel.issueCount}
           onToggleTrace={tracePanel.toggleOpen}
           onCloseTrace={tracePanel.close}
-          rightDockOpen={rightDock?.rightDockOpen}
-          rightDockHasTabs={rightDock?.rightDockHasTabs}
-          onToggleRightDock={rightDock?.onToggleRightDock}
+          rightDock={rightDock}
+          channelTasks={{ sessions: catalogSessions, runtimeTargets, onOpenInMain: onOpenLinkedSession }}
         />
       )}
       {showTraceStage

@@ -7,10 +7,23 @@ import type {
   CordisXSessionSummary,
   CordisXTasksListInput,
 } from 'cordisx/contracts'
+import {
+  type CordisXChannelTaskProjection,
+  type CordisXChannelTaskStatus,
+  parseChannelTaskProjection,
+  readChannelTaskProjection,
+} from './channel-task.js'
 import { canonicalRuntimeId, defaultRuntimeLabel } from './runtime-targets.js'
 import { parseSessionTimelineIndex, type SessionTimelineIndex } from './timeline-index.js'
 
-export { canonicalRuntimeId, defaultRuntimeLabel }
+export {
+  canonicalRuntimeId,
+  type CordisXChannelTaskProjection,
+  type CordisXChannelTaskStatus,
+  defaultRuntimeLabel,
+  parseChannelTaskProjection,
+  readChannelTaskProjection,
+}
 
 export type NativeGroupDescriptor = {
   readonly id: string
@@ -42,6 +55,7 @@ export type NativeSessionMetadata = {
   readonly groupName?: string
   readonly groupOrder?: number
   readonly preview?: string
+  readonly channelTask?: CordisXChannelTaskProjection
 }
 
 export type PaginatedSessionPage = Omit<CordisXSessionPage, 'nativeGroups' | 'nativeProjects'> & {
@@ -113,6 +127,7 @@ export function readNativeSessionMetadata(session: CordisXSessionSummary): Nativ
   const groupName = nonEmptyString(record.groupName, 160)
   const groupOrder = finiteNumber(record.groupOrder)
   const preview = nonEmptyString(record.preview, 320)
+  const channelTask = parseChannelTaskProjection(record.channelTask)
 
   return {
     ...(runtimeId ? { runtimeId } : {}),
@@ -126,6 +141,7 @@ export function readNativeSessionMetadata(session: CordisXSessionSummary): Nativ
     ...(groupName ? { groupName } : {}),
     ...(groupOrder !== undefined ? { groupOrder } : {}),
     ...(preview ? { preview } : {}),
+    ...(channelTask ? { channelTask } : {}),
   }
 }
 
