@@ -506,8 +506,9 @@ test('Source wiring contract: turn-end actions, context menus, promoted header s
   assert.match(listSrc, /cx-project-tree-children/u)
   assert.match(listSrc, /data-depth='2'/u)
 
-  // Deliverable 7 (#219): official cordisx/ui primitives, zero raw <select>
-  assert.match(rulesDialogSrc, /SelectionRail/u)
+  // Deliverable 7 (#219): official cordisx/ui primitives, zero raw <select>, equal-width segmented tabs & mode cards
+  assert.match(rulesDialogSrc, /data-rules-tablist='true'/u)
+  assert.match(rulesDialogSrc, /data-rules-mode-grid='true'/u)
   assert.match(rulesDialogSrc, /SearchField/u)
   assert.match(rulesDialogSrc, /<Select\b/u)
   assert.match(rulesDialogSrc, /resolveHostDialog/u)
