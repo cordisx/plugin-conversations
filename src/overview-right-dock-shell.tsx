@@ -17,6 +17,7 @@ import {
   useState,
 } from 'cordisx/react'
 import type { ProviderIconMap } from './brand-icons.js'
+import { isChannelTaskChildSession, listLinkedChannelTasksForParent } from './channel-task.js'
 import {
   type ConversationPaneReviewComment,
   ensureDefaultConversationPaneProviders,
@@ -54,6 +55,7 @@ export type OverviewRightDockControls = {
   readonly rightDockOpen: boolean
   readonly rightDockHasTabs: boolean
   readonly onToggleRightDock: () => void
+  readonly onOpenSessionInRightDock: (session: CordisXSessionSummary) => void
   readonly reviewCommentBridgeRef: ReviewCommentBridgeRef
 }
 
@@ -190,6 +192,7 @@ export function OverviewRightDockShell({
     return window.innerWidth <= RIGHT_DOCK_MOBILE_BREAKPOINT_PX
   })
   const prevVisibleCountRef = useRef(dock.visiblePanes.length)
+  const prevFocusRequestSeqRef = useRef(dock.focusRequestSeq ?? 0)
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
@@ -217,11 +220,15 @@ export function OverviewRightDockShell({
   }, [dock.open, fullscreen])
 
   useEffect(() => {
-    if (fullscreen && dock.visiblePanes.length > prevVisibleCountRef.current) {
+    const nextSeq = dock.focusRequestSeq ?? 0
+    if (
+      fullscreen && (dock.visiblePanes.length > prevVisibleCountRef.current || nextSeq > prevFocusRequestSeqRef.current)
+    ) {
       setFullscreenMainActive(false)
     }
     prevVisibleCountRef.current = dock.visiblePanes.length
-  }, [dock.visiblePanes.length, fullscreen])
+    prevFocusRequestSeqRef.current = nextSeq
+  }, [dock.visiblePanes.length, dock.focusRequestSeq, fullscreen])
 
   const effectiveMobile = narrow || mobileViewport
   const isFullscreen = fullscreen && dock.open && !effectiveMobile
@@ -277,7 +284,7 @@ export function OverviewRightDockShell({
       const customTitle = org?.sessions?.[targetKey]?.customTitle?.trim()
       const title = customTitle || resolveSessionDisplayTitle(session) || session.ref.remoteSessionId
       const parentKey = activeSessionRef ? key(activeSessionRef) : undefined
-      if (parentKey && parentKey !== targetKey) {
+      if (parentKey && parentKey !== targetKey && !isChannelTaskChildSession(session)) {
         onLinkSideConversation?.(session.ref, parentKey, 'attached-tab')
       }
       setFullscreenMainActive(false)
@@ -486,10 +493,16 @@ export function OverviewRightDockShell({
     }
   }, [dock.open, dock.visiblePanes.length, dock.providers.length])
 
+  const linkedChannelTasks = useMemo(() => {
+    if (creating || !activeSessionRef) return []
+    return listLinkedChannelTasksForParent(sessions, key(activeSessionRef))
+  }, [creating, activeSessionRef, sessions])
+
   const controls: OverviewRightDockControls = {
     rightDockOpen: dock.open,
     rightDockHasTabs: dock.visiblePanes.length > 0,
     onToggleRightDock: dock.toggleOpen,
+    onOpenSessionInRightDock: handleOpenSessionInRightDock,
     reviewCommentBridgeRef,
   }
 
@@ -522,6 +535,8 @@ export function OverviewRightDockShell({
               showSidebarToggle={!narrow && Boolean(listCollapsed) && Boolean(onToggleListSidebar)}
               sidebarCollapsed={listCollapsed}
               onToggleSidebar={onToggleListSidebar}
+              linkedChannelTasks={linkedChannelTasks}
+              onOpenLinkedTask={handleOpenSessionInRightDock}
             />
           </Suspense>
         )}

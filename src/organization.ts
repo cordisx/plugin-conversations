@@ -1,5 +1,6 @@
 import type { CordisXModelDescriptor, CordisXSessionSummary } from 'cordisx/contracts'
 import { type ArchivedSessionRecord, filterLocallyArchivedSessions } from './archived-sessions.js'
+import { buildChannelTaskHierarchy } from './channel-task.js'
 import type { Copy } from './locales.js'
 import {
   type NativeGroupDescriptor,
@@ -574,17 +575,17 @@ export function buildConversationSections(input: {
   } = input
   const visibleSessions = filterLocallyArchivedSessions(sessions, org.archivedSessions)
   const trimmedSearch = searchTerm.trim()
-  const filtered = trimmedSearch
-    ? visibleSessions.filter(
-      s =>
-        matchesSessionSearch(s, trimmedSearch, org, runtimeTargets)
-        || Boolean(
-          ancestorsByHeadKey?.get(key(s.ref))?.some(anc =>
-            matchesSessionSearch(anc, trimmedSearch, org, runtimeTargets)
-          ),
-        ),
+  const sessionMatchesQuery = (s: CordisXSessionSummary) =>
+    matchesSessionSearch(s, trimmedSearch, org, runtimeTargets)
+    || Boolean(
+      ancestorsByHeadKey?.get(key(s.ref))?.some(anc => matchesSessionSearch(anc, trimmedSearch, org, runtimeTargets)),
     )
-    : visibleSessions
+  const channelHierarchy = buildChannelTaskHierarchy({
+    sessions: visibleSessions,
+    searchTerm: trimmedSearch,
+    matchesSession: trimmedSearch ? sessionMatchesQuery : undefined,
+  })
+  const filtered = channelHierarchy.topLevelSessions
 
   const pinnedItems: CordisXSessionSummary[] = []
   const regularItems: CordisXSessionSummary[] = []

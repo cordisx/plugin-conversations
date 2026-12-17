@@ -1,5 +1,6 @@
 import type { CordisXSessionSummary } from 'cordisx/contracts'
 import { effectiveArchivedStatus, summaryFromArchivedRecord } from './archived-sessions.js'
+import { getChannelTaskParentKey } from './channel-task.js'
 import type { OrganizationState, SessionOrgRecord } from './organization.js'
 import { key, normalizeSessionRef, type Ref } from './session.js'
 
@@ -132,8 +133,8 @@ export function getLinkedSideConversationKeys(state: OrganizationState, parentKe
 }
 
 /**
- * Resolve linked side-conversation summaries eligible for unified archive or unified restore
- * alongside a parent conversation.
+ * Resolve linked side-conversation and channelTask child summaries eligible for unified archive
+ * or unified restore alongside a parent conversation.
  */
 export function resolveLinkedSideSessionsForAction(input: {
   readonly org: OrganizationState
@@ -142,13 +143,56 @@ export function resolveLinkedSideSessionsForAction(input: {
   readonly activeSessions: readonly CordisXSessionSummary[]
   readonly archivedCatalogSessions?: readonly CordisXSessionSummary[]
 }): readonly CordisXSessionSummary[] {
-  const linkedKeys = getLinkedSideConversationKeys(input.org, input.parentKey)
-  if (linkedKeys.length === 0) return []
+  const rootKey = input.parentKey.trim()
+  if (!rootKey) return []
+
+  const directChannelTaskKeys: string[] = []
+  const seenKeySet = new Set<string>([rootKey])
+  const addChannelTaskKey = (candidate: unknown, refKey: string) => {
+    if (seenKeySet.has(refKey)) return
+    if (getChannelTaskParentKey(candidate) === rootKey) {
+      seenKeySet.add(refKey)
+      directChannelTaskKeys.push(refKey)
+    }
+  }
+
+  if (input.action === 'archive') {
+    for (const session of input.activeSessions) {
+      addChannelTaskKey(session, key(session.ref))
+    }
+  } else {
+    for (const rec of Object.values(input.org.archivedSessions)) {
+      addChannelTaskKey(rec, key(rec.ref))
+    }
+    for (const session of input.archivedCatalogSessions ?? []) {
+      addChannelTaskKey(session, key(session.ref))
+    }
+  }
+
+  const orderedLinkedKeys: string[] = []
+  const addedLinked = new Set<string>([rootKey])
+  const pushLinkedKey = (candidateKey: string) => {
+    if (addedLinked.has(candidateKey)) return
+    addedLinked.add(candidateKey)
+    orderedLinkedKeys.push(candidateKey)
+  }
+
+  for (const taskKey of directChannelTaskKeys) {
+    pushLinkedKey(taskKey)
+    for (const descendant of getLinkedSideConversationKeys(input.org, taskKey)) {
+      pushLinkedKey(descendant)
+    }
+  }
+  for (const sideKey of getLinkedSideConversationKeys(input.org, rootKey)) {
+    pushLinkedKey(sideKey)
+  }
+
+  if (orderedLinkedKeys.length === 0) return []
 
   if (input.action === 'archive') {
     const activeByKey = new Map(input.activeSessions.map(s => [key(s.ref), s]))
     const result: CordisXSessionSummary[] = []
-    for (const childKey of linkedKeys) {
+    for (const childKey of orderedLinkedKeys) {
       const archivedRec = input.org.archivedSessions[childKey]
       if (archivedRec && effectiveArchivedStatus(archivedRec) !== 'restoring') continue
       const matched = activeByKey.get(childKey)
@@ -161,7 +205,7 @@ export function resolveLinkedSideSessionsForAction(input: {
 
   const catalogArchivedByKey = new Map((input.archivedCatalogSessions ?? []).map(s => [key(s.ref), s]))
   const result: CordisXSessionSummary[] = []
-  for (const childKey of linkedKeys) {
+  for (const childKey of orderedLinkedKeys) {
     const archivedRec = input.org.archivedSessions[childKey]
     if (archivedRec && effectiveArchivedStatus(archivedRec) !== 'restoring') {
       result.push(summaryFromArchivedRecord(archivedRec))

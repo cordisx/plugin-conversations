@@ -32,6 +32,7 @@ type Props = {
   readonly currentGroupId: string | null
   readonly hasActiveNativeBucket?: boolean
   readonly isPinned: boolean
+  readonly isNestedChannelTask?: boolean
   readonly tags: readonly string[]
   readonly allTags: readonly string[]
   readonly canMoveUp: boolean
@@ -65,6 +66,7 @@ export function ConversationCardMenu({
   currentGroupId,
   hasActiveNativeBucket = false,
   isPinned,
+  isNestedChannelTask = false,
   tags,
   allTags,
   canMoveUp,
@@ -304,42 +306,46 @@ export function ConversationCardMenu({
               </button>
             )}
 
-            <button
-              type='button'
-              role='menuitem'
-              className='cx-card-menu-item'
-              onClick={() => {
-                onTogglePin()
-                onClose(true)
-              }}
-            >
-              <Icon name={isPinned ? 'host:pinned' : 'host:pin'} className='cx-menu-icon' aria-hidden='true' />
-              <span>{isPinned ? t('card.unpin') : t('card.pin')}</span>
-            </button>
+            {!isNestedChannelTask && (
+              <>
+                <button
+                  type='button'
+                  role='menuitem'
+                  className='cx-card-menu-item'
+                  onClick={() => {
+                    onTogglePin()
+                    onClose(true)
+                  }}
+                >
+                  <Icon name={isPinned ? 'host:pinned' : 'host:pin'} className='cx-menu-icon' aria-hidden='true' />
+                  <span>{isPinned ? t('card.unpin') : t('card.pin')}</span>
+                </button>
 
-            <button
-              type='button'
-              role='menuitem'
-              className='cx-card-menu-item'
-              onClick={() => setMode('groups')}
-            >
-              <Icon name='host:folder' className='cx-menu-icon' aria-hidden='true' />
-              <span className='cx-card-menu-label'>{t('card.move.group')}</span>
-              <span className='cx-card-menu-chevron' aria-hidden='true'>›</span>
-            </button>
+                <button
+                  type='button'
+                  role='menuitem'
+                  className='cx-card-menu-item'
+                  onClick={() => setMode('groups')}
+                >
+                  <Icon name='host:folder' className='cx-menu-icon' aria-hidden='true' />
+                  <span className='cx-card-menu-label'>{t('card.move.group')}</span>
+                  <span className='cx-card-menu-chevron' aria-hidden='true'>›</span>
+                </button>
 
-            <button
-              type='button'
-              role='menuitem'
-              className='cx-card-menu-item'
-              onClick={() => {
-                setMode('groups')
-                setCreatingGroup(true)
-              }}
-            >
-              <Icon name='host:new' className='cx-menu-icon' aria-hidden='true' />
-              <span className='cx-card-menu-label'>{t('group.new')}</span>
-            </button>
+                <button
+                  type='button'
+                  role='menuitem'
+                  className='cx-card-menu-item'
+                  onClick={() => {
+                    setMode('groups')
+                    setCreatingGroup(true)
+                  }}
+                >
+                  <Icon name='host:new' className='cx-menu-icon' aria-hidden='true' />
+                  <span className='cx-card-menu-label'>{t('group.new')}</span>
+                </button>
+              </>
+            )}
 
             <button
               type='button'
@@ -372,9 +378,11 @@ export function ConversationCardMenu({
               </button>
             )}
 
-            {(canMoveUp || canMoveDown) && <div className='cx-card-menu-sep' role='separator' />}
+            {!isNestedChannelTask && (canMoveUp || canMoveDown) && (
+              <div className='cx-card-menu-sep' role='separator' />
+            )}
 
-            {canMoveUp && (
+            {!isNestedChannelTask && canMoveUp && (
               <button
                 type='button'
                 role='menuitem'
@@ -389,7 +397,7 @@ export function ConversationCardMenu({
               </button>
             )}
 
-            {canMoveDown && (
+            {!isNestedChannelTask && canMoveDown && (
               <button
                 type='button'
                 role='menuitem'
@@ -415,7 +423,8 @@ export function ConversationCardMenu({
                     href={safeSessionUrl}
                     target='_blank'
                     rel='noopener noreferrer'
-                    onClick={() => onClose(false)}
+                    onClick={() =>
+                      onClose(false)}
                   >
                     <Icon name='host:link' className='cx-menu-icon' aria-hidden='true' />
                     <span className='cx-card-menu-label'>{t('session.open.new.tab')}</span>

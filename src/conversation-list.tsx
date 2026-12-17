@@ -2,7 +2,10 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'co
 import type { CordisXModelDescriptor, CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/contracts'
 import { Icon } from 'cordisx/ui'
 import { ModelGlyph, RuntimeGlyph } from './brand-icons.js'
+import { filterLocallyArchivedSessions } from './archived-sessions.js'
 import { ArchivedList } from './archived-list.js'
+import { buildChannelTaskHierarchy } from './channel-task.js'
+import { CoordinatorCardShell, resolveCoordinatorCardProps } from './channel-task-ui.js'
 import { ConversationCard } from './conversation-card.js'
 import { type CardMenuAnchor, ConversationCardMenu } from './conversation-card-menu.js'
 import { DeleteSessionDialog } from './delete-session-dialog.js'
@@ -45,6 +48,7 @@ import {
   type GroupMode,
   hasNativeBucketMetadata,
   isSessionPinned,
+  matchesSessionSearch,
   type NativeSectionFilter,
   type OrganizationState,
 } from './organization.js'
@@ -223,6 +227,7 @@ export function ConversationList({
   const [pendingDeleteSession, setPendingDeleteSession] = useState<CordisXSessionSummary | null>(null)
   const [expandedLimits, setExpandedLimits] = useState<GroupVisibleLimits>({})
   const [loadingExpandTarget, setLoadingExpandTarget] = useState<string | null>(null)
+  const [collapsedCoordinators, setCollapsedCoordinators] = useState<Readonly<Record<string, boolean>>>({})
 
   const [uncontrolledMeshNodeFilter, setUncontrolledMeshNodeFilter] = useState<MeshNodeFilter>(
     DEFAULT_MESH_NODE_FILTER,
@@ -243,6 +248,18 @@ export function ConversationList({
   const meshFilteredSessions = meshFilterActive
     ? filterSessionsByMeshNode(sessions, meshNodeFilter, meshCatalog)
     : sessions
+  const trimmedFilter = filter.trim()
+  const channelTaskHierarchy = buildChannelTaskHierarchy({
+    sessions: filterLocallyArchivedSessions(meshFilteredSessions, org.archivedSessions),
+    searchTerm: trimmedFilter,
+    matchesSession: trimmedFilter
+      ? s =>
+        matchesSessionSearch(s, trimmedFilter, org, runtimeTargets)
+        || Boolean(
+          ancestorsByHeadKey?.get(key(s.ref))?.some(a => matchesSessionSearch(a, trimmedFilter, org, runtimeTargets)),
+        )
+      : undefined,
+  })
 
   const rawSections = buildConversationSections({
     sessions: meshFilteredSessions,
@@ -474,9 +491,15 @@ export function ConversationList({
                 ? 'after'
                 : null)
               : null
-            return (
+            const coord = resolveCoordinatorCardProps({
+              session,
+              canonical,
+              hierarchy: channelTaskHierarchy,
+              collapsedMap: collapsedCoordinators,
+              onToggle: k => setCollapsedCoordinators(prev => ({ ...prev, [k]: !prev[k] })),
+            })
+            const cardEl = (
               <ConversationCard
-                key={cardInstanceId}
                 t={t}
                 session={session}
                 sessionProjection={activeProjectionKey === canonical ? activeSessionProjection : undefined}
@@ -499,6 +522,7 @@ export function ConversationList({
                 canMoveUp={index > 0}
                 canMoveDown={index < visibleItems.length - 1}
                 busy={busy}
+                coordinatorTasks={coord.coordinatorTasks}
                 onSelect={() => {
                   setSwipedCardId(null)
                   onSelectSession(session.ref)
@@ -507,12 +531,7 @@ export function ConversationList({
                 onArchiveOrRestore={() => onArchiveOrRestore(session)}
                 onSwipeOpenChange={open => setSwipedCardId(open ? cardInstanceId : null)}
                 onOpenMenu={anchor =>
-                  setOpenCardMenu({
-                    session,
-                    sectionId: section.id,
-                    orderedSectionKeys: orderedKeys,
-                    anchor,
-                  })}
+                  setOpenCardMenu({ session, sectionId: section.id, orderedSectionKeys: orderedKeys, anchor })}
                 onStartDrag={({ pointerId, y }) => startCardDrag(session, canonical, section.id, pointerId, y)}
                 onMoveDelta={delta =>
                   onMoveSessionByDelta({
@@ -521,6 +540,35 @@ export function ConversationList({
                     orderedSectionKeys: orderedKeys,
                     delta,
                   })}
+              />
+            )
+            return (
+              <CoordinatorCardShell
+                key={cardInstanceId}
+                coordinatorKey={canonical}
+                card={cardEl}
+                treeProps={{
+                  t,
+                  childrenSessions: coord.children,
+                  activeCount: coord.activeCount,
+                  collapsed: coord.collapsed,
+                  org,
+                  runtimeTargets,
+                  selectedKey,
+                  activeProjectionKey,
+                  activeSessionProjection,
+                  openMenuSessionKey: openCardMenu?.sectionId === section.id
+                    ? key(openCardMenu.session.ref)
+                    : undefined,
+                  onToggleCollapsed: coord.toggle,
+                  onSelectSession: ref => {
+                    setSwipedCardId(null)
+                    onSelectSession(ref)
+                  },
+                  onOpenInRightDock,
+                  onOpenMenu: (child, anchor) =>
+                    setOpenCardMenu({ session: child, sectionId: section.id, orderedSectionKeys: orderedKeys, anchor }),
+                }}
               />
             )
           })}
@@ -839,6 +887,7 @@ export function ConversationList({
             currentGroupId={meta?.groupId ?? null}
             hasActiveNativeBucket={hasActiveNativeBucket}
             isPinned={pinned}
+            isNestedChannelTask={channelTaskHierarchy.parentKeyByChildKey.has(canonical)}
             tags={meta?.tags ?? []}
             allTags={allTags}
             canMoveUp={idx > 0}

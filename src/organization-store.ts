@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { type ArchivedRecordStatus, type ArchivedSessionRecord } from './archived-sessions.js'
+import { parseChannelTaskProjection } from './channel-task.js'
 import {
   emptyOrganizationState,
   type GroupMode,
@@ -154,6 +155,7 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
       'runtimeId',
       'runtimeLabel',
       'supportedControlActions',
+      'channelTask',
       'archivedAt',
       'status',
       'localOnly',
@@ -176,6 +178,7 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
       }
       if (Object.keys(extras).length > 0) archivedExtras[canonical] = extras
       const supportedControlActions = normalizeSupportedControlActions(rawEntry.supportedControlActions)
+      const channelTask = parseChannelTaskProjection(rawEntry.channelTask)
       archivedSessions[canonical] = {
         ref,
         hostId: rawEntry.hostId,
@@ -192,6 +195,7 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
           ? { runtimeLabel: rawEntry.runtimeLabel.slice(0, 128) }
           : {}),
         ...(supportedControlActions !== undefined ? { supportedControlActions } : {}),
+        ...(channelTask ? { channelTask } : {}),
         archivedAt: rawEntry.archivedAt,
         ...(isArchivedStatus(rawEntry.status) ? { status: rawEntry.status } : {}),
         ...(rawEntry.localOnly === true ? { localOnly: true as const } : {}),
@@ -298,6 +302,7 @@ function serializeSnapshot(
       ...(record.supportedControlActions !== undefined
         ? { supportedControlActions: [...record.supportedControlActions] }
         : {}),
+      ...(record.channelTask ? { channelTask: structuredClone(record.channelTask) } : {}),
       archivedAt: record.archivedAt,
       ...(record.status ? { status: record.status } : {}),
       ...(record.localOnly === true ? { localOnly: true } : {}),

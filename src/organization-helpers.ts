@@ -59,6 +59,10 @@ export function matchesSessionSearch(
   if (native.preview?.toLocaleLowerCase().includes(needle)) return true
   if (native.projectName?.toLocaleLowerCase().includes(needle)) return true
   if (native.groupName?.toLocaleLowerCase().includes(needle)) return true
+  if (native.channelTask?.channelLabel?.toLocaleLowerCase().includes(needle)) return true
+  if (native.channelTask?.triggeredByName?.toLocaleLowerCase().includes(needle)) return true
+  if (native.channelTask?.triggeredByRole?.toLocaleLowerCase().includes(needle)) return true
+  if (native.channelTask?.taskId?.toLocaleLowerCase().includes(needle)) return true
   if (session.cwd?.toLocaleLowerCase().includes(needle)) return true
   if (session.model.modelId.toLocaleLowerCase().includes(needle)) return true
   if (session.model.providerId.toLocaleLowerCase().includes(needle)) return true

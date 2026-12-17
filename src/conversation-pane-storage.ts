@@ -43,6 +43,8 @@ const PRIORITY_PARAM_KEYS = new Set([
   'activeTabId',
   'profileId',
   'mode',
+  'view',
+  'dedupeKey',
   'threadId',
   'sessionRef',
   'parentConversationId',
@@ -282,6 +284,9 @@ function sanitizePersistedPane(raw: unknown): ConversationPaneInstance | undefin
   const targetNodeId = typeof candidate.targetNodeId === 'string' && candidate.targetNodeId.trim()
     ? candidate.targetNodeId.trim()
     : undefined
+  const dedupeKey = typeof candidate.dedupeKey === 'string' && candidate.dedupeKey.trim()
+    ? candidate.dedupeKey.trim().slice(0, 128)
+    : undefined
   const iconStack = sanitizePaneIconStack(candidate.iconStack)
   return {
     paneId: paneId.slice(0, 128),
@@ -291,6 +296,7 @@ function sanitizePersistedPane(raw: unknown): ConversationPaneInstance | undefin
     conversationId,
     params: sanitizePersistedParams(candidate.params),
     ...(targetNodeId ? { targetNodeId: targetNodeId.slice(0, 128) } : {}),
+    ...(dedupeKey ? { dedupeKey } : {}),
     ...(iconStack ? { iconStack } : {}),
     ...(typeof candidate.createdAt === 'number' && Number.isFinite(candidate.createdAt)
       ? { createdAt: candidate.createdAt }

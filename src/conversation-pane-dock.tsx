@@ -12,6 +12,7 @@ import {
 } from 'cordisx/react'
 
 type DivPointerDownHandler = NonNullable<ComponentProps<'div'>['onPointerDown']>
+import type { CordisXSessionSummary } from 'cordisx/contracts'
 import { Button } from 'cordisx/ui'
 import type {
   ConversationPaneInstance,
@@ -32,7 +33,8 @@ import { ConversationPaneTabBar } from './conversation-pane-tab-bar.js'
 import { HostLoadingState } from './host-loading-state.js'
 import type { Copy } from './locales.js'
 import { emitPaneObservabilityEvent } from './pane-observability-telemetry.js'
-import { buildSideConversationInheritedContext } from './side-conversation-context.js'
+import { key } from './session.js'
+import { buildSideConversationInheritedContext, readSideParamSessionRef } from './side-conversation-context.js'
 import type { RightPaneDockController } from './use-right-pane-dock.js'
 import './conversation-pane-dock.css'
 
@@ -103,6 +105,8 @@ export type ConversationPaneDockProps = {
   readonly showSidebarToggle?: boolean
   readonly sidebarCollapsed?: boolean
   readonly onToggleSidebar?: () => void
+  readonly linkedChannelTasks?: readonly CordisXSessionSummary[]
+  readonly onOpenLinkedTask?: (session: CordisXSessionSummary) => void
 }
 
 export function ConversationPaneDock({
@@ -122,6 +126,8 @@ export function ConversationPaneDock({
   showSidebarToggle = false,
   sidebarCollapsed = false,
   onToggleSidebar,
+  linkedChannelTasks,
+  onOpenLinkedTask,
 }: ConversationPaneDockProps) {
   const runtime = useConversationDockRuntime()
   const [launcherRequested, setLauncherRequested] = useState(false)
@@ -142,7 +148,16 @@ export function ConversationPaneDock({
   })
   const dockRef = useRef<HTMLElement>(null)
   const dragOriginRef = useRef<{ readonly startX: number; readonly startWidth: number } | null>(null)
+  const prevFocusRequestSeqRef = useRef(controller.focusRequestSeq ?? 0)
   const locale = resolveLocaleFromCopy(t)
+
+  useEffect(() => {
+    const nextSeq = controller.focusRequestSeq ?? 0
+    if (nextSeq > prevFocusRequestSeqRef.current) {
+      setLauncherRequested(false)
+    }
+    prevFocusRequestSeqRef.current = nextSeq
+  }, [controller.focusRequestSeq])
 
   useEffect(() => {
     if (controller.open && !hasOpenedOnce) setHasOpenedOnce(true)
@@ -220,6 +235,16 @@ export function ConversationPaneDock({
     () => clampRightDockWidth(controller.widthPx, containerWidthPx),
     [controller.widthPx, containerWidthPx],
   )
+
+  const openSideSessionKeys = useMemo(() => {
+    const out = new Set<string>()
+    for (const pane of controller.visiblePanes) {
+      if (pane.type !== SIDE_CONVERSATION_TYPE) continue
+      const ref = readSideParamSessionRef(pane.params)
+      if (ref) out.add(key(ref))
+    }
+    return out
+  }, [controller.visiblePanes])
 
   const isNewPageActive = controller.visiblePanes.length === 0 || launcherRequested
 
@@ -384,6 +409,8 @@ export function ConversationPaneDock({
     onExitFullscreenMain?.()
     controller.openProvider(target.paneType, {
       title: target.paneTitle ?? target.title,
+      ...(target.dedupeKey ? { dedupeKey: target.dedupeKey } : {}),
+      ...(target.reuseExisting !== undefined ? { reuseExisting: target.reuseExisting } : {}),
       params: target.params,
     })
   }
@@ -397,15 +424,26 @@ export function ConversationPaneDock({
     })
   }
 
+  const handleOpenLinkedTaskCard = (session: CordisXSessionSummary) => {
+    setLauncherRequested(false)
+    onExitFullscreenMain?.()
+    onOpenLinkedTask?.(session)
+  }
+
   const renderNewPage = () => (
     <ConversationPaneNewPage
       t={t}
       locale={locale}
       active={controller.open && isNewPageActive}
       providers={controller.providers}
+      linkedChannelTasks={linkedChannelTasks}
+      openSideSessionKeys={openSideSessionKeys}
+      org={runtime?.org}
+      runtimeTargets={runtime?.runtimeTargets}
       onOpenProvider={handleOpenProvider}
       onOpenSideBrowse={() => openSideConversation('browse')}
       onOpenLaunchTarget={handleOpenLaunchTarget}
+      onOpenLinkedTask={onOpenLinkedTask ? handleOpenLinkedTaskCard : undefined}
       onOpenUrl={handleOpenUrl}
     />
   )

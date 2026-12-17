@@ -1,5 +1,6 @@
 import type { CordisXPlatform, CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/contracts'
 import { readInBackground } from './background-read.js'
+import { type CordisXChannelTaskProjection, readChannelTaskProjection } from './channel-task.js'
 import { normalizeSupportedControlActions } from './session-menu-actions.js'
 import {
   areSessionStatusFieldsEqual,
@@ -22,6 +23,7 @@ export type ArchivedSessionRecord = {
   readonly runtimeId?: string
   readonly runtimeLabel?: string
   readonly supportedControlActions?: readonly string[]
+  readonly channelTask?: CordisXChannelTaskProjection
   readonly archivedAt: string
   readonly status?: ArchivedRecordStatus
   /** `true` when archived locally in plugin documents (runtime lacks native archive). */
@@ -32,6 +34,7 @@ export type SessionWithOptionalRuntime = CordisXSessionSummary & {
   readonly runtimeId?: string
   readonly runtimeLabel?: string
   readonly continuationEvents?: unknown
+  readonly channelTask?: CordisXChannelTaskProjection
 }
 
 const DEFINITE_NO_EFFECT_CODES = new Set([
@@ -81,6 +84,7 @@ export function archivedRecordFromSummary(
   localOnly?: boolean,
 ): ArchivedSessionRecord {
   const supportedControlActions = normalizeSupportedControlActions(session.supportedControlActions)
+  const channelTask = readChannelTaskProjection(session)
   return {
     ref: normalizeSessionRef(session.ref),
     hostId: session.hostId,
@@ -95,6 +99,7 @@ export function archivedRecordFromSummary(
     ...(supportedControlActions !== undefined
       ? { supportedControlActions: supportedControlActions as CordisXSessionSummary['supportedControlActions'] }
       : {}),
+    ...(channelTask ? { channelTask } : {}),
     archivedAt,
     status,
     ...(localOnly ? { localOnly: true as const } : {}),
@@ -113,6 +118,7 @@ export function summaryFromArchivedRecord(record: ArchivedSessionRecord): Sessio
     ...(supportedControlActions !== undefined
       ? { supportedControlActions: supportedControlActions as CordisXSessionSummary['supportedControlActions'] }
       : {}),
+    ...(record.channelTask ? { channelTask: record.channelTask } : {}),
     model: {
       providerId: record.model.providerId,
       modelId: record.model.modelId,
@@ -501,6 +507,7 @@ export function projectionToSummary(
 ): SessionWithOptionalRuntime {
   const supportedControlActions = normalizeSupportedControlActions(chat.supportedControlActions)
   const continuationEvents = Reflect.get(chat, 'continuationEvents')
+  const channelTask = readChannelTaskProjection(chat)
   const statusFields = Array.isArray(Reflect.get(chat, 'turns'))
     ? extractSessionStatusFields(chat as unknown as CordisXSessionProjection)
     : readSessionStatusFields(chat)
@@ -522,6 +529,7 @@ export function projectionToSummary(
     ...(chat.createdAt ? { createdAt: chat.createdAt } : {}),
     ...(chat.updatedAt ? { updatedAt: chat.updatedAt } : {}),
     ...(continuationEvents !== undefined ? { continuationEvents } : {}),
+    ...(channelTask ? { channelTask } : {}),
     ...statusFields,
   }
 }
@@ -559,6 +567,10 @@ export function patchSessionSummaryList(
     : current.continuationEvents
   const sameContinuation = current.continuationEvents === nextContinuationEvents
     || JSON.stringify(current.continuationEvents ?? null) === JSON.stringify(nextContinuationEvents ?? null)
+  const incomingChannelTask = readChannelTaskProjection(summary)
+  const currentChannelTask = readChannelTaskProjection(current)
+  const nextChannelTask = incomingChannelTask ?? currentChannelTask
+  const sameChannelTask = JSON.stringify(currentChannelTask ?? null) === JSON.stringify(nextChannelTask ?? null)
   const incomingStatus = hasExplicitSessionStatusFields(summary) ? readSessionStatusFields(summary) : undefined
   const sameStatus = incomingStatus === undefined || areSessionStatusFieldsEqual(current, incomingStatus)
   const nextUpdatedAt = (() => {
@@ -578,6 +590,7 @@ export function patchSessionSummaryList(
     && current.updatedAt === nextUpdatedAt
     && sameControlActions(current.supportedControlActions, nextActions)
     && sameContinuation
+    && sameChannelTask
     && sameStatus
   ) return rows
   return rows.map(row =>
@@ -590,6 +603,7 @@ export function patchSessionSummaryList(
         ...(nextUpdatedAt ? { updatedAt: nextUpdatedAt } : {}),
         ...(nextActions !== undefined ? { supportedControlActions: nextActions } : {}),
         ...(nextContinuationEvents !== undefined ? { continuationEvents: nextContinuationEvents } : {}),
+        ...(nextChannelTask !== undefined ? { channelTask: nextChannelTask } : {}),
         ...(incomingStatus ?? {}),
       }
       : row

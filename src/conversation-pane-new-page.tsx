@@ -1,5 +1,7 @@
-import { type ComponentProps, useCallback, useEffect, useMemo, useState } from 'cordisx/react'
+import type { CordisXSessionSummary } from 'cordisx/contracts'
+import { type ComponentProps, type ReactNode, useCallback, useEffect, useMemo, useState } from 'cordisx/react'
 import { SearchField } from 'cordisx/ui'
+import { channelTaskStatusLabel, formatChannelTaskSenderChip } from './channel-task.js'
 import type {
   ConversationPaneLaunchTarget,
   ConversationPaneLaunchTargetGroup,
@@ -7,6 +9,12 @@ import type {
 } from './conversation-pane-contract.js'
 import { PaneProviderIcon, RightDockChevronIcon, RightDockPlusIcon } from './conversation-pane-icons.js'
 import type { Copy } from './locales.js'
+import { readNativeSessionMetadata } from './native-session-metadata.js'
+import type { OrganizationState } from './organization.js'
+import { displayTitle } from './prefix.js'
+import { resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
+import { SessionRuntimeStatusIcon } from './session-status-icon.js'
+import { key } from './session.js'
 import './conversation-pane-new-page.css'
 
 type GroupDragEvent = Parameters<NonNullable<ComponentProps<'section'>['onDragStart']>>[0]
@@ -16,6 +24,7 @@ const BROWSER_CDP_TYPE = 'browser-cdp'
 const DESKTOP_CUA_TYPE = 'desktop-cua'
 const MOBILE_ADB_TYPE = 'mobile-adb'
 const CONVERSATION_GROUP_ID = 'group:conversation'
+const LINKED_TASKS_GROUP_ID = 'group:linked-tasks'
 const GROUP_PREFS_STORAGE_KEY = 'cordisx.conversations.rightDock.newPageGroups.v1'
 
 type GroupLayoutPrefs = {
@@ -36,6 +45,7 @@ type NewPageCard = {
   readonly subtitle?: string
   readonly paneType: string
   readonly icon?: string
+  readonly customThumb?: ReactNode
   readonly thumbnailDataUrl?: string
   readonly faviconUrl?: string
   readonly accountAvatarUrl?: string
@@ -45,6 +55,9 @@ type NewPageCard = {
   readonly dataLaunchPaneType?: string
   readonly dataProviderType?: string
   readonly dataQuickLaunch?: string
+  readonly dataChannelTaskTarget?: string
+  readonly dataChannelTaskStatus?: string
+  readonly openInDockBadge?: string
   readonly onClick: () => void
 }
 
@@ -212,9 +225,14 @@ type Props = {
   readonly locale?: 'zh-CN' | 'en'
   readonly active: boolean
   readonly providers: readonly ConversationPaneProvider[]
+  readonly linkedChannelTasks?: readonly CordisXSessionSummary[]
+  readonly openSideSessionKeys?: ReadonlySet<string>
+  readonly org?: OrganizationState
+  readonly runtimeTargets?: readonly RuntimeTarget[]
   readonly onOpenProvider: (type: string) => void
   readonly onOpenSideBrowse: () => void
   readonly onOpenLaunchTarget: (target: ConversationPaneLaunchTarget) => void
+  readonly onOpenLinkedTask?: (session: CordisXSessionSummary) => void
   readonly onOpenUrl?: (url: string) => void
 }
 
@@ -223,9 +241,14 @@ export function ConversationPaneNewPage({
   locale,
   active,
   providers,
+  linkedChannelTasks = [],
+  openSideSessionKeys,
+  org,
+  runtimeTargets = [],
   onOpenProvider,
   onOpenSideBrowse,
   onOpenLaunchTarget,
+  onOpenLinkedTask,
   onOpenUrl,
 }: Props) {
   const [query, setQuery] = useState('')
@@ -321,6 +344,45 @@ export function ConversationPaneNewPage({
 
   const sections = useMemo<readonly NewPageSection[]>(() => {
     const out: NewPageSection[] = []
+
+    if (linkedChannelTasks.length > 0 && onOpenLinkedTask) {
+      out.push({
+        id: LINKED_TASKS_GROUP_ID,
+        title: t('channel.task.group.title'),
+        headerActions: [],
+        cards: linkedChannelTasks.map(task => {
+          const taskKey = key(task.ref)
+          const native = readNativeSessionMetadata(task)
+          const taskMeta = native.channelTask
+          const customTitle = org?.sessions[taskKey]?.customTitle?.trim()
+          const title = customTitle || displayTitle(task.title, task.ref.remoteSessionId)
+          const runtime = resolveSessionRuntime(runtimeTargets, task)
+          const statusText = channelTaskStatusLabel(taskMeta?.status, t)
+          const senderText = formatChannelTaskSenderChip(taskMeta, t)
+          const subtitle = [statusText, senderText, runtime?.runtimeLabel ?? native.runtimeLabel]
+            .filter(Boolean)
+            .join(' · ')
+          const isAlreadyOpen = Boolean(openSideSessionKeys?.has(taskKey))
+          return {
+            key: `linked-task:${taskKey}`,
+            title,
+            ...(subtitle ? { subtitle } : {}),
+            paneType: SIDE_CONVERSATION_TYPE,
+            icon: 'host:chat',
+            customThumb: (
+              <span className='cx-right-dock-task-thumb'>
+                <SessionRuntimeStatusIcon t={t} session={task} runtime={runtime} placement='right' size={20} />
+              </span>
+            ),
+            searchText: `${title} ${subtitle} ${taskMeta?.taskId ?? ''} ${task.ref.remoteSessionId}`.toLowerCase(),
+            dataChannelTaskTarget: taskKey,
+            ...(taskMeta?.status ? { dataChannelTaskStatus: taskMeta.status } : {}),
+            ...(isAlreadyOpen ? { openInDockBadge: t('channel.task.dock.open.badge') } : {}),
+            onClick: () => onOpenLinkedTask(task),
+          }
+        }),
+      })
+    }
 
     if (hasSideProvider) {
       const sideTitle = t('right.dock.new.action.side')
@@ -425,7 +487,21 @@ export function ConversationPaneNewPage({
     }
 
     return out
-  }, [hasSideProvider, groups, otherProviders, providerByType, onOpenProvider, onOpenSideBrowse, onOpenLaunchTarget, t])
+  }, [
+    linkedChannelTasks,
+    openSideSessionKeys,
+    onOpenLinkedTask,
+    org,
+    runtimeTargets,
+    hasSideProvider,
+    groups,
+    otherProviders,
+    providerByType,
+    onOpenProvider,
+    onOpenSideBrowse,
+    onOpenLaunchTarget,
+    t,
+  ])
 
   const orderedSections = useMemo(() => {
     if (groupPrefs.order.length === 0) return sections
@@ -585,10 +661,14 @@ export function ConversationPaneNewPage({
                               data-provider-type={card.dataProviderType}
                               data-launcher-type={card.dataProviderType}
                               data-quick-launch={card.dataQuickLaunch}
+                              data-channel-task-target={card.dataChannelTaskTarget}
+                              data-channel-task-status={card.dataChannelTaskStatus}
                               onClick={card.onClick}
                             >
                               <span className='cx-right-dock-target-thumb' aria-hidden='true'>
-                                {hasThumb
+                                {card.customThumb
+                                  ? card.customThumb
+                                  : hasThumb
                                   ? (
                                     <img
                                       src={card.thumbnailDataUrl}
@@ -620,6 +700,11 @@ export function ConversationPaneNewPage({
                                   <span className='cx-right-dock-target-subtitle'>{card.subtitle}</span>
                                 )}
                               </span>
+                              {card.openInDockBadge && (
+                                <span className='cx-right-dock-target-open-badge' data-channel-task-open='true'>
+                                  {card.openInDockBadge}
+                                </span>
+                              )}
                               {showAvatar && (
                                 <span className='cx-right-dock-target-avatar' aria-hidden='true'>
                                   {hasAvatarImg

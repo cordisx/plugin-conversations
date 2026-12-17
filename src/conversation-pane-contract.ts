@@ -53,6 +53,7 @@ export type ConversationPaneInstance = {
   readonly params: Readonly<Record<string, unknown>>
   readonly scope: ConversationPaneScope
   readonly conversationId?: string | null
+  readonly dedupeKey?: string
   readonly createdAt?: number
 }
 
@@ -81,6 +82,8 @@ export type ConversationPaneLaunchTarget = {
   readonly accountAvatarUrl?: string
   readonly accountInitials?: string
   readonly paneTitle?: string
+  readonly dedupeKey?: string
+  readonly reuseExisting?: boolean
   readonly params: Readonly<Record<string, unknown>>
 }
 
@@ -100,6 +103,12 @@ export type ConversationPaneProvider = {
   readonly group?: ConversationPaneGroup
   readonly order?: number
   readonly keepAlive?: boolean
+  readonly singleton?: boolean
+  readonly resolveDedupeKey?: (input: {
+    readonly type: string
+    readonly params?: Readonly<Record<string, unknown>>
+    readonly targetNodeId?: string
+  }) => string | undefined
   readonly supportsRemoteNode?: boolean
   readonly supportsReviewComments?: boolean
   readonly supportsDetachHide?: boolean
@@ -163,6 +172,8 @@ function normalizeProvider(raw: unknown): ConversationPaneProvider | undefined {
     group,
     order,
     keepAlive: candidate.keepAlive ?? true,
+    ...(candidate.singleton ? { singleton: true } : {}),
+    ...(typeof candidate.resolveDedupeKey === 'function' ? { resolveDedupeKey: candidate.resolveDedupeKey } : {}),
     supportsRemoteNode: Boolean(candidate.supportsRemoteNode),
     supportsReviewComments: Boolean(candidate.supportsReviewComments),
     supportsDetachHide: Boolean(candidate.supportsDetachHide),

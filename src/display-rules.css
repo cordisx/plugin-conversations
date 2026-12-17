@@ -44,24 +44,275 @@
   font-size: 11px;
 }
 
+/* Header icon + title matching SideArchiveDialog Host Dialog chrome */
+
+.cx-rules-dialog-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cx-rules-dialog-title-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--cx-hover, color-mix(in srgb, currentColor 7%, transparent));
+  color: var(--cx-text, inherit);
+  flex-shrink: 0;
+}
+
+.cx-rules-dialog-title-svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+  flex-shrink: 0;
+}
+
+.cx-rules-dialog-title-text {
+  min-width: 0;
+}
+
+/* Dialog body & equal-width segmented tab bar */
+
 .cx-rules-dialog-body {
   display: flex;
   flex-direction: column;
+  gap: 14px;
   min-width: 0;
 }
 
-.cx-rules-mode-section {
+.cx-rules-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--cx-action-radius, 8px);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+
+.cx-rules-tab {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cx-muted, color-mix(in srgb, currentColor 68%, transparent));
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
+}
+
+.cx-rules-tab:hover:not([data-active="true"]) {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 5%, transparent));
+  color: var(--cx-text, inherit);
+}
+
+.cx-rules-tab[data-active="true"] {
+  border-color: var(
+    --cx-border,
+    color-mix(in srgb, currentColor 12%, transparent)
+  );
+  background: var(--cx-surface-raised, var(--cx-surface, Canvas));
+  color: var(--cx-text, inherit);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+}
+
+.cx-rules-tab:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 1px;
+}
+
+.cx-rules-tab-icon {
+  width: 14px;
+  height: 14px;
+  display: block;
+  flex-shrink: 0;
+}
+
+.cx-rules-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-rules-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  color: var(--cx-muted, inherit);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.cx-rules-tab[data-active="true"] .cx-rules-tab-count {
+  background: color-mix(
+    in srgb,
+    var(--cx-primary, currentColor) 14%,
+    transparent
+  );
+  color: var(--cx-primary, var(--cx-text, inherit));
+}
+
+.cx-rules-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   min-width: 0;
 }
 
-.cx-rules-composer-card {
-  padding: 10px;
+/* Equal-width 2-column mode selector cards */
+
+.cx-rules-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
 }
+
+.cx-rules-mode-card {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 12%, transparent));
+  border-radius: var(--cx-action-radius, 8px);
+  background: var(
+    --cx-surface,
+    color-mix(in srgb, currentColor 2%, transparent)
+  );
+  color: var(--cx-text, inherit);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.cx-rules-mode-card:hover:not([data-active="true"]) {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 5%, transparent));
+  border-color: color-mix(
+    in srgb,
+    currentColor 22%,
+    var(--cx-border, transparent)
+  );
+}
+
+.cx-rules-mode-card[data-active="true"] {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-primary, currentColor) 55%,
+    var(--cx-border, transparent)
+  );
+  background: color-mix(
+    in srgb,
+    var(--cx-primary, currentColor) 9%,
+    var(--cx-surface, transparent)
+  );
+}
+
+.cx-rules-mode-card:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 1px;
+}
+
+.cx-rules-mode-card-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+}
+
+.cx-rules-mode-card-icon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--cx-muted, inherit);
+  flex-shrink: 0;
+}
+
+.cx-rules-mode-card[data-active="true"] .cx-rules-mode-card-icon-wrap {
+  color: var(--cx-primary, var(--cx-text, inherit));
+}
+
+.cx-rules-mode-card-icon {
+  width: 15px;
+  height: 15px;
+  display: block;
+  flex-shrink: 0;
+}
+
+.cx-rules-mode-card-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--cx-text, inherit);
+}
+
+.cx-rules-mode-indicator {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid
+    var(--cx-border, color-mix(in srgb, currentColor 28%, transparent));
+  background: transparent;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.cx-rules-mode-card[data-active="true"] .cx-rules-mode-indicator {
+  border-color: var(--cx-primary, currentColor);
+  box-shadow: inset 0 0 0 3px
+    var(--cx-surface-raised, var(--cx-surface, Canvas));
+  background: var(--cx-primary, currentColor);
+}
+
+.cx-rules-mode-card-desc {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--cx-muted, color-mix(in srgb, currentColor 66%, transparent));
+  overflow-wrap: anywhere;
+}
+
+/* Flat rule-builder row (zero nested outer card border) */
 
 .cx-rules-add-form {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
 }
 
 .cx-rules-add-selects {
@@ -77,8 +328,27 @@
 }
 
 .cx-rules-pattern-field {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
+}
+
+.cx-rules-add-btn {
+  min-height: 36px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.cx-rules-btn-content {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cx-rules-btn-icon {
+  width: 14px;
+  height: 14px;
+  display: block;
+  flex-shrink: 0;
 }
 
 .cx-rules-error {
@@ -86,28 +356,72 @@
   font-size: 12px;
 }
 
-.cx-rules-list {
+/* Compact empty state & unified rule list container */
+
+.cx-rules-empty {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  min-height: 72px;
-  max-height: 260px;
-  overflow-y: auto;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 20px 16px;
+  border-radius: var(--cx-action-radius, 8px);
+  background: color-mix(in srgb, currentColor 3%, transparent);
+  text-align: center;
 }
 
-.cx-rules-empty-state {
-  padding: 16px 12px;
+.cx-rules-empty-icon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--cx-hover, color-mix(in srgb, currentColor 7%, transparent));
+  color: var(--cx-muted, color-mix(in srgb, currentColor 62%, transparent));
+  flex-shrink: 0;
+}
+
+.cx-rules-empty-icon {
+  width: 15px;
+  height: 15px;
+  display: block;
+  flex-shrink: 0;
+}
+
+.cx-rules-empty-desc {
+  margin: 0;
+  max-width: 340px;
+  color: var(--cx-muted, color-mix(in srgb, currentColor 66%, transparent));
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.cx-rules-list-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 12%, transparent));
+  border-radius: var(--cx-action-radius, 8px);
+  background: var(
+    --cx-surface,
+    color-mix(in srgb, currentColor 2%, transparent)
+  );
+  max-height: 260px;
+  overflow-y: auto;
 }
 
 .cx-rules-item {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
-  border: 1px solid
-    var(--cx-border, color-mix(in srgb, currentColor 14%, transparent));
-  border-radius: 9px;
-  background: color-mix(in srgb, currentColor 2%, transparent);
+  min-width: 0;
+  padding: 8px 10px;
+}
+
+.cx-rules-item + .cx-rules-item {
+  border-top: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 9%, transparent));
 }
 
 .cx-rules-item[data-rule-enabled="false"] {
@@ -115,9 +429,9 @@
 }
 
 .cx-rules-item[data-rule-invalid="true"] {
-  border-color: color-mix(
+  background: color-mix(
     in srgb,
-    var(--cx-danger, currentColor) 55%,
+    var(--cx-danger, currentColor) 7%,
     transparent
   );
 }
@@ -135,10 +449,64 @@
 }
 
 .cx-rules-item-pattern {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 110px;
 }
 
-.cx-rules-fallback-dialog {
-  width: min(560px, calc(100vw - 32px));
+/* Fallback dialog shell matching SideArchiveDialog when Host Dialog is unavailable */
+
+.cx-fallback-dialog.cx-rules-fallback-dialog {
+  width: min(520px, calc(100vw - 32px));
+  padding: 0;
+  gap: 0;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.cx-rules-fallback-header {
+  padding: 18px 18px 12px;
+}
+
+.cx-rules-fallback-title {
+  margin: 0;
+  color: var(--cx-text, inherit);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.cx-rules-fallback-desc {
+  margin: 8px 0 0;
+  color: var(--cx-muted, color-mix(in srgb, currentColor 64%, transparent));
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.cx-rules-fallback-body {
+  padding: 4px 18px 18px;
+}
+
+.cx-rules-fallback-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px 18px;
+  border-top: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 12%, transparent));
+  background: var(--cx-surface-raised, var(--cx-surface, Canvas));
+}
+
+@media (max-width: 440px) {
+  .cx-rules-mode-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-rules-tab,
+  .cx-rules-mode-card {
+    transition: none;
+  }
 }

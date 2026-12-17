@@ -9,6 +9,7 @@ import {
 import type { CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/contracts'
 import { Icon, StatusBadge } from 'cordisx/ui'
 import { attachCardGestureController, type CardGestureController } from './card-gesture-controller.js'
+import { CoordinatorTaskBadge } from './channel-task-ui.js'
 import type { CardMenuAnchor } from './conversation-card-menu.js'
 import { createInlineArchiveConfirmController, type InlineArchiveConfirmController } from './inline-archive-confirm.js'
 import { type Copy, stateLabel } from './locales.js'
@@ -55,6 +56,12 @@ type Props = {
   readonly onOpenMenu: (anchor: CardMenuAnchor) => void
   readonly onStartDrag: (input: { pointerId: number; x: number; y: number }) => void
   readonly onMoveDelta: (delta: -1 | 1) => void
+  readonly coordinatorTasks?: {
+    readonly activeCount: number
+    readonly totalCount: number
+    readonly collapsed: boolean
+    readonly onToggleCollapsed?: () => void
+  }
 }
 
 export function ConversationCard({
@@ -85,6 +92,7 @@ export function ConversationCard({
   onOpenMenu,
   onStartDrag,
   onMoveDelta,
+  coordinatorTasks,
 }: Props) {
   const surfaceRef = useRef<HTMLDivElement>(null)
   const rowBtnRef = useRef<HTMLButtonElement>(null)
@@ -100,6 +108,9 @@ export function ConversationCard({
 
   const showArchiveAction = canTaskControl && (session.state === 'active' || session.state === 'archived')
   const requiresArchiveConfirm = session.state === 'active'
+  const showCoordinatorBadge = Boolean(
+    coordinatorTasks && (coordinatorTasks.activeCount > 0 || coordinatorTasks.totalCount > 0),
+  )
   const actionCount = showArchiveAction ? 3 : 2
   const maxSwipeOffset = actionCount * ACTION_BUTTON_WIDTH + ACTION_TRAY_PADDING
     + (confirmingArchive ? ARCHIVE_CONFIRM_EXTRA_WIDTH : 0)
@@ -285,6 +296,8 @@ export function ConversationCard({
       data-section-id={sectionId}
       data-card-index={cardIndex}
       data-action-count={actionCount}
+      data-channel-role={native.channelTask?.role}
+      data-has-coord-badge={showCoordinatorBadge ? 'true' : undefined}
       data-mesh-node={meshPeer?.nodeId}
       data-mesh-offline={meshPeer && !meshPeer.available ? 'true' : undefined}
       onContextMenu={handleContextMenu}
@@ -295,6 +308,7 @@ export function ConversationCard({
       <div
         ref={surfaceRef}
         className='cx-row-surface'
+        data-has-coord-badge={showCoordinatorBadge ? 'true' : undefined}
         style={activeSwipeOffset > 0 ? { transform: `translateX(${-activeSwipeOffset}px)` } : undefined}
         onPointerDown={handlePointerDown}
         onLostPointerCapture={() => controllerRef.current?.cancel()}
@@ -344,6 +358,21 @@ export function ConversationCard({
             </span>
           )}
         </button>
+        {showCoordinatorBadge && coordinatorTasks && (
+          <CoordinatorTaskBadge
+            t={t}
+            activeCount={coordinatorTasks.activeCount}
+            totalCount={coordinatorTasks.totalCount}
+            collapsed={coordinatorTasks.collapsed}
+            onToggleCollapsed={coordinatorTasks.onToggleCollapsed
+              ? () => {
+                archiveConfirmRef.current?.disarm()
+                onSwipeOpenChange(false)
+                coordinatorTasks.onToggleCollapsed?.()
+              }
+              : undefined}
+          />
+        )}
       </div>
 
       <div

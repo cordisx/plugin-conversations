@@ -24,7 +24,7 @@ import {
 } from './turn-folding-rules.js'
 import './display-rules.css'
 
-const { Button, Card, EmptyState, Icon, SearchField, Select, SelectionRail, Stack, StatusBadge, Text } = cordisxUi
+const { Button, Icon, SearchField, Select, StatusBadge, Text } = cordisxUi
 
 type HostDialogComponent = ComponentType<{
   readonly open: boolean
@@ -40,6 +40,123 @@ type HostDialogComponent = ComponentType<{
 function resolveHostDialog(): HostDialogComponent | undefined {
   const candidate = Reflect.get(cordisxUi, 'Dialog')
   return typeof candidate === 'function' ? candidate as HostDialogComponent : undefined
+}
+
+function SlidersIcon({ className }: { readonly className: string }) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M2.5 4.25H13.5M2.5 8H13.5M2.5 11.75H13.5'
+        stroke='currentColor'
+        strokeWidth='1.35'
+        strokeLinecap='round'
+      />
+      <circle
+        cx='5.5'
+        cy='4.25'
+        r='1.5'
+        fill='var(--cx-surface-raised, Canvas)'
+        stroke='currentColor'
+        strokeWidth='1.35'
+      />
+      <circle
+        cx='10.5'
+        cy='8'
+        r='1.5'
+        fill='var(--cx-surface-raised, Canvas)'
+        stroke='currentColor'
+        strokeWidth='1.35'
+      />
+      <circle
+        cx='6.5'
+        cy='11.75'
+        r='1.5'
+        fill='var(--cx-surface-raised, Canvas)'
+        stroke='currentColor'
+        strokeWidth='1.35'
+      />
+    </svg>
+  )
+}
+
+function SidebarFilterTabIcon({ className }: { readonly className: string }) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M2.5 3.5H13.5L9.5 8.2V12.25L6.5 13.5V8.2L2.5 3.5Z'
+        stroke='currentColor'
+        strokeWidth='1.35'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}
+
+function FoldingTabIcon({ className }: { readonly className: string }) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M3 5.25L8 2.75L13 5.25L8 7.75L3 5.25Z'
+        stroke='currentColor'
+        strokeWidth='1.35'
+        strokeLinejoin='round'
+      />
+      <path
+        d='M3 8.5L8 11L13 8.5M3 11.25L8 13.75L13 11.25'
+        stroke='currentColor'
+        strokeWidth='1.35'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}
+
+function BlacklistModeIcon({ className }: { readonly className: string }) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <circle cx='8' cy='8' r='5.75' stroke='currentColor' strokeWidth='1.35' />
+      <path d='M4.2 4.2L11.8 11.8' stroke='currentColor' strokeWidth='1.35' strokeLinecap='round' />
+    </svg>
+  )
+}
+
+function WhitelistModeIcon({ className }: { readonly className: string }) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <circle cx='8' cy='8' r='5.75' stroke='currentColor' strokeWidth='1.35' />
+      <path
+        d='M5.5 8.1L7.25 9.85L10.75 6.35'
+        stroke='currentColor'
+        strokeWidth='1.35'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}
+
+function PlusIcon({ className }: { readonly className: string }) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path d='M8 3.25V12.75M3.25 8H12.75' stroke='currentColor' strokeWidth='1.5' strokeLinecap='round' />
+    </svg>
+  )
+}
+
+function CheckIcon({ className }: { readonly className: string }) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M3.5 8.4L6.6 11.5L12.75 5.25'
+        stroke='currentColor'
+        strokeWidth='1.5'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
 }
 
 const TARGET_OPTION_KEYS: readonly { readonly value: DisplayRuleTarget; readonly labelKey: Parameters<Copy>[0] }[] = [
@@ -136,6 +253,7 @@ export function DisplayRulesDialog({
   readonly onClose: () => void
 }) {
   const hasSidebarTab = Boolean(config && onChangeConfig)
+  const HostDialog = resolveHostDialog()
   const [activeTab, setActiveTab] = useState<'sidebar' | 'folding'>(hasSidebarTab ? initialTab : 'folding')
   const [target, setTarget] = useState<DisplayRuleTarget>('group')
   const [match, setMatch] = useState<DisplayRuleMatch>('contains')
@@ -158,6 +276,17 @@ export function DisplayRulesDialog({
     setFoldingRules(readTurnFoldingRules())
   }, [open, hasSidebarTab, initialTab])
 
+  useEffect(() => {
+    if (!open || HostDialog || typeof window === 'undefined') return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      event.preventDefault()
+      onClose()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [open, HostDialog, onClose])
+
   const targetOptions = useMemo(
     () => TARGET_OPTION_KEYS.map(opt => ({ value: opt.value, label: t(opt.labelKey) })),
     [t],
@@ -170,14 +299,9 @@ export function DisplayRulesDialog({
     () => FOLDING_FIELD_KEYS.map(opt => ({ value: opt.value, label: t(opt.labelKey) })),
     [t],
   )
-  const tabOptions = useMemo(
-    () => [
-      { value: 'sidebar', label: t('rules.tab.sidebar') },
-      { value: 'folding', label: t('rules.tab.folding') },
-    ],
-    [t],
-  )
-  const modeOptions = useMemo(
+  const modeOptions = useMemo<
+    readonly { readonly value: DisplayRulesMode; readonly label: string; readonly description: string }[]
+  >(
     () => [
       { value: 'blacklist', label: t('rules.mode.blacklist'), description: t('rules.mode.blacklist.desc') },
       { value: 'whitelist', label: t('rules.mode.whitelist'), description: t('rules.mode.whitelist.desc') },
@@ -199,10 +323,8 @@ export function DisplayRulesDialog({
       ? t('rules.pattern.too.long')
       : t('rules.pattern.empty')
 
-  const handleModeChange = (nextValue: string) => {
-    if (!onChangeConfig) return
-    const nextMode: DisplayRulesMode = nextValue === 'whitelist' ? 'whitelist' : 'blacklist'
-    if (nextMode === mode) return
+  const handleModeChange = (nextMode: DisplayRulesMode) => {
+    if (!onChangeConfig || nextMode === mode) return
     const nextAction = nextMode === 'whitelist' ? 'only' : 'hide'
     onChangeConfig({ mode: nextMode, rules: rules.map(rule => ({ ...rule, action: nextAction })) })
   }
@@ -292,94 +414,145 @@ export function DisplayRulesDialog({
       data-rules-tab={isFoldingTab ? 'folding' : 'sidebar'}
       data-rules-mode={mode}
     >
-      <Stack direction='column' gap='medium'>
-        {hasSidebarTab && (
-          <SelectionRail
-            aria-label={t('rules.title')}
-            layout='horizontal'
-            value={activeTab}
-            options={tabOptions}
-            onChange={next => setActiveTab(next === 'folding' ? 'folding' : 'sidebar')}
-          />
-        )}
+      {hasSidebarTab && (
+        <div
+          className='cx-rules-tabs'
+          role='tablist'
+          aria-label={t('rules.title')}
+          data-rules-tablist='true'
+        >
+          <button
+            type='button'
+            role='tab'
+            className='cx-rules-tab'
+            aria-selected={!isFoldingTab}
+            data-active={!isFoldingTab ? 'true' : undefined}
+            data-rules-tab-trigger='sidebar'
+            onClick={() => setActiveTab('sidebar')}
+          >
+            <SidebarFilterTabIcon className='cx-rules-tab-icon' />
+            <span className='cx-rules-tab-label'>{t('rules.tab.sidebar')}</span>
+            {rules.length > 0 && <span className='cx-rules-tab-count'>{rules.length}</span>}
+          </button>
+          <button
+            type='button'
+            role='tab'
+            className='cx-rules-tab'
+            aria-selected={isFoldingTab}
+            data-active={isFoldingTab ? 'true' : undefined}
+            data-rules-tab-trigger='folding'
+            onClick={() => setActiveTab('folding')}
+          >
+            <FoldingTabIcon className='cx-rules-tab-icon' />
+            <span className='cx-rules-tab-label'>{t('rules.tab.folding')}</span>
+            {foldingRules.length > 0 && <span className='cx-rules-tab-count'>{foldingRules.length}</span>}
+          </button>
+        </div>
+      )}
 
-        {!isFoldingTab
-          ? (
-            <>
-              <div className='cx-rules-mode-section'>
-                <SelectionRail
-                  aria-label={t('rules.mode.label')}
-                  layout='horizontal'
-                  value={mode}
-                  options={modeOptions}
-                  onChange={handleModeChange}
+      {!isFoldingTab
+        ? (
+          <div className='cx-rules-panel' role='tabpanel' aria-label={t('rules.tab.sidebar')}>
+            <div
+              className='cx-rules-mode-grid'
+              role='radiogroup'
+              aria-label={t('rules.mode.label')}
+              data-rules-mode-grid='true'
+            >
+              {modeOptions.map(opt => {
+                const selected = mode === opt.value
+                return (
+                  <button
+                    key={opt.value}
+                    type='button'
+                    role='radio'
+                    aria-checked={selected}
+                    className='cx-rules-mode-card'
+                    data-active={selected ? 'true' : undefined}
+                    data-rules-mode-option={opt.value}
+                    onClick={() => handleModeChange(opt.value)}
+                  >
+                    <span className='cx-rules-mode-card-head'>
+                      <span className='cx-rules-mode-card-icon-wrap' aria-hidden='true'>
+                        {opt.value === 'whitelist'
+                          ? <WhitelistModeIcon className='cx-rules-mode-card-icon' />
+                          : <BlacklistModeIcon className='cx-rules-mode-card-icon' />}
+                      </span>
+                      <span className='cx-rules-mode-card-title'>{opt.label}</span>
+                      <span className='cx-rules-mode-indicator' aria-hidden='true' />
+                    </span>
+                    <span className='cx-rules-mode-card-desc'>{opt.description}</span>
+                  </button>
+                )
+              })}
+            </div>
+
+            <form
+              className='cx-rules-add-form'
+              onSubmit={event => {
+                event.preventDefault()
+                addNewSidebarRule()
+              }}
+            >
+              <div className='cx-rules-add-selects'>
+                <Select
+                  aria-label={t('rules.target.group')}
+                  value={target}
+                  options={targetOptions}
+                  onChange={next => setTarget(next as DisplayRuleTarget)}
+                />
+                <Select
+                  aria-label={t('rules.match.contains')}
+                  value={match}
+                  options={matchOptions}
+                  onChange={next => {
+                    setMatch(next as DisplayRuleMatch)
+                    setDraftError(undefined)
+                  }}
                 />
               </div>
-
-              <Card as='section' className='cx-rules-composer-card'>
-                <form
-                  className='cx-rules-add-form'
-                  onSubmit={event => {
-                    event.preventDefault()
-                    addNewSidebarRule()
-                  }}
+              <div className='cx-rules-add-input-row'>
+                <div className='cx-rules-pattern-field'>
+                  <SearchField
+                    aria-label={t('rules.pattern.placeholder')}
+                    placeholder={t('rules.pattern.placeholder')}
+                    maxLength={MAX_DISPLAY_RULE_PATTERN_LENGTH}
+                    value={pattern}
+                    clearable
+                    clearLabel={t('search.clear')}
+                    onChange={next => {
+                      setPattern(next)
+                      setDraftError(undefined)
+                    }}
+                  />
+                </div>
+                <Button
+                  type='submit'
+                  variant='primary'
+                  className='cx-rules-add-btn'
+                  disabled={!sidebarValidation.valid || rules.length >= MAX_DISPLAY_RULES}
                 >
-                  <div className='cx-rules-add-selects'>
-                    <Select
-                      aria-label={t('rules.target.group')}
-                      density='compact'
-                      value={target}
-                      options={targetOptions}
-                      onChange={next => setTarget(next as DisplayRuleTarget)}
-                    />
-                    <Select
-                      aria-label={t('rules.match.contains')}
-                      density='compact'
-                      value={match}
-                      options={matchOptions}
-                      onChange={next => {
-                        setMatch(next as DisplayRuleMatch)
-                        setDraftError(undefined)
-                      }}
-                    />
-                  </div>
-                  <div className='cx-rules-add-input-row'>
-                    <div className='cx-rules-pattern-field'>
-                      <SearchField
-                        aria-label={t('rules.pattern.placeholder')}
-                        placeholder={t('rules.pattern.placeholder')}
-                        maxLength={MAX_DISPLAY_RULE_PATTERN_LENGTH}
-                        value={pattern}
-                        clearable
-                        clearLabel={t('search.clear')}
-                        onChange={next => {
-                          setPattern(next)
-                          setDraftError(undefined)
-                        }}
-                      />
-                    </div>
-                    <Button
-                      type='submit'
-                      variant='primary'
-                      disabled={!sidebarValidation.valid || rules.length >= MAX_DISPLAY_RULES}
-                    >
-                      {t('rules.add')}
-                    </Button>
-                  </div>
-                  {draftError && <Text as='p' tone='danger' role='alert' className='cx-rules-error'>{draftError}</Text>}
-                </form>
-              </Card>
+                  <span className='cx-rules-btn-content'>
+                    <PlusIcon className='cx-rules-btn-icon' />
+                    <span>{t('rules.add')}</span>
+                  </span>
+                </Button>
+              </div>
+              {draftError && <Text as='p' tone='danger' role='alert' className='cx-rules-error'>{draftError}</Text>}
+            </form>
 
-              <div className='cx-rules-list' role='list' aria-label={t('rules.title')}>
-                {rules.length === 0
-                  ? (
-                    <EmptyState
-                      className='cx-rules-empty-state'
-                      title={mode === 'whitelist' ? t('rules.mode.whitelist') : t('rules.mode.blacklist')}
-                      description={t('rules.empty')}
-                    />
-                  )
-                  : rules.map(rule => {
+            {rules.length === 0
+              ? (
+                <div className='cx-rules-empty' data-rules-empty='sidebar'>
+                  <span className='cx-rules-empty-icon-wrap' aria-hidden='true'>
+                    <SidebarFilterTabIcon className='cx-rules-empty-icon' />
+                  </span>
+                  <p className='cx-rules-empty-desc'>{t('rules.empty')}</p>
+                </div>
+              )
+              : (
+                <div className='cx-rules-list-card' role='list' aria-label={t('rules.title')}>
+                  {rules.map(rule => {
                     const ruleCheck = validateDisplayRulePattern(rule.match, rule.pattern)
                     return (
                       <div
@@ -401,7 +574,7 @@ export function DisplayRulesDialog({
                         >
                           <Icon
                             name={rule.enabled ? 'success' : 'host:close'}
-                            className='cx-menu-icon'
+                            className='cx-rules-btn-icon'
                             aria-hidden='true'
                           />
                         </Button>
@@ -428,83 +601,83 @@ export function DisplayRulesDialog({
                           title={t('rules.delete')}
                           onClick={() => removeSidebarRule(rule.id)}
                         >
-                          <Icon name='host:delete' className='cx-menu-icon' aria-hidden='true' />
+                          <Icon name='host:delete' className='cx-rules-btn-icon' aria-hidden='true' />
                         </Button>
                       </div>
                     )
                   })}
-              </div>
-            </>
-          )
-          : (
-            <>
-              <Text as='p' tone='muted' className='cx-rules-error'>{t('rules.folding.desc')}</Text>
-              <Card as='section' className='cx-rules-composer-card'>
-                <form
-                  className='cx-rules-add-form'
-                  onSubmit={event => {
-                    event.preventDefault()
-                    addNewFoldingRule()
+                </div>
+              )}
+          </div>
+        )
+        : (
+          <div className='cx-rules-panel' role='tabpanel' aria-label={t('rules.tab.folding')}>
+            <form
+              className='cx-rules-add-form'
+              onSubmit={event => {
+                event.preventDefault()
+                addNewFoldingRule()
+              }}
+            >
+              <div className='cx-rules-add-selects'>
+                <Select
+                  aria-label={t('rules.folding.field.tool-name')}
+                  value={foldingField}
+                  options={foldingFieldOptions}
+                  onChange={next => setFoldingField(next as TurnFoldingRuleField)}
+                />
+                <Select
+                  aria-label={t('rules.match.contains')}
+                  value={foldingMatch}
+                  options={matchOptions}
+                  onChange={next => {
+                    setFoldingMatch(next as TurnFoldingRuleMatch)
+                    setFoldingError(undefined)
                   }}
+                />
+              </div>
+              <div className='cx-rules-add-input-row'>
+                <div className='cx-rules-pattern-field'>
+                  <SearchField
+                    aria-label={t('rules.folding.pattern.placeholder')}
+                    placeholder={t('rules.folding.pattern.placeholder')}
+                    maxLength={MAX_DISPLAY_RULE_PATTERN_LENGTH}
+                    value={foldingPattern}
+                    clearable
+                    clearLabel={t('search.clear')}
+                    onChange={next => {
+                      setFoldingPattern(next)
+                      setFoldingError(undefined)
+                    }}
+                  />
+                </div>
+                <Button
+                  type='submit'
+                  variant='primary'
+                  className='cx-rules-add-btn'
+                  disabled={!foldingValidation.valid || foldingRules.length >= MAX_TURN_FOLDING_RULES}
                 >
-                  <div className='cx-rules-add-selects'>
-                    <Select
-                      aria-label={t('rules.folding.field.tool-name')}
-                      density='compact'
-                      value={foldingField}
-                      options={foldingFieldOptions}
-                      onChange={next => setFoldingField(next as TurnFoldingRuleField)}
-                    />
-                    <Select
-                      aria-label={t('rules.match.contains')}
-                      density='compact'
-                      value={foldingMatch}
-                      options={matchOptions}
-                      onChange={next => {
-                        setFoldingMatch(next as TurnFoldingRuleMatch)
-                        setFoldingError(undefined)
-                      }}
-                    />
-                  </div>
-                  <div className='cx-rules-add-input-row'>
-                    <div className='cx-rules-pattern-field'>
-                      <SearchField
-                        aria-label={t('rules.folding.pattern.placeholder')}
-                        placeholder={t('rules.folding.pattern.placeholder')}
-                        maxLength={MAX_DISPLAY_RULE_PATTERN_LENGTH}
-                        value={foldingPattern}
-                        clearable
-                        clearLabel={t('search.clear')}
-                        onChange={next => {
-                          setFoldingPattern(next)
-                          setFoldingError(undefined)
-                        }}
-                      />
-                    </div>
-                    <Button
-                      type='submit'
-                      variant='primary'
-                      disabled={!foldingValidation.valid || foldingRules.length >= MAX_TURN_FOLDING_RULES}
-                    >
-                      {t('rules.add')}
-                    </Button>
-                  </div>
-                  {foldingError && (
-                    <Text as='p' tone='danger' role='alert' className='cx-rules-error'>{foldingError}</Text>
-                  )}
-                </form>
-              </Card>
+                  <span className='cx-rules-btn-content'>
+                    <PlusIcon className='cx-rules-btn-icon' />
+                    <span>{t('rules.add')}</span>
+                  </span>
+                </Button>
+              </div>
+              {foldingError && <Text as='p' tone='danger' role='alert' className='cx-rules-error'>{foldingError}</Text>}
+            </form>
 
-              <div className='cx-rules-list' role='list' aria-label={t('rules.tab.folding')}>
-                {foldingRules.length === 0
-                  ? (
-                    <EmptyState
-                      className='cx-rules-empty-state'
-                      title={t('rules.tab.folding')}
-                      description={t('rules.folding.empty')}
-                    />
-                  )
-                  : foldingRules.map(rule => {
+            {foldingRules.length === 0
+              ? (
+                <div className='cx-rules-empty' data-rules-empty='folding'>
+                  <span className='cx-rules-empty-icon-wrap' aria-hidden='true'>
+                    <FoldingTabIcon className='cx-rules-empty-icon' />
+                  </span>
+                  <p className='cx-rules-empty-desc'>{t('rules.folding.empty')}</p>
+                </div>
+              )
+              : (
+                <div className='cx-rules-list-card' role='list' aria-label={t('rules.tab.folding')}>
+                  {foldingRules.map(rule => {
                     const ruleCheck = validateDisplayRulePattern(rule.match, rule.pattern)
                     return (
                       <div
@@ -526,7 +699,7 @@ export function DisplayRulesDialog({
                         >
                           <Icon
                             name={rule.enabled ? 'success' : 'host:close'}
-                            className='cx-menu-icon'
+                            className='cx-rules-btn-icon'
                             aria-hidden='true'
                           />
                         </Button>
@@ -552,15 +725,15 @@ export function DisplayRulesDialog({
                           title={t('rules.delete')}
                           onClick={() => removeFoldingRule(rule.id)}
                         >
-                          <Icon name='host:delete' className='cx-menu-icon' aria-hidden='true' />
+                          <Icon name='host:delete' className='cx-rules-btn-icon' aria-hidden='true' />
                         </Button>
                       </div>
                     )
                   })}
-              </div>
-            </>
-          )}
-      </Stack>
+                </div>
+              )}
+          </div>
+        )}
     </div>
   )
 
@@ -569,7 +742,10 @@ export function DisplayRulesDialog({
       {isFoldingTab
         ? (
           <Button variant='ghost' onClick={() => setFoldingRules(resetTurnFoldingRules())}>
-            {t('rules.folding.reset')}
+            <span className='cx-rules-btn-content'>
+              <Icon name='reset' className='cx-rules-btn-icon' aria-hidden='true' />
+              <span>{t('rules.folding.reset')}</span>
+            </span>
           </Button>
         )
         : rules.length > 0 && onChangeConfig && (
@@ -580,22 +756,33 @@ export function DisplayRulesDialog({
             {t('rules.clear.all')}
           </Button>
         )}
-      <Button variant='secondary' onClick={onClose}>
-        {t('rules.done')}
+      <Button variant='primary' onClick={onClose}>
+        <span className='cx-rules-btn-content'>
+          <CheckIcon className='cx-rules-btn-icon' />
+          <span>{t('rules.done')}</span>
+        </span>
       </Button>
     </>
   )
 
   const dialogTitle = isFoldingTab ? t('rules.tab.folding') : t('rules.title')
   const dialogDesc = isFoldingTab ? t('rules.folding.desc') : t('rules.desc')
+  const titleNode = (
+    <span className='cx-rules-dialog-title'>
+      <span className='cx-rules-dialog-title-icon' aria-hidden='true'>
+        <SlidersIcon className='cx-rules-dialog-title-svg' />
+      </span>
+      <span className='cx-rules-dialog-title-text'>{dialogTitle}</span>
+    </span>
+  )
 
-  const HostDialog = resolveHostDialog()
   if (HostDialog) {
     return (
       <HostDialog
         open={open}
+        tone='neutral'
         width='medium'
-        title={dialogTitle}
+        title={titleNode}
         description={dialogDesc}
         actions={actions}
         onClose={() => onClose()}
@@ -613,10 +800,12 @@ export function DisplayRulesDialog({
       aria-label={dialogTitle}
     >
       <div className='cx-fallback-dialog cx-rules-fallback-dialog'>
-        <h3 className='cx-pane-title'>{dialogTitle}</h3>
-        <Text as='p' tone='muted'>{dialogDesc}</Text>
-        {body}
-        <div className='cx-queued-actions'>{actions}</div>
+        <div className='cx-rules-fallback-header'>
+          <h2 className='cx-rules-fallback-title'>{titleNode}</h2>
+          <p className='cx-rules-fallback-desc'>{dialogDesc}</p>
+        </div>
+        <div className='cx-rules-fallback-body'>{body}</div>
+        <div className='cx-rules-fallback-actions'>{actions}</div>
       </div>
     </div>
   )
