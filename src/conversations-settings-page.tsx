@@ -46,6 +46,7 @@ import {
   type SchemaFormSnapshotV1,
   type SettingsHostUiPrimitives,
 } from './host-schema-form.js'
+import type { SettingsHeaderBridge } from './host-workspace.js'
 import {
   type ConversationsLayeredValues,
   extractStatusDockLayoutPref,
@@ -232,6 +233,10 @@ export type ConversationsSettingsPageProps = {
   readonly t: Copy
   readonly documents?: Context['documents']
   readonly registry?: ConversationsComposerStatusBarService
+  /** True when Host renders page-level top-right headerActions for this settings page. */
+  readonly hasHostHeaderActions?: boolean
+  /** Command bridge wiring the Host top-right header reset action to this settings page. */
+  readonly headerBridge?: SettingsHeaderBridge
   /** Optional override for unit tests; defaults to Host `cordisx/ui` declarative `SchemaForm`. */
   readonly schemaFormComponent?: DeclarativeSchemaFormComponent | null
   /** Optional override for unit tests; defaults to Host `cordisx/ui` primitives. */
@@ -242,6 +247,8 @@ export function ConversationsSettingsPage({
   t,
   documents,
   registry,
+  hasHostHeaderActions,
+  headerBridge,
   schemaFormComponent,
   uiPrimitives,
 }: ConversationsSettingsPageProps) {
@@ -255,6 +262,7 @@ export function ConversationsSettingsPage({
   const layeredRef = useRef(layered)
   layeredRef.current = layered
   const [resettingPlatform, setResettingPlatform] = useState(false)
+  const resettingPlatformRef = useRef(false)
 
   const [layout, setLayout] = useState<ComposerStatusLayoutState>(() => readPersistedStatusLayout())
   const layoutRef = useRef(layout)
@@ -467,6 +475,8 @@ export function ConversationsSettingsPage({
   )
 
   const handleResetPlatformDefaults = useCallback(async () => {
+    if (resettingPlatformRef.current) return
+    resettingPlatformRef.current = true
     setResettingPlatform(true)
     try {
       const updated = await resetAllLayeredConversationsOverrides()
@@ -480,9 +490,19 @@ export function ConversationsSettingsPage({
         }).catch(() => {})
       }
     } finally {
+      resettingPlatformRef.current = false
       setResettingPlatform(false)
     }
   }, [])
+
+  useEffect(() => {
+    if (!headerBridge) return
+    return headerBridge.bind(handleResetPlatformDefaults)
+  }, [headerBridge, handleResetPlatformDefaults])
+
+  useEffect(() => {
+    headerBridge?.setCanReset(showResetPlatformDefaults)
+  }, [headerBridge, showResetPlatformDefaults])
 
   const handleSchemaFormChange = useCallback((snapshot: SchemaFormSnapshotV1) => {
     const next = snapshot.value
@@ -599,6 +619,36 @@ export function ConversationsSettingsPage({
     [t],
   )
 
+  const resetPlatformTooltip = t('settings.layered.reset.platform.tooltip')
+  const resetPlatformAction = !hasHostHeaderActions && showResetPlatformDefaults
+    ? HostButton
+      ? (
+        <HostButton
+          variant='ghost'
+          data-testid='reset-platform-defaults-btn'
+          disabled={resettingPlatform}
+          aria-label={resetPlatformTooltip}
+          title={resetPlatformTooltip}
+          onClick={() => void handleResetPlatformDefaults()}
+        >
+          {t('settings.layered.reset.platform')}
+        </HostButton>
+      )
+      : (
+        <button
+          type='button'
+          className='cx-settings-reset-btn'
+          data-testid='reset-platform-defaults-btn'
+          disabled={resettingPlatform}
+          aria-label={resetPlatformTooltip}
+          title={resetPlatformTooltip}
+          onClick={() => void handleResetPlatformDefaults()}
+        >
+          {t('settings.layered.reset.platform')}
+        </button>
+      )
+    : undefined
+
   return (
     <div
       className='cx-settings-page cxr-settings-column'
@@ -606,34 +656,6 @@ export function ConversationsSettingsPage({
       data-schema-form-mode={schemaMode}
       data-layered-synced={layered.synced ? 'true' : 'false'}
     >
-      {showResetPlatformDefaults && (
-        <div className='cx-settings-layered-bar' data-testid='conversations-layered-bar'>
-          <span className='cx-settings-layered-hint'>{t('settings.layered.personal.hint')}</span>
-          {HostButton
-            ? (
-              <HostButton
-                variant='secondary'
-                data-testid='reset-platform-defaults-btn'
-                disabled={resettingPlatform}
-                onClick={() => void handleResetPlatformDefaults()}
-              >
-                {t('settings.layered.reset.platform')}
-              </HostButton>
-            )
-            : (
-              <button
-                type='button'
-                className='cx-settings-reset-btn'
-                data-testid='reset-platform-defaults-btn'
-                disabled={resettingPlatform}
-                onClick={() => void handleResetPlatformDefaults()}
-              >
-                {t('settings.layered.reset.platform')}
-              </button>
-            )}
-        </div>
-      )}
-
       {DeclarativeSchemaForm
         ? (
           <DeclarativeSchemaForm
@@ -642,6 +664,7 @@ export function ConversationsSettingsPage({
             value={schemaValue}
             locale={locale}
             hideFooter
+            {...(resetPlatformAction ? { renderGroupHeaderActions: { 'dock-defaults': resetPlatformAction } } : {})}
             onChange={handleSchemaFormChange}
           />
         )
@@ -654,6 +677,7 @@ export function ConversationsSettingsPage({
             locked={activeLocked}
             showSessionTimeline={uiPrefs.showSessionTimeline}
             showRightDockHideButton={uiPrefs.showRightDockHideButton}
+            topHeaderAction={resetPlatformAction}
             onToggleDefaultTop={next => {
               if (activeLocked?.defaultTopCollapsed) return
               updateLayout(cur => setDefaultTopBarCollapsed(cur, next), { defaultTopCollapsed: next })

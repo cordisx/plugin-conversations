@@ -1,3 +1,4 @@
+import type { ReactNode } from 'cordisx/react'
 import type { ComposerStatusLayoutState } from './composer-status-layout.js'
 import type { ConversationsLayeredPrefKey } from './layered-user-prefs.js'
 import type { Copy } from './locales.js'
@@ -58,6 +59,7 @@ export function LegacyConversationsSettingsForm({
   locked,
   showSessionTimeline,
   showRightDockHideButton = true,
+  topHeaderAction,
   onToggleDefaultTop,
   onToggleDefaultBottom,
   onSelectGroupMode,
@@ -73,6 +75,7 @@ export function LegacyConversationsSettingsForm({
   readonly locked?: ConversationsSettingsLockedMap
   readonly showSessionTimeline: boolean
   readonly showRightDockHideButton?: boolean
+  readonly topHeaderAction?: ReactNode
   readonly onToggleDefaultTop: (next: boolean) => void
   readonly onToggleDefaultBottom: (next: boolean) => void
   readonly onSelectGroupMode: (mode: GroupMode) => void
@@ -107,6 +110,7 @@ export function LegacyConversationsSettingsForm({
             </h3>
             <p className='cx-settings-section-desc'>{t('settings.dock.defaults.description')}</p>
           </div>
+          {topHeaderAction}
         </header>
 
         <div className='cx-settings-grid'>

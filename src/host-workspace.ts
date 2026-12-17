@@ -48,6 +48,12 @@ export type WebChatHeaderBridge = {
   readonly dispose: () => void
 }
 
+export type SettingsHeaderBridge = {
+  readonly bind: (onResetPlatformDefaults: () => void | Promise<void>) => () => void
+  readonly setCanReset: (canReset: boolean) => void
+  readonly dispose: () => void
+}
+
 const WORKSPACE_COLUMNS_KEY = ['Workspace', 'Columns'].join('')
 
 export function resolveWorkspaceColumns(): HostWorkspaceColumnsComponent | undefined {
@@ -264,6 +270,66 @@ export function createWebChatHeaderBridge(
       handlers = undefined
       canCreate = false
       disposeAllCommands()
+    },
+  }
+}
+
+export function createSettingsHeaderBridge(
+  commands: Pick<CordisXCommands, 'register'> | undefined,
+): SettingsHeaderBridge {
+  let disposed = false
+  let activeToken: symbol | undefined
+  let onReset: (() => void | Promise<void>) | undefined
+  let canReset = false
+  let disposeReset: (() => void) | undefined
+
+  const syncResetCommand = () => {
+    if (disposed || !commands || !onReset || !canReset) {
+      disposeReset?.()
+      disposeReset = undefined
+      return
+    }
+    if (disposeReset !== undefined) return
+    disposeReset = commands.register(
+      {
+        id: 'reset-settings-platform-defaults',
+        title: { key: 'settings.layered.reset.platform', fallback: 'Reset to platform default' },
+        icon: 'host:refresh',
+      },
+      async () => {
+        if (disposed) return
+        await onReset?.()
+      },
+    )
+  }
+
+  return {
+    bind(nextOnReset) {
+      if (disposed || !commands) return () => undefined
+      const token = Symbol('settings-header')
+      activeToken = token
+      onReset = nextOnReset
+      syncResetCommand()
+      return () => {
+        if (activeToken !== token) return
+        activeToken = undefined
+        onReset = undefined
+        disposeReset?.()
+        disposeReset = undefined
+      }
+    },
+    setCanReset(next) {
+      canReset = next
+      syncResetCommand()
+    },
+    dispose() {
+      if (disposed) return
+      disposed = true
+      activeToken = undefined
+      onReset = undefined
+      canReset = false
+      disposeReset?.()
+      disposeReset = undefined
     },
   }
 }

@@ -47,7 +47,12 @@ import {
 } from './conversation-pane-contract.js'
 import { LAZY_SIDE_CONVERSATION_PANE_PROVIDER } from './side-conversation-pane-builtin.js'
 import { HostLoadingState } from './host-loading-state.js'
-import { createWebChatHeaderBridge, type WebChatHeaderBridge } from './host-workspace.js'
+import {
+  createSettingsHeaderBridge,
+  createWebChatHeaderBridge,
+  type SettingsHeaderBridge,
+  type WebChatHeaderBridge,
+} from './host-workspace.js'
 import { getDefaultPluginHydrationTracker } from './plugin-renderer-pending.js'
 import { isGuestReadOnlyPrincipal, readSessionPrincipal } from './session-principal.js'
 import {
@@ -175,6 +180,19 @@ const webChatHeaderActions: readonly CordisXPageHeaderActionV4[] = [
     label: { key: 'more.actions', fallback: 'More actions' },
     icon: 'host:more',
     command: { id: 'toggle-more-menu' },
+  },
+]
+const settingsHeaderActions: readonly CordisXPageHeaderActionV4[] = [
+  {
+    id: 'reset-platform-defaults',
+    label: { key: 'settings.layered.reset.platform', fallback: 'Reset to platform default' },
+    tooltip: {
+      key: 'settings.layered.reset.platform.tooltip',
+      fallback: 'Personal overrides active — click to reset to platform default',
+    },
+    icon: 'host:refresh',
+    presentation: 'text',
+    command: { id: 'reset-settings-platform-defaults' },
   },
 ]
 const Page = lazy(async () => ({ default: (await import('./overview-page.js')).OverviewPage }))
@@ -401,9 +419,15 @@ export function apply(ctx: Context) {
   })
   const commands = readCommandsService(ctx)
   const headerBridge = commands ? createWebChatHeaderBridge(commands) : undefined
-  if (headerBridge) {
+  const settingsHeaderBridge: SettingsHeaderBridge | undefined = commands
+    ? createSettingsHeaderBridge(commands)
+    : undefined
+  if (headerBridge || settingsHeaderBridge) {
     try {
-      ctx.effect?.(() => () => headerBridge.dispose())
+      ctx.effect?.(() => () => {
+        headerBridge?.dispose()
+        settingsHeaderBridge?.dispose()
+      })
     } catch { /* Minimal test contexts may omit lifecycle hooks. */ }
   }
   const makeWebChatPage = (hostedHeaderActions: boolean) =>
@@ -456,22 +480,42 @@ export function apply(ctx: Context) {
     route: { id: 'web-chat' },
     navigationGroup: { id: 'collaboration' },
   })
-  ctx.pages.register(
-    {
-      $schema: CORDISX_PAGE_SCHEMA_V4,
-      schemaVersion: 4,
-      id: 'conversations-settings',
-      title: settingsTitle,
-      description: settingsDescription,
-      icon: 'host:chat',
-      contentInset: 'standard',
-    },
+  const makeSettingsPage = (hostedHeaderActions: boolean) =>
     defineReactPage(mount => (
       <Suspense fallback={<HostLoadingState variant='page' delayed fallback={null} />}>
-        <SettingsPage t={mount.t} documents={ctx.documents} />
+        <SettingsPage
+          t={mount.t}
+          documents={ctx.documents}
+          hasHostHeaderActions={hostedHeaderActions}
+          headerBridge={hostedHeaderActions ? settingsHeaderBridge : undefined}
+        />
       </Suspense>
-    )),
-  )
+    ))
+  const baseSettingsMetadata = {
+    $schema: CORDISX_PAGE_SCHEMA_V4,
+    schemaVersion: 4,
+    id: 'conversations-settings',
+    title: settingsTitle,
+    description: settingsDescription,
+    icon: 'host:chat',
+    contentInset: 'standard',
+  } as const
+  if (settingsHeaderBridge) {
+    try {
+      ctx.pages.register(
+        {
+          ...baseSettingsMetadata,
+          headerActions: settingsHeaderActions,
+        },
+        makeSettingsPage(true),
+      )
+    } catch {
+      settingsHeaderBridge.dispose()
+      ctx.pages.register(baseSettingsMetadata, makeSettingsPage(false))
+    }
+  } else {
+    ctx.pages.register(baseSettingsMetadata, makeSettingsPage(false))
+  }
   ctx.routes.register({
     $schema: CORDISX_ROUTE_SCHEMA_V2,
     schemaVersion: 2,

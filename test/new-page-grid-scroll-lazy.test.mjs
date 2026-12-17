@@ -102,6 +102,22 @@ test('lazy-loading helpers cap initial visible cards at 10, increment by +10, an
 
   assert.equal(formatShowMoreCardsLabel(tZh, 10, 28), '显示更多（已显示 10 / 28）')
   assert.equal(formatShowMoreCardsLabel(tEn, 10, 28), 'Show more (10 / 28)')
+
+  // Strict ICU translator mirroring CordisX Host i18n: returns diagnostic [[conversations:key]] when params are missing.
+  const makeStrictIcuTranslator = base => (key, params) => {
+    const raw = base(key)
+    const placeholders = [...raw.matchAll(/\{([a-zA-Z0-9_]+)\}/gu)].map(match => match[1])
+    if (placeholders.length > 0 && (!params || placeholders.some(name => params[name] === undefined))) {
+      return `[[conversations:${key}]]`
+    }
+    return raw.replace(/\{([a-zA-Z0-9_]+)\}/gu, (_, name) => String(params[name]))
+  }
+  const strictZh = makeStrictIcuTranslator(tZh)
+  const strictEn = makeStrictIcuTranslator(tEn)
+  assert.equal(formatShowMoreCardsLabel(strictZh, 10, 28), '显示更多（已显示 10 / 28）')
+  assert.equal(formatShowMoreCardsLabel(strictEn, 10, 28), 'Show more (10 / 28)')
+  assert.equal(formatEmptySearchInTagLabel(strictZh, '浏览器'), '在「浏览器」中未找到匹配项')
+  assert.equal(formatEmptySearchInTagLabel(strictEn, 'Browser'), 'No matches in "Browser"')
 })
 
 test('ConversationPaneNewPage SSR caps large groups at 10 cards with per-group scroll container and load-more sentinel', () => {

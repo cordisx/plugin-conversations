@@ -1,5 +1,5 @@
 import type { SchemaFormSnapshotV1 } from '@cordisx/protocol/schema-form/v1'
-import type { ComponentType, ReactElement } from 'cordisx/react'
+import type { ComponentType, ReactElement, ReactNode } from 'cordisx/react'
 import * as cordisxUi from 'cordisx/ui'
 import type { ButtonProps, EmptyStateProps, SelectProps, StatusBadgeProps } from 'cordisx/ui'
 
@@ -70,6 +70,7 @@ export interface DeclarativeSchemaFormOptionsV1 {
   readonly resetLabel?: string
   readonly statusMessage?: string
   readonly dirty?: boolean
+  readonly renderGroupHeaderActions?: Readonly<Record<string, ReactNode>>
 }
 
 export type DeclarativeSchemaFormComponent = ((props: DeclarativeSchemaFormOptionsV1) => ReactElement) & {
