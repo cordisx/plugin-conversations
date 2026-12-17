@@ -48,6 +48,7 @@ export type RightPaneDockController = {
   readonly state: ConversationPaneDockState
   readonly visiblePanes: readonly ConversationPaneInstance[]
   readonly activePaneId: string | null
+  readonly focusRequestSeq?: number
   readonly open: boolean
   readonly widthPx: number
   readonly awaitingProviders?: boolean
@@ -58,6 +59,8 @@ export type RightPaneDockController = {
       readonly title?: string
       readonly targetNodeId?: string
       readonly iconStack?: readonly ConversationPaneIconLayer[]
+      readonly dedupeKey?: string
+      readonly reuseExisting?: boolean
       readonly params?: Readonly<Record<string, unknown>>
       readonly scope?: ConversationPaneScope
     },
@@ -105,6 +108,7 @@ export function useRightPaneDock(input: {
   const [narrowCollapsed, setNarrowCollapsed] = useState(input.narrow)
   const narrowCollapsedRef = useRef(narrowCollapsed)
   narrowCollapsedRef.current = narrowCollapsed
+  const [focusRequestSeq, setFocusRequestSeq] = useState(0)
   const [startupGraceActive, setStartupGraceActive] = useState(() => graceMs > 0)
 
   const prevStorageKeyRef = useRef(storageKey)
@@ -214,6 +218,8 @@ export function useRightPaneDock(input: {
         readonly title?: string
         readonly targetNodeId?: string
         readonly iconStack?: readonly ConversationPaneIconLayer[]
+        readonly dedupeKey?: string
+        readonly reuseExisting?: boolean
         readonly params?: Readonly<Record<string, unknown>>
         readonly scope?: ConversationPaneScope
       },
@@ -222,6 +228,7 @@ export function useRightPaneDock(input: {
       if (!provider) return undefined
       setNarrowCollapsed(false)
       let created: ConversationPaneInstance | undefined
+      let reused = false
       const convId = activeConversationIdRef.current
       updateAndPersist(current => {
         const result = openPaneTab(current, {
@@ -230,18 +237,20 @@ export function useRightPaneDock(input: {
           ...options,
         })
         created = result.pane
+        reused = result.reused
         return result.state
       })
       if (created) {
+        setFocusRequestSeq(seq => seq + 1)
         emitPaneObservabilityEvent({
           conversationId: convId,
           paneId: created.paneId,
           paneType: created.type,
           ...(created.targetNodeId ? { targetNodeId: created.targetNodeId } : {}),
           action: 'pane.open',
-          summary: `Opened right pane: ${created.title}`,
+          summary: reused ? `Focused existing right pane: ${created.title}` : `Opened right pane: ${created.title}`,
           ...(readPaneUrl(created) ? { url: readPaneUrl(created) } : {}),
-          metadata: { scope: created.scope, title: created.title },
+          metadata: { scope: created.scope, title: created.title, reused },
         })
       }
       return created
@@ -259,6 +268,7 @@ export function useRightPaneDock(input: {
         return selectPaneTab(current, paneId, convId)
       })
       if (selected) {
+        setFocusRequestSeq(seq => seq + 1)
         emitPaneObservabilityEvent({
           conversationId: convId,
           paneId: selected.paneId,
@@ -476,6 +486,7 @@ export function useRightPaneDock(input: {
     state,
     visiblePanes,
     activePaneId,
+    focusRequestSeq,
     open,
     widthPx: state.widthPx,
     awaitingProviders,

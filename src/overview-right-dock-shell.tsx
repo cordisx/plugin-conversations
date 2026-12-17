@@ -192,6 +192,7 @@ export function OverviewRightDockShell({
     return window.innerWidth <= RIGHT_DOCK_MOBILE_BREAKPOINT_PX
   })
   const prevVisibleCountRef = useRef(dock.visiblePanes.length)
+  const prevFocusRequestSeqRef = useRef(dock.focusRequestSeq ?? 0)
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
@@ -219,11 +220,15 @@ export function OverviewRightDockShell({
   }, [dock.open, fullscreen])
 
   useEffect(() => {
-    if (fullscreen && dock.visiblePanes.length > prevVisibleCountRef.current) {
+    const nextSeq = dock.focusRequestSeq ?? 0
+    if (
+      fullscreen && (dock.visiblePanes.length > prevVisibleCountRef.current || nextSeq > prevFocusRequestSeqRef.current)
+    ) {
       setFullscreenMainActive(false)
     }
     prevVisibleCountRef.current = dock.visiblePanes.length
-  }, [dock.visiblePanes.length, fullscreen])
+    prevFocusRequestSeqRef.current = nextSeq
+  }, [dock.visiblePanes.length, dock.focusRequestSeq, fullscreen])
 
   const effectiveMobile = narrow || mobileViewport
   const isFullscreen = fullscreen && dock.open && !effectiveMobile

@@ -70,6 +70,76 @@ const CONTEXT_MENU_ESTIMATED_HEIGHT = 208
 const CONTEXT_SUBMENU_ESTIMATED_WIDTH = 188
 const SCROLL_STEP_PX = 180
 
+type ScrollStripLike = {
+  readonly scrollLeft: number
+  readonly clientWidth?: number
+  readonly scrollWidth?: number
+  readonly getBoundingClientRect?: () => { readonly left: number; readonly right: number; readonly width: number }
+  readonly scrollTo?: (options: ScrollToOptions) => void
+}
+
+type ScrollTabLike = {
+  readonly offsetLeft?: number
+  readonly offsetWidth?: number
+  readonly getBoundingClientRect?: () => { readonly left: number; readonly right: number; readonly width: number }
+  readonly scrollIntoView?: (arg?: boolean | ScrollIntoViewOptions) => void
+}
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  try {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Scroll an active right-dock tab into the visible bounds of its horizontal tab strip
+ * whenever it is partially or completely outside the strip viewport.
+ */
+export function scrollPaneTabIntoView(
+  stripEl: ScrollStripLike,
+  tabEl: ScrollTabLike,
+  options?: { readonly reducedMotion?: boolean },
+): boolean {
+  const stripRect = typeof stripEl.getBoundingClientRect === 'function' ? stripEl.getBoundingClientRect() : undefined
+  const tabRect = typeof tabEl.getBoundingClientRect === 'function' ? tabEl.getBoundingClientRect() : undefined
+  const hasMeasuredRects = Boolean(stripRect && tabRect && stripRect.width > 0 && tabRect.width > 0)
+  if (hasMeasuredRects && stripRect && tabRect) {
+    const fullyVisible = tabRect.left >= stripRect.left - 1 && tabRect.right <= stripRect.right + 1
+    if (fullyVisible) return false
+  }
+
+  const behavior: ScrollBehavior = (options?.reducedMotion ?? prefersReducedMotion()) ? 'auto' : 'smooth'
+  if (typeof tabEl.scrollIntoView === 'function') {
+    try {
+      tabEl.scrollIntoView({ behavior, block: 'nearest', inline: 'nearest' })
+    } catch {
+      tabEl.scrollIntoView()
+    }
+    return true
+  }
+
+  if (hasMeasuredRects && stripRect && tabRect) {
+    const deltaLeft = tabRect.left < stripRect.left
+      ? tabRect.left - stripRect.left
+      : tabRect.right > stripRect.right
+      ? tabRect.right - stripRect.right
+      : 0
+    if (deltaLeft !== 0) {
+      const targetLeft = Math.max(0, stripEl.scrollLeft + deltaLeft)
+      if (typeof stripEl.scrollTo === 'function') {
+        stripEl.scrollTo({ left: targetLeft, behavior })
+      } else {
+        ;(stripEl as { scrollLeft: number }).scrollLeft = targetLeft
+      }
+      return true
+    }
+  }
+  return false
+}
+
 export function ConversationPaneTabBar({
   t,
   controller,
@@ -137,24 +207,26 @@ export function ConversationPaneTabBar({
     }
   }, [measureOverflow, controller.visiblePanes.length, controller.widthPx])
 
-  // Auto-scroll active tab into view whenever selection changes.
+  // Auto-scroll active tab into view whenever selection changes or an existing tab is re-activated.
   useEffect(() => {
     const el = stripRef.current
-    if (!el || !controller.activePaneId) return
+    if (!el || !controller.activePaneId || newPageActive) return
     const escapedId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
       ? CSS.escape(controller.activePaneId)
       : controller.activePaneId.replace(/["\\]/gu, '\\$&')
     const activeTab = el.querySelector<HTMLElement>(`[data-pane-id="${escapedId}"]`)
-    if (activeTab && typeof activeTab.scrollIntoView === 'function') {
-      try {
-        activeTab.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' })
-      } catch {
-        activeTab.scrollIntoView()
-      }
+    if (activeTab) {
+      scrollPaneTabIntoView(el, activeTab)
     }
     const timer = setTimeout(measureOverflow, 180)
     return () => clearTimeout(timer)
-  }, [controller.activePaneId, controller.visiblePanes.length, measureOverflow])
+  }, [
+    controller.activePaneId,
+    controller.focusRequestSeq,
+    controller.visiblePanes.length,
+    newPageActive,
+    measureOverflow,
+  ])
 
   useEffect(() => {
     if (!renamingPaneId) return

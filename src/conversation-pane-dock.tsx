@@ -148,7 +148,16 @@ export function ConversationPaneDock({
   })
   const dockRef = useRef<HTMLElement>(null)
   const dragOriginRef = useRef<{ readonly startX: number; readonly startWidth: number } | null>(null)
+  const prevFocusRequestSeqRef = useRef(controller.focusRequestSeq ?? 0)
   const locale = resolveLocaleFromCopy(t)
+
+  useEffect(() => {
+    const nextSeq = controller.focusRequestSeq ?? 0
+    if (nextSeq > prevFocusRequestSeqRef.current) {
+      setLauncherRequested(false)
+    }
+    prevFocusRequestSeqRef.current = nextSeq
+  }, [controller.focusRequestSeq])
 
   useEffect(() => {
     if (controller.open && !hasOpenedOnce) setHasOpenedOnce(true)
@@ -400,6 +409,8 @@ export function ConversationPaneDock({
     onExitFullscreenMain?.()
     controller.openProvider(target.paneType, {
       title: target.paneTitle ?? target.title,
+      ...(target.dedupeKey ? { dedupeKey: target.dedupeKey } : {}),
+      ...(target.reuseExisting !== undefined ? { reuseExisting: target.reuseExisting } : {}),
       params: target.params,
     })
   }

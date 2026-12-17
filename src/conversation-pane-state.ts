@@ -188,6 +188,7 @@ function arePanesEqual(a: ConversationPaneInstance, b: ConversationPaneInstance)
     || a.scope !== b.scope
     || a.conversationId !== b.conversationId
     || a.targetNodeId !== b.targetNodeId
+    || a.dedupeKey !== b.dedupeKey
   ) {
     return false
   }
@@ -199,10 +200,73 @@ function arePanesEqual(a: ConversationPaneInstance, b: ConversationPaneInstance)
   }
 }
 
+const SINGLETON_PANE_VIEWS = new Set(['manage', 'history', 'settings', 'profiles', 'accounts'])
+
+function normalizeDedupeKey(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  return trimmed ? trimmed.slice(0, 128) : undefined
+}
+
+function canonicalizeComparableValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalizeComparableValue)
+  if (!value || typeof value !== 'object') return value
+  const record = value as Record<string, unknown>
+  const out: Record<string, unknown> = {}
+  for (const k of Object.keys(record).sort()) {
+    out[k] = canonicalizeComparableValue(record[k])
+  }
+  return out
+}
+
+function areComparableParamsEqual(
+  a: Readonly<Record<string, unknown>>,
+  b: Readonly<Record<string, unknown>>,
+): boolean {
+  try {
+    return JSON.stringify(canonicalizeComparableValue(a)) === JSON.stringify(canonicalizeComparableValue(b))
+  } catch {
+    return false
+  }
+}
+
+export function resolvePaneDedupeKey(input: {
+  readonly type: string
+  readonly dedupeKey?: string
+  readonly provider?: Pick<ConversationPaneProvider, 'resolveDedupeKey'>
+  readonly params?: Readonly<Record<string, unknown>>
+  readonly targetNodeId?: string
+}): string | undefined {
+  const explicit = normalizeDedupeKey(input.dedupeKey)
+  if (explicit) return explicit
+  if (typeof input.provider?.resolveDedupeKey === 'function') {
+    try {
+      const resolved = normalizeDedupeKey(
+        input.provider.resolveDedupeKey({
+          type: input.type,
+          params: input.params,
+          targetNodeId: input.targetNodeId,
+        }),
+      )
+      if (resolved) return resolved
+    } catch { /* Isolate provider dedupe resolver errors. */ }
+  }
+  const paramKey = normalizeDedupeKey(input.params?.dedupeKey)
+  if (paramKey) return paramKey
+  const rawView = typeof input.params?.view === 'string' ? input.params.view.trim().toLowerCase() : ''
+  if (rawView && SINGLETON_PANE_VIEWS.has(rawView)) {
+    return `${input.type}:${rawView}`
+  }
+  return undefined
+}
+
 export function openPaneTab(
   state: ConversationPaneDockState,
   input: {
-    readonly provider: Pick<ConversationPaneProvider, 'type' | 'title' | 'defaultParams' | 'defaultScope'>
+    readonly provider: Pick<
+      ConversationPaneProvider,
+      'type' | 'title' | 'defaultParams' | 'defaultScope' | 'singleton' | 'resolveDedupeKey'
+    >
     readonly activeConversationId: string | null
     readonly paneId?: string
     readonly title?: string
@@ -210,13 +274,20 @@ export function openPaneTab(
     readonly iconStack?: readonly ConversationPaneIconLayer[]
     readonly params?: Readonly<Record<string, unknown>>
     readonly scope?: ConversationPaneScope
+    readonly dedupeKey?: string
+    readonly reuseExisting?: boolean
     readonly now?: number
   },
-): { readonly state: ConversationPaneDockState; readonly pane: ConversationPaneInstance } {
+): {
+  readonly state: ConversationPaneDockState
+  readonly pane: ConversationPaneInstance
+  readonly reused: boolean
+} {
   const now = input.now ?? Date.now()
+  const explicitPaneId = input.paneId?.trim() || undefined
   const scope: ConversationPaneScope = input.scope ?? input.provider.defaultScope ?? 'conversation'
-  const paneId = input.paneId?.trim() || makePaneId()
-  const title = (input.title?.trim() || input.provider.title).slice(0, 120)
+  const explicitTitle = input.title?.trim() ? input.title.trim().slice(0, 120) : undefined
+  const title = explicitTitle || input.provider.title.slice(0, 120)
   const targetNodeId = typeof input.targetNodeId === 'string' && input.targetNodeId.trim()
     ? input.targetNodeId.trim().slice(0, 128)
     : undefined
@@ -225,19 +296,106 @@ export function openPaneTab(
     ...(input.provider.defaultParams ?? {}),
     ...(input.params ?? {}),
   })
+  const effectiveDedupeKey = resolvePaneDedupeKey({
+    type: input.provider.type,
+    dedupeKey: input.dedupeKey,
+    provider: input.provider,
+    params,
+    targetNodeId,
+  })
+  const visible = getVisiblePanesForConversation(state.panes, input.activeConversationId)
+  let existingMatch: ConversationPaneInstance | undefined
+  if (explicitPaneId) {
+    existingMatch = visible.find(pane => pane.paneId === explicitPaneId)
+  } else if (effectiveDedupeKey) {
+    existingMatch = visible.find(pane => {
+      if (pane.type !== input.provider.type) return false
+      const existingKey = pane.dedupeKey
+        ?? resolvePaneDedupeKey({
+          type: pane.type,
+          provider: input.provider,
+          params: pane.params,
+          targetNodeId: pane.targetNodeId,
+        })
+      return existingKey === effectiveDedupeKey
+    })
+  } else if (input.provider.singleton) {
+    existingMatch = visible.find(pane => pane.type === input.provider.type)
+  } else if (input.reuseExisting) {
+    existingMatch = visible.find(
+      pane =>
+        pane.type === input.provider.type
+        && (pane.targetNodeId ?? undefined) === targetNodeId
+        && areComparableParamsEqual(pane.params, params),
+    )
+  }
+
+  const bucketKey = toConversationBucketKey(input.activeConversationId)
+  if (existingMatch) {
+    const nextScope = input.scope ?? existingMatch.scope
+    const nextConversationId = nextScope === 'global'
+      ? null
+      : existingMatch.scope === 'global'
+      ? input.activeConversationId
+      : existingMatch.conversationId
+    const nextParams = input.params && Object.keys(input.params).length > 0
+      ? mergePaneParams(existingMatch.params, params)
+      : existingMatch.params
+    const nextDedupeKey = effectiveDedupeKey ?? existingMatch.dedupeKey
+    const reusedPane: ConversationPaneInstance = {
+      paneId: existingMatch.paneId,
+      type: existingMatch.type,
+      title: explicitTitle ?? existingMatch.title,
+      scope: nextScope,
+      conversationId: nextConversationId,
+      params: nextParams,
+      ...(targetNodeId ?? existingMatch.targetNodeId
+        ? { targetNodeId: targetNodeId ?? existingMatch.targetNodeId }
+        : {}),
+      ...(iconStack ?? existingMatch.iconStack
+        ? { iconStack: iconStack ?? existingMatch.iconStack }
+        : {}),
+      ...(nextDedupeKey ? { dedupeKey: nextDedupeKey } : {}),
+      ...(typeof existingMatch.createdAt === 'number' ? { createdAt: existingMatch.createdAt } : {}),
+    }
+    const nextPanes = arePanesEqual(existingMatch, reusedPane)
+      ? state.panes
+      : state.panes.map(pane => (pane.paneId === existingMatch.paneId ? reusedPane : pane))
+    const intermediate: ConversationPaneDockState = {
+      ...state,
+      open: true,
+      panes: nextPanes,
+      openByConversation: {
+        ...(state.openByConversation ?? {}),
+        [bucketKey]: true,
+      },
+      lastTouchedAtByConversation: withTouchedConversation(state, bucketKey, now),
+    }
+    const withActive: ConversationPaneDockState = {
+      ...intermediate,
+      ...recordActiveSelection(intermediate, reusedPane.paneId, input.activeConversationId),
+    }
+    return {
+      pane: reusedPane,
+      reused: true,
+      state: pruneConversationsByLru(withActive, RIGHT_DOCK_MAX_CONVERSATIONS, input.activeConversationId),
+    }
+  }
+
+  const paneId = explicitPaneId || makePaneId()
   const pane: ConversationPaneInstance = {
     paneId,
     type: input.provider.type,
     title,
     ...(targetNodeId ? { targetNodeId } : {}),
     ...(iconStack ? { iconStack } : {}),
+    ...(effectiveDedupeKey ? { dedupeKey: effectiveDedupeKey } : {}),
     params,
     scope,
     conversationId: scope === 'global' ? null : input.activeConversationId,
     createdAt: now,
   }
   const boundedPanes = enforcePerBucketPaneLimits([...state.panes, pane])
-  const bucketKey = toConversationBucketKey(input.activeConversationId)
   const intermediate: ConversationPaneDockState = {
     ...state,
     open: true,
@@ -254,6 +412,7 @@ export function openPaneTab(
   }
   return {
     pane,
+    reused: false,
     state: pruneConversationsByLru(withActive, RIGHT_DOCK_MAX_CONVERSATIONS, input.activeConversationId),
   }
 }
@@ -320,6 +479,7 @@ export function updatePaneTab(
       params: nextParams,
       ...(nextTargetNodeId ? { targetNodeId: nextTargetNodeId } : {}),
       ...(nextIconStack ? { iconStack: nextIconStack } : {}),
+      ...(pane.dedupeKey ? { dedupeKey: pane.dedupeKey } : {}),
       ...(typeof pane.createdAt === 'number' ? { createdAt: pane.createdAt } : {}),
     }
     if (arePanesEqual(pane, nextPane)) return pane

@@ -418,6 +418,93 @@ test('Headless Chrome 2x E2E: inherited side chat + live composer, 12+ tabs over
     const afterCloseSnap = await evalJson(`window.__CORDISX_PANE_COMMAND_BUS_V1__.getSnapshot()`)
     assert.equal(afterCloseSnap.panes.some(p => p.paneId === aiResult.paneId), false)
 
+    // 9. Singleton management tab reuse ("设备与账号管理") + auto-scroll into view when off-screen
+    const manageReuseResult = await evalJson(`(async () => {
+      const bus = window.__CORDISX_PANE_COMMAND_BUS_V1__
+      const first = bus.dispatch({
+        commandId: 'manage-open-1',
+        action: 'open',
+        type: 'browser-cdp',
+        title: '设备与账号管理',
+        params: { view: 'manage', supportsDetachHide: false },
+      })
+      for (let i = 0; i < 8; i += 1) {
+        bus.dispatch({
+          commandId: 'filler-tab-' + i,
+          action: 'open',
+          type: 'browser-cdp',
+          title: 'Browser Tab ' + i,
+          params: { profileId: 'p1', createNewTarget: true, index: i },
+        })
+      }
+      await new Promise(resolve => setTimeout(resolve, 180))
+      const strip = document.querySelector('.cx-right-dock-tabs')
+      strip.scrollLeft = strip.scrollWidth
+      await new Promise(resolve => setTimeout(resolve, 80))
+      const countBefore = bus.getSnapshot().panes.length
+      const manageTabBefore = strip.querySelector('[data-pane-id="' + first.paneId + '"]')
+      const stripRectBefore = strip.getBoundingClientRect()
+      const tabRectBefore = manageTabBefore.getBoundingClientRect()
+      const wasOffscreenBefore = tabRectBefore.left < stripRectBefore.left - 1 || tabRectBefore.right > stripRectBefore.right + 1
+
+      const waitUntilTabInView = async (paneId, timeoutMs = 1200) => {
+        const deadline = Date.now() + timeoutMs
+        while (Date.now() < deadline) {
+          const sRect = strip.getBoundingClientRect()
+          const tEl = strip.querySelector('[data-pane-id="' + paneId + '"]')
+          if (tEl) {
+            const tRect = tEl.getBoundingClientRect()
+            if (tRect.left >= sRect.left - 2 && tRect.right <= sRect.right + 2) return true
+          }
+          await new Promise(resolve => setTimeout(resolve, 40))
+        }
+        return false
+      }
+
+      // Re-open 设备与账号管理 while scrolled far right -> must reuse tab & scroll it into view
+      const second = bus.dispatch({
+        commandId: 'manage-open-2',
+        action: 'open',
+        type: 'browser-cdp',
+        title: '设备与账号管理',
+        params: { view: 'manage', supportsDetachHide: false },
+      })
+      const inViewAfter = await waitUntilTabInView(first.paneId)
+      const snapAfter = bus.getSnapshot()
+
+      // Manually scroll away while manage tab is ALREADY active, then re-open -> focusRequestSeq must scroll it back!
+      strip.scrollLeft = strip.scrollWidth
+      await new Promise(resolve => setTimeout(resolve, 80))
+      const third = bus.dispatch({
+        commandId: 'manage-open-3',
+        action: 'open',
+        type: 'browser-cdp',
+        title: '设备与账号管理',
+        dedupeKey: 'browser-cdp:manage',
+        params: { view: 'manage', supportsDetachHide: false },
+      })
+      const inViewAfterReselect = await waitUntilTabInView(first.paneId)
+
+      return {
+        firstPaneId: first.paneId,
+        secondPaneId: second.paneId,
+        thirdPaneId: third.paneId,
+        countBefore,
+        countAfter: snapAfter.panes.length,
+        activePaneId: snapAfter.activePaneId,
+        wasOffscreenBefore,
+        inViewAfter,
+        inViewAfterReselect,
+      }
+    })()`)
+    assert.equal(manageReuseResult.secondPaneId, manageReuseResult.firstPaneId)
+    assert.equal(manageReuseResult.thirdPaneId, manageReuseResult.firstPaneId)
+    assert.equal(manageReuseResult.countAfter, manageReuseResult.countBefore)
+    assert.equal(manageReuseResult.activePaneId, manageReuseResult.firstPaneId)
+    assert.equal(manageReuseResult.wasOffscreenBefore, true)
+    assert.equal(manageReuseResult.inViewAfter, true)
+    assert.equal(manageReuseResult.inViewAfterReselect, true)
+
     ws.close()
   } finally {
     chrome.kill('SIGKILL')

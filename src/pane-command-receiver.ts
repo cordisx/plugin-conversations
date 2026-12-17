@@ -21,6 +21,8 @@ export type PaneControlCommand = {
   readonly type?: string
   readonly title?: string
   readonly targetNodeId?: string
+  readonly dedupeKey?: string
+  readonly reuseExisting?: boolean
   readonly params?: Readonly<Record<string, unknown>>
   readonly scope?: ConversationPaneScope
 }
@@ -102,6 +104,8 @@ export function normalizePaneControlCommand(raw: unknown): PaneControlCommand | 
   const type = readTrimmedString(obj.type, 80)
   const title = readTrimmedString(obj.title, 120)
   const targetNodeId = readTrimmedString(obj.targetNodeId, 128)
+  const dedupeKey = readTrimmedString(obj.dedupeKey, 128)
+  const reuseExisting = typeof obj.reuseExisting === 'boolean' ? obj.reuseExisting : undefined
   const scope: ConversationPaneScope | undefined = obj.scope === 'global'
     ? 'global'
     : obj.scope === 'conversation'
@@ -128,6 +132,8 @@ export function normalizePaneControlCommand(raw: unknown): PaneControlCommand | 
     ...(type ? { type } : {}),
     ...(title ? { title } : {}),
     ...(targetNodeId ? { targetNodeId } : {}),
+    ...(dedupeKey ? { dedupeKey } : {}),
+    ...(reuseExisting !== undefined ? { reuseExisting } : {}),
     ...(params ? { params } : {}),
     ...(scope ? { scope } : {}),
   }
@@ -174,6 +180,8 @@ export type PaneCommandExecutionTarget = {
       readonly paneId?: string
       readonly title?: string
       readonly targetNodeId?: string
+      readonly dedupeKey?: string
+      readonly reuseExisting?: boolean
       readonly params?: Readonly<Record<string, unknown>>
       readonly scope?: ConversationPaneScope
     },
@@ -262,6 +270,8 @@ export function executePaneControlCommand(
       ...(command.paneId ? { paneId: command.paneId } : {}),
       ...(command.title ? { title: command.title } : {}),
       ...(command.targetNodeId ? { targetNodeId: command.targetNodeId } : {}),
+      ...(command.dedupeKey ? { dedupeKey: command.dedupeKey } : {}),
+      ...(command.reuseExisting !== undefined ? { reuseExisting: command.reuseExisting } : {}),
       ...(command.params ? { params: command.params } : {}),
       ...(command.scope ? { scope: command.scope } : {}),
     })
