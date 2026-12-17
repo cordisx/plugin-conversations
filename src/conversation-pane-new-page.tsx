@@ -1,5 +1,5 @@
 import type { CordisXSessionSummary } from 'cordisx/contracts'
-import { type ComponentProps, useCallback, useEffect, useMemo, useState } from 'cordisx/react'
+import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import { SearchField } from 'cordisx/ui'
 import { channelTaskStatusLabel, formatChannelTaskSenderChip } from './channel-task.js'
 import type {
@@ -16,9 +16,12 @@ import {
 import {
   BROWSER_CDP_TYPE,
   buildProviderPluginSection,
+  computeNextVisibleCardCount,
   CONVERSATION_GROUP_ID,
   filterNewPageSections,
+  formatShowMoreCardsLabel,
   type GroupLayoutPrefs,
+  INITIAL_VISIBLE_CARDS,
   isSafeImageSrc,
   isSafeInternalNavigatePath,
   LINKED_TASKS_GROUP_ID,
@@ -29,6 +32,7 @@ import {
   type NewPageSubgroup,
   normalizeDirectUrlInput,
   readGroupPrefs,
+  resolveVisibleCardCount,
   SIDE_CONVERSATION_TYPE,
   writeGroupPrefs,
 } from './conversation-pane-new-page-model.js'
@@ -141,6 +145,105 @@ function renderNewPageCard(card: NewPageCard) {
         </span>
       )}
     </button>
+  )
+}
+
+type LazyCardGridProps = {
+  readonly groupKey: string
+  readonly cards: readonly NewPageCard[]
+  readonly queryKey: string
+  readonly t: Copy
+}
+
+function LazyCardGrid({ groupKey, cards, queryKey, t }: LazyCardGridProps) {
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_CARDS)
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const sentinelRef = useRef<HTMLDivElement | null>(null)
+  const lastAutoLoadCountRef = useRef<number>(0)
+
+  useEffect(() => {
+    setVisibleCount(INITIAL_VISIBLE_CARDS)
+    lastAutoLoadCountRef.current = 0
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0
+    }
+  }, [queryKey])
+
+  const shownCount = resolveVisibleCardCount(cards.length, visibleCount)
+  const hasMore = shownCount < cards.length
+  const visibleCards = hasMore ? cards.slice(0, shownCount) : cards
+
+  useEffect(() => {
+    lastAutoLoadCountRef.current = 0
+  }, [shownCount])
+
+  const loadMore = useCallback(() => {
+    setVisibleCount(prev => computeNextVisibleCardCount(cards.length, prev))
+  }, [cards.length])
+
+  const triggerAutoLoad = useCallback(() => {
+    if (lastAutoLoadCountRef.current === shownCount) return
+    lastAutoLoadCountRef.current = shownCount
+    setVisibleCount(prev => computeNextVisibleCardCount(cards.length, prev))
+  }, [cards.length, shownCount])
+
+  useEffect(() => {
+    if (!hasMore) return
+    const root = scrollRef.current
+    const sentinel = sentinelRef.current
+    if (!root || !sentinel || typeof IntersectionObserver !== 'function') return
+
+    const observer = new IntersectionObserver(
+      entries => {
+        if (!entries.some(entry => entry.isIntersecting)) return
+        // Avoid auto-expanding on initial mount before the user scrolls when real layout is active.
+        if (root.clientHeight > 0 && root.scrollTop <= 0) return
+        triggerAutoLoad()
+      },
+      { root, rootMargin: '80px', threshold: 0 },
+    )
+    observer.observe(sentinel)
+    return () => observer.disconnect()
+  }, [hasMore, triggerAutoLoad, queryKey, shownCount])
+
+  const handleScroll = useCallback(() => {
+    if (!hasMore) return
+    const root = scrollRef.current
+    if (!root || root.scrollTop <= 0) return
+    if (root.scrollTop + root.clientHeight >= root.scrollHeight - 80) {
+      triggerAutoLoad()
+    }
+  }, [hasMore, triggerAutoLoad])
+
+  return (
+    <div
+      ref={scrollRef}
+      className='cx-right-dock-card-grid-scroll'
+      data-card-grid-scroll={groupKey}
+      data-visible-count={shownCount}
+      data-total-count={cards.length}
+      onScroll={handleScroll}
+    >
+      <div className='cx-right-dock-target-grid'>
+        {visibleCards.map(renderNewPageCard)}
+      </div>
+      {hasMore && (
+        <div
+          ref={sentinelRef}
+          className='cx-right-dock-lazy-footer'
+          data-lazy-sentinel={groupKey}
+        >
+          <button
+            type='button'
+            className='cx-right-dock-lazy-more-btn'
+            data-lazy-load-more={groupKey}
+            onClick={loadMore}
+          >
+            {formatShowMoreCardsLabel(t, shownCount, cards.length)}
+          </button>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -445,9 +548,12 @@ export function ConversationPaneNewPage({
               )}
             </button>
             {!sgCollapsed && (
-              <div className='cx-right-dock-target-grid'>
-                {sg.cards.map(renderNewPageCard)}
-              </div>
+              <LazyCardGrid
+                groupKey={sg.storageKey}
+                cards={sg.cards}
+                queryKey={normalizedQuery}
+                t={t}
+              />
             )}
           </div>
         )
@@ -588,9 +694,12 @@ export function ConversationPaneNewPage({
                     {!isCollapsed && (
                       <div className='cx-right-dock-target-group-body'>
                         {section.cards.length > 0 && (
-                          <div className='cx-right-dock-target-grid'>
-                            {section.cards.map(renderNewPageCard)}
-                          </div>
+                          <LazyCardGrid
+                            groupKey={section.id}
+                            cards={section.cards}
+                            queryKey={normalizedQuery}
+                            t={t}
+                          />
                         )}
                         {section.subgroups.length > 0 && renderSubgroups(section.subgroups)}
                         {section.deviceGroups.length > 0 && (
@@ -631,9 +740,12 @@ export function ConversationPaneNewPage({
                                   {!deviceCollapsed && (
                                     <div className='cx-right-dock-target-group-body'>
                                       {deviceGroup.cards.length > 0 && (
-                                        <div className='cx-right-dock-target-grid'>
-                                          {deviceGroup.cards.map(renderNewPageCard)}
-                                        </div>
+                                        <LazyCardGrid
+                                          groupKey={deviceGroup.storageKey}
+                                          cards={deviceGroup.cards}
+                                          queryKey={normalizedQuery}
+                                          t={t}
+                                        />
                                       )}
                                       {deviceGroup.subgroups.length > 0 && renderSubgroups(deviceGroup.subgroups)}
                                     </div>

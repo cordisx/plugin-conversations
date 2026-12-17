@@ -857,8 +857,8 @@ test('Headless Chrome 2x E2E: unified side-by-side real ChatPane, open-in-right-
     )
     assert.deepEqual(newPage.groups[1].actionKinds, ['create', 'manage-devices'])
     assert.deepEqual(newPage.groups[2].actionKinds, ['create', 'manage-devices'])
-    assert.equal(newPage.thumbWidth, 84)
-    assert.equal(newPage.thumbHeight, 54)
+    assert.equal(newPage.thumbWidth, 64)
+    assert.equal(newPage.thumbHeight, 42)
     assert.equal(newPage.avatarCount, 2)
 
     await saveShot('desktop-visual-new-page-light.png')
