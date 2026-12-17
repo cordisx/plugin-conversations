@@ -176,16 +176,55 @@
 
 .cx-list-search-panel {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   padding: 6px var(--cx-column-inset, 12px);
   border-bottom: 1px solid
     color-mix(in srgb, var(--cx-border, currentColor) 35%, transparent);
   flex-shrink: 0;
 }
 
+.cx-list-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+}
+
 .cx-list-search-field {
   flex: 1;
   min-width: 0;
+}
+
+.cx-list-filter-toggle-btn {
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  min-height: 30px;
+}
+
+.cx-list-filter-toggle-btn[data-filter-active="true"]::after {
+  display: none;
+}
+
+.cx-list-filter-count {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-end: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--cx-primary, var(--cx-accent, currentColor));
+  color: var(--cx-surface, #fff);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1;
+  pointer-events: none;
+  box-sizing: border-box;
 }
 
 .cx-list-active-filter {

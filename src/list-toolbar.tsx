@@ -2,7 +2,9 @@ import { type RefObject, useEffect, useRef, useState } from 'cordisx/react'
 import { Icon, SearchField } from 'cordisx/ui'
 import type { Copy } from './locales.js'
 import type { GroupMode } from './organization.js'
+import { SidebarActiveFilterChips, SidebarFilterIcon, SidebarFilterTray } from './sidebar-filter-tray.js'
 import { GROUP_MODES, type MoreMenuAnchor, SidebarMoreMenu } from './sidebar-more-menu.js'
+import type { UseSidebarFiltersResult } from './use-sidebar-filters.js'
 import './list-toolbar.css'
 
 export { GROUP_MODES }
@@ -29,6 +31,9 @@ type Props = {
   readonly onCollapseAllSections?: () => void
   readonly onOpenDisplayRules?: () => void
   readonly onRefreshList?: () => void
+  readonly sidebarFilters?: UseSidebarFiltersResult
+  readonly filterTrayOpen?: boolean
+  readonly onFilterTrayOpenChange?: (open: boolean) => void
 }
 
 function resolveHostedMoreAnchor(sidebarEl: HTMLElement | null): MoreMenuAnchor {
@@ -81,13 +86,23 @@ export function ListToolbar({
   onCollapseAllSections,
   onOpenDisplayRules,
   onRefreshList,
+  sidebarFilters,
+  filterTrayOpen: controlledFilterTrayOpen,
+  onFilterTrayOpenChange,
 }: Props) {
   const searchPanelRef = useRef<HTMLDivElement>(null)
   const searchToggleRef = useRef<HTMLButtonElement>(null)
+  const filterToggleRef = useRef<HTMLButtonElement>(null)
   const moreBtnRef = useRef<HTMLButtonElement>(null)
   const lastHandledToggleSeqRef = useRef(moreMenuToggleSeq)
   const suppressedToggleUntilRef = useRef(0)
   const [moreAnchor, setMoreAnchor] = useState<MoreMenuAnchor | null>(null)
+  const [uncontrolledFilterTrayOpen, setUncontrolledFilterTrayOpen] = useState(false)
+  const filterTrayOpen = controlledFilterTrayOpen ?? uncontrolledFilterTrayOpen
+  const setFilterTrayOpen = (next: boolean) => {
+    if (controlledFilterTrayOpen === undefined) setUncontrolledFilterTrayOpen(next)
+    onFilterTrayOpenChange?.(next)
+  }
 
   useEffect(() => {
     if (!searchOpen) return
@@ -104,7 +119,12 @@ export function ListToolbar({
   }, [moreMenuToggleSeq, sidebarContainerRef])
 
   const trimmedFilter = filter.trim()
-  const hasActiveFilter = trimmedFilter.length > 0
+  const hasTextFilter = trimmedFilter.length > 0
+  const visibleSidebarFilters = !archivedOpen && sidebarFilters ? sidebarFilters.visibleItems : []
+  const activeSidebarFilters = !archivedOpen && sidebarFilters ? sidebarFilters.activeItems : []
+  const hasVisibleSidebarFilters = visibleSidebarFilters.length > 0
+  const activeSidebarFilterCount = activeSidebarFilters.length
+  const hasActiveFilter = hasTextFilter || activeSidebarFilterCount > 0
   const showArchivedAction = true
 
   /** Collapse search panel while preserving any typed filter text. */
@@ -234,36 +254,87 @@ export function ListToolbar({
             if (event.key === 'Escape') {
               event.preventDefault()
               event.stopPropagation()
+              if (filterTrayOpen) {
+                setFilterTrayOpen(false)
+                requestAnimationFrame(() => filterToggleRef.current?.focus())
+                return
+              }
               collapseSearchPanel(true)
             }
           }}
         >
-          <div className='cx-list-search-field'>
-            <SearchField
-              clearable
-              clearLabel={t('search.clear')}
-              aria-label={t('search')}
-              placeholder={t('search.placeholder')}
-              value={filter}
-              onChange={onFilterChange}
-              onKeyDown={event => {
-                if (event.key === 'Escape') {
-                  event.preventDefault()
-                  event.stopPropagation()
-                  collapseSearchPanel(true)
-                  return
-                }
-                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                  event.preventDefault()
-                  onSearchSubmit()
-                }
+          <div className='cx-list-search-row'>
+            <div className='cx-list-search-field'>
+              <SearchField
+                clearable
+                clearLabel={t('search.clear')}
+                aria-label={t('search')}
+                placeholder={t('search.placeholder')}
+                value={filter}
+                onChange={onFilterChange}
+                onKeyDown={event => {
+                  if (event.key === 'Escape') {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    if (filterTrayOpen) {
+                      setFilterTrayOpen(false)
+                      return
+                    }
+                    collapseSearchPanel(true)
+                    return
+                  }
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                    event.preventDefault()
+                    onSearchSubmit()
+                  }
+                }}
+              />
+            </div>
+
+            {hasVisibleSidebarFilters && (
+              <button
+                ref={filterToggleRef}
+                type='button'
+                className='cx-sidebar-icon-btn cx-list-filter-toggle-btn'
+                data-sidebar-filter-toggle='true'
+                data-filter-active={activeSidebarFilterCount > 0 ? 'true' : undefined}
+                data-active-count={activeSidebarFilterCount > 0 ? String(activeSidebarFilterCount) : undefined}
+                aria-label={t('sidebar.filter.toggle')}
+                title={t('sidebar.filter.toggle')}
+                aria-expanded={filterTrayOpen}
+                aria-pressed={filterTrayOpen || activeSidebarFilterCount > 0}
+                onClick={() => setFilterTrayOpen(!filterTrayOpen)}
+              >
+                <SidebarFilterIcon className='cx-toolbar-icon' />
+                {activeSidebarFilterCount > 0 && (
+                  <span className='cx-list-filter-count' aria-hidden='true'>
+                    {activeSidebarFilterCount}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
+
+          {filterTrayOpen && hasVisibleSidebarFilters && sidebarFilters && (
+            <SidebarFilterTray
+              t={t}
+              locale={sidebarFilters.locale}
+              context={sidebarFilters.context}
+              items={visibleSidebarFilters}
+              activeCount={activeSidebarFilterCount}
+              onChangeValue={sidebarFilters.setFilterValue}
+              onResetFilter={sidebarFilters.resetFilter}
+              onResetAll={sidebarFilters.resetAllFilters}
+              onClose={() => {
+                setFilterTrayOpen(false)
+                requestAnimationFrame(() => filterToggleRef.current?.focus())
               }}
             />
-          </div>
+          )}
         </div>
       )}
 
-      {!searchOpen && hasActiveFilter && (
+      {!searchOpen && hasTextFilter && (
         <div className='cx-list-active-filter'>
           <button
             type='button'
@@ -285,6 +356,18 @@ export function ListToolbar({
             <Icon name='host:close' className='cx-active-filter-icon' aria-hidden='true' />
           </button>
         </div>
+      )}
+
+      {(!searchOpen || !filterTrayOpen) && activeSidebarFilterCount > 0 && sidebarFilters && (
+        <SidebarActiveFilterChips
+          t={t}
+          activeItems={activeSidebarFilters}
+          onOpenTray={() => {
+            onSearchOpenChange(true)
+            setFilterTrayOpen(true)
+          }}
+          onResetFilter={sidebarFilters.resetFilter}
+        />
       )}
 
       {archivedOpen && (

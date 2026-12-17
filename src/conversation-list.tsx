@@ -14,15 +14,8 @@ import { HostLoadingState } from './host-loading-state.js'
 import { ListToolbar } from './list-toolbar.js'
 import { resolveSessionArchiveSupport } from './local-archive.js'
 import type { Copy } from './locales.js'
-import {
-  buildMeshNodeCatalog,
-  DEFAULT_MESH_NODE_FILTER,
-  filterSessionsByMeshNode,
-  isMeshNodeFilterActive,
-  type MeshNodeFilter,
-  resolveSessionMeshPeer,
-} from './mesh-peer-meta.js'
-import { MeshNodeFilterBar } from './mesh-peer-ui.js'
+import { buildMeshNodeCatalog, type MeshNodeFilter, resolveSessionMeshPeer } from './mesh-peer-meta.js'
+import type { ConversationsSidebarFilterRegistryService } from './conversation-sidebar-filter-contract.js'
 import { SidebarContextMenu, type SidebarContextMenuState } from './sidebar-context-menu.js'
 import { SidebarExpandMoreRow } from './sidebar-expand-more-row.js'
 import type { CreateChatIntent } from './sidebar-group-actions.js'
@@ -57,6 +50,7 @@ import { resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
 import { resolveSessionControlCapabilities } from './session-menu-actions.js'
 import { key, type Ref } from './session.js'
 import { useConversationListDrag } from './use-conversation-list-drag.js'
+import { useSidebarFilters } from './use-sidebar-filters.js'
 
 type OpenCardMenu = {
   readonly session: CordisXSessionSummary
@@ -84,6 +78,8 @@ type Props = {
   readonly filter: string
   readonly meshNodeFilter?: MeshNodeFilter
   readonly onMeshNodeFilterChange?: (next: MeshNodeFilter) => void
+  readonly sidebarFilterRegistry?: ConversationsSidebarFilterRegistryService
+  readonly defaultFilterTrayOpen?: boolean
   readonly busy: boolean
   readonly catalogLoaded?: boolean
   readonly loadingMore?: boolean
@@ -162,6 +158,8 @@ export function ConversationList({
   filter,
   meshNodeFilter: controlledMeshNodeFilter,
   onMeshNodeFilterChange,
+  sidebarFilterRegistry,
+  defaultFilterTrayOpen = false,
   busy,
   catalogLoaded = true,
   loadingMore = false,
@@ -229,28 +227,29 @@ export function ConversationList({
   const [loadingExpandTarget, setLoadingExpandTarget] = useState<string | null>(null)
   const [collapsedCoordinators, setCollapsedCoordinators] = useState<Readonly<Record<string, boolean>>>({})
 
-  const [uncontrolledMeshNodeFilter, setUncontrolledMeshNodeFilter] = useState<MeshNodeFilter>(
-    DEFAULT_MESH_NODE_FILTER,
-  )
-  const meshNodeFilter = controlledMeshNodeFilter ?? uncontrolledMeshNodeFilter
-  const setMeshNodeFilter = (next: MeshNodeFilter) => {
-    if (controlledMeshNodeFilter === undefined) setUncontrolledMeshNodeFilter(next)
-    onMeshNodeFilterChange?.(next)
-  }
-
+  const [filterTrayOpen, setFilterTrayOpen] = useState(defaultFilterTrayOpen)
   const sidebarRef = useRef<HTMLElement>(null)
   const renameInputRef = useRef<HTMLInputElement>(null)
   const listScrollRef = useRef<HTMLDivElement>(null)
   const savedScrollTopRef = useRef(0)
 
   const meshCatalog = buildMeshNodeCatalog({ targets: runtimeTargets, models, sessions })
-  const meshFilterActive = isMeshNodeFilterActive(meshNodeFilter, meshCatalog)
-  const meshFilteredSessions = meshFilterActive
-    ? filterSessionsByMeshNode(sessions, meshNodeFilter, meshCatalog)
-    : sessions
+  const sidebarFilters = useSidebarFilters({
+    t,
+    sessions,
+    models,
+    runtimeTargets,
+    searchTerm: filter,
+    meshCatalog,
+    registry: sidebarFilterRegistry,
+    controlledMeshNodeFilter,
+    onMeshNodeFilterChange,
+  })
+  const sidebarFiltersActive = sidebarFilters.hasActiveFilters
+  const activeFilteredSessions = sidebarFilters.filteredSessions
   const trimmedFilter = filter.trim()
   const channelTaskHierarchy = buildChannelTaskHierarchy({
-    sessions: filterLocallyArchivedSessions(meshFilteredSessions, org.archivedSessions),
+    sessions: filterLocallyArchivedSessions(activeFilteredSessions, org.archivedSessions),
     searchTerm: trimmedFilter,
     matchesSession: trimmedFilter
       ? s =>
@@ -262,13 +261,13 @@ export function ConversationList({
   })
 
   const rawSections = buildConversationSections({
-    sessions: meshFilteredSessions,
+    sessions: activeFilteredSessions,
     org,
     models,
     runtimeTargets,
-    nativeGroups: meshFilterActive ? [] : nativeGroups,
-    nativeProjects: meshFilterActive ? [] : nativeProjects,
-    ungroupedCount: meshFilterActive ? undefined : ungroupedCount,
+    nativeGroups: sidebarFiltersActive ? [] : nativeGroups,
+    nativeProjects: sidebarFiltersActive ? [] : nativeProjects,
+    ungroupedCount: sidebarFiltersActive ? undefined : ungroupedCount,
     ancestorsByHeadKey,
     t,
     searchTerm: filter,
@@ -614,16 +613,10 @@ export function ConversationList({
           : undefined}
         onOpenDisplayRules={() => setRulesDialogOpen(true)}
         onRefreshList={onRefreshList}
+        sidebarFilters={sidebarFilters}
+        filterTrayOpen={filterTrayOpen}
+        onFilterTrayOpenChange={setFilterTrayOpen}
       />
-
-      {!archivedOpen && meshCatalog.hasMeshPeers && (
-        <MeshNodeFilterBar
-          t={t}
-          catalog={meshCatalog}
-          filter={meshNodeFilter}
-          onChange={setMeshNodeFilter}
-        />
-      )}
 
       {!archivedOpen && (
         <DisplayRulesActiveBar
@@ -720,8 +713,8 @@ export function ConversationList({
                     ? t('no.connection')
                     : filter.trim()
                     ? t('list.empty.search')
-                    : meshFilterActive
-                    ? t('mesh.node.filter.empty')
+                    : sidebarFiltersActive
+                    ? t('sidebar.filter.empty.results')
                     : t('empty')}
                 </p>
               )

@@ -12,6 +12,7 @@ import { organizationStrings } from './locales-organization.js'
 import { rightPaneStrings } from './locales-right-panes.js'
 import { settingsStrings } from './locales-settings.js'
 import { shareStrings } from './locales-share.js'
+import { sidebarFilterStrings } from './locales-sidebar-filters.js'
 import { skillStrings } from './locales-skills.js'
 import { timestampStrings } from './locales-timestamp.js'
 import { toolPresentationStrings } from './locales-tool-presentation.js'
@@ -34,6 +35,7 @@ const strings = {
   ...rightPaneStrings,
   ...settingsStrings,
   ...shareStrings,
+  ...sidebarFilterStrings,
   ...skillStrings,
   ...timestampStrings,
   ...toolPresentationStrings,

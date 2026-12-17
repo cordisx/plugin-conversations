@@ -45,6 +45,29 @@ import {
   registerConversationPaneProvider,
   unregisterConversationPaneProvider,
 } from './conversation-pane-contract.js'
+import {
+  attachGlobalConversationSidebarFilterBridge,
+  bindSlotConversationSidebarFilterDiscovery,
+  CONVERSATION_SIDEBAR_FILTER_CONTRACT_V1,
+  CONVERSATION_SIDEBAR_FILTER_GLOBAL_REGISTRY_KEY,
+  CONVERSATION_SIDEBAR_FILTER_PREINIT_QUEUE_KEY,
+  CONVERSATION_SIDEBAR_FILTER_REGISTER_EVENT,
+  CONVERSATION_SIDEBAR_FILTER_SLOT_NAME,
+  type ConversationSidebarFilterContribution,
+  type ConversationSidebarFilterControl,
+  type ConversationsSidebarFilterRegistryService,
+  createConversationSidebarFilterRegistry,
+  createScopedConversationSidebarFilterService,
+  getDefaultConversationSidebarFilterRegistry,
+  registerConversationSidebarFilter,
+  type SidebarFilterCatalogContext,
+  type SidebarFilterLocale,
+  type SidebarFilterLocalizedText,
+  type SidebarFilterOption,
+  type SidebarFilterRenderContext,
+  type SidebarFilterStatusTone,
+  unregisterConversationSidebarFilter,
+} from './conversation-sidebar-filter-contract.js'
 import { LAZY_SIDE_CONVERSATION_PANE_PROVIDER } from './side-conversation-pane-builtin.js'
 import { HostLoadingState } from './host-loading-state.js'
 import {
@@ -112,6 +135,27 @@ export {
   isPaneDetachHideable,
   registerConversationPaneProvider,
   unregisterConversationPaneProvider,
+}
+export {
+  CONVERSATION_SIDEBAR_FILTER_CONTRACT_V1,
+  CONVERSATION_SIDEBAR_FILTER_GLOBAL_REGISTRY_KEY,
+  CONVERSATION_SIDEBAR_FILTER_PREINIT_QUEUE_KEY,
+  CONVERSATION_SIDEBAR_FILTER_REGISTER_EVENT,
+  CONVERSATION_SIDEBAR_FILTER_SLOT_NAME,
+  type ConversationSidebarFilterContribution,
+  type ConversationSidebarFilterControl,
+  type ConversationsSidebarFilterRegistryService,
+  createConversationSidebarFilterRegistry,
+  createScopedConversationSidebarFilterService,
+  getDefaultConversationSidebarFilterRegistry,
+  registerConversationSidebarFilter,
+  type SidebarFilterCatalogContext,
+  type SidebarFilterLocale,
+  type SidebarFilterLocalizedText,
+  type SidebarFilterOption,
+  type SidebarFilterRenderContext,
+  type SidebarFilterStatusTone,
+  unregisterConversationSidebarFilter,
 }
 export {
   TOOL_PRESENTATION_CONTRACT_V1,
@@ -364,6 +408,10 @@ export function apply(ctx: Context) {
   const stopGlobalPaneBridge = attachGlobalConversationPaneBridge(paneBacking)
   const stopSlotPaneBridge = bindSlotConversationPaneDiscovery(ctx.slots, paneBacking)
   const conversationsPanes = createScopedConversationPaneService(paneBacking)
+  const sidebarFilterBacking = getDefaultConversationSidebarFilterRegistry()
+  const stopGlobalSidebarFilterBridge = attachGlobalConversationSidebarFilterBridge(sidebarFilterBacking)
+  const stopSlotSidebarFilterBridge = bindSlotConversationSidebarFilterDiscovery(ctx.slots, sidebarFilterBacking)
+  const conversationsSidebarFilters = createScopedConversationSidebarFilterService(sidebarFilterBacking)
   try {
     const reflect = Reflect.get(ctx, 'reflect') as
       | {
@@ -375,17 +423,22 @@ export function apply(ctx: Context) {
       reflect.provide('conversationsToolRenderers', toolRenderers)
       reflect.provide('conversationsComposerStatusBar', composerStatusBar)
       reflect.provide('conversationsPanes', conversationsPanes)
+      reflect.provide('conversationsSidebarFilters', conversationsSidebarFilters)
       if (typeof reflect.notify === 'function') {
         reflect.notify(['conversationsToolRenderers', 'conversationsComposerStatusBar', 'conversationsPanes'])
+        reflect.notify(['conversationsSidebarFilters'])
       }
     }
     ctx.effect?.(() => () => {
       stopHydrationWindow()
       stopGlobalPaneBridge()
       stopSlotPaneBridge()
+      stopGlobalSidebarFilterBridge()
+      stopSlotSidebarFilterBridge()
       toolRenderers.dispose()
       composerStatusBar.dispose()
       conversationsPanes.dispose()
+      conversationsSidebarFilters.dispose()
     })
   } catch { /* Minimal test contexts may omit Cordis reflect/lifecycle hooks. */ }
   ctx.i18n.define({
