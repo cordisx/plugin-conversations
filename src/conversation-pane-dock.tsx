@@ -227,6 +227,16 @@ export function ConversationPaneDock({
     [controller.widthPx, containerWidthPx],
   )
 
+  const openSideSessionKeys = useMemo(() => {
+    const out = new Set<string>()
+    for (const pane of controller.visiblePanes) {
+      if (pane.type !== SIDE_CONVERSATION_TYPE) continue
+      const ref = readSideParamSessionRef(pane.params)
+      if (ref) out.add(key(ref))
+    }
+    return out
+  }, [controller.visiblePanes])
+
   const isNewPageActive = controller.visiblePanes.length === 0 || launcherRequested
 
   // Close new-page, mobile overlay, slide-over panel, or exit fullscreen workspace on Escape key.
@@ -408,16 +418,6 @@ export function ConversationPaneDock({
     onExitFullscreenMain?.()
     onOpenLinkedTask?.(session)
   }
-
-  const openSideSessionKeys = useMemo(() => {
-    const out = new Set<string>()
-    for (const pane of controller.visiblePanes) {
-      if (pane.type !== SIDE_CONVERSATION_TYPE) continue
-      const ref = readSideParamSessionRef(pane.params)
-      if (ref) out.add(key(ref))
-    }
-    return out
-  }, [controller.visiblePanes])
 
   const renderNewPage = () => (
     <ConversationPaneNewPage
