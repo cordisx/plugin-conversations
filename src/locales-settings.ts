@@ -73,5 +73,9 @@ export const settingsStrings = {
   ],
   'settings.layered.locked.badge': ['平台已锁定', 'Locked by platform'],
   'settings.layered.reset.platform': ['恢复平台默认', 'Reset to platform default'],
+  'settings.layered.reset.platform.tooltip': [
+    '已保存个人偏好覆盖，点击恢复平台默认',
+    'Personal overrides active — click to reset to platform default',
+  ],
   'settings.layered.personal.hint': ['已保存个人偏好覆盖', 'Personal overrides active'],
 } as const

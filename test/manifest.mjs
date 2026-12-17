@@ -175,6 +175,21 @@ test('registers a Manager destination alongside the native chat route with seria
       command: { id: 'toggle-more-menu' },
     },
   ])
+  const modernSettings = modernPages.find(page => page.id === 'conversations-settings')
+  assert.ok(modernSettings)
+  assert.deepEqual(modernSettings.headerActions, [
+    {
+      id: 'reset-platform-defaults',
+      label: { key: 'settings.layered.reset.platform', fallback: 'Reset to platform default' },
+      tooltip: {
+        key: 'settings.layered.reset.platform.tooltip',
+        fallback: 'Personal overrides active — click to reset to platform default',
+      },
+      icon: 'host:refresh',
+      presentation: 'text',
+      command: { id: 'reset-settings-platform-defaults' },
+    },
+  ])
   assert.equal(typeof disposeHook, 'function')
   assert.equal(registeredCommands.length, 0)
   disposeHook()
@@ -189,8 +204,10 @@ test('registers a Manager destination alongside the native chat route with seria
     },
     pages: {
       register(definition) {
-        if (definition.headerActions?.some(action => action.icon === 'host:search')) {
-          throw new Error('unknown host icon token host:search')
+        if (
+          definition.headerActions?.some(action => action.icon === 'host:search' || action.presentation === 'text')
+        ) {
+          throw new Error('unsupported header action on legacy Host')
         }
         legacyTokenPages.push(definition)
       },
@@ -201,6 +218,9 @@ test('registers a Manager destination alongside the native chat route with seria
   const downgradedWebChat = legacyTokenPages.find(page => page.id === 'web-chat')
   assert.ok(downgradedWebChat)
   assert.equal(downgradedWebChat.headerActions, undefined)
+  const downgradedSettings = legacyTokenPages.find(page => page.id === 'conversations-settings')
+  assert.ok(downgradedSettings)
+  assert.equal(downgradedSettings.headerActions, undefined)
 })
 
 test('packed runtime manifest matches the registered entry and its distribution digest', async () => {

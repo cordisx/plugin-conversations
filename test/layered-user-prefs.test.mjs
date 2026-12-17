@@ -328,12 +328,17 @@ test('ConversationsSettingsPage renders platform lock cues, iconless SchemaForm 
     const tZh = makeTranslator(0)
     const registry = createComposerStatusBarRegistry({ initialItems: BUILTIN_COMPOSER_STATUS_ITEMS })
 
-    // 1. Declarative SchemaForm mode: locked field disabled with subtle 平台已锁定 cue, 0 per-field icons, reset bar shown.
+    // 1. Declarative SchemaForm mode (fallback without Host page headerActions):
+    //    no full-width conversations-layered-bar banner; compact reset action lives in top-right section header actions.
     const captured = []
     const MockHostSchemaForm = Object.assign(
       props => {
         captured.push(props)
-        return React.createElement('div', { 'data-testid': 'mock-host-schema-form' })
+        return React.createElement(
+          'div',
+          { 'data-testid': 'mock-host-schema-form' },
+          props.renderGroupHeaderActions?.['dock-defaults'] ?? null,
+        )
       },
       { supportsDeclarativeFields: true },
     )
@@ -348,12 +353,29 @@ test('ConversationsSettingsPage renders platform lock cues, iconless SchemaForm 
 
     assert.ok(!hostHtml.includes('[['), `raw i18n key leaked: ${hostHtml}`)
     assert.ok(hostHtml.includes('data-layered-synced="true"'))
+    assert.equal(hostHtml.includes('data-testid="conversations-layered-bar"'), false)
+    assert.ok(captured[0].renderGroupHeaderActions?.['dock-defaults'], 'expected top-right group header action')
     assert.ok(hostHtml.includes('data-testid="reset-platform-defaults-btn"'))
     assert.ok(hostHtml.includes('恢复平台默认'))
+    assert.ok(hostHtml.includes('已保存个人偏好覆盖，点击恢复平台默认'))
     assert.ok(hostHtml.includes('data-dock-layout-locked="true"'))
     assert.ok(hostHtml.includes('平台已锁定'))
     // Org unavailable note is suppressed when server layered persistence is active.
     assert.equal(hostHtml.includes('data-testid="conversations-org-unavailable-note"'), false)
+
+    // 1b. Hosted page headerActions mode: no duplicate inline reset button or banner card in page body.
+    captured.length = 0
+    const hostedHeaderHtml = renderToStaticMarkup(
+      React.createElement(ConversationsSettingsPage, {
+        t: tZh,
+        registry,
+        hasHostHeaderActions: true,
+        schemaFormComponent: MockHostSchemaForm,
+      }),
+    )
+    assert.equal(hostedHeaderHtml.includes('data-testid="conversations-layered-bar"'), false)
+    assert.equal(hostedHeaderHtml.includes('data-testid="reset-platform-defaults-btn"'), false)
+    assert.equal(captured[0].renderGroupHeaderActions, undefined)
 
     const fields = captured[0].fields
     for (const field of fields) {
@@ -365,7 +387,7 @@ test('ConversationsSettingsPage renders platform lock cues, iconless SchemaForm 
     // Unlocked org fields are enabled via layered user persistence even without owner documents!
     assert.equal(fields.find(f => f.key === 'listCollapsed').disabled, false)
 
-    // 2. Fallback form mode also disables locked controls cleanly.
+    // 2. Fallback form mode disables locked controls and places reset action in top-right section heading without banner card.
     const fallbackHtml = renderToStaticMarkup(
       React.createElement(ConversationsSettingsPage, {
         t: tZh,
@@ -373,6 +395,9 @@ test('ConversationsSettingsPage renders platform lock cues, iconless SchemaForm 
         schemaFormComponent: null,
       }),
     )
+    assert.equal(fallbackHtml.includes('data-testid="conversations-layered-bar"'), false)
+    assert.ok(fallbackHtml.includes('data-testid="reset-platform-defaults-btn"'))
+    assert.ok(fallbackHtml.includes('已保存个人偏好覆盖，点击恢复平台默认'))
     assert.ok(fallbackHtml.includes('data-locked-badge="true"'))
     assert.ok(fallbackHtml.includes('平台已锁定'))
 

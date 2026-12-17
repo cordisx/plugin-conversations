@@ -160,27 +160,6 @@
   color: var(--cx-warning, #f59e0b);
 }
 
-.cx-settings-layered-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px;
-  border: 1px solid var(--cx-border);
-  border-radius: 10px;
-  background: color-mix(
-    in srgb,
-    var(--cx-surface-raised) 86%,
-    var(--cx-surface)
-  );
-}
-
-.cx-settings-layered-hint {
-  color: var(--cx-muted);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
 .cx-settings-row-controls {
   flex: 0 0 auto;
   display: flex;

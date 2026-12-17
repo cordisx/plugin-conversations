@@ -125,6 +125,61 @@ test('manages generation-scoped header commands, availability, unmount cleanup, 
   assert.equal(active.size, 0)
 })
 
+test('manages settings page header reset command availability, async execution, unmount cleanup, and disposal', async () => {
+  const { createSettingsHeaderBridge } = await loadHostWorkspace('export function WorkspaceColumns() { return null }')
+  const active = new Map()
+  const commands = {
+    register(metadata, handler) {
+      assert.ok(!active.has(metadata.id), `duplicate command registration: ${metadata.id}`)
+      active.set(metadata.id, { metadata, handler })
+      return () => {
+        active.delete(metadata.id)
+      }
+    },
+  }
+
+  const bridge = createSettingsHeaderBridge(commands)
+  assert.equal(active.size, 0)
+
+  let resets = 0
+  const unbindFirst = bridge.bind(async () => {
+    resets += 1
+  })
+  // Not registered until personal overrides exist.
+  assert.equal(active.size, 0)
+
+  bridge.setCanReset(true)
+  assert.deepEqual([...active.keys()], ['reset-settings-platform-defaults'])
+  assert.equal(active.get('reset-settings-platform-defaults').metadata.icon, 'host:refresh')
+  await active.get('reset-settings-platform-defaults').handler()
+  assert.equal(resets, 1)
+
+  bridge.setCanReset(false)
+  assert.equal(active.size, 0)
+
+  bridge.setCanReset(true)
+  let secondResets = 0
+  const unbindSecond = bridge.bind(async () => {
+    secondResets += 1
+  })
+  unbindFirst()
+  assert.deepEqual([...active.keys()], ['reset-settings-platform-defaults'])
+  await active.get('reset-settings-platform-defaults').handler()
+  assert.equal(secondResets, 1)
+
+  unbindSecond()
+  assert.equal(active.size, 0)
+
+  bridge.bind(async () => {})
+  bridge.setCanReset(true)
+  assert.equal(active.size, 1)
+  bridge.dispose()
+  assert.equal(active.size, 0)
+  bridge.bind(async () => {})
+  bridge.setCanReset(true)
+  assert.equal(active.size, 0)
+})
+
 test('list toolbar exposes single-row standard header, More menu with grouping submenu & archive row, no Row 2 bar, and zero Host DOM piercing', async () => {
   const source = await readFile(new URL('../src/list-toolbar.tsx', import.meta.url), 'utf8')
   const moreSource = await readFile(new URL('../src/sidebar-more-menu.tsx', import.meta.url), 'utf8')

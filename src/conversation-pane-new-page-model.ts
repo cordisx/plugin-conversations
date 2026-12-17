@@ -31,13 +31,13 @@ export function computeNextVisibleCardCount(totalCards: number, currentVisible: 
 }
 
 export function formatShowMoreCardsLabel(t: Copy, shown: number, total: number): string {
-  return t('right.dock.new.show.more')
+  return t('right.dock.new.show.more', { shown, total })
     .replace('{shown}', String(shown))
     .replace('{total}', String(total))
 }
 
 export function formatEmptySearchInTagLabel(t: Copy, tagTitle: string): string {
-  return t('right.dock.new.empty.search.in.tag').replace('{tag}', tagTitle)
+  return t('right.dock.new.empty.search.in.tag', { tag: tagTitle }).replace('{tag}', tagTitle)
 }
 
 export function toggleNewPageCategoryFilter(currentId: string | null, targetId: string): string | null {
