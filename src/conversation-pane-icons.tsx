@@ -254,6 +254,24 @@ export function RightDockSendIcon({ className = 'cx-side-conv-send-icon' }: { re
   )
 }
 
+export function RightDockExternalLinkIcon({
+  className = 'cx-right-dock-target-nav-icon',
+}: {
+  readonly className?: string
+}) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M5.25 4.25H11.75V10.75M11.75 4.25L4.25 11.75'
+        stroke='currentColor'
+        strokeWidth='1.45'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}
+
 /** Render a crisp semantic icon for built-in and external right-dock pane providers. */
 export function PaneProviderIcon({
   icon,

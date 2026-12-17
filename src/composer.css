@@ -132,30 +132,39 @@
   resize: vertical;
 }
 .cx-composer-bar {
+  container-type: inline-size;
+  container-name: composer-bar;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 8px;
+  width: 100%;
+  min-width: 0;
   padding-top: 2px;
 }
 .cx-composer-left {
   position: relative;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  flex: 1;
+  flex-wrap: nowrap;
+  flex: 1 1 auto;
   gap: 4px;
   min-width: 0;
 }
+.cx-composer-left > * {
+  min-width: 0;
+  max-width: 100%;
+}
 .cx-composer-plus {
-  width: 28px;
-  min-width: 28px;
-  height: 28px;
-  min-height: 28px;
+  width: var(--cx-composer-control-size, 28px);
+  min-width: var(--cx-composer-control-size, 28px);
+  height: var(--cx-composer-control-size, 28px);
+  min-height: var(--cx-composer-control-size, 28px);
   padding: 0;
   border-radius: 8px;
   color: var(--cx-muted, inherit);
+  flex-shrink: 0;
 }
 .cx-model-menu {
   display: flex;
@@ -210,14 +219,21 @@
   cursor: not-allowed;
 }
 .cx-model-trigger {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  max-width: 16rem;
+  min-width: 0;
+  max-width: min(16rem, 100%);
+  height: var(--cx-composer-control-size, 28px);
 }
 .cx-trigger-icon-only {
-  padding-inline: 6px;
-  gap: 4px;
+  justify-content: center;
+  width: var(--cx-composer-control-size, 28px);
+  min-width: var(--cx-composer-control-size, 28px);
+  padding: 0;
+  gap: 0;
+  flex-shrink: 0;
 }
 .cx-model-trigger .cx-brand-icon {
   width: 16px;
@@ -448,11 +464,11 @@
 .cx-composer-actions {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
   margin-inline-start: auto;
   flex-shrink: 0;
-  max-width: 100%;
+  min-width: 0;
 }
 .cx-permission-anchor {
   display: inline-flex;
@@ -465,8 +481,10 @@
 }
 .cx-composer-actions .cx-subcard-trigger,
 .cx-permission-trigger-inline {
+  box-sizing: border-box;
   max-width: min(10.5rem, 48vw);
-  height: 28px;
+  height: var(--cx-composer-control-size, 28px);
+  min-height: var(--cx-composer-control-size, 28px);
   padding: 0 7px;
 }
 .cx-composer-primary-group {
@@ -477,10 +495,64 @@
 }
 .cx-composer-send,
 .cx-composer-stop-btn {
-  width: 28px;
-  min-width: 28px;
-  height: 28px;
+  width: var(--cx-composer-control-size, 28px);
+  min-width: var(--cx-composer-control-size, 28px);
+  height: var(--cx-composer-control-size, 28px);
+  min-height: var(--cx-composer-control-size, 28px);
   border-radius: 999px;
+  flex-shrink: 0;
+}
+
+@container composer-bar (max-width: 460px) {
+  .cx-composer-actions {
+    gap: 4px;
+  }
+  .cx-composer-actions .cx-permission-trigger,
+  .cx-composer-actions .cx-permission-trigger-inline {
+    width: var(--cx-composer-control-size, 28px);
+    min-width: var(--cx-composer-control-size, 28px);
+    height: var(--cx-composer-control-size, 28px);
+    min-height: var(--cx-composer-control-size, 28px);
+    padding: 0;
+    gap: 0;
+    justify-content: center;
+  }
+  .cx-composer-actions .cx-permission-trigger .cx-subcard-trigger-label,
+  .cx-composer-actions
+    .cx-permission-trigger-inline
+    .cxr-exec-policy-trigger-label,
+  .cx-composer-actions .cx-permission-trigger-inline .cxr-exec-policy-caret {
+    display: none;
+  }
+  .cx-composer-left .cx-mesh-create-node-trigger {
+    width: var(--cx-composer-control-size, 28px);
+    min-width: var(--cx-composer-control-size, 28px);
+    height: var(--cx-composer-control-size, 28px);
+    padding: 0;
+    gap: 0;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .cx-composer-left .cx-mesh-create-node-label,
+  .cx-composer-left .cx-mesh-chevron,
+  .cx-composer-left .cx-mesh-create-node-trigger .cx-mesh-node-dot {
+    display: none;
+  }
+}
+
+@container composer-bar (max-width: 380px) {
+  .cx-composer-left .cx-model-trigger {
+    width: var(--cx-composer-control-size, 28px);
+    min-width: var(--cx-composer-control-size, 28px);
+    height: var(--cx-composer-control-size, 28px);
+    padding: 0;
+    gap: 0;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .cx-composer-left .cx-model-trigger-label {
+    display: none;
+  }
 }
 .cx-composer-spinner {
   animation: cx-composer-spin 0.85s linear infinite;

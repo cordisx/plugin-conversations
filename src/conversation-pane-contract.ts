@@ -84,6 +84,9 @@ export type ConversationPaneLaunchTarget = {
   readonly paneTitle?: string
   readonly dedupeKey?: string
   readonly reuseExisting?: boolean
+  readonly navigatePath?: string
+  readonly subgroupId?: string
+  readonly subgroupTitle?: string
   readonly params: Readonly<Record<string, unknown>>
 }
 

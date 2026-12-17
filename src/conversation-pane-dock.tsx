@@ -21,7 +21,11 @@ import type {
   ConversationPaneReviewComment,
 } from './conversation-pane-contract.js'
 import { RightDockExitFullscreenIcon, RightDockFullscreenIcon, RightDockPlusIcon } from './conversation-pane-icons.js'
-import { ConversationPaneNewPage } from './conversation-pane-new-page.js'
+import {
+  ConversationPaneNewPage,
+  isSafeInternalNavigatePath,
+  navigateToManagerPath,
+} from './conversation-pane-new-page.js'
 import { RightDockToggleIcon, useConversationDockRuntime } from './conversation-pane-runtime-context.js'
 import {
   clampRightDockWidth,
@@ -405,6 +409,10 @@ export function ConversationPaneDock({
   }
 
   const handleOpenLaunchTarget = (target: ConversationPaneLaunchTarget) => {
+    if (isSafeInternalNavigatePath(target.navigatePath)) {
+      navigateToManagerPath(target.navigatePath)
+      return
+    }
     setLauncherRequested(false)
     onExitFullscreenMain?.()
     controller.openProvider(target.paneType, {

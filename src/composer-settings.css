@@ -454,7 +454,8 @@
   max-width: min(11.5rem, 100%);
 }
 .cx-conversations[data-narrow="true"] .cx-composer-left {
-  flex: 1 1 100%;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .cx-conversations[data-narrow="true"] .cx-composer-actions {
   margin-inline-start: auto;
@@ -483,7 +484,8 @@
     max-width: min(11.5rem, 100%);
   }
   .cx-composer-left {
-    flex: 1 1 100%;
+    flex: 1 1 auto;
+    min-width: 0;
   }
   .cx-composer-actions {
     margin-inline-start: auto;
@@ -498,6 +500,9 @@
   }
 }
 @media (pointer: coarse) {
+  .cx-composer-bar {
+    --cx-composer-control-size: 34px;
+  }
   .cx-subcard-runtime-btn {
     width: 34px;
     min-width: 34px;

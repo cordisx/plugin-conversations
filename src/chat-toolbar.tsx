@@ -326,6 +326,9 @@ export function ChatToolbar({
     : t('choose')
   const modelDisplay = modelTriggerDisplay(modelTriggerText, selection?.effort, t)
   const selectedModelIdentity = selectedModelDisplay?.fullIdentity
+  const modelAccessibleTitle = selectedModelIdentity
+    ? modelTriggerDisplay(selectedModelIdentity, selection?.effort, t)
+    : undefined
   const effortPolicy = resolveChatEffortPolicy({ chat, model: selectedModel, canControl, running })
   const fastPolicy = resolveChatFastPolicy({ chat, model: selectedModel, canControl, running })
   const fastState = fastMode === true ? 'on' : fastMode === false ? 'off' : 'unknown'
@@ -585,18 +588,25 @@ export function ChatToolbar({
                   ref={modelBtnRef}
                   type='button'
                   className='cx-model-trigger'
-                  aria-label={selectedModelIdentity
-                    ? `${t('model')}: ${selectedModelIdentity}`
+                  aria-label={modelAccessibleTitle
+                    ? `${t('model')}: ${modelAccessibleTitle}`
                     : t('model')}
-                  title={selectedModelIdentity ?? t('choose')}
+                  title={modelAccessibleTitle ?? t('choose')}
                   aria-haspopup='dialog'
                   aria-expanded={openMenu === 'model'}
                   disabled={busy || !chat}
                   onClick={() => setOpenMenu(current => current === 'model' ? null : 'model')}
                 >
-                  {selection?.modelId && (
-                    <ModelGlyph providerId={currentProvider} modelId={selection.modelId} label={modelLabel} size={16} />
-                  )}
+                  {selection?.modelId
+                    ? (
+                      <ModelGlyph
+                        providerId={currentProvider}
+                        modelId={selection.modelId}
+                        label={modelLabel}
+                        size={16}
+                      />
+                    )
+                    : <Icon name='host:chat' className='cx-brand-icon' aria-hidden='true' />}
                   <span className='cx-model-trigger-label'>{modelDisplay}</span>
                 </button>
               }
@@ -672,18 +682,25 @@ export function ChatToolbar({
                   ref={modelBtnRef}
                   type='button'
                   className='cx-model-trigger'
-                  aria-label={selectedModelIdentity
-                    ? `${t('model')}: ${selectedModelIdentity}`
+                  aria-label={modelAccessibleTitle
+                    ? `${t('model')}: ${modelAccessibleTitle}`
                     : t('model')}
-                  title={selectedModelIdentity ?? t('choose')}
+                  title={modelAccessibleTitle ?? t('choose')}
                   aria-haspopup='dialog'
                   aria-expanded={openMenu === 'model'}
                   disabled={busy || !chat || !currentProviderModels.length}
                   onClick={() => setOpenMenu(current => current === 'model' ? null : 'model')}
                 >
-                  {selection?.modelId && (
-                    <ModelGlyph providerId={currentProvider} modelId={selection.modelId} label={modelLabel} size={16} />
-                  )}
+                  {selection?.modelId
+                    ? (
+                      <ModelGlyph
+                        providerId={currentProvider}
+                        modelId={selection.modelId}
+                        label={modelLabel}
+                        size={16}
+                      />
+                    )
+                    : <Icon name='host:chat' className='cx-brand-icon' aria-hidden='true' />}
                   <span className='cx-model-trigger-label'>{modelDisplay}</span>
                 </button>
               }
