@@ -263,6 +263,9 @@ test('SideArchiveDialog renders unified archive/restore copy for Coordinator tas
   assert.ok(tasksOnlyZh.includes('统一归档主会话 + 2 个关联任务'))
   assert.ok(tasksOnlyZh.includes('仅归档主会话'))
   assert.ok(tasksOnlyZh.includes('data-role="task"'))
+  assert.ok(tasksOnlyZh.includes('data-side-archive-active-warning="true"'))
+  assert.ok(tasksOnlyZh.includes('包含 1 个进行中的关联任务'))
+  assert.ok(tasksOnlyZh.includes('data-side-archive-active-status="running"'))
   assert.ok(tasksOnlyZh.includes('修复线上报错'))
   assert.ok(tasksOnlyZh.includes('补充单元测试'))
 
@@ -299,4 +302,5 @@ test('SideArchiveDialog renders unified archive/restore copy for Coordinator tas
   assert.ok(mixedEn.includes('Restore linked tasks &amp; side chats?'))
   assert.ok(mixedEn.includes('Restore main + 2 linked tasks/side chats'))
   assert.ok(mixedEn.includes('Restore main only'))
+  assert.equal(mixedEn.includes('data-side-archive-active-warning="true"'), false)
 })

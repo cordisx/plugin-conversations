@@ -924,8 +924,20 @@
 
 .cx-row-action-icon,
 .cx-menu-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14.5px;
+  height: 14.5px;
   font-size: 14.5px;
   flex-shrink: 0;
+}
+
+svg.cx-row-action-icon,
+svg.cx-menu-icon {
+  display: block;
+  width: 14.5px;
+  height: 14.5px;
 }
 
 @media (hover: none) {

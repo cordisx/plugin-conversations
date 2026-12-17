@@ -1,4 +1,4 @@
-/* Channel Coordinator indicator, collapsible child Task rows, and header linked-tasks popover. */
+/* Channel Coordinator indicator, collapsible 2-line child Task rows, header popover, and dock/archive polish. */
 
 .cx-coord-card-group {
   display: flex;
@@ -6,21 +6,77 @@
   gap: 2px;
 }
 
-.cx-conversation-item[data-action-count="4"]:not([data-swiped="true"]):is(:hover, :focus-within, [data-menu-open="true"])
+.cx-row-surface[data-has-coord-badge="true"] {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 8px;
+  box-sizing: border-box;
+  transition:
+    transform 160ms ease,
+    background-color 140ms ease-out,
+    padding-inline-end 120ms ease;
+}
+
+.cx-conversation-item[data-has-coord-badge="true"]:hover
+  .cx-row-surface[data-has-coord-badge="true"] {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 7%, transparent));
+}
+
+.cx-conversation-item[data-has-coord-badge="true"][data-selected="true"]
+  .cx-row-surface[data-has-coord-badge="true"] {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 9%, transparent));
+}
+
+.cx-row-surface[data-has-coord-badge="true"] .cx-conversation-row {
+  flex: 1;
+  min-width: 0;
+  padding-inline-end: 4px;
+  background: transparent;
+}
+
+.cx-conversation-item[data-has-coord-badge="true"]:hover .cx-conversation-row,
+.cx-conversation-item[data-has-coord-badge="true"]
+  .cx-conversation-row[aria-pressed="true"],
+.cx-conversation-item[data-has-coord-badge="true"]
+  .cx-conversation-row[aria-current="page"] {
+  background: transparent;
+}
+
+.cx-conversation-item[data-has-coord-badge="true"]:not([data-swiped="true"]):is(:hover, :focus-within, [data-menu-open="true"])
+  .cx-row-surface[data-has-coord-badge="true"] {
+  padding-inline-end: 4rem;
+}
+
+.cx-conversation-item[data-has-coord-badge="true"][data-action-count="3"]:not([data-swiped="true"]):is(:hover, :focus-within, [data-menu-open="true"])
+  .cx-row-surface[data-has-coord-badge="true"] {
+  padding-inline-end: 5.5rem;
+}
+
+.cx-conversation-item[data-has-coord-badge="true"][data-action-count="3"][data-confirming-archive="true"]:not([data-swiped="true"])
+  .cx-row-surface[data-has-coord-badge="true"] {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 7%, transparent));
+  padding-inline-end: 8.6rem;
+}
+
+.cx-conversation-item[data-has-coord-badge="true"]:not([data-swiped="true"]):is(:hover, :focus-within, [data-menu-open="true"], [data-confirming-archive="true"])
   .cx-conversation-row {
-  padding-inline-end: 7.2rem;
+  padding-inline-end: 4px;
 }
 
 .cx-coord-badge {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 18px;
+  gap: 3px;
+  height: 20px;
   padding: 0 6px;
+  margin-inline-end: 5px;
+  border: 0;
   border-radius: 999px;
   background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
   color: var(--cx-muted, inherit);
-  font-size: 10.5px;
+  font: inherit;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -30,6 +86,37 @@
 .cx-coord-badge[data-active="true"] {
   background: color-mix(in srgb, var(--cx-primary, #2563eb) 14%, transparent);
   color: var(--cx-primary, #2563eb);
+}
+
+.cx-coord-badge-btn {
+  cursor: pointer;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.cx-coord-badge-btn:hover {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  color: var(--cx-text, inherit);
+}
+
+.cx-coord-badge-btn[data-active="true"]:hover {
+  background: color-mix(in srgb, var(--cx-primary, #2563eb) 22%, transparent);
+  color: var(--cx-primary, #2563eb);
+}
+
+.cx-coord-badge-btn:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 1px;
+}
+
+.cx-coord-badge-btn .cx-group-chevron {
+  width: 11px;
+  height: 11px;
+  opacity: 0.78;
+}
+
+.cx-coord-badge-btn .cx-group-chevron-svg {
+  width: 10px;
+  height: 10px;
 }
 
 .cx-coord-badge-icon {
@@ -98,12 +185,12 @@
 
 .cx-channel-task-row {
   display: flex;
-  align-items: center;
-  gap: 7px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
   width: 100%;
-  height: 30px;
-  min-height: 30px;
-  padding: 0 8px;
+  min-height: 44px;
+  padding: 5px 8px;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -137,14 +224,18 @@
   outline-offset: -1px;
 }
 
-.cx-channel-task-item:is(:hover, :focus-within, [data-menu-open="true"])
-  .cx-channel-task-row {
-  padding-inline-end: 3.9rem;
+.cx-channel-task-line1 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .cx-channel-task-item:is(:hover, :focus-within, [data-menu-open="true"])
-  .cx-channel-task-trailing {
-  display: none;
+  .cx-channel-task-line1 {
+  padding-inline-end: 3.6rem;
 }
 
 .cx-channel-task-title {
@@ -156,36 +247,65 @@
   font-weight: 450;
 }
 
-.cx-channel-task-trailing {
-  display: inline-flex;
+.cx-channel-task-line2 {
+  display: flex;
   align-items: center;
   gap: 4px;
-  flex-shrink: 0;
+  width: 100%;
   min-width: 0;
+  padding-inline-start: 23px;
+  box-sizing: border-box;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--cx-muted, inherit);
 }
 
-.cx-channel-task-sender-chip {
-  max-width: 6.2rem;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--cx-hover, color-mix(in srgb, currentColor 7%, transparent));
-  color: var(--cx-muted, inherit);
-  font-size: 10.5px;
-  font-weight: 500;
-  line-height: 1.4;
+.cx-channel-task-sender-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.cx-channel-task-meta-sep {
+  opacity: 0.55;
+  flex-shrink: 0;
+}
+
+.cx-channel-task-status-text {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.cx-channel-task-status-text[data-status-tone="running"] {
+  color: var(--cx-primary, #2563eb);
+  font-weight: 500;
+}
+
+.cx-channel-task-status-text[data-status-tone="waiting"] {
+  color: var(--cx-warning, #d97706);
+  font-weight: 500;
+}
+
+.cx-channel-task-status-text[data-status-tone="error"] {
+  color: var(--cx-danger, #dc2626);
+  font-weight: 500;
+}
+
+.cx-channel-task-status-text[data-status-tone="interrupted"] {
+  color: var(--cx-warning, #ea580c);
+  font-weight: 500;
+}
+
 .cx-channel-task-actions {
   position: absolute;
-  inset-block: 0;
+  top: 4px;
   inset-inline-end: 0;
   z-index: 2;
   display: flex;
   align-items: center;
   gap: 2px;
+  height: 26px;
   padding-inline: 4px;
   opacity: 0;
   pointer-events: none;
@@ -218,6 +338,13 @@
   cursor: pointer;
   flex-shrink: 0;
   transition: background-color 120ms ease, color 120ms ease;
+}
+
+.cx-header-tasks-trigger .cx-btn-icon {
+  display: block;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
 }
 
 .cx-header-tasks-trigger:hover,
@@ -377,10 +504,61 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  background: var(--cx-surface, transparent);
+  background: transparent;
+}
+
+.cx-right-dock-target-open-badge {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cx-primary, #2563eb) 14%, transparent);
+  color: var(--cx-primary, #2563eb);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.cx-right-dock-tab-runtime-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.cx-side-archive-row-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.cx-side-archive-status-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.cx-side-archive-status-pill[data-status-tone="running"] {
+  background: color-mix(in srgb, var(--cx-primary, #2563eb) 14%, transparent);
+  color: var(--cx-primary, #2563eb);
+}
+
+.cx-side-archive-status-pill[data-status-tone="waiting"] {
+  background: color-mix(in srgb, var(--cx-warning, #d97706) 16%, transparent);
+  color: var(--cx-warning, #d97706);
+}
+
+.cx-side-archive-active-warning {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--cx-warning, #d97706) 12%, transparent);
+  color: var(--cx-warning, #d97706);
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 @keyframes cx-channel-task-pulse {
@@ -398,12 +576,14 @@
     pointer-events: auto;
   }
 
-  .cx-channel-task-item .cx-channel-task-row {
-    padding-inline-end: 3.9rem;
+  .cx-channel-task-item .cx-channel-task-line1 {
+    padding-inline-end: 3.6rem;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .cx-row-surface[data-has-coord-badge="true"],
+  .cx-coord-badge-btn,
   .cx-coord-collapsed-toggle,
   .cx-channel-task-row,
   .cx-channel-task-actions,

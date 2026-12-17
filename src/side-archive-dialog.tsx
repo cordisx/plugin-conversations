@@ -1,7 +1,13 @@
-import { type ComponentType, type ReactNode, useState } from 'cordisx/react'
+import { type ComponentType, type ReactNode, useEffect, useState } from 'cordisx/react'
 import type { CordisXSessionSummary } from 'cordisx/contracts'
 import * as cordisxUi from 'cordisx/ui'
-import { isChannelTaskChildSession } from './channel-task.js'
+import {
+  channelTaskStatusLabel,
+  channelTaskStatusTone,
+  isChannelTaskActiveStatus,
+  isChannelTaskChildSession,
+  readChannelTaskProjection,
+} from './channel-task.js'
 import { CoordinatorBranchIcon } from './channel-task-ui.js'
 import type { Copy } from './locales.js'
 import type { OrganizationState } from './organization.js'
@@ -70,13 +76,32 @@ export function SideArchiveDialog({
   onConfirmMainOnly,
 }: Props) {
   const [submitting, setSubmitting] = useState(false)
+  const HostDialog = resolveHostDialog()
+  const disabled = busy || submitting
+
+  useEffect(() => {
+    if (!pending || HostDialog || typeof window === 'undefined') return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || disabled) return
+      event.preventDefault()
+      onClose()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [pending, HostDialog, disabled, onClose])
+
   if (!pending) return null
 
-  const disabled = busy || submitting
   const isArchive = pending.action === 'archive'
   const actionIcon = isArchive ? 'host:archive' : 'host:restore'
   const hasChannelTasks = pending.linkedSessions.some(isChannelTaskChildSession)
   const hasSideChats = pending.linkedSessions.some(session => !isChannelTaskChildSession(session))
+  const activeTaskCount = isArchive
+    ? pending.linkedSessions.filter(session => {
+      const task = readChannelTaskProjection(session)
+      return task?.role === 'task' && isChannelTaskActiveStatus(task.status)
+    }).length
+    : 0
   const linkedCount = pending.linkedSessions.length
 
   const titleText = !hasChannelTasks
@@ -158,6 +183,15 @@ export function SideArchiveDialog({
 
   const body = (
     <div className='cx-side-archive-body' data-side-archive-dialog={pending.action}>
+      {activeTaskCount > 0 && (
+        <p className='cx-side-archive-active-warning' role='status' data-side-archive-active-warning='true'>
+          {t('channel.task.archive.active.warning.prefix')}
+          {activeTaskCount}
+          {activeTaskCount === 1
+            ? t('channel.task.archive.active.warning.suffix.one')
+            : t('channel.task.archive.active.warning.suffix')}
+        </p>
+      )}
       <div className='cx-side-archive-card' role='list'>
         <div className='cx-side-archive-row' data-role='parent' role='listitem'>
           <span className='cx-side-archive-row-icon-wrap' aria-hidden='true'>
@@ -168,6 +202,9 @@ export function SideArchiveDialog({
         </div>
         {pending.linkedSessions.map(session => {
           const isTask = isChannelTaskChildSession(session)
+          const taskStatus = isTask ? readChannelTaskProjection(session)?.status : undefined
+          const showActiveStatus = isArchive && isChannelTaskActiveStatus(taskStatus)
+          const activeStatusLabel = showActiveStatus ? channelTaskStatusLabel(taskStatus, t) : undefined
           return (
             <div
               key={key(session.ref)}
@@ -182,8 +219,19 @@ export function SideArchiveDialog({
               </span>
               <span className='cx-side-archive-row-title'>{resolveTitle(session)}</span>
               {hasChannelTasks && (
-                <span className='cx-side-archive-role-tag'>
-                  {isTask ? t('channel.task.archive.role.task') : t('channel.task.archive.role.side')}
+                <span className='cx-side-archive-row-badges'>
+                  {activeStatusLabel && (
+                    <span
+                      className='cx-side-archive-status-pill'
+                      data-status-tone={channelTaskStatusTone(taskStatus)}
+                      data-side-archive-active-status={taskStatus}
+                    >
+                      {activeStatusLabel}
+                    </span>
+                  )}
+                  <span className='cx-side-archive-role-tag'>
+                    {isTask ? t('channel.task.archive.role.task') : t('channel.task.archive.role.side')}
+                  </span>
                 </span>
               )}
             </div>
@@ -193,7 +241,6 @@ export function SideArchiveDialog({
     </div>
   )
 
-  const HostDialog = resolveHostDialog()
   if (HostDialog) {
     return (
       <HostDialog

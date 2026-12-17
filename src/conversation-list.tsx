@@ -887,6 +887,7 @@ export function ConversationList({
             currentGroupId={meta?.groupId ?? null}
             hasActiveNativeBucket={hasActiveNativeBucket}
             isPinned={pinned}
+            isNestedChannelTask={channelTaskHierarchy.parentKeyByChildKey.has(canonical)}
             tags={meta?.tags ?? []}
             allTags={allTags}
             canMoveUp={idx > 0}

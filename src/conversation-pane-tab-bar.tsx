@@ -12,9 +12,16 @@ import {
 type DivDragEvent = Parameters<NonNullable<ComponentProps<'div'>['onDragStart']>>[0]
 type DivWheelEvent = Parameters<NonNullable<ComponentProps<'div'>['onWheel']>>[0]
 import { Button, Icon, SearchField } from 'cordisx/ui'
-import { type ConversationPaneInstance, isPaneDetachHideable } from './conversation-pane-contract.js'
+import {
+  type ConversationPaneInstance,
+  type ConversationPaneProvider,
+  isPaneDetachHideable,
+} from './conversation-pane-contract.js'
 import { ConversationPaneIconStack } from './conversation-pane-icon-stack.js'
 import { useConversationDockRuntime } from './conversation-pane-runtime-context.js'
+import { resolveSessionRuntime } from './runtime-targets.js'
+import { SessionRuntimeStatusIcon } from './session-status-icon.js'
+import { key } from './session.js'
 import { readSideParamSessionRef } from './side-conversation-context.js'
 import {
   PaneProviderIcon,
@@ -336,6 +343,39 @@ export function ConversationPaneTabBar({
     else controller.selectPane(paneId)
   }
 
+  const renderPaneLeadingIcon = (
+    pane: ConversationPaneInstance,
+    provider: ConversationPaneProvider | undefined,
+    interactiveStack: boolean,
+  ) => {
+    if (pane.iconStack && pane.iconStack.length > 0) {
+      return <ConversationPaneIconStack layers={pane.iconStack} interactive={interactiveStack} />
+    }
+    if (pane.type === 'side-conversation' && dockRuntime?.sessions?.length) {
+      const sideRef = readSideParamSessionRef(pane.params)
+      const matched = sideRef ? dockRuntime.sessions.find(s => key(s.ref) === key(sideRef)) : undefined
+      if (matched) {
+        return (
+          <SessionRuntimeStatusIcon
+            t={t}
+            session={matched}
+            runtime={resolveSessionRuntime(dockRuntime.runtimeTargets ?? [], matched)}
+            placement='below'
+            size={14}
+            className='cx-right-dock-tab-icon cx-right-dock-tab-runtime-icon'
+          />
+        )
+      }
+    }
+    return (
+      <PaneProviderIcon
+        icon={provider?.icon}
+        paneType={pane.type}
+        className='cx-right-dock-tab-icon'
+      />
+    )
+  }
+
   return (
     <div className='cx-right-dock-tabstrip-wrap'>
       {mobileOverlay && onMobileBack && (
@@ -452,15 +492,7 @@ export function ConversationPaneTabBar({
                   {isRenaming
                     ? (
                       <div className='cx-right-dock-tab-rename-wrap'>
-                        {pane.iconStack && pane.iconStack.length > 0
-                          ? <ConversationPaneIconStack layers={pane.iconStack} interactive={false} />
-                          : (
-                            <PaneProviderIcon
-                              icon={provider?.icon}
-                              paneType={pane.type}
-                              className='cx-right-dock-tab-icon'
-                            />
-                          )}
+                        {renderPaneLeadingIcon(pane, provider, false)}
                         <input
                           ref={renameInputRef}
                           type='text'
@@ -493,15 +525,7 @@ export function ConversationPaneTabBar({
                         onDoubleClick={() => startRename(pane)}
                         onKeyDown={event => handleTabKeyDown(event, pane, index)}
                       >
-                        {pane.iconStack && pane.iconStack.length > 0
-                          ? <ConversationPaneIconStack layers={pane.iconStack} interactive />
-                          : (
-                            <PaneProviderIcon
-                              icon={provider?.icon}
-                              paneType={pane.type}
-                              className='cx-right-dock-tab-icon'
-                            />
-                          )}
+                        {renderPaneLeadingIcon(pane, provider, true)}
                         <span className='cx-right-dock-tab-title'>{pane.title}</span>
                       </button>
                     )}
@@ -605,15 +629,7 @@ export function ConversationPaneTabBar({
                             setTabSearch('')
                           }}
                         >
-                          {pane.iconStack && pane.iconStack.length > 0
-                            ? <ConversationPaneIconStack layers={pane.iconStack} interactive={false} />
-                            : (
-                              <PaneProviderIcon
-                                icon={provider?.icon}
-                                paneType={pane.type}
-                                className='cx-right-dock-tab-icon'
-                              />
-                            )}
+                          {renderPaneLeadingIcon(pane, provider, false)}
                           <span className='cx-right-dock-all-tabs-item-text'>
                             <span className='cx-right-dock-all-tabs-item-title'>{pane.title}</span>
                             <span className='cx-right-dock-all-tabs-item-meta'>
@@ -674,7 +690,7 @@ export function ConversationPaneTabBar({
               }}
             >
               <span className='cx-right-dock-context-icon-wrap' aria-hidden='true'>
-                <Icon name='host:external-link' className='cx-right-dock-context-icon' />
+                <Icon name='host:open' className='cx-right-dock-context-icon' />
               </span>
               <span className='cx-right-dock-context-label'>{t('right.dock.menu.open.main')}</span>
             </button>

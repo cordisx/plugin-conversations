@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 import React from 'react'
@@ -37,14 +38,21 @@ const {
   countActiveChannelTasks,
   parseChannelTaskProjection,
 } = await import('../src/channel-task.ts')
-const { ChannelTaskTreeSection, CoordinatorTaskBadge } = await import('../src/channel-task-ui.tsx')
+const { ChannelTaskTreeSection, CoordinatorBranchIcon, CoordinatorTaskBadge } = await import(
+  '../src/channel-task-ui.tsx'
+)
 const { ChatHeader } = await import('../src/chat-header.tsx')
+const { ConversationCardMenu } = await import('../src/conversation-card-menu.tsx')
 const { ConversationList } = await import('../src/conversation-list.tsx')
 const { createConversationPaneRegistry, isPaneDetachHideable } = await import('../src/conversation-pane-contract.ts')
 const { clearLaunchTargetCacheForTest, ConversationPaneNewPage } = await import('../src/conversation-pane-new-page.tsx')
+const { ConversationDockRuntimeContext, RightDockToggleIcon } = await import(
+  '../src/conversation-pane-runtime-context.tsx'
+)
 const { getVisiblePanesForConversation, INITIAL_RIGHT_DOCK_STATE, openPaneTab } = await import(
   '../src/conversation-pane-state.ts'
 )
+const { ConversationPaneTabBar } = await import('../src/conversation-pane-tab-bar.tsx')
 const { messages } = await import('../src/locales.ts')
 const { readNativeSessionMetadata } = await import('../src/native-session-metadata.ts')
 const { buildConversationSections, emptyOrganizationState } = await import('../src/organization.ts')
@@ -365,13 +373,22 @@ test('ConversationList renders Coordinator badge, indented collapsible child tas
   )
 
   assert.ok(html.includes('data-coordinator-group='), 'Should render coordinator wrapper')
+  assert.ok(html.includes('data-has-coord-badge="true"'), 'Should render always-visible coordinator badge surface')
   assert.ok(html.includes('data-coordinator-badge="true"'), 'Should render coordinator count badge')
-  assert.ok(html.includes('data-coordinator-toggle="true"'), 'Should render collapse/expand toggle')
+  assert.ok(
+    html.includes('data-coordinator-toggle="true"'),
+    'Should render interactive collapse/expand toggle on badge',
+  )
+  assert.ok(html.includes('cx-coord-badge-btn'), 'Coordinator badge should be an interactive button')
   assert.ok(html.includes('data-channel-task-row="true"'), 'Should render indented child task rows')
+  assert.ok(html.includes('cx-channel-task-line1'), 'Child task row should render 2-line layout (line 1)')
+  assert.ok(html.includes('cx-channel-task-line2'), 'Child task row should render 2-line layout (line 2)')
   assert.ok(html.includes('修复构建脚本'))
   assert.ok(html.includes('执行数据库迁移'))
   assert.ok(html.includes('Alice · 管理员'))
   assert.ok(html.includes('Bob · 成员'))
+  assert.ok(html.includes('运行中'))
+  assert.ok(html.includes('待审批'))
   assert.ok(html.includes('data-tone="running"'))
   assert.ok(html.includes('data-tone="waiting"'))
   assert.ok(html.includes('data-channel-task-action="open-in-right-dock"'))
@@ -458,18 +475,20 @@ test('ChatHeader trigger, Right-Dock New Page Linked Tasks group, and Right-Dock
   )
   assert.ok(headerHtml.includes('data-header-action="coordinator-tasks"'))
   assert.ok(headerHtml.includes('data-has-active="true"'))
-  assert.ok(headerHtml.includes('关联任务 (1)'))
+  assert.ok(headerHtml.includes('关联任务 · 1 进行中 / 共 1 个'))
 
-  // 2. Right-Dock [+] New Page renders "关联任务" / "Linked Tasks" alongside "对话"
+  // 2. Right-Dock [+] New Page renders "关联任务" / "Linked Tasks" alongside "对话" + "已打开"/"Open" badge
   const registry = createConversationPaneRegistry({
     initialProviders: [LAZY_SIDE_CONVERSATION_PANE_PROVIDER],
   })
+  const openSet = new Set([key(childTask.ref)])
   const newPageZhHtml = renderToStaticMarkup(
     React.createElement(ConversationPaneNewPage, {
       t: tZh,
       active: true,
       providers: registry.list(),
       linkedChannelTasks: [childTask],
+      openSideSessionKeys: openSet,
       onOpenProvider: () => {},
       onOpenSideBrowse: () => {},
       onOpenLaunchTarget: () => {},
@@ -480,6 +499,8 @@ test('ChatHeader trigger, Right-Dock New Page Linked Tasks group, and Right-Dock
   assert.ok(newPageZhHtml.includes('关联任务'))
   assert.ok(newPageZhHtml.includes('自动化回归测试'))
   assert.ok(newPageZhHtml.includes('运行中 · Alice · 管理员 · Claude Code'))
+  assert.ok(newPageZhHtml.includes('data-channel-task-open="true"'))
+  assert.ok(newPageZhHtml.includes('已打开'))
   assert.ok(newPageZhHtml.includes('data-target-group-id="group:conversation"'))
 
   const newPageEnHtml = renderToStaticMarkup(
@@ -488,6 +509,7 @@ test('ChatHeader trigger, Right-Dock New Page Linked Tasks group, and Right-Dock
       active: true,
       providers: registry.list(),
       linkedChannelTasks: [childTask],
+      openSideSessionKeys: openSet,
       onOpenProvider: () => {},
       onOpenSideBrowse: () => {},
       onOpenLaunchTarget: () => {},
@@ -496,6 +518,7 @@ test('ChatHeader trigger, Right-Dock New Page Linked Tasks group, and Right-Dock
   )
   assert.ok(newPageEnHtml.includes('Linked Tasks'))
   assert.ok(newPageEnHtml.includes('Running · Alice · Admin · Claude Code'))
+  assert.ok(newPageEnHtml.includes('>Open<'))
 
   // 3. Opening child task in existing Right-Side Multi-Window Dock tab state uses real ChatPane tab and disables detach-hide
   const provider = registry.get('side-conversation')
@@ -518,4 +541,119 @@ test('ChatHeader trigger, Right-Dock New Page Linked Tasks group, and Right-Dock
   assert.equal(visible[0].paneId, opened.pane.paneId)
   // Task chat tabs MUST NOT show detach-hide [🙈] button (only normal [×] close)
   assert.equal(isPaneDetachHideable(opened.pane, provider), false)
+
+  // 4. Right Dock tab bar renders runtime icon + live status dot for matched child task tabs
+  const tabBarHtml = renderToStaticMarkup(
+    React.createElement(
+      ConversationDockRuntimeContext.Provider,
+      {
+        value: {
+          t: tZh,
+          platform: { status: () => ({ hostId: 'h1', mode: 'read-write', supportedCapabilities: [] }) },
+          hostId: 'h1',
+          sessions: [coordinator, childTask],
+          models: [],
+          runtimeTargets: [],
+        },
+      },
+      React.createElement(ConversationPaneTabBar, {
+        t: tZh,
+        controller: {
+          providers: registry.list(),
+          providerByType: new Map([[provider.type, provider]]),
+          state: opened.state,
+          visiblePanes: visible,
+          activePaneId: opened.pane.paneId,
+          open: true,
+          widthPx: 420,
+          openProvider: () => undefined,
+          selectPane: () => {},
+          updatePane: () => {},
+          renamePane: () => {},
+          reorderPane: () => {},
+          closePane: () => {},
+          closeOtherPanes: () => {},
+          closePanesToRight: () => {},
+          closeAllVisiblePanes: () => {},
+          togglePinPane: () => {},
+          setOpen: () => {},
+          toggleOpen: () => {},
+          setWidth: () => {},
+        },
+      }),
+    ),
+  )
+  assert.ok(tabBarHtml.includes('cx-right-dock-tab-runtime-icon'), 'Task dock tab should render runtime+status icon')
+  assert.ok(tabBarHtml.includes('data-status-tone="running"'), 'Task dock tab should carry live running status dot')
+})
+
+test('P0/P1 audit invariants: explicit SVG sizing, host:open icon, and clean nested child context menu', async () => {
+  const [listCss, taskCss, taskUiSrc, tabBarSrc] = await Promise.all([
+    readFile(new URL('../src/conversation-list.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/channel-task.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/channel-task-ui.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/conversation-pane-tab-bar.tsx', import.meta.url), 'utf8'),
+  ])
+  assert.match(listCss, /svg\.cx-row-action-icon,\s*svg\.cx-menu-icon\s*\{[^}]*width:\s*14\.5px;\s*height:\s*14\.5px;/u)
+  assert.match(taskCss, /\.cx-header-tasks-trigger \.cx-btn-icon\s*\{[^}]*width:\s*15px;\s*height:\s*15px;/u)
+  assert.match(taskCss, /\.cx-right-dock-task-thumb\s*\{[^}]*background:\s*transparent;/u)
+  assert.equal(
+    taskUiSrc.includes('host:external-link'),
+    false,
+    'Must use host:open instead of missing host:external-link',
+  )
+  assert.equal(
+    tabBarSrc.includes('host:external-link'),
+    false,
+    'Must use host:open instead of missing host:external-link',
+  )
+  assert.ok(taskUiSrc.includes("name='host:open'"))
+  assert.ok(tabBarSrc.includes("name='host:open'"))
+
+  const dockIconHtml = renderToStaticMarkup(React.createElement(RightDockToggleIcon, { className: 'cx-menu-icon' }))
+  assert.ok(dockIconHtml.includes('width="16"'))
+  assert.ok(dockIconHtml.includes('height="16"'))
+  const branchIconHtml = renderToStaticMarkup(React.createElement(CoordinatorBranchIcon, { className: 'cx-btn-icon' }))
+  assert.ok(branchIconHtml.includes('width="15"'))
+  assert.ok(branchIconHtml.includes('height="15"'))
+
+  // Nested child task menu hides top-level Pin / Move to group / New group / Move up-down and uses unified "在右侧打开"
+  const childTask = makeSession({
+    remoteSessionId: 'task-nested',
+    title: '子任务菜单测试',
+    channelTask: { role: 'task', parentSessionRef: { providerId: 'codex-local', remoteSessionId: 'coord-1' } },
+  })
+  const nestedMenuHtml = renderToStaticMarkup(
+    React.createElement(ConversationCardMenu, {
+      t: tZh,
+      session: childTask,
+      anchor: { x: 100, y: 100 },
+      groups: [{ id: 'g1', name: '分组A' }],
+      currentGroupId: null,
+      isPinned: false,
+      isNestedChannelTask: true,
+      tags: [],
+      allTags: [],
+      canMoveUp: true,
+      canMoveDown: true,
+      capabilities: { canFork: false, canArchive: true, canRestore: false, canDelete: false, canRenameNative: false },
+      busy: false,
+      onClose: () => {},
+      onOpenInRightDock: () => {},
+      onTogglePin: () => {},
+      onSetGroup: () => {},
+      onCreateGroupAndMove: () => {},
+      onSetTags: () => {},
+      onMoveDelta: () => {},
+      onArchiveOrRestore: () => {},
+    }),
+  )
+  assert.ok(nestedMenuHtml.includes('在右侧打开'))
+  assert.equal(nestedMenuHtml.includes('在右侧标签页打开'), false)
+  assert.equal(nestedMenuHtml.includes('置顶'), false)
+  assert.equal(nestedMenuHtml.includes('移动到分组'), false)
+  assert.equal(nestedMenuHtml.includes('新建分组'), false)
+  assert.equal(nestedMenuHtml.includes('上移'), false)
+  assert.equal(nestedMenuHtml.includes('下移'), false)
+  assert.ok(nestedMenuHtml.includes('归档'))
 })

@@ -57,7 +57,7 @@ export function useConversationDockRuntime(): ConversationDockRuntimeValue | und
 
 export function RightDockToggleIcon({ className = 'cx-btn-icon' }: { readonly className?: string }) {
   return (
-    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+    <svg className={className} width='16' height='16' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
       <rect x='1.75' y='2.5' width='12.5' height='11' rx='2' stroke='currentColor' strokeWidth='1.35' />
       <path d='M10 2.75V13.25' stroke='currentColor' strokeWidth='1.35' />
       <path d='M11.6 5.5H12.7M11.6 8H12.7' stroke='currentColor' strokeWidth='1.2' strokeLinecap='round' />

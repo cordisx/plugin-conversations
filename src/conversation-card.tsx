@@ -9,7 +9,6 @@ import {
 import type { CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/contracts'
 import { Icon, StatusBadge } from 'cordisx/ui'
 import { attachCardGestureController, type CardGestureController } from './card-gesture-controller.js'
-import { SectionChevron } from './brand-icons.js'
 import { CoordinatorTaskBadge } from './channel-task-ui.js'
 import type { CardMenuAnchor } from './conversation-card-menu.js'
 import { createInlineArchiveConfirmController, type InlineArchiveConfirmController } from './inline-archive-confirm.js'
@@ -109,13 +108,10 @@ export function ConversationCard({
 
   const showArchiveAction = canTaskControl && (session.state === 'active' || session.state === 'archived')
   const requiresArchiveConfirm = session.state === 'active'
-  const showCoordinatorToggle = Boolean(
-    coordinatorTasks && coordinatorTasks.totalCount > 0 && coordinatorTasks.onToggleCollapsed,
-  )
   const showCoordinatorBadge = Boolean(
     coordinatorTasks && (coordinatorTasks.activeCount > 0 || coordinatorTasks.totalCount > 0),
   )
-  const actionCount = (showArchiveAction ? 3 : 2) + (showCoordinatorToggle ? 1 : 0)
+  const actionCount = showArchiveAction ? 3 : 2
   const maxSwipeOffset = actionCount * ACTION_BUTTON_WIDTH + ACTION_TRAY_PADDING
     + (confirmingArchive ? ARCHIVE_CONFIRM_EXTRA_WIDTH : 0)
 
@@ -301,6 +297,7 @@ export function ConversationCard({
       data-card-index={cardIndex}
       data-action-count={actionCount}
       data-channel-role={native.channelTask?.role}
+      data-has-coord-badge={showCoordinatorBadge ? 'true' : undefined}
       data-mesh-node={meshPeer?.nodeId}
       data-mesh-offline={meshPeer && !meshPeer.available ? 'true' : undefined}
       onContextMenu={handleContextMenu}
@@ -311,6 +308,7 @@ export function ConversationCard({
       <div
         ref={surfaceRef}
         className='cx-row-surface'
+        data-has-coord-badge={showCoordinatorBadge ? 'true' : undefined}
         style={activeSwipeOffset > 0 ? { transform: `translateX(${-activeSwipeOffset}px)` } : undefined}
         onPointerDown={handlePointerDown}
         onLostPointerCapture={() => controllerRef.current?.cancel()}
@@ -343,15 +341,8 @@ export function ConversationCard({
               />
             )}
           </span>
-          {(showCoordinatorBadge || meshPeer || firstTag || session.state !== 'active') && (
+          {(meshPeer || firstTag || session.state !== 'active') && (
             <span className='cx-row-trailing'>
-              {showCoordinatorBadge && coordinatorTasks && (
-                <CoordinatorTaskBadge
-                  t={t}
-                  activeCount={coordinatorTasks.activeCount}
-                  totalCount={coordinatorTasks.totalCount}
-                />
-              )}
               {meshPeer && <MeshNodeBadge t={t} peer={meshPeer} variant='card' />}
               {firstTag && (
                 <span className='cx-row-tags' aria-label={t('tags.heading')}>
@@ -367,6 +358,21 @@ export function ConversationCard({
             </span>
           )}
         </button>
+        {showCoordinatorBadge && coordinatorTasks && (
+          <CoordinatorTaskBadge
+            t={t}
+            activeCount={coordinatorTasks.activeCount}
+            totalCount={coordinatorTasks.totalCount}
+            collapsed={coordinatorTasks.collapsed}
+            onToggleCollapsed={coordinatorTasks.onToggleCollapsed
+              ? () => {
+                archiveConfirmRef.current?.disarm()
+                onSwipeOpenChange(false)
+                coordinatorTasks.onToggleCollapsed?.()
+              }
+              : undefined}
+          />
+        )}
       </div>
 
       <div
@@ -376,28 +382,6 @@ export function ConversationCard({
         data-open={activeSwipeOffset > 0 || isMenuOpen || confirmingArchive ? 'true' : undefined}
         data-confirming={confirmingArchive ? 'true' : undefined}
       >
-        {showCoordinatorToggle && coordinatorTasks && (
-          <button
-            type='button'
-            className='cx-row-action-btn'
-            data-coordinator-toggle='true'
-            aria-label={coordinatorTasks.collapsed
-              ? t('channel.task.toggle.expand')
-              : t('channel.task.toggle.collapse')}
-            title={coordinatorTasks.collapsed
-              ? t('channel.task.toggle.expand')
-              : t('channel.task.toggle.collapse')}
-            aria-expanded={!coordinatorTasks.collapsed}
-            onClick={event => {
-              event.stopPropagation()
-              archiveConfirmRef.current?.disarm()
-              onSwipeOpenChange(false)
-              coordinatorTasks.onToggleCollapsed?.()
-            }}
-          >
-            <SectionChevron collapsed={coordinatorTasks.collapsed} />
-          </button>
-        )}
         <button
           type='button'
           className='cx-row-action-btn'

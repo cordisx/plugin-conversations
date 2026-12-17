@@ -5,6 +5,7 @@ import { SectionChevron } from './brand-icons.js'
 import {
   type ChannelTaskHierarchy,
   channelTaskStatusLabel,
+  channelTaskStatusTone,
   countActiveChannelTasks,
   formatChannelTaskSenderChip,
   isChannelCoordinatorSession,
@@ -25,7 +26,7 @@ import './channel-task.css'
 
 export function CoordinatorBranchIcon({ className = 'cx-coord-badge-icon' }: { readonly className?: string }) {
   return (
-    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+    <svg className={className} width='15' height='15' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
       <circle cx='4' cy='3.75' r='1.75' stroke='currentColor' strokeWidth='1.35' />
       <circle cx='12' cy='5.25' r='1.75' stroke='currentColor' strokeWidth='1.35' />
       <circle cx='12' cy='12.25' r='1.75' stroke='currentColor' strokeWidth='1.35' />
@@ -43,30 +44,62 @@ export function CoordinatorTaskBadge({
   t,
   activeCount,
   totalCount,
+  collapsed = false,
+  onToggleCollapsed,
 }: {
   readonly t: Copy
   readonly activeCount: number
   readonly totalCount: number
+  readonly collapsed?: boolean
+  readonly onToggleCollapsed?: () => void
 }) {
   const count = activeCount > 0 ? activeCount : totalCount
   if (count <= 0) return null
-  const label = activeCount > 0
+  const summary = activeCount > 0
     ? `${t('channel.task.coordinator.label')} · ${activeCount} ${t('channel.task.summary.active')}`
     : `${t('channel.task.coordinator.label')} · ${totalCount} ${
       totalCount === 1 ? t('channel.task.summary.count.one') : t('channel.task.summary.count')
     }`
+  const content = (
+    <>
+      {activeCount > 0
+        ? <span className='cx-coord-badge-dot' aria-hidden='true' />
+        : <CoordinatorBranchIcon className='cx-coord-badge-icon' />}
+      <span>{count}</span>
+      {totalCount > 0 && onToggleCollapsed && <SectionChevron collapsed={collapsed} />}
+    </>
+  )
+  if (totalCount > 0 && onToggleCollapsed) {
+    const toggleHint = collapsed ? t('channel.task.toggle.expand') : t('channel.task.toggle.collapse')
+    return (
+      <button
+        type='button'
+        className='cx-coord-badge cx-coord-badge-btn'
+        data-coordinator-badge='true'
+        data-coordinator-toggle='true'
+        data-active={activeCount > 0 ? 'true' : undefined}
+        aria-expanded={!collapsed}
+        aria-label={`${toggleHint} (${summary})`}
+        title={`${summary} · ${toggleHint}`}
+        onPointerDown={event => event.stopPropagation()}
+        onClick={event => {
+          event.stopPropagation()
+          onToggleCollapsed()
+        }}
+      >
+        {content}
+      </button>
+    )
+  }
   return (
     <span
       className='cx-coord-badge'
       data-coordinator-badge='true'
       data-active={activeCount > 0 ? 'true' : undefined}
-      aria-label={label}
-      title={label}
+      aria-label={summary}
+      title={summary}
     >
-      {activeCount > 0
-        ? <span className='cx-coord-badge-dot' aria-hidden='true' />
-        : <CoordinatorBranchIcon className='cx-coord-badge-icon' />}
-      <span>{count}</span>
+      {content}
     </span>
   )
 }
@@ -103,8 +136,10 @@ export function ChannelTaskChildRow({
   const title = customTitle || displayTitle(session.title, session.ref.remoteSessionId)
   const senderChip = formatChannelTaskSenderChip(taskMeta, t)
   const statusText = channelTaskStatusLabel(taskMeta?.status, t)
+  const statusTone = taskMeta?.status ? channelTaskStatusTone(taskMeta.status) : undefined
   const effectiveRuntimeName = runtime?.runtimeLabel ?? native.runtimeLabel
   const tooltip = [title, statusText, senderChip, effectiveRuntimeName].filter(Boolean).join(' · ')
+  const hasSecondLine = Boolean(senderChip || statusText)
 
   const handleContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (event.shiftKey) return
@@ -136,20 +171,30 @@ export function ChannelTaskChildRow({
         title={tooltip}
         onClick={onSelect}
       >
-        <SessionRuntimeStatusIcon
-          t={t}
-          session={session}
-          projection={sessionProjection}
-          runtime={runtime}
-          placement='right'
-          size={14}
-        />
-        <span className='cx-channel-task-title'>{title}</span>
-        {senderChip && (
-          <span className='cx-channel-task-trailing'>
-            <span className='cx-channel-task-sender-chip' data-channel-task-sender='true'>
-              {senderChip}
-            </span>
+        <span className='cx-channel-task-line1'>
+          <SessionRuntimeStatusIcon
+            t={t}
+            session={session}
+            projection={sessionProjection}
+            runtime={runtime}
+            placement='right'
+            size={14}
+          />
+          <span className='cx-channel-task-title'>{title}</span>
+        </span>
+        {hasSecondLine && (
+          <span className='cx-channel-task-line2' data-channel-task-meta='true'>
+            {senderChip && (
+              <span className='cx-channel-task-sender-text' data-channel-task-sender='true'>
+                {senderChip}
+              </span>
+            )}
+            {senderChip && statusText && <span className='cx-channel-task-meta-sep' aria-hidden='true'>·</span>}
+            {statusText && (
+              <span className='cx-channel-task-status-text' data-status-tone={statusTone}>
+                {statusText}
+              </span>
+            )}
           </span>
         )}
       </button>
@@ -355,7 +400,10 @@ export function CoordinatorTasksHeaderPopover({
   if (tasks.length === 0) return null
 
   const activeCount = tasks.filter(item => isChannelTaskActiveStatus(readChannelTaskProjection(item)?.status)).length
-  const triggerLabel = `${t('channel.task.header.trigger')} (${tasks.length})`
+  const totalPart = `${t('channel.task.header.total.prefix')}${tasks.length}${t('channel.task.header.total.suffix')}`
+  const triggerLabel = activeCount > 0
+    ? `${t('channel.task.header.trigger')} · ${activeCount} ${t('channel.task.summary.active')} / ${totalPart}`
+    : `${t('channel.task.header.trigger')} · ${totalPart}`
 
   return (
     <ComposerPopover
@@ -438,7 +486,7 @@ export function CoordinatorTasksHeaderPopover({
                         setOpen(false)
                       }}
                     >
-                      <Icon name='host:external-link' className='cx-row-action-icon' aria-hidden='true' />
+                      <Icon name='host:open' className='cx-row-action-icon' aria-hidden='true' />
                     </button>
                   )}
                 </div>

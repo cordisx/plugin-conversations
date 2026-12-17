@@ -33,7 +33,8 @@ import { ConversationPaneTabBar } from './conversation-pane-tab-bar.js'
 import { HostLoadingState } from './host-loading-state.js'
 import type { Copy } from './locales.js'
 import { emitPaneObservabilityEvent } from './pane-observability-telemetry.js'
-import { buildSideConversationInheritedContext } from './side-conversation-context.js'
+import { key } from './session.js'
+import { buildSideConversationInheritedContext, readSideParamSessionRef } from './side-conversation-context.js'
 import type { RightPaneDockController } from './use-right-pane-dock.js'
 import './conversation-pane-dock.css'
 
@@ -408,6 +409,16 @@ export function ConversationPaneDock({
     onOpenLinkedTask?.(session)
   }
 
+  const openSideSessionKeys = useMemo(() => {
+    const out = new Set<string>()
+    for (const pane of controller.visiblePanes) {
+      if (pane.type !== SIDE_CONVERSATION_TYPE) continue
+      const ref = readSideParamSessionRef(pane.params)
+      if (ref) out.add(key(ref))
+    }
+    return out
+  }, [controller.visiblePanes])
+
   const renderNewPage = () => (
     <ConversationPaneNewPage
       t={t}
@@ -415,6 +426,7 @@ export function ConversationPaneDock({
       active={controller.open && isNewPageActive}
       providers={controller.providers}
       linkedChannelTasks={linkedChannelTasks}
+      openSideSessionKeys={openSideSessionKeys}
       org={runtime?.org}
       runtimeTargets={runtime?.runtimeTargets}
       onOpenProvider={handleOpenProvider}

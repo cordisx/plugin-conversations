@@ -10,7 +10,10 @@ export const channelTaskStrings = {
   'channel.task.open.right': ['在右侧打开', 'Open in right dock'],
   'channel.task.open.main': ['在主窗口打开', 'Open in main pane'],
   'channel.task.header.trigger': ['关联任务', 'Linked tasks'],
+  'channel.task.header.total.prefix': ['共 ', ''],
+  'channel.task.header.total.suffix': [' 个', ' total'],
   'channel.task.header.empty': ['暂无关联任务', 'No linked tasks'],
+  'channel.task.dock.open.badge': ['已打开', 'Open'],
   'channel.task.status.creating': ['创建中', 'Creating'],
   'channel.task.status.running': ['运行中', 'Running'],
   'channel.task.status.awaiting-approval': ['待审批', 'Awaiting approval'],
@@ -50,4 +53,13 @@ export const channelTaskStrings = {
   ],
   'channel.task.restore.confirm.main': ['仅恢复主会话', 'Restore main only'],
   'channel.task.restore.confirm.all.prefix': ['统一恢复主会话 +', 'Restore main +'],
+  'channel.task.archive.active.warning.prefix': ['包含 ', 'Includes '],
+  'channel.task.archive.active.warning.suffix': [
+    ' 个进行中的关联任务，归档不会自动中止后台执行。',
+    ' active linked tasks; archiving will not automatically cancel running execution.',
+  ],
+  'channel.task.archive.active.warning.suffix.one': [
+    ' 个进行中的关联任务，归档不会自动中止后台执行。',
+    ' active linked task; archiving will not automatically cancel running execution.',
+  ],
 } as const

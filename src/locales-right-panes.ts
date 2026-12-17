@@ -137,7 +137,7 @@ export const rightPaneStrings = {
   ],
   'side.conv.error.retry': ['重试发送', 'Retry'],
   'side.conv.discuss.action': ['在侧边继续讨论', 'Continue in side chat'],
-  'card.open.right.dock': ['在右侧标签页打开', 'Open in right tab'],
+  'card.open.right.dock': ['在右侧打开', 'Open in right dock'],
   'right.dock.menu.open.main': ['在主窗口打开', 'Open in main pane'],
   'right.dock.new.search.placeholder': [
     '搜索网页、应用、设备或输入网址…',

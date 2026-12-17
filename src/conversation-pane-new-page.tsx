@@ -57,6 +57,7 @@ type NewPageCard = {
   readonly dataQuickLaunch?: string
   readonly dataChannelTaskTarget?: string
   readonly dataChannelTaskStatus?: string
+  readonly openInDockBadge?: string
   readonly onClick: () => void
 }
 
@@ -225,6 +226,7 @@ type Props = {
   readonly active: boolean
   readonly providers: readonly ConversationPaneProvider[]
   readonly linkedChannelTasks?: readonly CordisXSessionSummary[]
+  readonly openSideSessionKeys?: ReadonlySet<string>
   readonly org?: OrganizationState
   readonly runtimeTargets?: readonly RuntimeTarget[]
   readonly onOpenProvider: (type: string) => void
@@ -240,6 +242,7 @@ export function ConversationPaneNewPage({
   active,
   providers,
   linkedChannelTasks = [],
+  openSideSessionKeys,
   org,
   runtimeTargets = [],
   onOpenProvider,
@@ -359,6 +362,7 @@ export function ConversationPaneNewPage({
           const subtitle = [statusText, senderText, runtime?.runtimeLabel ?? native.runtimeLabel]
             .filter(Boolean)
             .join(' · ')
+          const isAlreadyOpen = Boolean(openSideSessionKeys?.has(taskKey))
           return {
             key: `linked-task:${taskKey}`,
             title,
@@ -367,12 +371,13 @@ export function ConversationPaneNewPage({
             icon: 'host:chat',
             customThumb: (
               <span className='cx-right-dock-task-thumb'>
-                <SessionRuntimeStatusIcon t={t} session={task} runtime={runtime} placement='right' size={16} />
+                <SessionRuntimeStatusIcon t={t} session={task} runtime={runtime} placement='right' size={20} />
               </span>
             ),
             searchText: `${title} ${subtitle} ${taskMeta?.taskId ?? ''} ${task.ref.remoteSessionId}`.toLowerCase(),
             dataChannelTaskTarget: taskKey,
             ...(taskMeta?.status ? { dataChannelTaskStatus: taskMeta.status } : {}),
+            ...(isAlreadyOpen ? { openInDockBadge: t('channel.task.dock.open.badge') } : {}),
             onClick: () => onOpenLinkedTask(task),
           }
         }),
@@ -484,6 +489,7 @@ export function ConversationPaneNewPage({
     return out
   }, [
     linkedChannelTasks,
+    openSideSessionKeys,
     onOpenLinkedTask,
     org,
     runtimeTargets,
@@ -694,6 +700,11 @@ export function ConversationPaneNewPage({
                                   <span className='cx-right-dock-target-subtitle'>{card.subtitle}</span>
                                 )}
                               </span>
+                              {card.openInDockBadge && (
+                                <span className='cx-right-dock-target-open-badge' data-channel-task-open='true'>
+                                  {card.openInDockBadge}
+                                </span>
+                              )}
                               {showAvatar && (
                                 <span className='cx-right-dock-target-avatar' aria-hidden='true'>
                                   {hasAvatarImg
