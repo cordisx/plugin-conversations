@@ -13,7 +13,28 @@ export const MOBILE_ADB_TYPE = 'mobile-adb'
 export const CONVERSATION_GROUP_ID = 'group:conversation'
 export const LINKED_TASKS_GROUP_ID = 'group:linked-tasks'
 export const MANAGER_NODES_SETTINGS_PATH = '/manager/mesh/nodes'
+export const INITIAL_VISIBLE_CARDS = 10
+export const LAZY_LOAD_BATCH_SIZE = 10
 const GROUP_PREFS_STORAGE_KEY = 'cordisx.conversations.rightDock.newPageGroups.v1'
+
+export function resolveVisibleCardCount(totalCards: number, requestedVisible: number | undefined): number {
+  if (totalCards <= 0) return 0
+  const base = typeof requestedVisible === 'number' && Number.isFinite(requestedVisible)
+    ? Math.max(INITIAL_VISIBLE_CARDS, Math.floor(requestedVisible))
+    : INITIAL_VISIBLE_CARDS
+  return Math.min(totalCards, base)
+}
+
+export function computeNextVisibleCardCount(totalCards: number, currentVisible: number | undefined): number {
+  const visible = resolveVisibleCardCount(totalCards, currentVisible)
+  return Math.min(totalCards, visible + LAZY_LOAD_BATCH_SIZE)
+}
+
+export function formatShowMoreCardsLabel(t: Copy, shown: number, total: number): string {
+  return t('right.dock.new.show.more')
+    .replace('{shown}', String(shown))
+    .replace('{total}', String(total))
+}
 
 export type GroupLayoutPrefs = {
   readonly order: readonly string[]
