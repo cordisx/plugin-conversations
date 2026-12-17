@@ -159,6 +159,7 @@ export const rightPaneStrings = {
   'right.dock.new.group.add.desktop': ['打开窗口', 'Open window'],
   'right.dock.new.group.add.mobile': ['连接设备', 'Connect device'],
   'right.dock.new.group.add.generic': ['新建', 'New'],
+  'right.dock.new.group.manage.devices': ['管理设备', 'Manage devices'],
   'right.dock.new.empty.search': ['未找到匹配的页面或设备', 'No matching pages or devices'],
   'side.archive.title': ['统一归档关联侧边对话？', 'Archive linked side conversations?'],
   'side.archive.role.main': ['主对话', 'Main'],

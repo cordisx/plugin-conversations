@@ -190,7 +190,7 @@ registerConversationPaneProvider({
   icon: 'globe',
   group: 'browser',
   order: 20,
-  supportsDetachHide: true,
+  supportsDetachHide: true, supportsRemoteNode: true,
   canDetachHide: pane => Boolean(pane.params?.targetId),
   listLaunchTargets: async () => window.__EMPTY_LAUNCH_TARGETS__ ? [] : [
     {
@@ -233,7 +233,7 @@ registerConversationPaneProvider({
   icon: 'monitor',
   group: 'device',
   order: 30,
-  supportsDetachHide: true,
+  supportsDetachHide: true, supportsRemoteNode: true,
   canDetachHide: pane => Boolean(pane.params?.windowId),
   listLaunchTargets: async () => window.__EMPTY_LAUNCH_TARGETS__ ? [] : [
     {
@@ -263,7 +263,7 @@ registerConversationPaneProvider({
   icon: 'device',
   group: 'device',
   order: 40,
-  supportsDetachHide: true,
+  supportsDetachHide: true, supportsRemoteNode: true,
   canDetachHide: pane => Boolean(pane.params?.serial),
   listLaunchTargets: async () => window.__EMPTY_LAUNCH_TARGETS__ ? [] : [
     {
@@ -815,9 +815,10 @@ test('Headless Chrome 2x E2E: unified side-by-side real ChatPane, open-in-right-
       const cardRect = page.querySelector('.cx-right-dock-target-card')?.getBoundingClientRect()
       const groups = Array.from(page.querySelectorAll('.cx-right-dock-target-group')).map(g => ({
         id: g.dataset.targetGroupId,
-        title: g.querySelector('.cx-right-dock-target-group-title')?.textContent?.trim(),
+        count: g.querySelector('.cx-right-dock-target-group-count')?.textContent?.trim() ?? null,
+        deviceCount: g.querySelectorAll('.cx-right-dock-device-group').length,
         cards: Array.from(g.querySelectorAll('.cx-right-dock-target-card')).map(c => c.dataset.launchTargetId || c.dataset.providerType || c.dataset.quickLaunch),
-        headerActions: Array.from(g.querySelectorAll('.cx-right-dock-group-action')).map(a => a.dataset.providerType),
+        actionKinds: Array.from(g.querySelectorAll('.cx-right-dock-group-action')).map(a => a.dataset.groupActionKind),
       }))
       const liveThumbRect = page.querySelector('[data-launch-target-id="gh-pr-115"] .cx-right-dock-target-thumb')?.getBoundingClientRect()
       return {
@@ -840,14 +841,22 @@ test('Headless Chrome 2x E2E: unified side-by-side real ChatPane, open-in-right-
     assert.ok(Math.abs(newPage.tabLeft - newPage.searchLeft) <= 0.5)
     assert.ok(Math.abs(newPage.searchLeft - newPage.groupLeft) <= 0.5)
     assert.ok(Math.abs(newPage.searchLeft - newPage.cardLeft) <= 0.5)
-    assert.equal(newPage.groups.length, 3)
-    assert.equal(newPage.groups[0].id, 'group:conversation')
-    assert.deepEqual(newPage.groups[0].cards, ['side-conversation', 'side-conversation-browse'])
-    assert.equal(newPage.groups[1].id, 'local')
-    assert.deepEqual(newPage.groups[1].cards, ['gh-pr-115', 'cordisx-docs', 'win-figma'])
-    assert.deepEqual(newPage.groups[1].headerActions, ['browser-cdp', 'desktop-cua'])
-    assert.equal(newPage.groups[2].id, 'android-pixel-9')
-    assert.deepEqual(newPage.groups[2].cards, ['adb-pixel-9'])
+    assert.deepEqual(
+      newPage.groups.map(g => ({ id: g.id, count: g.count, deviceCount: g.deviceCount, cards: g.cards })),
+      [
+        {
+          id: 'group:conversation',
+          count: null,
+          deviceCount: 0,
+          cards: ['side-conversation', 'side-conversation-browse'],
+        },
+        { id: 'provider:browser-cdp', count: '2', deviceCount: 0, cards: ['gh-pr-115', 'cordisx-docs'] },
+        { id: 'provider:desktop-cua', count: '1', deviceCount: 0, cards: ['win-figma'] },
+        { id: 'provider:mobile-adb', count: '1', deviceCount: 0, cards: ['adb-pixel-9'] },
+      ],
+    )
+    assert.deepEqual(newPage.groups[1].actionKinds, ['create', 'manage-devices'])
+    assert.deepEqual(newPage.groups[2].actionKinds, ['create', 'manage-devices'])
     assert.equal(newPage.thumbWidth, 84)
     assert.equal(newPage.thumbHeight, 54)
     assert.equal(newPage.avatarCount, 2)

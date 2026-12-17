@@ -44,9 +44,16 @@ const { createConversationPaneRegistry } = await import('../src/conversation-pan
 const {
   clearLaunchTargetCacheForTest,
   ConversationPaneNewPage,
+  isSafeInternalNavigatePath,
   mergeLaunchTargetGroups,
+  navigateToManagerPath,
   normalizeDirectUrlInput,
 } = await import('../src/conversation-pane-new-page.tsx')
+const {
+  buildProviderPluginSection,
+  filterNewPageSections,
+  MANAGER_NODES_SETTINGS_PATH,
+} = await import('../src/conversation-pane-new-page-model.ts')
 const { emptyOrganizationState } = await import('../src/organization.ts')
 const { OrganizationStore } = await import('../src/organization-store.ts')
 const { SideArchiveDialog } = await import('../src/side-archive-dialog.tsx')
@@ -401,4 +408,319 @@ test('right-dock top bar and New Page align horizontal inset to canonical --cx-c
   assert.match(dockCss, /\.cx-right-dock-bar\s*\{[^}]*padding:\s*0 var\(--cx-column-inset, 12px\);/u)
   assert.match(newPageCss, /\.cx-right-dock-new-sticky\s*\{[^}]*padding:\s*14px var\(--cx-column-inset, 12px\) 10px;/u)
   assert.match(newPageCss, /\.cx-right-dock-new-scroll\s*\{[^}]*padding:\s*6px var\(--cx-column-inset, 12px\) 24px;/u)
+})
+
+test('New Page 2-level Plugin -> Device tree, direct navigatePath setup cards, manage-devices quick-link, and two-level search', () => {
+  // 1. Safe internal navigatePath validation
+  assert.equal(isSafeInternalNavigatePath('/manager/mesh/nodes'), true)
+  assert.equal(isSafeInternalNavigatePath('/manager/mesh/nodes/node-mac-studio'), true)
+  assert.equal(isSafeInternalNavigatePath('//evil.example/phish'), false)
+  assert.equal(isSafeInternalNavigatePath('https://evil.example/manager/mesh/nodes'), false)
+  assert.equal(isSafeInternalNavigatePath('javascript:alert(1)'), false)
+  assert.equal(isSafeInternalNavigatePath('/manager/mesh\n/evil'), false)
+  assert.equal(isSafeInternalNavigatePath(''), false)
+  assert.equal(isSafeInternalNavigatePath(undefined), false)
+
+  const openedTargets = []
+  const openedProviders = []
+  const navigatedPaths = []
+
+  const browserProvider = {
+    type: 'browser-cdp',
+    title: '浏览器',
+    icon: 'globe',
+    supportsRemoteNode: true,
+    render: () => null,
+  }
+  const desktopProvider = {
+    type: 'desktop-cua',
+    title: '桌面应用',
+    icon: 'monitor',
+    supportsRemoteNode: true,
+    render: () => null,
+  }
+  const mobileProvider = {
+    type: 'mobile-adb',
+    title: '安卓手机',
+    icon: 'host:smartphone',
+    supportsRemoteNode: true,
+    render: () => null,
+  }
+
+  // 2. Live targets + unenabled remote node setup card under the same Level-1 plugin -> nested Level-2 devices
+  const desktopSection = buildProviderPluginSection({
+    provider: desktopProvider,
+    providerGroups: [
+      {
+        id: 'local',
+        title: '本机 · MacBook Pro',
+        order: 10,
+        items: [
+          {
+            id: 'display-main',
+            paneType: 'desktop-cua',
+            title: '主显示器',
+            subtitle: '1512×982',
+            params: { targetKind: 'display', displayId: 'main' },
+          },
+          {
+            id: 'win-figma',
+            paneType: 'desktop-cua',
+            title: 'Figma',
+            subtitle: 'Design System',
+            params: { targetKind: 'window', windowId: 'w-1' },
+          },
+        ],
+      },
+      {
+        id: 'node-studio',
+        title: '远端电脑 · Mac Studio',
+        order: 20,
+        items: [
+          {
+            id: 'setup-node-studio',
+            paneType: 'desktop-cua',
+            title: '在 Mac Studio 上启用桌面应用能力',
+            subtitle: '在节点设置中开启桌面观察权限后，即可控制该电脑的应用窗口与整屏桌面。',
+            navigatePath: '/manager/mesh/nodes/node-studio',
+            params: {},
+          },
+        ],
+      },
+    ],
+    t: tZh,
+    onOpenProvider: type => openedProviders.push(type),
+    onOpenLaunchTarget: target => openedTargets.push(target),
+    onNavigate: p => navigatedPaths.push(p),
+  })
+
+  assert.equal(desktopSection.id, 'provider:desktop-cua')
+  assert.equal(desktopSection.liveCount, 2, 'liveCount counts only live targets, excluding setup navigatePath cards')
+  assert.equal(desktopSection.cards.length, 0, 'Live section nests cards inside Level-2 device groups')
+  assert.equal(desktopSection.deviceGroups.length, 2)
+  assert.equal(desktopSection.deviceGroups[0].storageKey, 'device:desktop-cua:local')
+  assert.equal(desktopSection.deviceGroups[0].cards.length, 2)
+  assert.equal(desktopSection.deviceGroups[1].storageKey, 'device:desktop-cua:node-studio')
+  assert.equal(desktopSection.deviceGroups[1].cards[0].dataNavigatePath, '/manager/mesh/nodes/node-studio')
+  assert.deepEqual(
+    desktopSection.headerActions.map(a => a.kind),
+    ['create', 'manage-devices'],
+  )
+  assert.equal(desktopSection.headerActions[1].navigatePath, MANAGER_NODES_SETTINGS_PATH)
+
+  // Clicking the live card opens the launch target; clicking the remote setup card navigates directly without opening a pane.
+  desktopSection.deviceGroups[0].cards[0].onClick()
+  assert.equal(openedTargets.length, 1)
+  assert.equal(openedTargets[0].id, 'display-main')
+
+  desktopSection.deviceGroups[1].cards[0].onClick()
+  assert.equal(openedTargets.length, 1, 'navigatePath card must NOT call onOpenLaunchTarget')
+  assert.deepEqual(navigatedPaths, ['/manager/mesh/nodes/node-studio'])
+
+  // Clicking Level-1 "管理设备" jumps directly to /manager/mesh/nodes
+  desktopSection.headerActions[1].onClick()
+  assert.deepEqual(navigatedPaths, ['/manager/mesh/nodes/node-studio', '/manager/mesh/nodes'])
+
+  // 3. Pure setup-only state (mobile-adb not enabled on any node):
+  //    Direct under Level-1 (no redundant Level-2 wrapper), NO "+ 连接设备" button, crisp navigatePath card!
+  const mobileSection = buildProviderPluginSection({
+    provider: mobileProvider,
+    providerGroups: [
+      {
+        id: 'setup',
+        title: '安卓手机',
+        items: [
+          {
+            id: 'mobile-setup',
+            paneType: 'mobile-adb',
+            title: '启用安卓手机能力',
+            subtitle: '在节点设置中开启安卓调试权限后，即可观察并操控已连接的手机。点击前往设置 →',
+            navigatePath: '/manager/mesh/nodes',
+            params: {},
+          },
+        ],
+      },
+    ],
+    t: tZh,
+    onOpenProvider: type => openedProviders.push(type),
+    onOpenLaunchTarget: target => openedTargets.push(target),
+    onNavigate: p => navigatedPaths.push(p),
+  })
+
+  assert.equal(mobileSection.liveCount, 0)
+  assert.equal(mobileSection.deviceGroups.length, 0, 'Pure setup-only plugin omits redundant Level-2 device wrapper')
+  assert.equal(mobileSection.cards.length, 1)
+  assert.equal(mobileSection.cards[0].dataNavigatePath, '/manager/mesh/nodes')
+  assert.deepEqual(
+    mobileSection.headerActions.map(a => a.kind),
+    ['manage-devices'],
+    'Pure setup-only plugin must NOT show + create action',
+  )
+
+  mobileSection.cards[0].onClick()
+  assert.equal(openedTargets.length, 1, 'Setup card click must never spawn a right-dock pane')
+  assert.equal(openedProviders.length, 0)
+  assert.equal(navigatedPaths.at(-1), '/manager/mesh/nodes')
+
+  // 4. Single device group flattens automatically directly under Level-1 (no redundant Level-2 device sub-header)
+  const browserSection = buildProviderPluginSection({
+    provider: browserProvider,
+    providerGroups: [
+      {
+        id: 'local',
+        title: '本机 · MacBook Pro',
+        items: [
+          {
+            id: 'tab-gh',
+            paneType: 'browser-cdp',
+            title: 'GitHub PR #120',
+            subtitle: 'https://github.com/cordisx/plugin-conversations/pull/120',
+            params: { targetId: 't-120' },
+          },
+        ],
+      },
+    ],
+    t: tZh,
+    onOpenProvider: () => {},
+    onOpenLaunchTarget: () => {},
+    onNavigate: () => {},
+  })
+
+  assert.equal(browserSection.liveCount, 1)
+  assert.equal(browserSection.deviceGroups.length, 0, 'Single device group must flatten without Level-2 wrapper')
+  assert.equal(browserSection.cards.length, 1)
+  assert.equal(browserSection.cards[0].title, 'GitHub PR #120')
+
+  // 5. Two-level search filtering matches Level-1 plugin title, Level-2 device title, flattened single-device title, and cards
+  const allSections = [browserSection, desktopSection, mobileSection]
+  // Match Level-1 plugin title
+  assert.deepEqual(
+    filterNewPageSections(allSections, '桌面应用').map(s => s.id),
+    ['provider:desktop-cua'],
+  )
+  // Match flattened single-device title
+  const byFlatDevice = filterNewPageSections(allSections, 'macbook')
+  assert.ok(byFlatDevice.some(s => s.id === 'provider:browser-cdp' && s.cards.length === 1))
+  // Match Level-2 device title (multi-device plugin)
+  const byDevice = filterNewPageSections(allSections, 'mac studio')
+  assert.equal(byDevice.length, 1)
+  assert.equal(byDevice[0].id, 'provider:desktop-cua')
+  assert.equal(byDevice[0].deviceGroups.length, 1)
+  assert.equal(byDevice[0].deviceGroups[0].id, 'node-studio')
+  // Match card title
+  const byCard = filterNewPageSections(allSections, 'figma')
+  assert.equal(byCard.length, 1)
+  assert.equal(byCard[0].deviceGroups[0].cards.length, 1)
+  assert.equal(byCard[0].deviceGroups[0].cards[0].title, 'Figma')
+
+  // 5. navigateToManagerPath pushes history state and dispatches popstate for Host SPA router
+  const prevWindow = globalThis.window
+  const pushed = []
+  const events = []
+  globalThis.window = {
+    location: { pathname: '/manager/app/conversations%3Aopen-web/web-chat', search: '' },
+    history: {
+      pushState: (_state, _title, url) => pushed.push(url),
+    },
+    dispatchEvent: evt => {
+      events.push(evt.type)
+      return true
+    },
+  }
+  try {
+    assert.equal(navigateToManagerPath('/manager/mesh/nodes'), true)
+    assert.deepEqual(pushed, ['/manager/mesh/nodes'])
+    assert.deepEqual(events, ['popstate'])
+    assert.equal(navigateToManagerPath('//evil.example'), false)
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window
+    else globalThis.window = prevWindow
+  }
+
+  // 6. Optional subgroupId/subgroupTitle (e.g. browser OS windows):
+  //    1 window -> auto-flattens (subgroups = []); 2+ windows -> collapsible subgroup headers + subgroup search.
+  const oneWindowBrowser = buildProviderPluginSection({
+    provider: browserProvider,
+    providerGroups: [
+      {
+        id: 'local',
+        title: '本机 · MacBook Pro',
+        items: [
+          {
+            id: 't-1',
+            paneType: 'browser-cdp',
+            title: 'Docs',
+            subgroupId: 'window:1',
+            subgroupTitle: '窗口 1',
+            params: { targetId: 't-1' },
+          },
+          {
+            id: 't-2',
+            paneType: 'browser-cdp',
+            title: 'Issues',
+            subgroupId: 'window:1',
+            subgroupTitle: '窗口 1',
+            params: { targetId: 't-2' },
+          },
+        ],
+      },
+    ],
+    t: tZh,
+    onOpenProvider: () => {},
+    onOpenLaunchTarget: () => {},
+    onNavigate: () => {},
+  })
+  assert.equal(oneWindowBrowser.subgroups.length, 0, 'Single subgroupId must auto-flatten with zero extra level')
+  assert.equal(oneWindowBrowser.cards.length, 2)
+
+  const twoWindowBrowser = buildProviderPluginSection({
+    provider: browserProvider,
+    providerGroups: [
+      {
+        id: 'local',
+        title: '本机 · MacBook Pro',
+        items: [
+          {
+            id: 't-1',
+            paneType: 'browser-cdp',
+            title: 'Docs',
+            subgroupId: 'window:1',
+            subgroupTitle: '窗口 1',
+            params: { targetId: 't-1' },
+          },
+          {
+            id: 't-2',
+            paneType: 'browser-cdp',
+            title: 'PR #120',
+            subgroupId: 'window:1',
+            subgroupTitle: '窗口 1',
+            params: { targetId: 't-2' },
+          },
+          {
+            id: 't-3',
+            paneType: 'browser-cdp',
+            title: 'Staging App',
+            subgroupId: 'window:2',
+            subgroupTitle: '窗口 2',
+            params: { targetId: 't-3' },
+          },
+        ],
+      },
+    ],
+    t: tZh,
+    onOpenProvider: () => {},
+    onOpenLaunchTarget: () => {},
+    onNavigate: () => {},
+  })
+  assert.equal(twoWindowBrowser.cards.length, 0)
+  assert.equal(twoWindowBrowser.subgroups.length, 2)
+  assert.equal(twoWindowBrowser.subgroups[0].title, '窗口 1')
+  assert.equal(twoWindowBrowser.subgroups[0].cards.length, 2)
+  assert.equal(twoWindowBrowser.subgroups[1].title, '窗口 2')
+  assert.equal(twoWindowBrowser.subgroups[1].cards.length, 1)
+
+  const matchedSubgroup = filterNewPageSections([twoWindowBrowser], '窗口 2')
+  assert.equal(matchedSubgroup.length, 1)
+  assert.equal(matchedSubgroup[0].subgroups.length, 1)
+  assert.equal(matchedSubgroup[0].subgroups[0].id, 'window:2')
 })
