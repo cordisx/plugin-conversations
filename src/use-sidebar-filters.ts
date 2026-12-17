@@ -1,0 +1,200 @@
+import type { CordisXModelDescriptor, CordisXSessionSummary } from 'cordisx/contracts'
+import { useEffect, useState } from 'cordisx/react'
+import {
+  type ConversationSidebarFilterContribution,
+  type ConversationsSidebarFilterRegistryService,
+  evaluateSidebarFilters,
+  formatSidebarFilterActiveSummary,
+  getDefaultConversationSidebarFilterRegistry,
+  isSidebarFilterValueActive,
+  isSidebarFilterVisible,
+  mergeSidebarFilterServerQueries,
+  resolveLocalizedSidebarFilterText,
+  resolveSidebarFilterOptions,
+  type SidebarFilterCatalogContext,
+  type SidebarFilterLocale,
+  type SidebarFilterOption,
+} from './conversation-sidebar-filter-contract.js'
+import type { Copy } from './locales.js'
+import {
+  createFallbackMeshDeviceFilterContribution,
+  MESH_DEVICE_SIDEBAR_FILTER_ID,
+  meshNodeFilterToSidebarValues,
+  sidebarValuesToMeshNodeFilter,
+} from './mesh-sidebar-filter-fallback.js'
+import type { MeshNodeCatalog, MeshNodeFilter } from './mesh-peer-meta.js'
+import type { ExtendedTasksListInput } from './native-session-metadata.js'
+import type { RuntimeTarget } from './runtime-targets.js'
+
+export type ResolvedSidebarFilterItem = {
+  readonly contribution: ConversationSidebarFilterContribution
+  readonly label: string
+  readonly value: unknown
+  readonly active: boolean
+  readonly summary?: string
+  readonly options: readonly SidebarFilterOption[]
+}
+
+export type UseSidebarFiltersInput = {
+  readonly t: Copy
+  readonly sessions: readonly CordisXSessionSummary[]
+  readonly models: readonly CordisXModelDescriptor[]
+  readonly runtimeTargets: readonly RuntimeTarget[]
+  readonly searchTerm: string
+  readonly meshCatalog: MeshNodeCatalog
+  readonly registry?: ConversationsSidebarFilterRegistryService
+  readonly controlledMeshNodeFilter?: MeshNodeFilter
+  readonly onMeshNodeFilterChange?: (next: MeshNodeFilter) => void
+}
+
+export type UseSidebarFiltersResult = {
+  readonly locale: SidebarFilterLocale
+  readonly context: SidebarFilterCatalogContext
+  readonly visibleItems: readonly ResolvedSidebarFilterItem[]
+  readonly activeItems: readonly ResolvedSidebarFilterItem[]
+  readonly activeCount: number
+  readonly hasActiveFilters: boolean
+  readonly filteredSessions: readonly CordisXSessionSummary[]
+  readonly serverQuery: Partial<ExtendedTasksListInput>
+  readonly setFilterValue: (id: string, nextValue: unknown) => void
+  readonly resetFilter: (id: string) => void
+  readonly resetAllFilters: () => void
+}
+
+export function resolveSidebarFilterLocale(t: Copy): SidebarFilterLocale {
+  return t('sessions') === '会话' ? 'zh-CN' : 'en'
+}
+
+export function useSidebarFilters({
+  t,
+  sessions,
+  models,
+  runtimeTargets,
+  searchTerm,
+  meshCatalog,
+  registry,
+  controlledMeshNodeFilter,
+  onMeshNodeFilterChange,
+}: UseSidebarFiltersInput): UseSidebarFiltersResult {
+  const effectiveRegistry = registry ?? getDefaultConversationSidebarFilterRegistry()
+  const [, setRevision] = useState(0)
+  const [values, setValues] = useState<Readonly<Record<string, unknown>>>({})
+
+  // Subscribe to registry add/remove events.
+  useEffect(() => effectiveRegistry.subscribe(() => setRevision(r => r + 1)), [effectiveRegistry])
+
+  const registered = effectiveRegistry.list()
+  const hasExternalMeshDevice = registered.some(item => item.id === MESH_DEVICE_SIDEBAR_FILTER_ID)
+  const contributions: readonly ConversationSidebarFilterContribution[] = !hasExternalMeshDevice
+      && meshCatalog.hasMeshPeers
+    ? [
+      ...registered,
+      createFallbackMeshDeviceFilterContribution(meshCatalog) as unknown as ConversationSidebarFilterContribution,
+    ].sort(
+      (a, b) => (a.order ?? 100) - (b.order ?? 100),
+    )
+    : registered
+
+  // Subscribe to contribution-level external state updates (e.g. Mesh peer status changes).
+  const subscriptionSignature = contributions
+    .filter(item => typeof item.subscribe === 'function')
+    .map(item => item.id)
+    .join('\0')
+
+  useEffect(() => {
+    const disposers: Array<() => void> = []
+    for (const contribution of contributions) {
+      if (typeof contribution.subscribe !== 'function') continue
+      try {
+        const unsub = contribution.subscribe(() => setRevision(r => r + 1))
+        if (typeof unsub === 'function') disposers.push(unsub)
+      } catch { /* Isolate plugin subscribe failures. */ }
+    }
+    return () => {
+      for (const dispose of disposers) {
+        try {
+          dispose()
+        } catch { /* Ignore cleanup failure. */ }
+      }
+    }
+  }, [effectiveRegistry, subscriptionSignature])
+
+  const locale = resolveSidebarFilterLocale(t)
+  const context: SidebarFilterCatalogContext = {
+    locale,
+    sessions,
+    models,
+    runtimeTargets,
+    searchTerm,
+  }
+
+  const effectiveValues: Record<string, unknown> = { ...values }
+  if (controlledMeshNodeFilter !== undefined && !Object.hasOwn(values, MESH_DEVICE_SIDEBAR_FILTER_ID)) {
+    effectiveValues[MESH_DEVICE_SIDEBAR_FILTER_ID] = meshNodeFilterToSidebarValues(controlledMeshNodeFilter)
+  }
+
+  const visibleContributions = contributions.filter(contribution => isSidebarFilterVisible(contribution, context))
+  const visibleItems: readonly ResolvedSidebarFilterItem[] = visibleContributions.map(contribution => {
+    const value = Object.hasOwn(effectiveValues, contribution.id)
+      ? effectiveValues[contribution.id]
+      : contribution.defaultValue
+    const active = isSidebarFilterValueActive(contribution, value)
+    const label = resolveLocalizedSidebarFilterText(contribution.label, locale, contribution.id)
+    const summary = active ? formatSidebarFilterActiveSummary(contribution, value, context) : undefined
+    const options = resolveSidebarFilterOptions(contribution, context)
+    return {
+      contribution,
+      label,
+      value,
+      active,
+      summary,
+      options,
+    }
+  })
+
+  const activeItems = visibleItems.filter(item => item.active)
+  const activeCount = activeItems.length
+  const hasActiveFilters = activeCount > 0
+
+  const filteredSessions = evaluateSidebarFilters(sessions, visibleContributions, effectiveValues, context)
+  const serverQuery = mergeSidebarFilterServerQueries(visibleContributions, effectiveValues, context)
+
+  const setFilterValue = (id: string, nextValue: unknown) => {
+    setValues(current => ({ ...current, [id]: nextValue }))
+    if (id === MESH_DEVICE_SIDEBAR_FILTER_ID && onMeshNodeFilterChange) {
+      onMeshNodeFilterChange(sidebarValuesToMeshNodeFilter(nextValue))
+    }
+  }
+
+  const resetFilter = (id: string) => {
+    const target = contributions.find(item => item.id === id)
+    if (!target) return
+    setValues(current => {
+      const next = { ...current }
+      delete next[id]
+      return next
+    })
+    if (id === MESH_DEVICE_SIDEBAR_FILTER_ID && onMeshNodeFilterChange) {
+      onMeshNodeFilterChange({ kind: 'all' })
+    }
+  }
+
+  const resetAllFilters = () => {
+    setValues({})
+    onMeshNodeFilterChange?.({ kind: 'all' })
+  }
+
+  return {
+    locale,
+    context,
+    visibleItems,
+    activeItems,
+    activeCount,
+    hasActiveFilters,
+    filteredSessions,
+    serverQuery,
+    setFilterValue,
+    resetFilter,
+    resetAllFilters,
+  }
+}

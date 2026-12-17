@@ -421,7 +421,7 @@ test('multi-node catalog, node badges, sidebar filtering, and offline card dimmi
   assert.match(offlineCardHtml, /prod-bot-01/)
   assert.match(offlineCardHtml, /离线/)
 
-  // ConversationList renders node filter bar and filters sessions
+  // ConversationList routes mesh filtering through the extensible sidebar filter tray (no hardcoded MeshNodeFilterBar above New Chat)
   const filteredListHtml = renderToStaticMarkup(
     React.createElement(ConversationList, {
       t: tZh,
@@ -431,6 +431,8 @@ test('multi-node catalog, node badges, sidebar filtering, and offline card dimmi
       org: emptyOrganizationState(),
       creating: false,
       filter: '',
+      searchOpen: true,
+      defaultFilterTrayOpen: false,
       meshNodeFilter: { kind: 'node', nodeId: 'node_dev_01' },
       busy: false,
       unavailable: false,
@@ -457,7 +459,10 @@ test('multi-node catalog, node badges, sidebar filtering, and offline card dimmi
       onMoveSessionByDelta: () => {},
     }),
   )
-  assert.match(filteredListHtml, /data-mesh-filter-bar="true"/)
+  assert.equal(filteredListHtml.includes('data-mesh-filter-bar="true"'), false)
+  assert.match(filteredListHtml, /data-sidebar-filter-toggle="true"/)
+  assert.match(filteredListHtml, /data-sidebar-active-filters="true"/)
+  assert.match(filteredListHtml, /data-active-filter-id="mesh:device"/)
   assert.match(filteredListHtml, /DevBox Build/)
   assert.equal(filteredListHtml.includes('Local Chat'), false)
   assert.equal(filteredListHtml.includes('Prod Alert Triage'), false)
