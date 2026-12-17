@@ -36,6 +36,40 @@ export function formatShowMoreCardsLabel(t: Copy, shown: number, total: number):
     .replace('{total}', String(total))
 }
 
+export function formatEmptySearchInTagLabel(t: Copy, tagTitle: string): string {
+  return t('right.dock.new.empty.search.in.tag').replace('{tag}', tagTitle)
+}
+
+export function toggleNewPageCategoryFilter(currentId: string | null, targetId: string): string | null {
+  return currentId === targetId ? null : targetId
+}
+
+export function resolveSelectedNewPageSectionId(
+  sections: readonly NewPageSection[],
+  selectedSectionId: string | null,
+): string | null {
+  if (!selectedSectionId) return null
+  return sections.some(section => section.id === selectedSectionId) ? selectedSectionId : null
+}
+
+export function filterNewPageSectionsByCategory(
+  sections: readonly NewPageSection[],
+  selectedSectionId: string | null,
+): readonly NewPageSection[] {
+  if (!selectedSectionId) return sections
+  return sections.filter(section => section.id === selectedSectionId)
+}
+
+export function isNewPageSectionCollapsed(input: {
+  readonly sectionId: string
+  readonly normalizedQuery: string
+  readonly selectedSectionId: string | null
+  readonly collapsedMap: Readonly<Record<string, boolean>>
+}): boolean {
+  if (input.normalizedQuery || input.selectedSectionId === input.sectionId) return false
+  return Boolean(input.collapsedMap[input.sectionId])
+}
+
 export type GroupLayoutPrefs = {
   readonly order: readonly string[]
   readonly collapsed: Readonly<Record<string, boolean>>

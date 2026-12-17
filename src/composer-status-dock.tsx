@@ -49,6 +49,7 @@ import { type ComposerStatusMetrics, useComposerStatusMetrics } from './composer
 import {
   type ActiveStatusPopover,
   ComposerStatusHoverPopover,
+  isAnchorPopoverOpen,
   STATUS_POPOVER_CLOSE_DELAY_MS,
   STATUS_POPOVER_OPEN_DELAY_MS,
 } from './composer-status-popover.js'
@@ -79,6 +80,7 @@ export type ComposerDockLocalItem = {
   readonly defaultZone: ComposerStatusZone
   readonly defaultOrder: number
   readonly interactive?: boolean
+  readonly popoverOpen?: boolean
   readonly render: () => ReactNode
   readonly renderDetail?: () => ReactNode
 }
@@ -193,6 +195,7 @@ type DockEntry = {
   readonly defaultZone: ComposerStatusZone
   readonly defaultOrder: number
   readonly interactive: boolean
+  readonly popoverOpen: boolean
   readonly resetToken: unknown
   readonly isAvailable: (metrics: ComposerStatusMetrics) => boolean
   readonly renderNode: (props: ComposerStatusBarItemProps) => ReactNode
@@ -340,6 +343,7 @@ export function ComposerStatusDock({
             : item.defaultZone,
           defaultOrder: item.defaultOrder ?? 100,
           interactive: false,
+          popoverOpen: false,
           resetToken: Widget,
           isAvailable: item.isAvailable ?? (() => true),
           renderNode: props => <Widget {...props} />,
@@ -356,6 +360,7 @@ export function ComposerStatusDock({
         defaultZone: local.defaultZone,
         defaultOrder: local.defaultOrder,
         interactive: Boolean(local.interactive),
+        popoverOpen: Boolean(local.popoverOpen),
         resetToken: local.id,
         isAvailable: () => true,
         renderNode: () => local.render(),
@@ -465,7 +470,8 @@ export function ComposerStatusDock({
         return
       }
       if (content === null || content === undefined) return
-      setActivePopover({ itemId, anchorEl, content })
+      const placementMode = entry.popoverOpen || isAnchorPopoverOpen(anchorEl) ? 'left-only' : 'auto'
+      setActivePopover({ itemId, anchorEl, content, placementMode })
     }, STATUS_POPOVER_OPEN_DELAY_MS)
   }, [entriesById, itemProps])
 
@@ -488,7 +494,7 @@ export function ComposerStatusDock({
     }
   }, [])
 
-  // Keep active popover content fresh while metrics tick during live streaming.
+  // Keep active popover content and placement fresh while metrics tick or local menus toggle.
   useEffect(() => {
     setActivePopover(current => {
       if (!current) return null
@@ -497,7 +503,8 @@ export function ComposerStatusDock({
       try {
         const nextContent = entry.renderDetailNode(itemProps)
         if (nextContent === null || nextContent === undefined) return null
-        return { ...current, content: nextContent }
+        const placementMode = entry.popoverOpen || isAnchorPopoverOpen(current.anchorEl) ? 'left-only' : 'auto'
+        return { ...current, content: nextContent, placementMode }
       } catch {
         return null
       }

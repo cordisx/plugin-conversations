@@ -8,25 +8,76 @@ export const STATUS_POPOVER_CLOSE_DELAY_MS = 120
 const POPOVER_GAP_PX = 8
 const VIEWPORT_MARGIN_PX = 8
 
+export type StatusPopoverPlacementMode = 'auto' | 'left-only'
+
 export type ActiveStatusPopover = {
   readonly itemId: string
   readonly anchorEl: HTMLElement
   readonly content: ReactNode
+  readonly placementMode?: StatusPopoverPlacementMode
 }
 
-type PopoverPosition = {
+export type PopoverPosition = {
   readonly left: number
   readonly top: number
-  readonly placement: 'top' | 'bottom'
+  readonly placement: 'top' | 'bottom' | 'left'
 }
 
-export function computeStatusPopoverPosition(input: {
-  readonly anchorRect: Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom' | 'width' | 'height'>
+type RectLike = Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom' | 'width' | 'height'>
+
+type StatusPopoverPositionInput = {
+  readonly anchorRect: RectLike
+  readonly avoidRect?: RectLike | null
   readonly popoverWidth: number
   readonly popoverHeight: number
   readonly viewportWidth: number
   readonly viewportHeight: number
-}): PopoverPosition {
+}
+
+export function isAnchorPopoverOpen(anchorEl: HTMLElement | null | undefined): boolean {
+  if (!anchorEl || typeof anchorEl.querySelector !== 'function') return false
+  return Boolean(anchorEl.querySelector('[aria-expanded="true"], [data-expanded="true"]'))
+}
+
+function findOpenMenuRect(anchorEl: HTMLElement, itemId: string): RectLike | null {
+  const inlineMenu = anchorEl.querySelector<HTMLElement>('.cx-composer-menu')
+  const doc = anchorEl.ownerDocument
+  const selector = itemId === 'workspace' ? '.cx-workspace-menu' : '.cx-composer-menu'
+  const candidate = inlineMenu ?? doc?.querySelector<HTMLElement>(selector) ?? null
+  if (!candidate) return null
+  const rect = candidate.getBoundingClientRect()
+  return rect.width > 0 && rect.height > 0 ? rect : null
+}
+
+export function computeStatusPopoverPosition(
+  input: StatusPopoverPositionInput & { readonly placementMode?: 'auto' },
+): PopoverPosition
+export function computeStatusPopoverPosition(
+  input: StatusPopoverPositionInput & { readonly placementMode: 'left-only' },
+): PopoverPosition | null
+export function computeStatusPopoverPosition(
+  input: StatusPopoverPositionInput & { readonly placementMode?: StatusPopoverPlacementMode },
+): PopoverPosition | null
+export function computeStatusPopoverPosition(
+  input: StatusPopoverPositionInput & { readonly placementMode?: StatusPopoverPlacementMode },
+): PopoverPosition | null {
+  if (input.placementMode === 'left-only') {
+    const boundaryLeft = input.avoidRect
+      ? Math.min(input.anchorRect.left, input.avoidRect.left)
+      : input.anchorRect.left
+    const availableLeft = boundaryLeft - POPOVER_GAP_PX - VIEWPORT_MARGIN_PX
+    if (availableLeft < input.popoverWidth) return null
+    const left = Math.round(boundaryLeft - POPOVER_GAP_PX - input.popoverWidth)
+    const rawTop = input.anchorRect.bottom - input.popoverHeight
+    const maxTop = Math.max(VIEWPORT_MARGIN_PX, input.viewportHeight - input.popoverHeight - VIEWPORT_MARGIN_PX)
+    const top = Math.round(Math.max(VIEWPORT_MARGIN_PX, Math.min(maxTop, rawTop)))
+    return {
+      left,
+      top,
+      placement: 'left',
+    }
+  }
+
   const centerX = input.anchorRect.left + input.anchorRect.width / 2
   const idealLeft = centerX - input.popoverWidth / 2
   const maxLeft = Math.max(VIEWPORT_MARGIN_PX, input.viewportWidth - input.popoverWidth - VIEWPORT_MARGIN_PX)
@@ -61,29 +112,56 @@ export function ComposerStatusHoverPopover({
   readonly onDismiss: () => void
 }) {
   const cardRef = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState<PopoverPosition | null>(null)
+  const [layoutState, setLayoutState] = useState<
+    {
+      readonly pos: PopoverPosition | null
+      readonly suppressed: boolean
+      readonly itemId: string
+      readonly placementMode: StatusPopoverPlacementMode
+    } | null
+  >(null)
   const latestOnDismiss = useRef(onDismiss)
   latestOnDismiss.current = onDismiss
 
+  const placementMode: StatusPopoverPlacementMode = active
+    ? (active.placementMode ?? (isAnchorPopoverOpen(active.anchorEl) ? 'left-only' : 'auto'))
+    : 'auto'
+
+  const isSuppressed = Boolean(
+    active
+      && layoutState
+      && layoutState.itemId === active.itemId
+      && layoutState.placementMode === placementMode
+      && layoutState.suppressed,
+  )
+
   useLayoutEffect(() => {
-    if (!active || !cardRef.current || !active.anchorEl.isConnected) {
-      setPos(null)
+    if (!active || !active.anchorEl.isConnected) {
+      setLayoutState(null)
       return
     }
+    if (!cardRef.current) return
     const anchorRect = active.anchorEl.getBoundingClientRect()
+    const avoidRect = placementMode === 'left-only' ? findOpenMenuRect(active.anchorEl, active.itemId) : null
     const cardRect = cardRef.current.getBoundingClientRect()
     const viewportWidth = window.innerWidth || document.documentElement.clientWidth
     const viewportHeight = window.innerHeight || document.documentElement.clientHeight
-    setPos(
-      computeStatusPopoverPosition({
-        anchorRect,
-        popoverWidth: cardRect.width || 240,
-        popoverHeight: cardRect.height || 120,
-        viewportWidth,
-        viewportHeight,
-      }),
-    )
-  }, [active])
+    const nextPos = computeStatusPopoverPosition({
+      anchorRect,
+      avoidRect,
+      popoverWidth: cardRect.width || 240,
+      popoverHeight: cardRect.height || 120,
+      viewportWidth,
+      viewportHeight,
+      placementMode,
+    })
+    setLayoutState({
+      pos: nextPos,
+      suppressed: nextPos === null,
+      itemId: active.itemId,
+      placementMode,
+    })
+  }, [active, placementMode])
 
   useEffect(() => {
     if (!active) return
@@ -101,7 +179,13 @@ export function ComposerStatusHoverPopover({
     }
   }, [active])
 
-  if (!active) return null
+  if (!active || isSuppressed) return null
+
+  const pos = layoutState
+      && layoutState.itemId === active.itemId
+      && layoutState.placementMode === placementMode
+    ? layoutState.pos
+    : null
 
   return (
     <OverlayPortal sourceEl={active.anchorEl}>
@@ -111,7 +195,7 @@ export function ComposerStatusHoverPopover({
         className='cx-status-popover'
         data-composer-status-popover='true'
         data-popover-item-id={active.itemId}
-        data-placement={pos?.placement ?? 'top'}
+        data-placement={pos?.placement ?? (placementMode === 'left-only' ? 'left' : 'top')}
         data-positioned={pos !== null ? 'true' : undefined}
         style={{
           left: `${pos?.left ?? 0}px`,

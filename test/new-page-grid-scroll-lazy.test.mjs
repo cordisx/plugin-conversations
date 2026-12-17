@@ -34,12 +34,20 @@ const { clearLaunchTargetCacheForTest, ConversationPaneNewPage } = await import(
   '../src/conversation-pane-new-page.tsx'
 )
 const {
+  buildProviderPluginSection,
   computeNextVisibleCardCount,
+  CONVERSATION_GROUP_ID,
+  filterNewPageSections,
+  filterNewPageSectionsByCategory,
+  formatEmptySearchInTagLabel,
   formatShowMoreCardsLabel,
   INITIAL_VISIBLE_CARDS,
+  isNewPageSectionCollapsed,
   LAZY_LOAD_BATCH_SIZE,
   LINKED_TASKS_GROUP_ID,
+  resolveSelectedNewPageSectionId,
   resolveVisibleCardCount,
+  toggleNewPageCategoryFilter,
 } = await import('../src/conversation-pane-new-page-model.ts')
 const { messages } = await import('../src/locales.ts')
 
@@ -68,6 +76,12 @@ test('New Page CSS defines container-type inline-size, 1/2/3-col responsive grid
     /@container\s+new-page\s*\(min-width:\s*800px\)\s*\{[\s\S]*?\.cx-right-dock-target-grid\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\);/u,
   )
   assert.doesNotMatch(css, /repeat\(\s*[4-9]\s*,/u, 'New Page grid must stay capped at max 3 columns')
+  assert.match(css, /\.cx-right-dock-filter-tags\s*\{[^}]*display:\s*flex;/u)
+  assert.match(css, /\.cx-right-dock-filter-tag\[aria-pressed="true"\]/u)
+  assert.match(
+    css,
+    /\.cx-right-dock-target-groups\[data-filtered-single="true"\]\s+\.cx-right-dock-card-grid-scroll\s*\{[^}]*max-height:\s*480px;/u,
+  )
 })
 
 test('lazy-loading helpers cap initial visible cards at 10, increment by +10, and format zh/en fallback labels', () => {
@@ -135,4 +149,157 @@ test('ConversationPaneNewPage SSR caps large groups at 10 cards with per-group s
   // Small conversation group (2 cards) has no lazy sentinel
   assert.ok(html.includes('data-card-grid-scroll="group:conversation"'))
   assert.equal(html.includes('data-lazy-sentinel="group:conversation"'), false)
+})
+
+test('New Page category filter tag helpers: default all, toggle select/switch/deselect, auto-expand, and combined search', () => {
+  const browserSection = buildProviderPluginSection({
+    provider: { type: 'browser-cdp', title: '浏览器', icon: 'globe', render: () => null },
+    providerGroups: [
+      {
+        id: 'local',
+        title: '本机',
+        items: [{ id: 'tab-1', paneType: 'browser-cdp', title: 'GitHub PR', params: {} }],
+      },
+    ],
+    t: tZh,
+    onOpenProvider: () => {},
+    onOpenLaunchTarget: () => {},
+    onNavigate: () => {},
+  })
+  const desktopSection = buildProviderPluginSection({
+    provider: { type: 'desktop-cua', title: '桌面应用', icon: 'monitor', render: () => null },
+    providerGroups: [
+      {
+        id: 'local',
+        title: '本机',
+        items: [{ id: 'win-1', paneType: 'desktop-cua', title: 'Figma', params: {} }],
+      },
+    ],
+    t: tZh,
+    onOpenProvider: () => {},
+    onOpenLaunchTarget: () => {},
+    onNavigate: () => {},
+  })
+  const customSection = buildProviderPluginSection({
+    provider: { type: 'terminal-mux', title: '终端会话', icon: 'terminal', render: () => null },
+    providerGroups: [],
+    t: tZh,
+    onOpenProvider: () => {},
+    onOpenLaunchTarget: () => {},
+    onNavigate: () => {},
+  })
+  const sections = [browserSection, desktopSection, customSection]
+
+  // Default unselected -> all sections returned
+  assert.equal(resolveSelectedNewPageSectionId(sections, null), null)
+  assert.deepEqual(
+    filterNewPageSectionsByCategory(sections, null).map(s => s.id),
+    ['provider:browser-cdp', 'provider:desktop-cua', 'provider:terminal-mux'],
+  )
+
+  // Click unselected tag -> selects that tag
+  const selectedDesktop = toggleNewPageCategoryFilter(null, 'provider:desktop-cua')
+  assert.equal(selectedDesktop, 'provider:desktop-cua')
+  assert.deepEqual(
+    filterNewPageSectionsByCategory(sections, selectedDesktop).map(s => s.id),
+    ['provider:desktop-cua'],
+  )
+
+  // Previously collapsed section auto-expands when selected by filter tag
+  const collapsedMap = { 'provider:desktop-cua': true, 'provider:browser-cdp': true }
+  assert.equal(
+    isNewPageSectionCollapsed({
+      sectionId: 'provider:desktop-cua',
+      normalizedQuery: '',
+      selectedSectionId: null,
+      collapsedMap,
+    }),
+    true,
+  )
+  assert.equal(
+    isNewPageSectionCollapsed({
+      sectionId: 'provider:desktop-cua',
+      normalizedQuery: '',
+      selectedSectionId: 'provider:desktop-cua',
+      collapsedMap,
+    }),
+    false,
+  )
+
+  // Click another tag -> switches directly
+  const switchedToBrowser = toggleNewPageCategoryFilter(selectedDesktop, 'provider:browser-cdp')
+  assert.equal(switchedToBrowser, 'provider:browser-cdp')
+
+  // Combined search + active tag filter
+  const noMatchInBrowser = filterNewPageSections(
+    filterNewPageSectionsByCategory(sections, switchedToBrowser),
+    'figma',
+  )
+  assert.equal(noMatchInBrowser.length, 0)
+  const matchInBrowser = filterNewPageSections(
+    filterNewPageSectionsByCategory(sections, switchedToBrowser),
+    'github',
+  )
+  assert.equal(matchInBrowser.length, 1)
+  assert.equal(matchInBrowser[0].id, 'provider:browser-cdp')
+
+  // Click already-selected tag -> deselects back to null (show all)
+  assert.equal(toggleNewPageCategoryFilter(switchedToBrowser, 'provider:browser-cdp'), null)
+
+  // Disappeared selected section falls back safely to null
+  assert.equal(resolveSelectedNewPageSectionId(sections, 'provider:removed'), null)
+
+  // Localized empty-in-tag copy
+  assert.equal(formatEmptySearchInTagLabel(tZh, '浏览器'), '在「浏览器」中未找到匹配项')
+  assert.equal(formatEmptySearchInTagLabel(tEn, 'Browser'), 'No matches in "Browser"')
+})
+
+test('ConversationPaneNewPage SSR renders dynamic filter tags (no All pill) when >1 sections and hides bar when <=1', () => {
+  clearLaunchTargetCacheForTest()
+
+  // Multiple sections including a custom third-party plugin -> dynamic filter tag bar shown, zero "全部" pill
+  const multiHtml = renderToStaticMarkup(
+    React.createElement(ConversationPaneNewPage, {
+      t: tZh,
+      active: true,
+      providers: [
+        { type: 'side-conversation', title: '侧边对话', icon: 'host:chat', order: 10, render: () => null },
+        { type: 'browser-cdp', title: '浏览器', icon: 'globe', order: 20, render: () => null },
+        { type: 'desktop-cua', title: '桌面应用', icon: 'monitor', order: 30, render: () => null },
+        { type: 'mobile-adb', title: '安卓手机', icon: 'host:smartphone', order: 40, render: () => null },
+        { type: 'custom-ide', title: '云端 IDE', icon: 'code', order: 50, render: () => null },
+      ],
+      onOpenProvider: () => {},
+      onOpenSideBrowse: () => {},
+      onOpenLaunchTarget: () => {},
+    }),
+  )
+  assert.ok(multiHtml.includes('data-right-dock-filter-tags="true"'))
+  assert.ok(multiHtml.includes(`data-filter-tag-id="${CONVERSATION_GROUP_ID}"`))
+  assert.ok(multiHtml.includes('data-filter-tag-id="provider:browser-cdp"'))
+  assert.ok(multiHtml.includes('data-filter-tag-id="provider:desktop-cua"'))
+  assert.ok(multiHtml.includes('data-filter-tag-id="provider:mobile-adb"'))
+  assert.ok(multiHtml.includes('data-filter-tag-id="provider:custom-ide"'))
+  assert.ok(multiHtml.includes('>云端 IDE</button>'))
+  assert.equal(multiHtml.includes('>全部</button>'), false, 'Filter tag bar must NOT include an All/全部 pill')
+  assert.equal(multiHtml.includes('aria-pressed="true"'), false, 'Default state must have no tag selected')
+
+  // Single section -> tag bar omitted
+  const singleHtml = renderToStaticMarkup(
+    React.createElement(ConversationPaneNewPage, {
+      t: tZh,
+      active: true,
+      providers: [
+        { type: 'side-conversation', title: '侧边对话', icon: 'host:chat', order: 10, render: () => null },
+      ],
+      onOpenProvider: () => {},
+      onOpenSideBrowse: () => {},
+      onOpenLaunchTarget: () => {},
+    }),
+  )
+  assert.equal(
+    singleHtml.includes('data-right-dock-filter-tags="true"'),
+    false,
+    'Filter tag bar must hide when <= 1 top-level section exists',
+  )
 })

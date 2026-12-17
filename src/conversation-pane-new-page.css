@@ -36,6 +36,10 @@
   min-width: 0;
 }
 
+.cx-right-dock-new-sticky .cx-right-dock-new-inner {
+  gap: 8px;
+}
+
 .cx-right-dock-new-sticky .cx-right-dock-new-search {
   box-sizing: border-box;
   width: 100%;
@@ -65,6 +69,85 @@
     var(--cx-primary, color-mix(in srgb, currentColor 36%, transparent))
   );
   background: var(--cx-surface-raised, var(--cx-surface, transparent));
+}
+
+.cx-right-dock-filter-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cx-right-dock-filter-tag {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 11px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 11%, transparent));
+  border-radius: 9999px;
+  background: var(
+    --cx-surface-raised,
+    color-mix(in srgb, currentColor 4%, transparent)
+  );
+  color: var(--cx-muted, color-mix(in srgb, currentColor 70%, transparent));
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.cx-right-dock-filter-tag:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+  border-color: color-mix(
+    in srgb,
+    var(--cx-text, currentColor) 18%,
+    var(--cx-border, transparent)
+  );
+  color: var(--cx-text, inherit);
+}
+
+.cx-right-dock-filter-tag[aria-pressed="true"] {
+  background: color-mix(
+    in srgb,
+    var(--cx-primary, currentColor) 14%,
+    transparent
+  );
+  border-color: color-mix(
+    in srgb,
+    var(--cx-primary, currentColor) 38%,
+    transparent
+  );
+  color: var(--cx-text, var(--cx-primary, inherit));
+  font-weight: 600;
+}
+
+.cx-right-dock-filter-tag[aria-pressed="true"]:hover {
+  background: color-mix(
+    in srgb,
+    var(--cx-primary, currentColor) 20%,
+    transparent
+  );
+  border-color: color-mix(
+    in srgb,
+    var(--cx-primary, currentColor) 48%,
+    transparent
+  );
+}
+
+.cx-right-dock-filter-tag:focus-visible,
+.cx-right-dock-new-empty-btn:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 2px;
 }
 
 .cx-right-dock-target-groups {
@@ -277,6 +360,11 @@
   scrollbar-width: thin;
   padding-inline-end: 2px;
   min-width: 0;
+}
+
+.cx-right-dock-target-groups[data-filtered-single="true"]
+  .cx-right-dock-card-grid-scroll {
+  max-height: 480px;
 }
 
 .cx-right-dock-target-grid {
@@ -511,10 +599,58 @@
 }
 
 .cx-right-dock-new-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
   padding: 28px 12px;
   text-align: center;
   font-size: 12.5px;
   color: var(--cx-muted, color-mix(in srgb, currentColor 60%, transparent));
+}
+
+.cx-right-dock-new-empty-text {
+  margin: 0;
+}
+
+.cx-right-dock-new-empty-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.cx-right-dock-new-empty-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 14%, transparent));
+  border-radius: var(--cx-action-radius, 8px);
+  background: var(
+    --cx-surface-raised,
+    color-mix(in srgb, currentColor 3%, transparent)
+  );
+  color: var(--cx-text, inherit);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.cx-right-dock-new-empty-btn:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+  border-color: color-mix(
+    in srgb,
+    var(--cx-text, currentColor) 22%,
+    var(--cx-border, transparent)
+  );
 }
 
 .cx-right-dock-add-btn[data-active="true"] {
@@ -523,4 +659,11 @@
     color-mix(in srgb, currentColor 10%, transparent)
   );
   color: var(--cx-text, inherit);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-right-dock-filter-tag,
+  .cx-right-dock-new-empty-btn {
+    transition: none;
+  }
 }
