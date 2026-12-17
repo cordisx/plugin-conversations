@@ -46,7 +46,7 @@ const {
   formatTokenUsageCompact,
 } = await import('../src/composer-status-metrics.ts')
 
-const { computeStatusPopoverPosition } = await import('../src/composer-status-popover.tsx')
+const { computeStatusPopoverPosition, isAnchorPopoverOpen } = await import('../src/composer-status-popover.tsx')
 const {
   ComposerStatusContextMenu,
   SUBMENU_CLOSE_GRACE_MS,
@@ -524,6 +524,83 @@ test('built-in widgets omit native title attributes and render rich structured h
   })
   assert.equal(pos.placement, 'top')
   assert.ok(pos.left >= 8 && pos.top >= 8 && pos.top + 140 <= 620)
+})
+
+test('status hover popover places to the left when anchor picker popover is open and suppresses when left space is insufficient', () => {
+  // 1. Sufficient space to the left of bottom-left workspace trigger -> places cleanly on the left (never above)
+  const leftPos = computeStatusPopoverPosition({
+    anchorRect: { left: 320, top: 740, right: 430, bottom: 768, width: 110, height: 28 },
+    popoverWidth: 240,
+    popoverHeight: 120,
+    viewportWidth: 1280,
+    viewportHeight: 800,
+    placementMode: 'left-only',
+  })
+  assert.ok(leftPos, 'Must position to the left when availableLeft >= popoverWidth')
+  assert.equal(leftPos.placement, 'left')
+  assert.equal(leftPos.left, 72) // 320 - 8 - 240
+  assert.ok(leftPos.left + 240 + 8 <= 320, 'Tooltip right edge must clear trigger/picker left edge by gap')
+  assert.equal(leftPos.top, 648) // bottom-aligned: 768 - 120
+
+  // 2. When open picker menu extends further left (e.g. clamped or end-aligned), align left of avoidRect
+  const leftOfMenuPos = computeStatusPopoverPosition({
+    anchorRect: { left: 420, top: 740, right: 480, bottom: 768, width: 60, height: 28 },
+    avoidRect: { left: 360, top: 436, right: 732, bottom: 732, width: 372, height: 296 },
+    popoverWidth: 240,
+    popoverHeight: 120,
+    viewportWidth: 1280,
+    viewportHeight: 800,
+    placementMode: 'left-only',
+  })
+  assert.ok(leftOfMenuPos)
+  assert.equal(leftOfMenuPos.placement, 'left')
+  assert.equal(leftOfMenuPos.left, 112) // 360 - 8 - 240
+  assert.ok(leftOfMenuPos.left + 240 + 8 <= 360, 'Tooltip must not overlap open popover')
+
+  // 3. Exact boundary fit: availableLeft = 256 - 8 - 8 = 240 === popoverWidth -> fits at left=8
+  const exactFit = computeStatusPopoverPosition({
+    anchorRect: { left: 256, top: 740, right: 366, bottom: 768, width: 110, height: 28 },
+    popoverWidth: 240,
+    popoverHeight: 120,
+    viewportWidth: 1280,
+    viewportHeight: 800,
+    placementMode: 'left-only',
+  })
+  assert.ok(exactFit)
+  assert.equal(exactFit.placement, 'left')
+  assert.equal(exactFit.left, 8)
+
+  // 4. Insufficient space on the left (e.g. sidebar collapsed, trigger near left edge) -> MUST return null (hidden, NEVER above)
+  const hiddenBy1px = computeStatusPopoverPosition({
+    anchorRect: { left: 255, top: 740, right: 365, bottom: 768, width: 110, height: 28 },
+    popoverWidth: 240,
+    popoverHeight: 120,
+    viewportWidth: 1280,
+    viewportHeight: 800,
+    placementMode: 'left-only',
+  })
+  assert.equal(hiddenBy1px, null)
+
+  const tightLeft = computeStatusPopoverPosition({
+    anchorRect: { left: 48, top: 740, right: 158, bottom: 768, width: 110, height: 28 },
+    popoverWidth: 240,
+    popoverHeight: 120,
+    viewportWidth: 1280,
+    viewportHeight: 800,
+    placementMode: 'left-only',
+  })
+  assert.equal(tightLeft, null, 'Must suppress tooltip completely when left space is insufficient')
+
+  // 5. isAnchorPopoverOpen detects expanded trigger/wrapper descendants safely
+  assert.equal(isAnchorPopoverOpen(null), false)
+  assert.equal(
+    isAnchorPopoverOpen({ querySelector: sel => (sel.includes('aria-expanded="true"') ? {} : null) }),
+    true,
+  )
+  assert.equal(
+    isAnchorPopoverOpen({ querySelector: () => null }),
+    false,
+  )
 })
 
 test('built-in status items declare isAvailable predicates so empty metrics omit ugly dashes while staying configurable', async () => {

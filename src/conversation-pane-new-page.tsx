@@ -19,9 +19,12 @@ import {
   computeNextVisibleCardCount,
   CONVERSATION_GROUP_ID,
   filterNewPageSections,
+  filterNewPageSectionsByCategory,
+  formatEmptySearchInTagLabel,
   formatShowMoreCardsLabel,
   type GroupLayoutPrefs,
   INITIAL_VISIBLE_CARDS,
+  isNewPageSectionCollapsed,
   isSafeImageSrc,
   isSafeInternalNavigatePath,
   LINKED_TASKS_GROUP_ID,
@@ -32,8 +35,10 @@ import {
   type NewPageSubgroup,
   normalizeDirectUrlInput,
   readGroupPrefs,
+  resolveSelectedNewPageSectionId,
   resolveVisibleCardCount,
   SIDE_CONVERSATION_TYPE,
+  toggleNewPageCategoryFilter,
   writeGroupPrefs,
 } from './conversation-pane-new-page-model.js'
 import type { Copy } from './locales.js'
@@ -264,6 +269,7 @@ export function ConversationPaneNewPage({
   onOpenUrl,
 }: Props) {
   const [query, setQuery] = useState('')
+  const [selectedSectionId, setSelectedSectionId] = useState<string | null>(null)
   const [targetsByProvider, setTargetsByProvider] = useState<
     ReadonlyMap<string, readonly ConversationPaneLaunchTargetGroup[]>
   >(() => cachedTargetsByProvider)
@@ -500,9 +506,23 @@ export function ConversationPaneNewPage({
 
   const normalizedQuery = query.trim().toLowerCase()
 
+  const effectiveSelectedSectionId = useMemo(
+    () => resolveSelectedNewPageSectionId(orderedSections, selectedSectionId),
+    [orderedSections, selectedSectionId],
+  )
+  const selectedSection = useMemo(
+    () => (effectiveSelectedSectionId ? orderedSections.find(s => s.id === effectiveSelectedSectionId) : undefined),
+    [orderedSections, effectiveSelectedSectionId],
+  )
+  const showCategoryTags = orderedSections.length > 1
+
   const filteredSections = useMemo(
-    () => filterNewPageSections(orderedSections, normalizedQuery),
-    [orderedSections, normalizedQuery],
+    () =>
+      filterNewPageSections(
+        filterNewPageSectionsByCategory(orderedSections, effectiveSelectedSectionId),
+        normalizedQuery,
+      ),
+    [orderedSections, effectiveSelectedSectionId, normalizedQuery],
   )
 
   const directUrlCandidate = hasBrowserProvider && onOpenUrl ? normalizeDirectUrlInput(query) : undefined
@@ -573,15 +593,49 @@ export function ConversationPaneNewPage({
             className='cx-right-dock-new-search'
             data-right-dock-new-search='true'
           />
+          {showCategoryTags && (
+            <div
+              className='cx-right-dock-filter-tags'
+              role='group'
+              aria-label={t('right.dock.new.filter.tags.label')}
+              data-right-dock-filter-tags='true'
+            >
+              {orderedSections.map(section => {
+                const isSelected = effectiveSelectedSectionId === section.id
+                return (
+                  <button
+                    key={section.id}
+                    type='button'
+                    className='cx-right-dock-filter-tag'
+                    aria-pressed={isSelected}
+                    data-filter-tag-id={section.id}
+                    data-filter-tag-type={section.paneType}
+                    onClick={() => setSelectedSectionId(prev => toggleNewPageCategoryFilter(prev, section.id))}
+                  >
+                    {section.title}
+                  </button>
+                )
+              })}
+            </div>
+          )}
         </div>
       </div>
 
       <div className='cx-right-dock-new-scroll'>
         <div className='cx-right-dock-new-inner'>
           {filteredSections.length > 0 && (
-            <div className='cx-right-dock-target-groups' data-right-dock-target-groups='true'>
+            <div
+              className='cx-right-dock-target-groups'
+              data-right-dock-target-groups='true'
+              data-filtered-single={effectiveSelectedSectionId ? 'true' : undefined}
+            >
               {filteredSections.map(section => {
-                const isCollapsed = !normalizedQuery && Boolean(groupPrefs.collapsed[section.id])
+                const isCollapsed = isNewPageSectionCollapsed({
+                  sectionId: section.id,
+                  normalizedQuery,
+                  selectedSectionId: effectiveSelectedSectionId,
+                  collapsedMap: groupPrefs.collapsed,
+                })
                 const headerBadgeCount = section.liveCount > 0
                   ? section.liveCount
                   : (isCollapsed && section.totalCardCount > 0 ? section.totalCardCount : 0)
@@ -764,7 +818,34 @@ export function ConversationPaneNewPage({
           )}
 
           {normalizedQuery && filteredSections.length === 0 && (
-            <div className='cx-right-dock-new-empty'>{t('right.dock.new.empty.search')}</div>
+            <div className='cx-right-dock-new-empty' data-right-dock-new-empty='true'>
+              <p className='cx-right-dock-new-empty-text'>
+                {selectedSection
+                  ? formatEmptySearchInTagLabel(t, selectedSection.title)
+                  : t('right.dock.new.empty.search')}
+              </p>
+              {selectedSection && (
+                <div className='cx-right-dock-new-empty-actions'>
+                  <button
+                    type='button'
+                    className='cx-right-dock-new-empty-btn'
+                    data-clear-tag-filter='true'
+                    onClick={() => setSelectedSectionId(null)}
+                  >
+                    {t('right.dock.new.filter.show.all')}
+                  </button>
+                  <button
+                    type='button'
+                    className='cx-right-dock-new-empty-btn'
+                    data-clear-search='true'
+                    onClick={() =>
+                      setQuery('')}
+                  >
+                    {t('right.dock.new.filter.clear.search')}
+                  </button>
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>

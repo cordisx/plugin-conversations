@@ -161,7 +161,11 @@ export const rightPaneStrings = {
   'right.dock.new.group.add.generic': ['新建', 'New'],
   'right.dock.new.group.manage.devices': ['管理设备', 'Manage devices'],
   'right.dock.new.show.more': ['显示更多（已显示 {shown} / {total}）', 'Show more ({shown} / {total})'],
+  'right.dock.new.filter.tags.label': ['按分类筛选', 'Filter by category'],
+  'right.dock.new.filter.show.all': ['查看全部分类', 'Show all categories'],
+  'right.dock.new.filter.clear.search': ['清除搜索', 'Clear search'],
   'right.dock.new.empty.search': ['未找到匹配的页面或设备', 'No matching pages or devices'],
+  'right.dock.new.empty.search.in.tag': ['在「{tag}」中未找到匹配项', 'No matches in "{tag}"'],
   'side.archive.title': ['统一归档关联侧边对话？', 'Archive linked side conversations?'],
   'side.archive.role.main': ['主对话', 'Main'],
   'side.archive.description': [

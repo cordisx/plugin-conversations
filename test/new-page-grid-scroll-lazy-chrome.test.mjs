@@ -611,6 +611,106 @@ test('Headless Chrome 2x E2E: New Page 1/2/3-col @container grid, per-group inte
     assert.equal(afterClear.cardCount, 10)
     assert.equal(afterClear.totalAttr, 28)
 
+    // 4b. Verify Feishu-style category filter tags: default all (no "全部"), toggle select/switch/deselect, auto-expand, and combined search
+    const initialTags = await evalJson(`(() => {
+      const tags = [...document.querySelectorAll('[data-filter-tag-id]')]
+      const groups = [...document.querySelectorAll('[data-target-group-id]')]
+      return {
+        labels: tags.map(el => el.textContent.trim()),
+        pressed: tags.map(el => el.getAttribute('aria-pressed')),
+        groupIds: groups.map(el => el.dataset.targetGroupId),
+      }
+    })()`)
+    assert.deepEqual(initialTags.labels, ['对话', '浏览器', '桌面应用', '安卓手机'])
+    assert.deepEqual(initialTags.pressed, ['false', 'false', 'false', 'false'])
+    assert.equal(initialTags.groupIds.length, 4)
+
+    // Collapse 桌面应用 first, then click its filter tag -> must filter to ONLY 桌面应用 AND auto-expand it
+    await evalJson(
+      `document.querySelector('[data-target-group-id="provider:desktop-cua"] .cx-right-dock-target-group-head').click()`,
+    )
+    await waitFrames()
+    assert.equal(
+      await evalJson(`document.querySelector('[data-target-group-id="provider:desktop-cua"]')?.dataset.collapsed`),
+      'true',
+    )
+    await evalJson(`document.querySelector('[data-filter-tag-id="provider:desktop-cua"]').click()`)
+    await waitFrames()
+    const afterDesktopTag = await evalJson(`(() => {
+      const desktopGroup = document.querySelector('[data-target-group-id="provider:desktop-cua"]')
+      const scroll = desktopGroup?.querySelector('[data-card-grid-scroll]')
+      return {
+        groupIds: [...document.querySelectorAll('[data-target-group-id]')].map(el => el.dataset.targetGroupId),
+        desktopPressed: document.querySelector('[data-filter-tag-id="provider:desktop-cua"]')?.getAttribute('aria-pressed'),
+        collapsed: desktopGroup?.dataset.collapsed ?? null,
+        filteredSingle: document.querySelector('[data-right-dock-target-groups="true"]')?.dataset.filteredSingle ?? null,
+        maxHeight: scroll ? getComputedStyle(scroll).maxHeight : '',
+        cardCount: desktopGroup ? desktopGroup.querySelectorAll('.cx-right-dock-target-card').length : 0,
+      }
+    })()`)
+    assert.deepEqual(afterDesktopTag.groupIds, ['provider:desktop-cua'])
+    assert.equal(afterDesktopTag.desktopPressed, 'true')
+    assert.equal(afterDesktopTag.collapsed, null, 'Selecting a collapsed category tag must auto-expand it')
+    assert.equal(afterDesktopTag.filteredSingle, 'true')
+    assert.equal(afterDesktopTag.maxHeight, '480px')
+    assert.equal(afterDesktopTag.cardCount, 10)
+
+    // Switch directly to 浏览器 tag, then search "Figma" (exists only in 桌面应用) -> clean empty state with quick clear-tag button
+    await evalJson(`document.querySelector('[data-filter-tag-id="provider:browser-cdp"]').click()`)
+    await waitFrames()
+    await evalJson(`(() => {
+      const input = document.querySelector('[data-right-dock-new-search="true"] input')
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
+      setter.call(input, 'Figma')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+    await waitFrames()
+    const emptyInTag = await evalJson(`(() => ({
+      groupCount: document.querySelectorAll('[data-target-group-id]').length,
+      emptyText: document.querySelector('[data-right-dock-new-empty="true"] .cx-right-dock-new-empty-text')?.textContent?.trim() || '',
+      hasClearTagBtn: Boolean(document.querySelector('[data-clear-tag-filter="true"]')),
+      hasClearSearchBtn: Boolean(document.querySelector('[data-clear-search="true"]')),
+    }))()`)
+    assert.equal(emptyInTag.groupCount, 0)
+    assert.equal(emptyInTag.emptyText, '在「浏览器」中未找到匹配项')
+    assert.equal(emptyInTag.hasClearTagBtn, true)
+    assert.equal(emptyInTag.hasClearSearchBtn, true)
+
+    // Click "查看全部分类" -> clears tag filter while keeping search "Figma", revealing 桌面应用 matches immediately
+    await evalJson(`document.querySelector('[data-clear-tag-filter="true"]').click()`)
+    await waitFrames()
+    const afterClearTagFilter = await evalJson(`(() => ({
+      groupIds: [...document.querySelectorAll('[data-target-group-id]')].map(el => el.dataset.targetGroupId),
+      anyPressed: [...document.querySelectorAll('[data-filter-tag-id]')].some(el => el.getAttribute('aria-pressed') === 'true'),
+    }))()`)
+    assert.deepEqual(afterClearTagFilter.groupIds, ['provider:desktop-cua'])
+    assert.equal(afterClearTagFilter.anyPressed, false)
+
+    // Clear search, select 浏览器 tag, then click 浏览器 tag AGAIN to deselect back to all 4 groups
+    await evalJson(`(() => {
+      const input = document.querySelector('[data-right-dock-new-search="true"] input')
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
+      setter.call(input, '')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+    await waitFrames()
+    await evalJson(`document.querySelector('[data-filter-tag-id="provider:browser-cdp"]').click()`)
+    await waitFrames()
+    assert.equal(await evalJson(`document.querySelectorAll('[data-target-group-id]').length`), 1)
+    await evalJson(`document.querySelector('[data-filter-tag-id="provider:browser-cdp"]').click()`)
+    await waitFrames()
+    const afterToggleOff = await evalJson(`(() => ({
+      groupCount: document.querySelectorAll('[data-target-group-id]').length,
+      anyPressed: [...document.querySelectorAll('[data-filter-tag-id]')].some(el => el.getAttribute('aria-pressed') === 'true'),
+    }))()`)
+    assert.equal(afterToggleOff.groupCount, 4)
+    assert.equal(afterToggleOff.anyPressed, false)
+    // Re-expand 桌面应用 so subsequent screenshots show all sections expanded cleanly
+    await evalJson(
+      `document.querySelector('[data-target-group-id="provider:desktop-cua"] .cx-right-dock-target-group-head').click()`,
+    )
+    await waitFrames()
+
     // 5. Capture narrow 460px (1-col) + 620px (2-col) side-by-side Dark & Light screenshots
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1180, height: 890, deviceScaleFactor: 2, mobile: false })
     await evalJson(`window.__newPageHarness.setView({ mode: 'narrow-pair' })`)

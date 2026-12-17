@@ -846,6 +846,7 @@ export function CreateComposer({
                 defaultZone: 'bottom-left',
                 defaultOrder: 10,
                 interactive: true,
+                popoverOpen: openMenu === 'workspace',
                 render: () => (
                   <>
                     <WorkspacePicker
@@ -925,6 +926,7 @@ export function CreateComposer({
                 defaultZone: 'bottom-right',
                 defaultOrder: 10,
                 interactive: true,
+                popoverOpen: openMenu === 'runtime',
                 render: () => (
                   <RuntimeIconSwitcher
                     t={t}
