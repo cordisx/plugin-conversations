@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 import './source-imports.mjs'
@@ -704,4 +705,99 @@ test('all sidebarFilterStrings exist in zh-CN and en with zero missing or raw [[
   )
   assert.equal(trayHtml.includes('[['), false)
   assert.match(trayHtml, /Reset/)
+})
+
+test('filter tray renders single left icon without visible label, maps host:network to device glyph, and aligns CSS geometry with header & sidebar axes', () => {
+  const registry = createConversationSidebarFilterRegistry()
+  registry.register({
+    id: 'mesh:device',
+    label: '设备',
+    icon: 'host:network',
+    order: 10,
+    control: { kind: 'multi-select', allLabel: '全部设备' },
+    defaultValue: [],
+    getOptions: () => [{ value: 'local', label: '本机', statusTone: 'online' }],
+    matches: () => true,
+  })
+  registry.register({
+    id: 'mesh:topology',
+    label: '拓扑',
+    icon: 'mesh',
+    order: 20,
+    control: { kind: 'select', allLabel: '全部拓扑' },
+    defaultValue: 'all',
+    getOptions: () => [{ value: 'a', label: 'A', icon: 'host:tags' }],
+    matches: () => true,
+  })
+  registry.register({
+    id: 'custom:unknown-icon',
+    label: '自定义',
+    icon: 'host:nonexistent-icon',
+    order: 30,
+    control: { kind: 'segmented' },
+    defaultValue: 'all',
+    getOptions: () => [{ value: 'all', label: '全部' }],
+    matches: () => true,
+  })
+  registry.register({
+    id: 'custom:toggle',
+    label: '仅运行中',
+    icon: 'host:bolt',
+    order: 40,
+    control: { kind: 'toggle', toggleLabel: '仅运行中' },
+    defaultValue: false,
+    matches: () => true,
+  })
+
+  const html = renderToStaticMarkup(
+    React.createElement(
+      ConversationList,
+      makeBaseListProps({ sidebarFilterRegistry: registry, defaultFilterTrayOpen: true }),
+    ),
+  )
+
+  // No separate visible text label squeezing dropdown controls
+  assert.equal(html.includes('cx-sft-row-label'), false)
+
+  // Single left icon slot preserves tooltip & aria-label
+  assert.match(html, /class="cx-sft-row-icon"[^>]*title="设备"[^>]*aria-label="设备"/)
+  assert.match(html, /aria-label="设备: 全部设备"/)
+
+  // host:network maps to real crisp device SVG instead of broken Host fallback icon
+  assert.equal(html.includes('data-icon="host:network"'), false)
+  assert.equal(html.includes('data-icon="host:nonexistent-icon"'), false)
+  assert.match(html, /data-filter-glyph="device"/)
+  assert.match(html, /data-filter-glyph="network"/)
+  assert.match(html, /data-filter-glyph="filter"/)
+
+  // Known Host icon passes through cleanly
+  assert.match(html, /data-icon="host:bolt"/)
+
+  // Full-width popover stretch wrapper present for select and multi-select controls
+  assert.match(html, /class="cx-sft-select-wrap"/)
+
+  // Verify CSS alignment contract against header control size & sidebar icon/label axes
+  const listToolbarCss = readFileSync(new URL('../src/list-toolbar.css', import.meta.url), 'utf8')
+  const filterTrayCss = readFileSync(new URL('../src/sidebar-filter-tray.css', import.meta.url), 'utf8')
+
+  // Toggle button uses borderless ghost style matching top header controls (32px, no 30px shrink, no raised box border)
+  assert.match(listToolbarCss, /\.cx-sidebar-icon-btn\s*\{[^}]*border:\s*0;/s)
+  assert.equal(listToolbarCss.includes('width: 30px;'), false)
+  assert.equal(
+    /\.cx-sidebar-icon-btn\[aria-expanded="true"\][^}]*border-color:/s.test(listToolbarCss),
+    false,
+  )
+
+  // Filter tray rows & dropdown triggers align to --cx-sidebar-axis-start (16x16), --cx-sidebar-icon-gap, and 32px header control height
+  assert.match(filterTrayCss, /\.cx-sft-select-wrap\s*\{[^}]*display:\s*grid;[^}]*minmax\(0,\s*1fr\)/s)
+  assert.match(filterTrayCss, /\.cx-sft-row-icon\s*\{[^}]*width:\s*var\(--cx-sidebar-icon-size,\s*16px\)/s)
+  assert.match(
+    filterTrayCss,
+    /\.cx-sft-select-trigger\s*\{[^}]*height:\s*var\(--cx-header-control-size,\s*32px\)/s,
+  )
+  assert.match(
+    filterTrayCss,
+    /\.cx-sft-select-trigger\s*\{[^}]*padding-inline-start:\s*calc\([^)]*--cx-sidebar-axis-start/s,
+  )
+  assert.match(filterTrayCss, /\.cx-sft-select-trigger\s*\{[^}]*width:\s*100%/s)
 })
