@@ -12,6 +12,8 @@ export const meshStrings = {
   'mesh.node.status.degraded': ['降级', 'Degraded'],
   'mesh.node.status.draining': ['排空中', 'Draining'],
   'mesh.node.status.reconciling': ['同步中', 'Reconciling'],
+  'mesh.node.tooltip.remote': ['云端节点: {name}', 'Remote node: {name}'],
+  'mesh.group.tooltip.remote': ['云端节点: {nodes}', 'Remote node: {nodes}'],
   'mesh.node.tooltip.id': ['节点 ID：{id}', 'Node ID: {id}'],
   'mesh.node.tooltip.groups': ['分组：{groups}', 'Groups: {groups}'],
   'mesh.node.tooltip.last.seen': ['上次在线：{time}', 'Last seen: {time}'],

@@ -16,6 +16,13 @@ import type { CardMenuAnchor } from './conversation-card-menu.js'
 import { RightDockToggleIcon } from './conversation-pane-runtime-context.js'
 import { ComposerPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
+import {
+  formatMeshPeerTooltip,
+  type MeshNodeCatalog,
+  type MeshPeerDescriptor,
+  resolveSessionMeshPeer,
+} from './mesh-peer-meta.js'
+import { MeshNodeBadge } from './mesh-peer-ui.js'
 import { readNativeSessionMetadata } from './native-session-metadata.js'
 import type { OrganizationState } from './organization.js'
 import { displayTitle } from './prefix.js'
@@ -110,6 +117,7 @@ type ChildRowProps = {
   readonly sessionProjection?: CordisXSessionProjection
   readonly customTitle?: string
   readonly runtime?: { readonly runtimeId: string; readonly runtimeLabel: string }
+  readonly meshPeer?: MeshPeerDescriptor
   readonly isSelected: boolean
   readonly isMenuOpen: boolean
   readonly onSelect: () => void
@@ -123,6 +131,7 @@ export function ChannelTaskChildRow({
   sessionProjection,
   customTitle,
   runtime,
+  meshPeer,
   isSelected,
   isMenuOpen,
   onSelect,
@@ -138,7 +147,8 @@ export function ChannelTaskChildRow({
   const statusText = channelTaskStatusLabel(taskMeta?.status, t)
   const statusTone = taskMeta?.status ? channelTaskStatusTone(taskMeta.status) : undefined
   const effectiveRuntimeName = runtime?.runtimeLabel ?? native.runtimeLabel
-  const tooltip = [title, statusText, senderChip, effectiveRuntimeName].filter(Boolean).join(' · ')
+  const meshPeerHint = meshPeer ? formatMeshPeerTooltip(meshPeer, t) : undefined
+  const tooltip = [title, meshPeerHint, statusText, senderChip, effectiveRuntimeName].filter(Boolean).join(' · ')
   const hasSecondLine = Boolean(senderChip || statusText)
 
   const handleContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
@@ -181,6 +191,7 @@ export function ChannelTaskChildRow({
             size={14}
           />
           <span className='cx-channel-task-title'>{title}</span>
+          {meshPeer && <MeshNodeBadge t={t} peer={meshPeer} variant='card' />}
         </span>
         {hasSecondLine && (
           <span className='cx-channel-task-line2' data-channel-task-meta='true'>
@@ -252,6 +263,7 @@ type TreeProps = {
   readonly collapsed: boolean
   readonly org: OrganizationState
   readonly runtimeTargets: readonly RuntimeTarget[]
+  readonly meshCatalog?: MeshNodeCatalog
   readonly selectedKey?: string
   readonly activeProjectionKey?: string
   readonly activeSessionProjection?: CordisXSessionProjection
@@ -270,6 +282,7 @@ export function ChannelTaskTreeSection({
   collapsed,
   org,
   runtimeTargets,
+  meshCatalog,
   selectedKey,
   activeProjectionKey,
   activeSessionProjection,
@@ -312,6 +325,7 @@ export function ChannelTaskTreeSection({
         const childKey = key(child.ref)
         const meta = org.sessions[childKey]
         const runtime = resolveSessionRuntime(runtimeTargets, child)
+        const meshPeer = meshCatalog ? resolveSessionMeshPeer(child, meshCatalog) : undefined
         return (
           <ChannelTaskChildRow
             key={childKey}
@@ -320,6 +334,7 @@ export function ChannelTaskTreeSection({
             sessionProjection={activeProjectionKey === childKey ? activeSessionProjection : undefined}
             customTitle={meta?.customTitle}
             runtime={runtime}
+            meshPeer={meshPeer}
             isSelected={selectedKey === childKey}
             isMenuOpen={openMenuSessionKey === childKey}
             onSelect={() => onSelectSession(child.ref)}

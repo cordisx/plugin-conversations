@@ -35,7 +35,7 @@
 
 .cx-workspace > .cx-chat-list {
   flex: 0 0 var(--cx-workspace-sidebar-width);
-  border-inline-end: 1px solid color-mix(in srgb, currentColor 8%, transparent);
+  border-inline-end: 1px solid var(--cx-border);
 }
 
 .cx-workspace-sidebar-shell {
@@ -47,7 +47,7 @@
   overflow: hidden;
   opacity: 1;
   visibility: visible;
-  border-inline-end: 1px solid color-mix(in srgb, currentColor 8%, transparent);
+  border-inline-end: 1px solid var(--cx-border);
   transition:
     width 220ms cubic-bezier(0.22, 1, 0.36, 1),
     opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),

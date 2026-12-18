@@ -1,8 +1,16 @@
-import { type ReactNode, type RefObject, useRef } from 'cordisx/react'
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'cordisx/react'
 import { Button, Icon } from 'cordisx/ui'
 import { SectionChevron } from './brand-icons.js'
 import type { Copy } from './locales.js'
-import type { ConversationSection } from './organization.js'
+import type { MeshPeerDescriptor } from './mesh-peer-meta.js'
+import { MeshGroupRemoteCornerBadge } from './mesh-peer-ui.js'
+import type { ConversationSection, GroupMode, NativeSectionFilter } from './organization.js'
+import {
+  computeExpandGroupAction,
+  DEFAULT_GROUP_VISIBLE_LIMIT,
+  type GroupVisibleLimits,
+  shouldAutoFillSectionOnExpand,
+} from './sidebar-group-pagination.js'
 import {
   type CreateChatIntent,
   resolveGroupNewChatIntent,
@@ -23,6 +31,7 @@ type Props = {
   readonly t: Copy
   readonly section: ConversationSection
   readonly icon: ReactNode
+  readonly remoteOnlyPeers?: readonly MeshPeerDescriptor[]
   readonly canCreate: boolean
   readonly busy: boolean
   readonly isMenuOpen: boolean
@@ -38,10 +47,141 @@ type Props = {
   readonly onToggleMoreMenu: (trigger: GroupMoreMenuTrigger) => void
 }
 
+export function useSidebarSectionPagination(input: {
+  readonly sections: readonly ConversationSection[]
+  readonly groupMode: GroupMode
+  readonly archivedOpen: boolean
+  readonly catalogLoaded: boolean
+  readonly unavailable: boolean
+  readonly searchActive: boolean
+  readonly hasMore: boolean
+  readonly loadingMore: boolean
+  readonly hasCompleteProjectMeta: boolean
+  readonly loadingSections?: ReadonlySet<string>
+  readonly exhaustedSections?: ReadonlySet<string>
+  readonly onLoadMore: () => void
+  readonly onLoadSection?: (sectionId: string, filter: NativeSectionFilter) => void
+  readonly onClearLoadMoreFailure?: () => void
+  readonly onToggleSectionCollapsed: (sectionId: string) => void
+}) {
+  const {
+    sections,
+    groupMode,
+    archivedOpen,
+    catalogLoaded,
+    unavailable,
+    searchActive,
+    hasMore,
+    loadingMore,
+    hasCompleteProjectMeta,
+    loadingSections,
+    exhaustedSections,
+    onLoadMore,
+    onLoadSection,
+    onClearLoadMoreFailure,
+    onToggleSectionCollapsed,
+  } = input
+  const [expandedLimits, setExpandedLimits] = useState<GroupVisibleLimits>({})
+  const [loadingExpandTarget, setLoadingExpandTarget] = useState<string | null>(null)
+  const autoFilledRecentRef = useRef(false)
+
+  useEffect(() => {
+    if (!loadingMore) setLoadingExpandTarget(null)
+  }, [loadingMore])
+
+  useEffect(() => {
+    setExpandedLimits({})
+    setLoadingExpandTarget(null)
+    autoFilledRecentRef.current = false
+  }, [groupMode])
+
+  const recentSection = sections.find(section => section.kind === 'ungrouped')
+  const recentItemCount = recentSection?.items.length ?? 0
+  const recentNeedsAutoFill = Boolean(
+    recentSection
+      && !recentSection.collapsed
+      && !archivedOpen
+      && catalogLoaded
+      && !unavailable
+      && shouldAutoFillSectionOnExpand({
+        section: recentSection,
+        searchActive,
+        hasMore,
+        hasLoader: Boolean(onLoadSection),
+        isLoading: Boolean(loadingSections?.has(recentSection.id)),
+        isExhausted: Boolean(exhaustedSections?.has(recentSection.id)),
+      }),
+  )
+  useEffect(() => {
+    if (recentItemCount >= DEFAULT_GROUP_VISIBLE_LIMIT) {
+      autoFilledRecentRef.current = false
+      return
+    }
+    if (!recentNeedsAutoFill || !recentSection?.nativeFilter || !onLoadSection || autoFilledRecentRef.current) return
+    autoFilledRecentRef.current = true
+    onLoadSection(recentSection.id, recentSection.nativeFilter)
+  }, [recentNeedsAutoFill, recentItemCount, recentSection?.id])
+
+  const isTargetLoading = (targetId: string) =>
+    Boolean(loadingSections?.has(targetId))
+    || (loadingMore && (loadingExpandTarget === targetId || loadingExpandTarget === null))
+
+  const handleToggleSection = (section: ConversationSection) => {
+    onToggleSectionCollapsed(section.id)
+    if (
+      section.collapsed
+      && shouldAutoFillSectionOnExpand({
+        section,
+        searchActive,
+        hasMore,
+        hasLoader: Boolean(onLoadSection),
+        isLoading: Boolean(loadingSections?.has(section.id)),
+        isExhausted: Boolean(exhaustedSections?.has(section.id)),
+      })
+    ) {
+      onLoadSection!(section.id, section.nativeFilter!)
+    }
+  }
+
+  const handleExpandGroup = (section: ConversationSection, totalLoaded: number) => {
+    const dedicated = Boolean(section.nativeFilter && onLoadSection)
+    const outcome = computeExpandGroupAction({
+      sectionId: section.id,
+      sectionKind: section.kind,
+      totalLoaded,
+      expandedLimits,
+      hasMore,
+      loadingMore: isTargetLoading(section.id),
+      expectedTotal: section.expectedCount,
+      serverExhausted: exhaustedSections?.has(section.id),
+      hasDedicatedLoader: dedicated,
+      completeMetadata: section.kind === 'project-root' && hasCompleteProjectMeta,
+    })
+    setExpandedLimits(outcome.nextLimits)
+    if (outcome.shouldLoadMore) {
+      if (section.nativeFilter && onLoadSection) {
+        onLoadSection(section.id, section.nativeFilter)
+      } else {
+        setLoadingExpandTarget(section.id)
+        onClearLoadMoreFailure?.()
+        onLoadMore()
+      }
+    }
+  }
+
+  return {
+    expandedLimits,
+    isTargetLoading,
+    handleToggleSection,
+    handleExpandGroup,
+  }
+}
+
 export function SidebarGroupHeader({
   t,
   section,
   icon,
+  remoteOnlyPeers,
   canCreate,
   busy,
   isMenuOpen,
@@ -62,6 +202,11 @@ export function SidebarGroupHeader({
   const showNewChat = newChatIntent !== undefined
   const actionCount = showActions ? (showNewChat ? 2 : 1) : 0
   const newChatLabel = showNewChat ? resolveGroupNewChatLabel(section, t) : ''
+  const hasRemoteOnlyBadge = Boolean(remoteOnlyPeers && remoteOnlyPeers.length > 0)
+  const remoteTooltip = hasRemoteOnlyBadge
+    ? t('mesh.group.tooltip.remote', { nodes: remoteOnlyPeers!.map(peer => peer.displayName).join(', ') })
+    : undefined
+  const toggleTitle = [section.label, remoteTooltip, section.projectPath].filter(Boolean).join(' · ')
 
   return (
     <div
@@ -118,11 +263,14 @@ export function SidebarGroupHeader({
               className='cx-group-toggle'
               aria-expanded={!section.collapsed}
               aria-label={section.label}
-              title={section.projectPath ? `${section.label} · ${section.projectPath}` : section.label}
+              title={toggleTitle}
+              data-remote-only={hasRemoteOnlyBadge ? 'true' : undefined}
+              data-remote-nodes={hasRemoteOnlyBadge ? remoteOnlyPeers!.map(peer => peer.nodeId).join(',') : undefined}
               onClick={() => onToggleSection(section)}
             >
               <span className='cx-group-icon-slot' aria-hidden='true'>
                 {icon}
+                {hasRemoteOnlyBadge && <MeshGroupRemoteCornerBadge peers={remoteOnlyPeers!} />}
               </span>
               <span className='cx-group-heading'>
                 <span className='cx-group-title'>{section.label}</span>

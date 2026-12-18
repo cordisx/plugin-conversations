@@ -124,6 +124,51 @@ type ExtractedMeshHint = {
   readonly lastSeenAt?: string
 }
 
+function extractPeerNameFromCompoundLabel(value: unknown): string | undefined {
+  const clean = cleanString(value, 160)
+  if (!clean) return undefined
+  const sepIndex = clean.indexOf(' · ')
+  if (sepIndex <= 0) return undefined
+  const prefix = clean.slice(0, sepIndex).trim()
+  return prefix.length > 0 ? prefix.slice(0, MAX_DISPLAY_NAME_LENGTH) : undefined
+}
+
+export type ExternalMeshPeerHint = {
+  readonly nodeId: string
+  readonly displayName?: string
+  readonly groups?: readonly string[]
+  readonly status?: MeshPeerStatus
+  readonly available?: boolean
+}
+
+export function extractExternalMeshPeersFromFilterOptions(
+  options: readonly {
+    readonly value: string
+    readonly label: string
+    readonly statusTone?: 'online' | 'offline' | 'degraded'
+  }[],
+): readonly ExternalMeshPeerHint[] {
+  const peers: ExternalMeshPeerHint[] = []
+  const seen = new Set<string>()
+  for (const option of options) {
+    if (!option.value.startsWith('node:')) continue
+    const nodeId = cleanString(option.value.slice(5), MAX_NODE_ID_LENGTH)
+    if (!nodeId || seen.has(nodeId)) continue
+    seen.add(nodeId)
+    const rawLabel = cleanString(option.label, MAX_DISPLAY_NAME_LENGTH)
+    const displayName = rawLabel && rawLabel !== nodeId ? rawLabel : undefined
+    const status = normalizePeerStatus(option.statusTone)
+    const available = status !== undefined ? isStatusAvailable(status) : undefined
+    peers.push({
+      nodeId,
+      ...(displayName ? { displayName } : {}),
+      ...(status ? { status } : {}),
+      ...(available !== undefined ? { available } : {}),
+    })
+  }
+  return peers
+}
+
 function extractHintFromRecord(
   record: Record<string, unknown> | undefined,
   fallbackProviderId?: string,
@@ -139,11 +184,17 @@ function extractHintFromRecord(
   const nodeId = parsed?.nodeId ?? rawMeshNodeId
   if (!nodeId) return undefined
 
+  const compoundLabelName = parsed
+    ? (extractPeerNameFromCompoundLabel(record.serviceLabel)
+      ?? extractPeerNameFromCompoundLabel(record.runtimeLabel))
+    : undefined
+
   const displayName = cleanString(meshObj?.displayName)
     ?? cleanString(meshObj?.nodeLabel)
     ?? cleanString(record.nodeDisplayName)
     ?? cleanString(record.nodeLabel)
     ?? cleanString(record.hostLabel)
+    ?? compoundLabelName
 
   const groups = cleanGroups(meshObj?.groups ?? record.nodeGroups ?? record.groups)
   const explicitAvailable = typeof meshObj?.available === 'boolean'
@@ -229,12 +280,30 @@ export function buildMeshNodeCatalog(input: {
   readonly targets?: readonly RuntimeTarget[]
   readonly models?: readonly CordisXModelDescriptor[]
   readonly sessions?: readonly (CordisXSessionSummary | MeshSessionLike)[]
+  readonly externalPeers?: readonly ExternalMeshPeerHint[]
 }): MeshNodeCatalog {
   const targets = input.targets ?? []
   const models = input.models ?? []
   const sessions = input.sessions ?? []
+  const externalPeers = input.externalPeers ?? []
   const hasCatalogEntries = targets.length > 0 || models.length > 0
   const map = new Map<string, MutablePeerAccumulator>()
+
+  for (const peer of externalPeers) {
+    const nodeId = cleanString(peer.nodeId, MAX_NODE_ID_LENGTH)
+    if (!nodeId) continue
+    mergePeerHint(
+      map,
+      {
+        nodeId,
+        ...(peer.displayName ? { displayName: peer.displayName } : {}),
+        groups: peer.groups ?? [],
+        ...(peer.status ? { status: peer.status } : {}),
+        ...(peer.available !== undefined ? { available: peer.available } : {}),
+      },
+      false,
+    )
+  }
 
   for (const target of targets) {
     const providerId = target.model.ref.providerId
@@ -315,6 +384,8 @@ export function resolveSessionMeshPeer(
   const providerId = session.ref.providerId || session.model?.providerId
   const parsed = parseMeshProviderId(providerId)
   const hint = extractHintFromRecord(asRecord(session), providerId)
+  const knownByHostId = !parsed && !hint && session.hostId ? catalog.byNodeId.get(session.hostId) : undefined
+  if (knownByHostId) return knownByHostId
   const nodeId = parsed?.nodeId ?? hint?.nodeId
   if (!nodeId) return undefined
   const known = catalog.byNodeId.get(nodeId)
@@ -328,6 +399,59 @@ export function resolveSessionMeshPeer(
     available: isStatusAvailable(status),
     ...(hint?.lastSeenAt ? { lastSeenAt: hint.lastSeenAt } : {}),
   }
+}
+
+/**
+ * Returns the unique remote Mesh peer(s) for a sidebar group ONLY when every
+ * loaded session in that group belongs to a remote Mesh node (zero local sessions).
+ */
+export function resolveRemoteOnlyGroupPeers(
+  sessions: readonly (CordisXSessionSummary | MeshSessionLike)[],
+  catalog: MeshNodeCatalog,
+): readonly MeshPeerDescriptor[] {
+  if (sessions.length === 0) return []
+  const byNodeId = new Map<string, MeshPeerDescriptor>()
+  for (const session of sessions) {
+    const peer = resolveSessionMeshPeer(session, catalog)
+    if (!peer) return []
+    if (!byNodeId.has(peer.nodeId)) byNodeId.set(peer.nodeId, peer)
+  }
+  return [...byNodeId.values()]
+}
+
+export function resolveRemoteOnlySectionPeers(
+  section: { readonly kind: string; readonly items: readonly (CordisXSessionSummary | MeshSessionLike)[] },
+  catalog: MeshNodeCatalog,
+): readonly MeshPeerDescriptor[] | undefined {
+  if (section.kind !== 'project' && section.kind !== 'native-group' && section.kind !== 'custom') return undefined
+  const peers = resolveRemoteOnlyGroupPeers(section.items, catalog)
+  return peers.length > 0 ? peers : undefined
+}
+
+export function enrichMeshCatalogWithSidebarFilters(input: {
+  readonly baseCatalog: MeshNodeCatalog
+  readonly targets?: readonly RuntimeTarget[]
+  readonly models?: readonly CordisXModelDescriptor[]
+  readonly sessions?: readonly (CordisXSessionSummary | MeshSessionLike)[]
+  readonly filterItems: readonly {
+    readonly contribution: { readonly id: string }
+    readonly options: readonly {
+      readonly value: string
+      readonly label: string
+      readonly statusTone?: 'online' | 'offline' | 'degraded'
+    }[]
+  }[]
+}): MeshNodeCatalog {
+  const meshItem = input.filterItems.find(item => item.contribution.id === 'mesh:device')
+  if (!meshItem) return input.baseCatalog
+  const externalPeers = extractExternalMeshPeersFromFilterOptions(meshItem.options)
+  if (externalPeers.length === 0) return input.baseCatalog
+  return buildMeshNodeCatalog({
+    targets: input.targets,
+    models: input.models,
+    sessions: input.sessions,
+    externalPeers,
+  })
 }
 
 export function resolveTargetMeshPeer(
@@ -438,7 +562,7 @@ export function resolveChatSessionMeshPeer(input: {
 
 export function formatMeshPeerTooltip(peer: MeshPeerDescriptor, t: Copy): string {
   const parts: string[] = [
-    peer.displayName,
+    t('mesh.node.tooltip.remote', { name: peer.displayName }),
     meshPeerStatusLabel(peer.status, t),
   ]
   if (peer.nodeId !== peer.displayName) {

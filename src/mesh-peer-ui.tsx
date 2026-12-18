@@ -13,6 +13,20 @@ import {
 } from './mesh-peer-meta.js'
 import './mesh-peer.css'
 
+function MeshCloudGlyph({ className = 'cx-mesh-node-cloud-icon' }: { readonly className?: string }) {
+  return (
+    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M4.5 12.25H11.6C13.06 12.25 14.25 11.1 14.25 9.68C14.25 8.38 13.26 7.3 11.98 7.14C11.61 5.06 9.79 3.5 7.6 3.5C5.25 3.5 3.33 5.31 3.17 7.61C2.35 7.98 1.75 8.8 1.75 9.78C1.75 11.14 2.98 12.25 4.5 12.25Z'
+        stroke='currentColor'
+        strokeWidth='1.45'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}
+
 function MeshNodeGlyph({ className = 'cx-mesh-node-icon' }: { readonly className?: string }) {
   return (
     <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
@@ -63,8 +77,28 @@ export function MeshNodeBadge({
       title={tooltip}
       aria-label={tooltip}
     >
-      <span className='cx-mesh-node-dot' aria-hidden='true' />
+      <MeshCloudGlyph className='cx-mesh-node-cloud-icon' />
       <span className='cx-mesh-node-label'>{peer.displayName}</span>
+      <span className='cx-mesh-node-dot' aria-hidden='true' />
+    </span>
+  )
+}
+
+export function MeshGroupRemoteCornerBadge({
+  peers,
+}: {
+  readonly peers: readonly MeshPeerDescriptor[]
+}) {
+  if (peers.length === 0) return null
+  const allOffline = peers.every(peer => !peer.available)
+  return (
+    <span
+      className='cx-group-remote-corner'
+      data-group-remote-badge='true'
+      data-mesh-offline={allOffline ? 'true' : undefined}
+      aria-hidden='true'
+    >
+      <MeshCloudGlyph className='cx-group-remote-corner-icon' />
     </span>
   )
 }

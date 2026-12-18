@@ -15,8 +15,9 @@ import {
   type NativeProjectDescriptor,
   readNativeSessionMetadata,
 } from './native-session-metadata.js'
-import type { NativeSectionFilter, OrganizationState } from './organization.js'
+import { CUSTOM_UNGROUPED_SECTION_ID, type NativeSectionFilter, type OrganizationState } from './organization.js'
 import type { OrganizationStore } from './organization-store.js'
+import { needsInitialUngroupedTopUp } from './sidebar-group-pagination.js'
 import { readCatalogRuntimeDefaultPolicies, type RuntimeDefaultPolicyMap } from './execution-policy-preference.js'
 import {
   fetchRuntimeCatalog,
@@ -500,8 +501,41 @@ export function useOverviewCatalog({
     })
     if (!liveRef.current || seq !== refreshSeq.current) return
     if (list.ok) {
+      let pageSessions = list.value.sessions
+      let ungroupedSectionCursor: { cursor?: string; exhausted: boolean } | undefined
+      if (
+        !append
+        && needsInitialUngroupedTopUp({
+          sessions: pageSessions,
+          ungroupedCount: list.value.ungroupedCount,
+          org: orgStoreRef.current?.state,
+        })
+      ) {
+        try {
+          const topUp = await listTasksPaginated(platform, {
+            limit: CATALOG_PAGE_LIMIT,
+            includePinned: false,
+            ungroupedOnly: true,
+          })
+          if (!liveRef.current || seq !== refreshSeq.current) return
+          if (topUp.ok) {
+            if (topUp.value.sessions.length > 0) {
+              const existingKeys = new Set(pageSessions.map(item => key(item.ref)))
+              const extraUngrouped = topUp.value.sessions.filter(item => !existingKeys.has(key(item.ref)))
+              if (extraUngrouped.length > 0) {
+                pageSessions = [...pageSessions, ...extraUngrouped]
+              }
+            }
+            ungroupedSectionCursor = topUp.value.nextCursor
+              ? { cursor: topUp.value.nextCursor, exhausted: false }
+              : { exhausted: true }
+          }
+        } catch {
+          /* Older Hosts rejecting ungroupedOnly gracefully keep Page 1 sessions. */
+        }
+      }
       applyCatalogPage(
-        list.value.sessions,
+        pageSessions,
         list.value.nextCursor,
         {
           nativeGroups: list.value.nativeGroups,
@@ -511,9 +545,19 @@ export function useOverviewCatalog({
         append,
         catalogToken,
       )
+      if (!append && ungroupedSectionCursor) {
+        sectionCursorsRef.current.set(CUSTOM_UNGROUPED_SECTION_ID, ungroupedSectionCursor)
+        if (ungroupedSectionCursor.exhausted) {
+          setExhaustedSections(prev => {
+            const next = new Set(prev)
+            next.add(CUSTOM_UNGROUPED_SECTION_ID)
+            return next
+          })
+        }
+      }
       return {
         listOk: true,
-        sessions: list.value.sessions,
+        sessions: pageSessions,
         hasMore: Boolean(list.value.nextCursor),
       }
     }
@@ -611,6 +655,9 @@ export function useOverviewCatalog({
         catalogToken,
         true,
       )
+      if (sectionId === CUSTOM_UNGROUPED_SECTION_ID) {
+        writeCachedCatalogSnapshot(hostId, { sessions: sessionsRef.current })
+      }
       if (list.value.nextCursor) {
         sectionCursorsRef.current.set(sectionId, { cursor: list.value.nextCursor, exhausted: false })
       } else {
