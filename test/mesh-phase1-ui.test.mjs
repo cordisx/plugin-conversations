@@ -574,7 +574,9 @@ test('cross-node new-session picker renders online peers selectable, disables of
       onSend: () => {},
     }),
   )
-  assert.match(createOfflineHtml, /data-mesh-create-node-trigger="true"/)
+  // CreateComposer omits standalone target-node dropdown (Mesh peers live in WorkspacePicker rail) and disables send when selected target is offline
+  assert.equal(createOfflineHtml.includes('data-mesh-create-node-trigger'), false)
+  assert.match(createOfflineHtml, /data-workspace-kind="mesh"[^>]*data-mesh-node="node_off_01"/)
   assert.match(createOfflineHtml, /class="cx-composer-send"[^>]*disabled=""/)
 })
 

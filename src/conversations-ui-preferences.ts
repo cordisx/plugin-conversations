@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'cordisx/react'
+import { DEFAULT_CLONE_DIR, normalizeDefaultCloneDir } from './workspace-git-client.js'
 
 export const CONVERSATIONS_UI_PREFERENCES_STORAGE_KEY = 'cordisx.conversations.ui-preferences/v1'
 
@@ -8,12 +9,15 @@ export type ConversationsUiPreferences = {
   readonly showSessionTimeline: boolean
   /** Whether detachable right-dock tabs (e.g. remote browser) show the inline Hide icon button on the far right. */
   readonly showRightDockHideButton: boolean
+  /** Default local base directory used when auto-cloning remote-only Git repositories. */
+  readonly defaultCloneDir: string
 }
 
 export const DEFAULT_CONVERSATIONS_UI_PREFERENCES: ConversationsUiPreferences = {
   version: 1,
   showSessionTimeline: true,
   showRightDockHideButton: true,
+  defaultCloneDir: DEFAULT_CLONE_DIR,
 }
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem'>
@@ -33,10 +37,12 @@ export function normalizeConversationsUiPreferences(raw: unknown): Conversations
   }
   const showRaw = Reflect.get(raw, 'showSessionTimeline')
   const hideBtnRaw = Reflect.get(raw, 'showRightDockHideButton')
+  const cloneDirRaw = Reflect.get(raw, 'defaultCloneDir')
   return {
     version: 1,
     showSessionTimeline: typeof showRaw === 'boolean' ? showRaw : true,
     showRightDockHideButton: typeof hideBtnRaw === 'boolean' ? hideBtnRaw : true,
+    defaultCloneDir: normalizeDefaultCloneDir(cloneDirRaw),
   }
 }
 
@@ -100,6 +106,15 @@ export function setShowRightDockHideButton(
 ): ConversationsUiPreferences {
   if (prefs.showRightDockHideButton === showRightDockHideButton) return prefs
   return { ...prefs, version: 1, showRightDockHideButton }
+}
+
+export function setDefaultCloneDir(
+  prefs: ConversationsUiPreferences,
+  defaultCloneDir: string,
+): ConversationsUiPreferences {
+  const normalized = normalizeDefaultCloneDir(defaultCloneDir)
+  if (prefs.defaultCloneDir === normalized) return prefs
+  return { ...prefs, version: 1, defaultCloneDir: normalized }
 }
 
 export function resetConversationsUiPreferences(

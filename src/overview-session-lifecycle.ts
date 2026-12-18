@@ -46,7 +46,9 @@ import {
   forkNativeSession,
   renameNativeSession,
 } from './session-menu-actions.js'
-import { key, type Ref, same, type ViewMode } from './session.js'
+import { buildLiveTurnHandoff, type InitialLiveTurnHandoff } from './chat-pane-types.js'
+import { extractLinkedEdgesFromSession, type LinkedContinuationEdge } from './continuation-chain.js'
+import { key, normalizeSessionRef, type Ref, same, type ViewMode } from './session.js'
 import type { PendingSideArchiveState } from './side-archive-dialog.js'
 import { resolveLinkedSideSessionsForAction } from './side-conversation-relations.js'
 
@@ -435,5 +437,34 @@ export function buildOverviewListOrgHandlers(input: {
       input.mutateOrg(state => moveSession(state, { ...move, mode: state.groupMode })),
     onMoveSessionByDelta: (move: Parameters<typeof moveSessionByDelta>[1]) =>
       input.mutateOrg(state => moveSessionByDelta(state, move)),
+  }
+}
+
+export function buildContinuedSessionHandler(input: {
+  readonly resolvedSelected?: Ref
+  readonly observeContinuationLinks: (edges: readonly LinkedContinuationEdge[]) => void
+  readonly setSessions: (fn: (old: readonly CordisXSessionSummary[]) => readonly CordisXSessionSummary[]) => void
+  readonly setRecentLiveTurn: (next: InitialLiveTurnHandoff) => void
+  readonly activateSession: (ref: Ref, notice?: string) => void
+}) {
+  return (destination: CordisXSessionProjection, notice?: string) => {
+    const summary = projectionToSummary(destination)
+    const extra = input.resolvedSelected && key(input.resolvedSelected) !== key(destination.ref)
+      ? [{
+        source: normalizeSessionRef(input.resolvedSelected),
+        destination: normalizeSessionRef(destination.ref),
+      }]
+      : []
+    input.observeContinuationLinks([...extractLinkedEdgesFromSession(destination), ...extra])
+    input.setSessions(old => [summary, ...old.filter(v => key(v.ref) !== key(summary.ref))])
+    if (notice === undefined) {
+      input.setRecentLiveTurn(
+        buildLiveTurnHandoff(key(destination.ref), {
+          baselineTurnCount: destination.turns.length,
+          initialProjection: destination,
+        }),
+      )
+    }
+    input.activateSession(destination.ref, notice)
   }
 }

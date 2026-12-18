@@ -32,6 +32,7 @@ import {
   ToggleSwitch,
 } from './conversations-settings-legacy.js'
 import {
+  setDefaultCloneDir,
   setShowRightDockHideButton,
   setShowSessionTimeline,
   useConversationsUiPreferences,
@@ -65,6 +66,7 @@ import {
   setListCollapsed,
 } from './organization.js'
 import { OrganizationStore } from './organization-store.js'
+import { DEFAULT_CLONE_DIR, isValidCloneDirInput } from './workspace-git-client.js'
 import './conversations-settings.css'
 
 const BUILTIN_REGISTERED_IDS = new Set(BUILTIN_COMPOSER_STATUS_ITEMS.map(item => item.id))
@@ -138,6 +140,7 @@ export function buildConversationsSettingsFields(
   const listLocked = locked?.listCollapsed === true
   const timelineLocked = locked?.showSessionTimeline === true
   const hideBtnLocked = locked?.showRightDockHideButton === true
+  const cloneDirLocked = locked?.defaultCloneDir === true
 
   return [
     {
@@ -207,6 +210,16 @@ export function buildConversationsSettingsFields(
       ...(hideBtnLocked ? { disabled: true } : {}),
       group: layoutGroup,
     },
+    {
+      key: 'defaultCloneDir',
+      type: 'string',
+      label: t('settings.workspace.default.clone.dir'),
+      description: withLockedCue(t('settings.workspace.default.clone.dir.desc'), cloneDirLocked, t),
+      placeholder: t('settings.workspace.default.clone.dir.placeholder'),
+      defaultValue: DEFAULT_CLONE_DIR,
+      ...(cloneDirLocked ? { disabled: true } : {}),
+      group: layoutGroup,
+    },
   ]
 }
 
@@ -215,6 +228,7 @@ export function buildConversationsSettingsValue(
   orgState: OrganizationState,
   showSessionTimeline: boolean,
   showRightDockHideButton = true,
+  defaultCloneDir = DEFAULT_CLONE_DIR,
 ): Readonly<Record<string, unknown>> {
   return {
     defaultTopCollapsed: Boolean(layout.defaultTopCollapsed),
@@ -224,6 +238,7 @@ export function buildConversationsSettingsValue(
     listCollapsed: orgState.listCollapsed,
     showSessionTimeline,
     showRightDockHideButton,
+    defaultCloneDir,
   }
 }
 
@@ -470,8 +485,9 @@ export function ConversationsSettingsPage({
         orgState,
         uiPrefs.showSessionTimeline,
         uiPrefs.showRightDockHideButton,
+        uiPrefs.defaultCloneDir,
       ),
-    [layout, orgState, uiPrefs.showSessionTimeline, uiPrefs.showRightDockHideButton],
+    [layout, orgState, uiPrefs.showSessionTimeline, uiPrefs.showRightDockHideButton, uiPrefs.defaultCloneDir],
   )
 
   const handleResetPlatformDefaults = useCallback(async () => {
@@ -583,21 +599,30 @@ export function ConversationsSettingsPage({
     const nextShowHideBtn = typeof next.showRightDockHideButton === 'boolean' && !locked?.showRightDockHideButton
       ? next.showRightDockHideButton
       : uiPrefsRef.current.showRightDockHideButton
+    const rawCloneDir = typeof next.defaultCloneDir === 'string' && !locked?.defaultCloneDir
+      ? next.defaultCloneDir.trim()
+      : uiPrefsRef.current.defaultCloneDir
+    const nextCloneDir = isValidCloneDirInput(rawCloneDir) ? rawCloneDir : uiPrefsRef.current.defaultCloneDir
     let updatedUi = uiPrefsRef.current
     const timelineChanged = nextShowTimeline !== updatedUi.showSessionTimeline
     const hideBtnChanged = nextShowHideBtn !== updatedUi.showRightDockHideButton
+    const cloneDirChanged = nextCloneDir !== updatedUi.defaultCloneDir
     if (timelineChanged) {
       updatedUi = setShowSessionTimeline(updatedUi, nextShowTimeline)
     }
     if (hideBtnChanged) {
       updatedUi = setShowRightDockHideButton(updatedUi, nextShowHideBtn)
     }
+    if (cloneDirChanged) {
+      updatedUi = setDefaultCloneDir(updatedUi, nextCloneDir)
+    }
     if (updatedUi !== uiPrefsRef.current) {
       writeConversationsUiPreferences(updatedUi)
-      if (layeredRef.current.synced && (timelineChanged || hideBtnChanged)) {
+      if (layeredRef.current.synced && (timelineChanged || hideBtnChanged || cloneDirChanged)) {
         const layeredUiPatch: Partial<ConversationsLayeredValues> = {
           ...(timelineChanged ? { showSessionTimeline: nextShowTimeline } : {}),
           ...(hideBtnChanged ? { showRightDockHideButton: nextShowHideBtn } : {}),
+          ...(cloneDirChanged ? { defaultCloneDir: nextCloneDir } : {}),
         }
         void saveLayeredConversationsPrefs(layeredUiPatch)
       }
@@ -677,6 +702,7 @@ export function ConversationsSettingsPage({
             locked={activeLocked}
             showSessionTimeline={uiPrefs.showSessionTimeline}
             showRightDockHideButton={uiPrefs.showRightDockHideButton}
+            defaultCloneDir={uiPrefs.defaultCloneDir}
             topHeaderAction={resetPlatformAction}
             onToggleDefaultTop={next => {
               if (activeLocked?.defaultTopCollapsed) return
@@ -710,6 +736,14 @@ export function ConversationsSettingsPage({
               writeConversationsUiPreferences(setShowRightDockHideButton(uiPrefsRef.current, next))
               if (layeredRef.current.synced) {
                 void saveLayeredConversationsPrefs({ showRightDockHideButton: next })
+              }
+            }}
+            onChangeDefaultCloneDir={next => {
+              if (activeLocked?.defaultCloneDir || !isValidCloneDirInput(next)) return
+              const trimmed = next.trim()
+              writeConversationsUiPreferences(setDefaultCloneDir(uiPrefsRef.current, trimmed))
+              if (layeredRef.current.synced) {
+                void saveLayeredConversationsPrefs({ defaultCloneDir: trimmed })
               }
             }}
           />

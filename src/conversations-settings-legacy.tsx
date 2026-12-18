@@ -1,8 +1,9 @@
-import type { ReactNode } from 'cordisx/react'
+import { type ReactNode, useEffect, useState } from 'cordisx/react'
 import type { ComposerStatusLayoutState } from './composer-status-layout.js'
 import type { ConversationsLayeredPrefKey } from './layered-user-prefs.js'
 import type { Copy } from './locales.js'
 import type { GroupMode, OrganizationState } from './organization.js'
+import { DEFAULT_CLONE_DIR, isValidCloneDirInput } from './workspace-git-client.js'
 
 export type ConversationsSettingsLockedMap = Partial<Readonly<Record<ConversationsLayeredPrefKey, boolean>>>
 
@@ -59,6 +60,7 @@ export function LegacyConversationsSettingsForm({
   locked,
   showSessionTimeline,
   showRightDockHideButton = true,
+  defaultCloneDir = DEFAULT_CLONE_DIR,
   topHeaderAction,
   onToggleDefaultTop,
   onToggleDefaultBottom,
@@ -67,6 +69,7 @@ export function LegacyConversationsSettingsForm({
   onToggleListCollapsed,
   onToggleTimeline,
   onToggleRightDockHideButton,
+  onChangeDefaultCloneDir,
 }: {
   readonly t: Copy
   readonly layout: ComposerStatusLayoutState
@@ -75,6 +78,7 @@ export function LegacyConversationsSettingsForm({
   readonly locked?: ConversationsSettingsLockedMap
   readonly showSessionTimeline: boolean
   readonly showRightDockHideButton?: boolean
+  readonly defaultCloneDir?: string
   readonly topHeaderAction?: ReactNode
   readonly onToggleDefaultTop: (next: boolean) => void
   readonly onToggleDefaultBottom: (next: boolean) => void
@@ -83,7 +87,12 @@ export function LegacyConversationsSettingsForm({
   readonly onToggleListCollapsed: (next: boolean) => void
   readonly onToggleTimeline: (next: boolean) => void
   readonly onToggleRightDockHideButton?: (next: boolean) => void
+  readonly onChangeDefaultCloneDir?: (next: string) => void
 }) {
+  const [cloneDirDraft, setCloneDirDraft] = useState(defaultCloneDir)
+  useEffect(() => {
+    setCloneDirDraft(defaultCloneDir)
+  }, [defaultCloneDir])
   const lockedBadge = (isLocked?: boolean) =>
     isLocked
       ? (
@@ -99,6 +108,16 @@ export function LegacyConversationsSettingsForm({
   const listLocked = locked?.listCollapsed === true
   const timelineLocked = locked?.showSessionTimeline === true
   const hideBtnLocked = locked?.showRightDockHideButton === true
+  const cloneDirLocked = locked?.defaultCloneDir === true
+  const commitCloneDir = () => {
+    if (cloneDirLocked) return
+    const trimmed = cloneDirDraft.trim()
+    if (!isValidCloneDirInput(trimmed)) {
+      setCloneDirDraft(defaultCloneDir)
+      return
+    }
+    if (trimmed !== defaultCloneDir) onChangeDefaultCloneDir?.(trimmed)
+  }
 
   return (
     <>
@@ -255,6 +274,34 @@ export function LegacyConversationsSettingsForm({
               label={t('settings.layout.right.dock.hide.btn')}
               testId='toggle-show-right-dock-hide-button'
               onChange={next => onToggleRightDockHideButton?.(next)}
+            />
+          </div>
+
+          <div className='cx-settings-row' data-disabled={cloneDirLocked ? 'true' : undefined}>
+            <div className='cx-settings-row-info'>
+              <div className='cx-settings-row-title-line'>
+                <span className='cx-settings-row-title'>{t('settings.workspace.default.clone.dir')}</span>
+                {lockedBadge(cloneDirLocked)}
+              </div>
+              <span className='cx-settings-row-desc'>{t('settings.workspace.default.clone.dir.desc')}</span>
+            </div>
+            <input
+              type='text'
+              className='cx-settings-text-input'
+              data-testid='input-default-clone-dir'
+              aria-label={t('settings.workspace.default.clone.dir')}
+              placeholder={t('settings.workspace.default.clone.dir.placeholder')}
+              value={cloneDirDraft}
+              disabled={cloneDirLocked}
+              maxLength={512}
+              onChange={e => setCloneDirDraft(e.currentTarget.value)}
+              onBlur={commitCloneDir}
+              onKeyDown={e => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  commitCloneDir()
+                }
+              }}
             />
           </div>
         </div>

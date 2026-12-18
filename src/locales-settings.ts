@@ -67,6 +67,12 @@ export const settingsStrings = {
     '在支持保留原窗口的右侧标签页最右侧显示隐藏图标按钮，点击仅从侧边栏移出而不关闭真实浏览器窗口。',
     'Show a Hide icon button on the far right of detachable right-dock tabs to remove the tab from the sidebar without closing the real browser window.',
   ],
+  'settings.workspace.default.clone.dir': ['默认自动 Clone 目录', 'Default auto-clone directory'],
+  'settings.workspace.default.clone.dir.desc': [
+    '将仅存在于远端的 Git 仓库切换到本地时，自动克隆到此目录下（例如 ~/Projects）。',
+    'Base directory used when automatically cloning a remote-only Git repository to local (e.g. ~/Projects).',
+  ],
+  'settings.workspace.default.clone.dir.placeholder': ['~/Projects', '~/Projects'],
   'settings.layout.org.unavailable': [
     '当前环境未启用会话组织存储，分组与列表偏好暂不可修改。',
     'Organization document storage is unavailable in this environment; sidebar grouping preferences are read-only.',

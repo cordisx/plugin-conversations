@@ -155,6 +155,7 @@ test('collectPairedSshWorkspaces and pickInitialLocalCwd never fabricate remotes
 test('WorkspacePicker uses distinct icons, accessible labels, narrowed trigger, and honest disconnected-remote state', async () => {
   const picker = await readFile(new URL('../src/workspace-picker.tsx', import.meta.url), 'utf8')
   const composer = await readFile(new URL('../src/create-composer.tsx', import.meta.url), 'utf8')
+  const workspaceCtrl = await readFile(new URL('../src/use-create-workspace.ts', import.meta.url), 'utf8')
   const css = await readFile(new URL('../src/composer-settings.css', import.meta.url), 'utf8')
 
   // Narrowed trigger omits wide 'Local' badge text and displays accurate leftmost icons per real state.
@@ -169,7 +170,7 @@ test('WorkspacePicker uses distinct icons, accessible labels, narrowed trigger, 
 
   // Create composer tracks last selected paired SSH target so unexpected disconnect never silently executes locally.
   assert.match(composer, /lastRemoteSelectionRef/u)
-  assert.match(composer, /disconnectedRemoteCwd/u)
+  assert.match(`${composer}\n${workspaceCtrl}`, /disconnectedRemoteCwd/u)
 
   // Stylesheet highlights invalid/disconnected remote workspace icons with theme danger token.
   assert.match(css, /\[data-workspace-kind="disconnected-remote"\] \.cx-cwd-icon/u)
