@@ -1,0 +1,421 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { registerHooks } from 'node:module'
+import test from 'node:test'
+import './source-imports.mjs'
+
+registerHooks({
+  load(url, context, nextLoad) {
+    if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true }
+    return nextLoad(url, context)
+  },
+})
+
+const React = await import('cordisx/react')
+const { renderToStaticMarkup } = await import('react-dom/server')
+const { HISTORY_ACTIVITY_CONTRACT_V1 } = await import('../src/history-activity.ts')
+const { messages } = await import('../src/locales.ts')
+const { analyzeSessionTrace } = await import('../src/trace-analytics.ts')
+const { TraceContextInspector } = await import('../src/trace-context-inspector.tsx')
+const {
+  buildTraceContextTimeline,
+  filterAndSortContextItems,
+  findContextPointForTurn,
+} = await import('../src/trace-context-model.ts')
+const {
+  formatOneDecimal,
+  resolveTraceOverviewDashboardModel,
+  roundOneDecimal,
+} = await import('../src/trace-overview-dashboard-data.ts')
+const {
+  buildTraceWaterfall,
+  computeTurnAxisRulerTicks,
+  FULL_WATERFALL_RANGE,
+  resolveWaterfallBarPosition,
+} = await import('../src/trace-waterfall-model.ts')
+
+const zhDict = messages(0)
+const tZh = key => zhDict[key] ?? key
+
+function makeTool(id, name, text, extra = {}) {
+  return {
+    id,
+    kind: 'tool',
+    text,
+    ...extra,
+    activity: {
+      contract: HISTORY_ACTIVITY_CONTRACT_V1,
+      schemaVersion: 1,
+      kind: 'tool',
+      state: extra.state ?? 'completed',
+      name,
+      exitCode: extra.exitCode ?? 0,
+    },
+  }
+}
+
+function makeSession(turns, overrides = {}) {
+  return {
+    contract: 'cordisx.platform-session/v1',
+    schemaVersion: 1,
+    ref: { providerId: 'openai', remoteSessionId: 'sess-ctx-axis-1' },
+    hostId: 'codex-local',
+    model: { providerId: 'openai', modelId: 'gpt-5.4' },
+    cwd: '/workspace/cordisx',
+    title: 'Trace Context & Turn Axis Test',
+    state: 'active',
+    ...overrides,
+    turns,
+  }
+}
+
+test('avgToolsPerTurn rounds to at most 1 decimal place (258 / 11 -> 23.5) and drops trailing .0', () => {
+  assert.equal(roundOneDecimal(23.454545454545453), 23.5)
+  assert.equal(formatOneDecimal(23.454545454545453), '23.5')
+  assert.equal(formatOneDecimal(2.0), '2')
+  assert.equal(formatOneDecimal(0), '0')
+
+  // 11 turns with 258 total tool calls (23.454545454545453 tools/turn)
+  const turns = Array.from({ length: 11 }, (_, idx) => {
+    const count = idx < 5 ? 24 : 23 // 5*24 + 6*23 = 120 + 138 = 258
+    const items = [
+      { id: `u-${idx}`, kind: 'user-message', text: `Turn ${idx + 1}` },
+      ...Array.from({ length: count }, (__, k) => makeTool(`t-${idx}-${k}`, 'read_file', `src/f${k}.ts`)),
+      { id: `a-${idx}`, kind: 'assistant-message', text: 'Done.' },
+    ]
+    return { id: `turn-${idx + 1}`, state: 'completed', items }
+  })
+
+  const analytics = analyzeSessionTrace(makeSession(turns))
+  assert.equal(analytics.rankings.avgToolsPerTurn, 23.5)
+
+  const dashboard = resolveTraceOverviewDashboardModel(analytics)
+  assert.equal(dashboard.avgToolsPerTurn, 23.5)
+
+  // Even when an external payload passes an unrounded float, dashboard normalizes to 1 decimal place.
+  const externalRaw = {
+    ...analytics,
+    rankings: {
+      ...analytics.rankings,
+      avgToolsPerTurn: 23.454545454545453,
+    },
+  }
+  const externalDash = resolveTraceOverviewDashboardModel(externalRaw)
+  assert.equal(externalDash.avgToolsPerTurn, 23.5)
+})
+
+test('multi-call turn cumulative usage (5.74M > 258k window) separates peakTurnTokens from active peakContextTokens', () => {
+  const heavyToolOutput = 'const line = "payload data";\n'.repeat(300)
+  const session = makeSession([
+    {
+      id: 'turn-1',
+      state: 'completed',
+      usage: {
+        inputTokens: 18_000,
+        outputTokens: 1_200,
+        totalTokens: 19_200,
+        contextWindow: 258_000,
+      },
+      items: [
+        { id: 'u-1', kind: 'user-message', text: 'Audit the repository.' },
+        { id: 'a-1', kind: 'assistant-message', text: 'Starting audit.' },
+      ],
+    },
+    {
+      id: 'turn-6',
+      state: 'completed',
+      // Simulates 30 sequential tool calls inside one turn whose cumulative billed total is 5.74M (> 258k).
+      usage: {
+        inputTokens: 5_620_000,
+        outputTokens: 120_000,
+        cachedInputTokens: 4_800_000,
+        totalTokens: 5_740_000,
+        contextWindow: 258_000,
+      },
+      items: [
+        { id: 'u-6', kind: 'user-message', text: 'Inspect all 30 modules and fix every issue.' },
+        ...Array.from(
+          { length: 30 },
+          (_, i) => makeTool(`t-6-${i}`, 'read_file', `src/mod-${i}.ts\n${heavyToolOutput}`),
+        ),
+        { id: 'a-6', kind: 'assistant-message', text: 'Fixed all 30 modules.' },
+      ],
+    },
+  ])
+
+  const analytics = analyzeSessionTrace(session)
+  assert.equal(analytics.tokens.peakTurnTokens, 5_740_000)
+  assert.equal(analytics.tokens.contextWindow, 258_000)
+  assert.ok(analytics.tokens.peakContextTokens !== undefined)
+  assert.ok(
+    analytics.tokens.peakContextTokens <= 258_000,
+    `peakContextTokens (${analytics.tokens.peakContextTokens}) must not exceed contextWindow (258000)`,
+  )
+  assert.equal(analytics.tokens.peakContextSource, 'estimated')
+  assert.ok(
+    analytics.tokens.contextWindowRatio !== undefined
+      && analytics.tokens.contextWindowRatio > 0.4
+      && analytics.tokens.contextWindowRatio < 1,
+    `expected realistic utilization ratio, got ${analytics.tokens.contextWindowRatio}`,
+  )
+
+  const dashboard = resolveTraceOverviewDashboardModel(analytics)
+  assert.equal(dashboard.tokens.peakTurnTokens, 5_740_000)
+  assert.equal(dashboard.tokens.peakContextTokens, analytics.tokens.peakContextTokens)
+  assert.equal(dashboard.tokens.peakContextSource, 'estimated')
+  assert.equal(dashboard.tokens.peakContextTurnNumber, 2)
+})
+
+test('per-turn normalized timeline makes a 30s turn inside a 10-hour session span 0%..100% of its own duration', () => {
+  const t1 = Date.parse('2026-12-10T08:00:00.000Z')
+  const t2 = t1 + 10 * 3_600_000 // 10 hours later
+  const session = makeSession([
+    {
+      id: 'turn-1',
+      state: 'completed',
+      startedAt: new Date(t1).toISOString(),
+      completedAt: new Date(t1 + 30_000).toISOString(),
+      items: [
+        {
+          id: 'u-1',
+          kind: 'user-message',
+          text: 'Run analysis',
+          startedAt: new Date(t1).toISOString(),
+          completedAt: new Date(t1 + 1_500).toISOString(),
+        },
+        {
+          id: 'r-1',
+          kind: 'reasoning',
+          text: 'Thinking about the problem',
+          startedAt: new Date(t1 + 1_500).toISOString(),
+          completedAt: new Date(t1 + 7_500).toISOString(), // 6s (20%)
+        },
+        makeTool('tool-1', 'exec_command', 'npm test', {
+          startedAt: new Date(t1 + 7_500).toISOString(),
+          completedAt: new Date(t1 + 22_500).toISOString(), // 15s (50%)
+        }),
+        {
+          id: 'a-1',
+          kind: 'assistant-message',
+          text: 'Tests passed.',
+          startedAt: new Date(t1 + 22_500).toISOString(),
+          completedAt: new Date(t1 + 30_000).toISOString(), // 7.5s (25%)
+        },
+      ],
+    },
+    {
+      id: 'turn-2',
+      state: 'completed',
+      startedAt: new Date(t2).toISOString(),
+      completedAt: new Date(t2 + 10_000).toISOString(),
+      items: [
+        {
+          id: 'u-2',
+          kind: 'user-message',
+          text: 'Wrap up',
+          startedAt: new Date(t2).toISOString(),
+          completedAt: new Date(t2 + 2_000).toISOString(),
+        },
+        {
+          id: 'a-2',
+          kind: 'assistant-message',
+          text: 'All done.',
+          startedAt: new Date(t2 + 2_000).toISOString(),
+          completedAt: new Date(t2 + 10_000).toISOString(),
+        },
+      ],
+    },
+  ])
+
+  const wf = buildTraceWaterfall(session)
+  assert.equal(wf.hasRealTiming, true)
+  assert.equal(wf.turnSpans.length, 2)
+  assert.equal(wf.turnSpans[0]?.durationMs, 30_000)
+  assert.equal(wf.turnSpans[1]?.durationMs, 10_000)
+
+  const turn1Entries = wf.entries.filter(e => e.turnId === 'turn-1')
+  assert.equal(turn1Entries.length, 4)
+
+  // Session mode squishes Turn 1's 15s tool into a tiny sliver (< 2.5% of 10 hours).
+  const toolSessionPos = resolveWaterfallBarPosition(turn1Entries[2], FULL_WATERFALL_RANGE, 'session')
+  assert.ok(toolSessionPos.widthPct <= 2.5, `expected tiny session sliver, got ${toolSessionPos.widthPct}%`)
+
+  // Per-turn mode normalizes Turn 1 cleanly across 0%..100% of its own 30s duration!
+  const userTurnPos = resolveWaterfallBarPosition(turn1Entries[0], FULL_WATERFALL_RANGE, 'turn')
+  const reasonTurnPos = resolveWaterfallBarPosition(turn1Entries[1], FULL_WATERFALL_RANGE, 'turn')
+  const toolTurnPos = resolveWaterfallBarPosition(turn1Entries[2], FULL_WATERFALL_RANGE, 'turn')
+  const assistantTurnPos = resolveWaterfallBarPosition(turn1Entries[3], FULL_WATERFALL_RANGE, 'turn')
+
+  assert.equal(userTurnPos.leftPct, 0)
+  assert.equal(userTurnPos.widthPct, 5)
+  assert.equal(reasonTurnPos.leftPct, 5)
+  assert.equal(reasonTurnPos.widthPct, 20)
+  assert.equal(toolTurnPos.leftPct, 25)
+  assert.equal(toolTurnPos.widthPct, 50)
+  assert.equal(assistantTurnPos.leftPct, 75)
+  assert.equal(assistantTurnPos.widthPct, 25)
+  assert.equal(assistantTurnPos.leftPct + assistantTurnPos.widthPct, 100)
+
+  // Multi-turn ruler shows percentage; single-turn filtered view shows exact turn duration ticks.
+  assert.deepEqual(computeTurnAxisRulerTicks(wf.entries, wf.turnSpans), ['0%', '25%', '50%', '75%', '100%'])
+  assert.deepEqual(computeTurnAxisRulerTicks(turn1Entries, wf.turnSpans), ['0ms', '7.5s', '15s', '23s', '30s'])
+})
+
+test('context timeline scrubber tracks loaded items, origin attribution, compaction reset, and peak-turn jump', () => {
+  const t0 = Date.parse('2026-12-10T10:00:00.000Z')
+  const bigFileContent = 'export const value = "context payload chunk";\n'.repeat(160)
+  const session = makeSession([
+    {
+      id: 'turn-1',
+      state: 'completed',
+      usage: {
+        inputTokens: 12_000,
+        outputTokens: 600,
+        totalTokens: 12_600,
+        contextWindow: 200_000,
+      },
+      items: [
+        {
+          id: 'u-1',
+          kind: 'user-message',
+          text: 'Read src/trace-analytics.ts and explain token counting.',
+          startedAt: new Date(t0).toISOString(),
+          attachmentSummary: { images: 2 },
+        },
+        makeTool('t-1', 'read_file', `path: src/trace-analytics.ts\nOutput:\n${bigFileContent}`, {
+          startedAt: new Date(t0 + 1_000).toISOString(),
+          completedAt: new Date(t0 + 1_400).toISOString(),
+        }),
+        {
+          id: 'a-1',
+          kind: 'assistant-message',
+          text: 'Token counting combines measured usage with CJK-aware estimates.',
+          startedAt: new Date(t0 + 2_000).toISOString(),
+        },
+      ],
+    },
+    {
+      id: 'turn-2',
+      state: 'completed',
+      items: [
+        {
+          id: 'u-2',
+          kind: 'user-message',
+          text: 'Now compact the history and check status.',
+          startedAt: new Date(t0 + 60_000).toISOString(),
+        },
+        {
+          id: 'cmp-2',
+          kind: 'unknown',
+          text: 'Summary: Turn 1 reviewed src/trace-analytics.ts.',
+          startedAt: new Date(t0 + 61_000).toISOString(),
+          activity: {
+            contract: HISTORY_ACTIVITY_CONTRACT_V1,
+            schemaVersion: 1,
+            kind: 'compaction',
+            state: 'completed',
+          },
+        },
+        makeTool('t-2', 'exec_command', 'command: git status\nOutput:\nOn branch main', {
+          startedAt: new Date(t0 + 62_000).toISOString(),
+        }),
+        {
+          id: 'a-2',
+          kind: 'assistant-message',
+          text: 'Workspace is clean.',
+          startedAt: new Date(t0 + 63_000).toISOString(),
+        },
+      ],
+    },
+  ])
+
+  const analytics = analyzeSessionTrace(session)
+  const timeline = buildTraceContextTimeline(session, analytics)
+
+  assert.equal(timeline.points.length, 7)
+  assert.equal(timeline.contextWindow, 200_000)
+  assert.deepEqual(timeline.compactionPointIndices, [4])
+
+  // Before compaction (index 3 = Turn 2 user message): system overhead + Turn 1 items + Turn 2 user message are active!
+  const beforeCompact = timeline.snapshotAt(3)
+  assert.ok(beforeCompact.systemOverheadTokens > 5_000, 'should attribute Turn 1 measured input overhead to system')
+  assert.ok(beforeCompact.items.some(i => i.category === 'system'))
+  const readFileItem = beforeCompact.items.find(i => i.toolName === 'read_file')
+  assert.ok(readFileItem, 'read_file tool chunk must be present before compaction')
+  assert.equal(readFileItem.originDetail, 'src/trace-analytics.ts')
+  assert.ok(readFileItem.tokens > 500)
+  const user1 = beforeCompact.items.find(i => i.stepId === 'u-1')
+  assert.match(user1?.originDetail ?? '', /×2/u)
+
+  // At compaction (index 4): earlier conversation chunks evicted, system overhead retained, compaction summary added!
+  const atCompact = timeline.snapshotAt(4)
+  assert.equal(atCompact.point.isCompaction, true)
+  assert.ok(atCompact.point.deltaTokens < 0, 'compaction must show negative deltaTokens')
+  assert.equal(atCompact.lastCompactionTurnNumber, 2)
+  assert.ok(atCompact.items.some(i => i.category === 'system'), 'system prompt remains loaded after compaction')
+  assert.ok(atCompact.items.some(i => i.category === 'compaction'), 'compaction summary must be loaded')
+  assert.equal(
+    atCompact.items.some(i => i.stepId === 't-1'),
+    false,
+    'pre-compaction read_file chunk must be evicted after compaction',
+  )
+  assert.ok(atCompact.activeTokens < beforeCompact.activeTokens)
+
+  // Peak context occurred right before compaction (index 3)!
+  assert.equal(timeline.peakPointIndex, 3)
+  assert.equal(findContextPointForTurn(timeline, 'turn-1'), 2)
+  assert.equal(findContextPointForTurn(timeline, 'turn-2'), 3)
+
+  // Filtering & sorting on active items
+  const onlyTools = filterAndSortContextItems(beforeCompact.items, { category: 'tool', sortBy: 'tokens-desc' })
+  assert.equal(onlyTools.length, 1)
+  assert.equal(onlyTools[0]?.toolName, 'read_file')
+
+  const byChronological = filterAndSortContextItems(beforeCompact.items, { category: 'all', sortBy: 'order-asc' })
+  assert.equal(byChronological[0]?.category, 'system')
+  assert.equal(byChronological[byChronological.length - 1]?.stepId, 'u-2')
+
+  const searched = filterAndSortContextItems(beforeCompact.items, {
+    category: 'all',
+    query: 'trace-analytics.ts',
+    sortBy: 'tokens-desc',
+  })
+  assert.ok(searched.some(i => i.stepId === 't-1'))
+
+  // SSR render smoke check of TraceContextInspector
+  const html = renderToStaticMarkup(
+    React.createElement(TraceContextInspector, {
+      t: tZh,
+      session,
+      analytics,
+      narrow: false,
+    }),
+  )
+  assert.match(html, /data-ctx-inspector="true"/u)
+  assert.match(html, /data-ctx-slider="true"/u)
+  assert.match(html, /data-ctx-jump-peak="true"/u)
+  assert.match(html, /type="range"/u)
+  assert.match(html, /git status/u)
+})
+
+test('CSS and UI wiring contracts for Context tab and per-turn waterfall axis', async () => {
+  const [panelSrc, wfSrc, ctxCss, axisCss] = await Promise.all([
+    readFile(new URL('../src/trace-analytics-panel.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/trace-waterfall.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/trace-context-inspector.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/trace-waterfall-turn-axis.css', import.meta.url), 'utf8'),
+  ])
+
+  assert.match(panelSrc, /data-trace-tab='context'/u)
+  assert.match(panelSrc, /<TraceContextInspector\b/u)
+  assert.match(panelSrc, /onInspectContextAtTurn=\{handleInspectContextAtTurn\}/u)
+  assert.match(wfSrc, /useState<WaterfallAxisMode>\('turn'\)/u)
+  assert.match(wfSrc, /data-wf-axis-mode='turn'/u)
+  assert.match(wfSrc, /data-wf-axis-mode='session'/u)
+
+  for (const [name, css] of [['trace-context-inspector.css', ctxCss], ['trace-waterfall-turn-axis.css', axisCss]]) {
+    assert.doesNotMatch(css, /!important/u, `${name} must not use !important`)
+    assert.match(css, /:focus-visible/u, `${name} must style focus-visible`)
+    assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/u, `${name} must support reduced motion`)
+  }
+})

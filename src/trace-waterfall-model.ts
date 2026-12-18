@@ -13,6 +13,8 @@ import { isUnfoldedNotableToolCall } from './turn-process-folding.js'
 
 export type WaterfallFilterKind = 'all' | 'reasoning' | 'tool' | 'message' | 'error'
 
+export type WaterfallAxisMode = 'turn' | 'session'
+
 export type WaterfallEntryCategory = 'reasoning' | 'tool' | 'notable-tool' | 'message' | 'error'
 
 export type WaterfallEntryStatus = 'completed' | 'failed' | 'declined' | 'retry' | 'in-progress'
@@ -40,6 +42,11 @@ export type WaterfallEntry = {
   readonly durationMs?: number
   readonly startPct: number
   readonly widthPct: number
+  readonly turnAbsStartMs?: number
+  readonly turnOffsetMs?: number
+  readonly turnDurationMs?: number
+  readonly turnStartPct: number
+  readonly turnWidthPct: number
   readonly payloadText: string
   readonly responseText?: string
   readonly rawJson: string
@@ -53,8 +60,20 @@ export type WaterfallRange = {
 
 export const FULL_WATERFALL_RANGE: WaterfallRange = { startPct: 0, endPct: 100 }
 
+export type WaterfallTurnSpan = {
+  readonly turnId: string
+  readonly turnNumber: number
+  readonly absStartMs?: number
+  readonly absEndMs?: number
+  readonly durationMs?: number
+  readonly entryCount: number
+  readonly toolCount: number
+  readonly hasRealTiming: boolean
+}
+
 export type TraceWaterfallData = {
   readonly entries: readonly WaterfallEntry[]
+  readonly turnSpans: readonly WaterfallTurnSpan[]
   readonly hasRealTiming: boolean
   readonly minStartMs?: number
   readonly maxEndMs?: number
@@ -159,12 +178,33 @@ export function buildTraceWaterfall(
   const errorLabel = labels?.error ?? 'Error'
 
   const rawRows: RawWaterfallRow[] = []
+  const turnTimingMeta = new Map<
+    string,
+    {
+      readonly turnNumber: number
+      readonly startMs?: number
+      readonly endMs?: number
+      readonly durationMs?: number
+    }
+  >()
   let totalTokens = 0
   let totalBytes = 0
 
   for (let tIndex = 0; tIndex < chat.turns.length; tIndex += 1) {
     const turn = chat.turns[tIndex]!
     const turnNumber = tIndex + 1
+    const explicitTurnStart = readTimestampMs(turn, ['startedAt', 'createdAt', 'timestamp'])
+    const explicitTurnEnd = readTimestampMs(turn, ['completedAt', 'finishedAt', 'updatedAt'])
+    const explicitTurnDur = readFiniteNumber(turn, ['durationMs', 'elapsedMs', 'latencyMs'])
+      ?? (explicitTurnStart !== undefined && explicitTurnEnd !== undefined && explicitTurnEnd >= explicitTurnStart
+        ? explicitTurnEnd - explicitTurnStart
+        : undefined)
+    turnTimingMeta.set(turn.id, {
+      turnNumber,
+      ...(explicitTurnStart !== undefined ? { startMs: explicitTurnStart } : {}),
+      ...(explicitTurnEnd !== undefined ? { endMs: explicitTurnEnd } : {}),
+      ...(explicitTurnDur !== undefined ? { durationMs: explicitTurnDur } : {}),
+    })
     const lastActivityIndex = turn.items.findLastIndex(
       i => i.kind !== 'user-message' && i.kind !== 'assistant-message',
     )
@@ -319,6 +359,104 @@ export function buildTraceWaterfall(
   const totalWeight = Math.max(1, rawRows.reduce((sum, r) => sum + r.weight, 0))
   let cursorWeight = 0
 
+  // Compute per-turn normalized geometry (`0..100%` within each turn's own duration or weight).
+  const rowsByTurn = new Map<string, RawWaterfallRow[]>()
+  for (const row of rawRows) {
+    const bucket = rowsByTurn.get(row.turnId)
+    if (bucket) bucket.push(row)
+    else rowsByTurn.set(row.turnId, [row])
+  }
+
+  const turnSpans: WaterfallTurnSpan[] = []
+  const perTurnGeometry = new Map<
+    string,
+    {
+      readonly turnAbsStartMs?: number
+      readonly turnOffsetMs?: number
+      readonly turnDurationMs?: number
+      readonly turnStartPct: number
+      readonly turnWidthPct: number
+    }
+  >()
+
+  for (const [turnId, turnRows] of rowsByTurn.entries()) {
+    const meta = turnTimingMeta.get(turnId)
+    const turnNumber = meta?.turnNumber ?? turnRows[0]!.turnNumber
+    const rowStarts = turnRows.map(r => r.startMs).filter((v): v is number => v !== undefined)
+    const rowEnds = turnRows
+      .map(r =>
+        r.endMs ?? (r.startMs !== undefined && r.durationMs !== undefined ? r.startMs + r.durationMs : r.startMs)
+      )
+      .filter((v): v is number => v !== undefined)
+    const minItemStart = rowStarts.length > 0 ? Math.min(...rowStarts) : undefined
+    const maxItemEnd = rowEnds.length > 0 ? Math.max(...rowEnds) : undefined
+    const absStartMs = minItemStart !== undefined && meta?.startMs !== undefined
+      ? Math.min(minItemStart, meta.startMs)
+      : (minItemStart ?? meta?.startMs)
+    const absEndMs = maxItemEnd !== undefined && meta?.endMs !== undefined
+      ? Math.max(maxItemEnd, meta.endMs)
+      : (maxItemEnd ?? meta?.endMs)
+    const spanFromTimestamps = absStartMs !== undefined && absEndMs !== undefined && absEndMs > absStartMs
+      ? absEndMs - absStartMs
+      : undefined
+    const summedRowDur = turnRows.reduce((acc, r) => acc + (r.durationMs ?? 0), 0)
+    const turnDurationMs = spanFromTimestamps
+      ?? meta?.durationMs
+      ?? (summedRowDur > 0 ? summedRowDur : undefined)
+    const turnHasRealTiming = absStartMs !== undefined
+      && spanFromTimestamps !== undefined
+      && spanFromTimestamps > 0
+      && rowStarts.length >= Math.max(1, Math.ceil(turnRows.length * 0.5))
+
+    const toolCount = turnRows.filter(r => r.category === 'tool' || r.category === 'notable-tool').length
+    turnSpans.push({
+      turnId,
+      turnNumber,
+      ...(absStartMs !== undefined ? { absStartMs } : {}),
+      ...(absEndMs !== undefined ? { absEndMs } : {}),
+      ...(turnDurationMs !== undefined ? { durationMs: turnDurationMs } : {}),
+      entryCount: turnRows.length,
+      toolCount,
+      hasRealTiming: turnHasRealTiming,
+    })
+
+    const turnTotalWeight = Math.max(1, turnRows.reduce((sum, r) => sum + r.weight, 0))
+    let turnCursorWeight = 0
+    for (const row of turnRows) {
+      let turnStartPct: number
+      let turnWidthPct: number
+      let turnOffsetMs: number | undefined
+
+      if (
+        turnHasRealTiming && absStartMs !== undefined && spanFromTimestamps !== undefined && row.startMs !== undefined
+      ) {
+        turnOffsetMs = Math.max(0, row.startMs - absStartMs)
+        const dur = row.durationMs ?? (row.endMs !== undefined ? Math.max(0, row.endMs - row.startMs) : 0)
+        turnStartPct = Math.min(98, Math.max(0, (turnOffsetMs / spanFromTimestamps) * 100))
+        const rawWidth = dur > 0
+          ? (dur / spanFromTimestamps) * 100
+          : (turnRows.length === 1 ? 100 : 2)
+        turnWidthPct = Math.min(100 - turnStartPct, Math.max(2, rawWidth))
+      } else if (turnRows.length === 1) {
+        turnStartPct = 0
+        turnWidthPct = 100
+      } else {
+        turnStartPct = (turnCursorWeight / turnTotalWeight) * 100
+        const rawWidth = (row.weight / turnTotalWeight) * 100
+        turnWidthPct = Math.min(100 - turnStartPct, Math.max(2.2, rawWidth))
+      }
+      turnCursorWeight += row.weight
+
+      perTurnGeometry.set(row.id, {
+        ...(absStartMs !== undefined ? { turnAbsStartMs: absStartMs } : {}),
+        ...(turnOffsetMs !== undefined ? { turnOffsetMs } : {}),
+        ...(turnDurationMs !== undefined ? { turnDurationMs } : {}),
+        turnStartPct: Number(turnStartPct.toFixed(2)),
+        turnWidthPct: Number(turnWidthPct.toFixed(2)),
+      })
+    }
+  }
+
   const entries: WaterfallEntry[] = rawRows.map(row => {
     let startPct: number
     let widthPct: number
@@ -340,6 +478,7 @@ export function buildTraceWaterfall(
     const absStartMs = row.startMs
     const absEndMs = row.endMs
       ?? (row.startMs !== undefined && row.durationMs !== undefined ? row.startMs + row.durationMs : row.startMs)
+    const turnGeo = perTurnGeometry.get(row.id) ?? { turnStartPct: 0, turnWidthPct: 100 }
 
     return {
       id: row.id,
@@ -364,6 +503,11 @@ export function buildTraceWaterfall(
       ...(row.durationMs !== undefined ? { durationMs: row.durationMs } : {}),
       startPct: Number(startPct.toFixed(2)),
       widthPct: Number(widthPct.toFixed(2)),
+      ...(turnGeo.turnAbsStartMs !== undefined ? { turnAbsStartMs: turnGeo.turnAbsStartMs } : {}),
+      ...(turnGeo.turnOffsetMs !== undefined ? { turnOffsetMs: turnGeo.turnOffsetMs } : {}),
+      ...(turnGeo.turnDurationMs !== undefined ? { turnDurationMs: turnGeo.turnDurationMs } : {}),
+      turnStartPct: turnGeo.turnStartPct,
+      turnWidthPct: turnGeo.turnWidthPct,
       payloadText: row.payloadText,
       ...(row.responseText ? { responseText: row.responseText } : {}),
       rawJson: row.rawJson,
@@ -377,6 +521,7 @@ export function buildTraceWaterfall(
 
   return {
     entries,
+    turnSpans,
     hasRealTiming,
     ...(minStartMs !== undefined ? { minStartMs } : {}),
     ...(maxEndMs !== undefined ? { maxEndMs } : {}),
@@ -431,6 +576,46 @@ export function projectBarToRange(
     leftPct: Number(leftPct.toFixed(2)),
     widthPct: Number(widthPct.toFixed(2)),
   }
+}
+
+/**
+ * Resolve horizontal bar coordinates (`0..100%`) under either:
+ * - `'turn'` (default): normalized to that entry's own turn duration (`0..100%` of the turn)
+ * - `'session'`: projected across the whole-session range (`range`)
+ */
+export function resolveWaterfallBarPosition(
+  entry: WaterfallEntry,
+  range: WaterfallRange,
+  axisMode: WaterfallAxisMode,
+): { readonly leftPct: number; readonly widthPct: number } {
+  if (axisMode === 'turn') {
+    return {
+      leftPct: entry.turnStartPct,
+      widthPct: entry.turnWidthPct,
+    }
+  }
+  return projectBarToRange(entry, range)
+}
+
+/**
+ * Compute 5 evenly spaced ruler ticks for per-turn normalized mode:
+ * - Exact duration ticks when a single turn with real duration is visible
+ * - Normalized `0%..100%` turn-progress ticks when multiple turns are shown together
+ */
+export function computeTurnAxisRulerTicks(
+  filteredEntries: readonly WaterfallEntry[],
+  turnSpans: readonly WaterfallTurnSpan[],
+): readonly string[] {
+  const visibleTurnIds = new Set<string>()
+  for (const entry of filteredEntries) visibleTurnIds.add(entry.turnId)
+  if (visibleTurnIds.size === 1) {
+    const onlyTurnId = Array.from(visibleTurnIds)[0]
+    const span = turnSpans.find(t => t.turnId === onlyTurnId)
+    if (span?.durationMs !== undefined && span.durationMs > 0) {
+      return [0, 0.25, 0.5, 0.75, 1].map(ratio => formatDurationMs(Math.round(span.durationMs! * ratio)) ?? '0ms')
+    }
+  }
+  return ['0%', '25%', '50%', '75%', '100%']
 }
 
 /** Compute 5 evenly spaced ruler ticks for the zoomed waterfall range. */

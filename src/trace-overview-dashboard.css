@@ -32,6 +32,20 @@
   box-sizing: border-box;
 }
 
+.cx-tod-kpi-card-interactive {
+  cursor: pointer;
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+.cx-tod-kpi-card-interactive:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 6%, transparent));
+  border-color: color-mix(
+    in srgb,
+    var(--cx-primary, #3b82f6) 40%,
+    transparent
+  );
+}
+
 .cx-tod-kpi-head,
 .cx-tod-kpi-value-row {
   display: flex;
@@ -663,6 +677,7 @@
 }
 
 /* Focus states */
+.cx-tod-kpi-card-interactive:focus-visible,
 .cx-tod-pill:focus-visible,
 .cx-tod-badge-btn:focus-visible,
 .cx-tod-clear-btn:focus-visible,
@@ -698,6 +713,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .cx-tod-kpi-card-interactive,
   .cx-tod-badge-btn,
   .cx-tod-pill,
   .cx-tod-trend-bar-btn,

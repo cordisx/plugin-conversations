@@ -1,0 +1,157 @@
+/* Per-turn normalized waterfall axis toggle and turn-duration header bands. */
+
+.cx-wf-axis-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 12%, transparent));
+  border-radius: 7px;
+  background: color-mix(in srgb, currentColor 2.8%, transparent);
+  flex-shrink: 0;
+}
+
+.cx-wf-axis-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cx-muted, inherit);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.cx-wf-axis-btn:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 7%, transparent));
+  color: var(--cx-text, inherit);
+}
+
+.cx-wf-axis-btn[data-active="true"] {
+  background: color-mix(
+    in srgb,
+    var(--cx-primary, #3b82f6) 15%,
+    transparent
+  );
+  color: var(--cx-text, inherit);
+}
+
+.cx-wf-axis-btn:focus-visible {
+  outline: 2px solid var(--cx-focus, var(--cx-primary, #3b82f6));
+  outline-offset: -1px;
+}
+
+/* Turn header divider band aligned to the waterfall grid columns. */
+.cx-wf-turn-band {
+  display: grid;
+  grid-template-columns:
+    minmax(180px, 1.55fr) 72px 58px 88px 66px minmax(190px, 1.55fr);
+  align-items: center;
+  flex-shrink: 0;
+  min-height: 26px;
+  border-bottom: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 10%, transparent));
+  background: color-mix(in srgb, currentColor 3.6%, transparent);
+  color: var(--cx-muted, inherit);
+  font-size: 11px;
+  line-height: 1;
+  box-sizing: border-box;
+}
+
+.cx-wf-shell[data-inspector-open="true"] .cx-wf-turn-band {
+  grid-template-columns: minmax(150px, 1.4fr) 68px 58px minmax(130px, 1.2fr);
+}
+
+.cx-wf-turn-band-meta {
+  grid-column: 1 / -2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 10px 0 var(--cx-column-inset, 12px);
+  border-inline-end: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 8%, transparent));
+  height: 100%;
+  box-sizing: border-box;
+}
+
+.cx-wf-turn-band-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: color-mix(
+    in srgb,
+    var(--cx-primary, #3b82f6) 14%,
+    transparent
+  );
+  color: var(--cx-primary, #3b82f6);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.cx-wf-turn-band-clock,
+.cx-wf-turn-band-dur,
+.cx-wf-turn-band-count {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cx-wf-turn-band-dur {
+  color: var(--cx-text, inherit);
+  font-weight: 600;
+}
+
+.cx-wf-turn-band-sep {
+  opacity: 0.45;
+  flex-shrink: 0;
+}
+
+.cx-wf-turn-band-ruler {
+  grid-column: -2 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 9.5px;
+  line-height: 1;
+  color: var(--cx-muted, inherit);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+  box-sizing: border-box;
+}
+
+.cx-wf-shell[data-narrow="true"] .cx-wf-turn-band {
+  grid-template-columns: minmax(140px, 1.35fr) 64px 56px minmax(110px, 1fr);
+}
+
+@media (max-width: 780px) {
+  .cx-wf-turn-band {
+    grid-template-columns: minmax(140px, 1.35fr) 64px 56px minmax(110px, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-wf-axis-btn {
+    transition: none;
+  }
+}
