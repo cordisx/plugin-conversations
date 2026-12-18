@@ -10,6 +10,7 @@ export type RawUsageReading = {
   readonly cacheCreation?: number
   readonly reasoning?: number
   readonly total?: number
+  readonly contextTokens?: number
   readonly contextWindow?: number
   readonly isRawSnakeCase?: boolean
 }
@@ -78,6 +79,13 @@ export function readNormalizedUsage(obj: unknown): RawUsageReading | undefined {
     'thoughtTokens',
   ])
   const total = readFiniteNonNegative(usage, ['totalTokens', 'total_tokens'])
+  const contextTokens = readFiniteNonNegative(usage, [
+    'contextTokens',
+    'activeContextTokens',
+    'peakContextTokens',
+    'lastCallInputTokens',
+    'context_tokens',
+  ])
   const contextWindow = readFiniteNonNegative(usage, [
     'contextWindow',
     'modelContextWindow',
@@ -91,6 +99,7 @@ export function readNormalizedUsage(obj: unknown): RawUsageReading | undefined {
     && cacheCreation === undefined
     && reasoning === undefined
     && total === undefined
+    && contextTokens === undefined
   ) {
     return undefined
   }
@@ -105,6 +114,7 @@ export function readNormalizedUsage(obj: unknown): RawUsageReading | undefined {
     ...(cacheCreation !== undefined ? { cacheCreation } : {}),
     ...(reasoning !== undefined ? { reasoning } : {}),
     ...(total !== undefined ? { total } : {}),
+    ...(contextTokens !== undefined && contextTokens > 0 ? { contextTokens } : {}),
     ...(contextWindow !== undefined && contextWindow > 0 ? { contextWindow } : {}),
     ...(isRawSnakeCase ? { isRawSnakeCase: true } : {}),
   }

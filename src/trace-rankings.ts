@@ -65,6 +65,7 @@ export type TurnTrendPoint = {
   readonly toolCount: number
   readonly stepCount: number
   readonly reasoningCount: number
+  readonly compactionCount?: number
   readonly errorCount: number
   readonly maxConsecutiveTools: number
   readonly isLongestTuple: boolean
@@ -196,6 +197,7 @@ export type RawTurnObservation = {
   readonly toolCount: number
   readonly stepCount: number
   readonly reasoningCount: number
+  readonly compactionCount?: number
   readonly errorCount: number
   readonly maxConsecutiveTools: number
   readonly firstStepId?: string
@@ -451,7 +453,17 @@ export function buildTraceRankingsAndTelemetry(input: TraceRankingsInput): Trace
   let measuredTurnTotalSum = 0
   let hasRawSnakeCaseUsage = Boolean(input.sessionUsage?.isRawSnakeCase)
   let contextWindow = input.sessionUsage?.contextWindow
+  for (const turn of input.turns) {
+    if (turn.usage?.contextWindow !== undefined) {
+      contextWindow = contextWindow === undefined
+        ? turn.usage.contextWindow
+        : Math.max(contextWindow, turn.usage.contextWindow)
+    }
+  }
   let peakContextTokens: number | undefined
+  let peakContextTurnIndex: number | undefined
+  let peakContextSource: 'measured' | 'estimated' | undefined
+  let activeEstimatedContext = 0
   let combinedTotal = 0
   let totalPayloadBytes = 0
   let peakTurnTokens = 0
@@ -463,10 +475,10 @@ export function buildTraceRankingsAndTelemetry(input: TraceRankingsInput): Trace
 
   for (const turn of input.turns) {
     totalPayloadBytes += turn.payloadBytes
-    if (turn.usage?.contextWindow !== undefined) {
-      contextWindow = contextWindow === undefined
-        ? turn.usage.contextWindow
-        : Math.max(contextWindow, turn.usage.contextWindow)
+    if ((turn.compactionCount ?? 0) > 0) {
+      activeEstimatedContext = turn.estimatedTokens
+    } else {
+      activeEstimatedContext += turn.estimatedTokens
     }
     let turnTokens = turn.estimatedTokens
     let tokenSource: 'measured' | 'estimated' = 'estimated'
@@ -481,7 +493,31 @@ export function buildTraceRankingsAndTelemetry(input: TraceRankingsInput): Trace
       measuredCachedSum = addOptional(measuredCachedSum, turn.usage.cachedInput)
       measuredCreationSum = addOptional(measuredCreationSum, turn.usage.cacheCreation)
       measuredReasoningSum = addOptional(measuredReasoningSum, turn.usage.reasoning)
-      peakContextTokens = peakContextTokens === undefined ? turnTokens : Math.max(peakContextTokens, turnTokens)
+
+      let turnActiveContext: number
+      let turnContextSource: 'measured' | 'estimated'
+      if (turn.usage.contextTokens !== undefined) {
+        turnActiveContext = turn.usage.contextTokens
+        turnContextSource = 'measured'
+      } else if (contextWindow !== undefined && turnTokens > contextWindow) {
+        // Multi-call turn usage sums input+output across sub-steps; estimate peak single-step context occupancy.
+        const estimatedCalls = Math.max(1, turn.toolCount + 1)
+        const perCallInput = Math.round((turn.usage.input ?? turnTokens) / estimatedCalls)
+        const boundedContent = Math.min(contextWindow, activeEstimatedContext)
+        turnActiveContext = perCallInput <= contextWindow
+          ? Math.min(contextWindow, Math.max(boundedContent, perCallInput))
+          : (boundedContent > 0 ? boundedContent : contextWindow)
+        turnContextSource = 'estimated'
+      } else {
+        turnActiveContext = turnTokens
+        turnContextSource = 'measured'
+      }
+
+      if (peakContextTokens === undefined || turnActiveContext > peakContextTokens) {
+        peakContextTokens = turnActiveContext
+        peakContextTurnIndex = turn.turnIndex
+        peakContextSource = turnContextSource
+      }
     }
     combinedTotal += turnTokens
     resolvedTurnTokens.set(turn.turnId, turnTokens)
@@ -564,6 +600,8 @@ export function buildTraceRankingsAndTelemetry(input: TraceRankingsInput): Trace
     hasRawSnakeCaseUsage,
   )
   const effectivePeakContext = peakContextTokens ?? (peakTurnTokens > 0 ? peakTurnTokens : undefined)
+  const effectivePeakContextTurnIndex = peakContextTurnIndex ?? peakTurnIndex
+  const effectivePeakContextSource = peakContextSource ?? (tokenSource === 'estimated' ? 'estimated' : 'measured')
   const contextWindowRatio = contextWindow !== undefined && contextWindow > 0 && effectivePeakContext !== undefined
     ? Math.min(1, Math.max(0, effectivePeakContext / contextWindow))
     : undefined
@@ -587,6 +625,8 @@ export function buildTraceRankingsAndTelemetry(input: TraceRankingsInput): Trace
     peakTurnTokens,
     ...(peakTurnIndex !== undefined ? { peakTurnIndex } : {}),
     ...(effectivePeakContext !== undefined ? { peakContextTokens: effectivePeakContext } : {}),
+    ...(effectivePeakContextTurnIndex !== undefined ? { peakContextTurnIndex: effectivePeakContextTurnIndex } : {}),
+    ...(effectivePeakContext !== undefined ? { peakContextSource: effectivePeakContextSource } : {}),
     ...(contextWindow !== undefined ? { contextWindow } : {}),
     ...(contextWindowRatio !== undefined ? { contextWindowRatio } : {}),
   }
@@ -702,7 +742,7 @@ export function buildTraceRankingsAndTelemetry(input: TraceRankingsInput): Trace
     turnTrends,
     rankings: {
       uniqueToolCount: toolMetrics.topToolsByFrequency.length,
-      avgToolsPerTurn: input.turns.length > 0 ? input.toolCalls.length / input.turns.length : 0,
+      avgToolsPerTurn: input.turns.length > 0 ? Number((input.toolCalls.length / input.turns.length).toFixed(1)) : 0,
       totalToolBytes: toolMetrics.totalToolBytes,
       totalPayloadBytes,
       topToolsByFrequency: toolMetrics.topToolsByFrequency,

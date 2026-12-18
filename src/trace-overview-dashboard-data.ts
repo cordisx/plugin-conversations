@@ -22,6 +22,8 @@ export type DashboardTokenSummary = {
   readonly peakTurnTokens: number
   readonly peakTurnNumber: number
   readonly peakContextTokens?: number
+  readonly peakContextTurnNumber: number
+  readonly peakContextSource: 'measured' | 'estimated'
   readonly contextWindow?: number
   readonly contextWindowRatio?: number
   readonly user: number
@@ -269,6 +271,11 @@ function resolveTokensSummary(
     ?? (analytics.turnCount > 0 ? Math.round(total / analytics.turnCount) : 0)
 
   const peakContextTokens = asFinite(rawTokens.peakContextTokens)
+  const peakContextTurnNumber = asPositiveInt(rawTokens.peakContextTurnIndex) ?? peakTurnNumber
+  const peakContextSource: 'measured' | 'estimated' = rawTokens.peakContextSource === 'measured'
+      || rawTokens.peakContextSource === 'estimated'
+    ? rawTokens.peakContextSource
+    : (source === 'estimated' ? 'estimated' : 'measured')
   const contextWindow = asFinite(rawTokens.contextWindow)
   let contextWindowRatio = asFinite(rawTokens.contextWindowRatio)
   if (contextWindowRatio !== undefined && contextWindowRatio > 1) {
@@ -296,6 +303,8 @@ function resolveTokensSummary(
     peakTurnTokens,
     peakTurnNumber,
     ...(peakContextTokens !== undefined ? { peakContextTokens } : {}),
+    peakContextTurnNumber,
+    peakContextSource,
     ...(contextWindow !== undefined ? { contextWindow } : {}),
     ...(contextWindowRatio !== undefined ? { contextWindowRatio } : {}),
     user: analytics.tokens.user,
@@ -789,9 +798,9 @@ export function resolveTraceOverviewDashboardModel(
 
   const turnCount = Math.max(1, analytics.turnCount)
   const uniqueToolCount = asFinite(rawRankings?.uniqueToolCount) ?? toolRows.length
-  const avgToolsPerTurn = asFinite(rawRankings?.avgToolsPerTurn)
-    ?? Number((analytics.toolCallCount / turnCount).toFixed(1))
-  const avgReasoningPerTurn = Number((analytics.reasoningCount / turnCount).toFixed(1))
+  const rawAvgTools = asFinite(rawRankings?.avgToolsPerTurn) ?? (analytics.toolCallCount / turnCount)
+  const avgToolsPerTurn = roundOneDecimal(rawAvgTools)
+  const avgReasoningPerTurn = roundOneDecimal(analytics.reasoningCount / turnCount)
 
   const reasoningSharePct = tokens.reasoningShare !== undefined
     ? Math.min(100, Math.round(tokens.reasoningShare * 100))
@@ -836,6 +845,15 @@ export function sortToolRankRows(
     return b.count - a.count || (b.totalDurationMs ?? 0) - (a.totalDurationMs ?? 0) || a.name.localeCompare(b.name)
   })
   return copy
+}
+
+export function roundOneDecimal(value: number): number {
+  if (!Number.isFinite(value)) return 0
+  return Number(value.toFixed(1))
+}
+
+export function formatOneDecimal(value: number): string {
+  return String(roundOneDecimal(value))
 }
 
 export function formatPercentRatio(ratio: number | undefined): string | undefined {

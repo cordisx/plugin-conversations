@@ -10,13 +10,14 @@ import {
   type SessionTraceAnalytics,
   type TraceIssueEntry,
 } from './trace-analytics.js'
+import { type TraceContextFocusRequest, TraceContextInspector } from './trace-context-inspector.js'
 import { TraceOverviewDashboard } from './trace-overview-dashboard.js'
 import type { TraceTurnFocusRequest } from './trace-turn-focus.js'
 import { buildTraceWaterfall, type TraceWaterfallData } from './trace-waterfall-model.js'
 import { TraceWaterfall } from './trace-waterfall.js'
 import './trace-analytics.css'
 
-export type TracePanelTab = 'overview' | 'timeline' | 'issues'
+export type TracePanelTab = 'overview' | 'timeline' | 'context' | 'issues'
 
 type Props = {
   readonly t: Copy
@@ -80,6 +81,33 @@ function TimelineTabIcon() {
   )
 }
 
+function ContextTabIcon() {
+  return (
+    <svg className='cx-trace-tab-icon' width='14' height='14' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M8 2.4L13.5 5.3L8 8.2L2.5 5.3L8 2.4Z'
+        stroke='currentColor'
+        strokeWidth='1.35'
+        strokeLinejoin='round'
+      />
+      <path
+        d='M2.5 8.2L8 11.1L13.5 8.2'
+        stroke='currentColor'
+        strokeWidth='1.35'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+      <path
+        d='M2.5 10.9L8 13.8L13.5 10.9'
+        stroke='currentColor'
+        strokeWidth='1.35'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}
+
 function IssuesTabIcon() {
   return (
     <svg className='cx-trace-tab-icon' width='14' height='14' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
@@ -124,6 +152,8 @@ export function TraceAnalyticsPanel({
 }: Props) {
   const bodyRef = useRef<HTMLDivElement>(null)
   const [copiedAction, setCopiedAction] = useState<'summary' | 'json' | null>(null)
+  const [contextFocusRequest, setContextFocusRequest] = useState<TraceContextFocusRequest | undefined>(undefined)
+  const contextFocusSeqRef = useRef(0)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   useEffect(() => () => {
@@ -188,6 +218,15 @@ export function TraceAnalyticsPanel({
     onTabChange('timeline')
   }
 
+  const handleInspectContextAtTurn = (turnId?: string) => {
+    contextFocusSeqRef.current += 1
+    setContextFocusRequest({
+      seq: contextFocusSeqRef.current,
+      ...(turnId ? { turnId } : {}),
+    })
+    onTabChange('context')
+  }
+
   return (
     <section
       className='cx-trace-panel'
@@ -219,6 +258,18 @@ export function TraceAnalyticsPanel({
               <TimelineTabIcon />
               <span>{t('trace.tab.timeline')}</span>
               <span className='cx-trace-tab-count'>{computedWaterfall.entries.length}</span>
+            </button>
+            <button
+              type='button'
+              role='tab'
+              className='cx-trace-tab'
+              data-trace-tab='context'
+              aria-selected={activeTab === 'context'}
+              data-active={activeTab === 'context' ? 'true' : undefined}
+              onClick={() => onTabChange('context')}
+            >
+              <ContextTabIcon />
+              <span>{t('trace.tab.context')}</span>
             </button>
             <button
               type='button'
@@ -315,6 +366,20 @@ export function TraceAnalyticsPanel({
                     onClearToolFilter={() => onToolFilterChange(undefined)}
                     onInspectStepInTimeline={handleInspectStepInTimeline}
                     onInspectTurnInTimeline={handleInspectTurnInTimeline}
+                    onInspectContextAtTurn={handleInspectContextAtTurn}
+                  />
+                )
+                : activeTab === 'context'
+                ? (
+                  <TraceContextInspector
+                    t={t}
+                    session={session}
+                    analytics={analytics}
+                    narrow={narrow}
+                    focusRequest={contextFocusRequest}
+                    onInspectStepInTimeline={handleInspectStepInTimeline}
+                    onLocateStepInChat={onLocateStepInChat}
+                    onCopyText={text => onCopyText(text, 'message.copied')}
                   />
                 )
                 : (

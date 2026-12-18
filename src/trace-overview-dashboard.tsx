@@ -7,6 +7,7 @@ import {
   type DashboardTurnRankRow,
   type DashboardTurnTrendPoint,
   formatBytesShort,
+  formatOneDecimal,
   formatPercentRatio,
   resolveTraceOverviewDashboardModel,
   sortToolRankRows,
@@ -29,6 +30,7 @@ export type TraceOverviewDashboardProps = {
   readonly onClearToolFilter: () => void
   readonly onInspectStepInTimeline: (turnId: string, stepId: string) => void
   readonly onInspectTurnInTimeline: (turnId: string, firstStepId?: string) => void
+  readonly onInspectContextAtTurn?: (turnId?: string) => void
 }
 
 const TOOL_SORT_OPTIONS: readonly { readonly id: ToolSortKey; readonly labelKey: Parameters<Copy>[0] }[] = [
@@ -94,6 +96,7 @@ export function TraceOverviewDashboard({
   onClearToolFilter,
   onInspectStepInTimeline,
   onInspectTurnInTimeline,
+  onInspectContextAtTurn,
 }: TraceOverviewDashboardProps) {
   const model = useMemo(
     () => resolveTraceOverviewDashboardModel(analytics, waterfall),
@@ -171,7 +174,12 @@ export function TraceOverviewDashboard({
   const cacheHitText = formatPercentRatio(tokens.cacheHitRate)
   const contextUtilText = formatPercentRatio(tokens.contextWindowRatio)
   const peakDisplayTokens = tokens.peakContextTokens ?? tokens.peakTurnTokens
-  const peakTurnTrend = model.turnTrend.find(p => p.turnNumber === tokens.peakTurnNumber)
+  const peakContextTurnNumber = tokens.peakContextTurnNumber > 0
+    ? tokens.peakContextTurnNumber
+    : tokens.peakTurnNumber
+  const peakTurnTrend = model.turnTrend.find(p => p.turnNumber === peakContextTurnNumber)
+  const showCumulativePeakNote = tokens.peakTurnTokens > peakDisplayTokens
+  const isPeakContextEstimated = tokens.source === 'estimated' || tokens.peakContextSource === 'estimated'
 
   const activeCallRows: readonly DashboardCallRankRow[] = effectiveCallsTab === 'slowest'
     ? model.slowestToolCalls.slice(0, 10)
@@ -323,7 +331,7 @@ export function TraceOverviewDashboard({
           <div className='cx-tod-kpi-head'>
             <span className='cx-tod-kpi-label'>{t('trace.dash.kpi.tuples')}</span>
             <span className='cx-tod-badge' data-tone='subtle'>
-              {model.avgToolsPerTurn} {t('trace.dash.kpi.tools.per.turn')}
+              {formatOneDecimal(model.avgToolsPerTurn)} {t('trace.dash.kpi.tools.per.turn')}
             </span>
           </div>
           <div className='cx-tod-kpi-value-row'>
@@ -357,7 +365,7 @@ export function TraceOverviewDashboard({
           <div className='cx-tod-kpi-value-row'>
             <strong className='cx-tod-kpi-value'>{analytics.reasoningCount}</strong>
             <span className='cx-tod-kpi-unit'>
-              {model.avgReasoningPerTurn} {t('trace.dash.kpi.steps.per.turn')}
+              {formatOneDecimal(model.avgReasoningPerTurn)} {t('trace.dash.kpi.steps.per.turn')}
             </span>
           </div>
           <span className='cx-tod-kpi-sub'>
@@ -374,25 +382,47 @@ export function TraceOverviewDashboard({
         </article>
 
         {/* Card 6: Peak Context & Payload Volume */}
-        <article className='cx-tod-kpi-card' data-kpi='context'>
+        <article
+          className={`cx-tod-kpi-card${onInspectContextAtTurn ? ' cx-tod-kpi-card-interactive' : ''}`}
+          data-kpi='context'
+          role={onInspectContextAtTurn ? 'button' : undefined}
+          tabIndex={onInspectContextAtTurn ? 0 : undefined}
+          title={onInspectContextAtTurn ? t('trace.dash.kpi.context.inspect') : undefined}
+          onClick={onInspectContextAtTurn ? () => onInspectContextAtTurn(peakTurnTrend?.turnId) : undefined}
+          onKeyDown={onInspectContextAtTurn
+            ? event => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                onInspectContextAtTurn(peakTurnTrend?.turnId)
+              }
+            }
+            : undefined}
+        >
           <div className='cx-tod-kpi-head'>
             <span className='cx-tod-kpi-label'>{t('trace.dash.kpi.context.peak')}</span>
-            {tokens.peakTurnNumber > 0 && (
+            {peakContextTurnNumber > 0 && (
               <button
                 type='button'
                 className='cx-tod-badge-btn'
-                onClick={() => {
-                  if (peakTurnTrend) onInspectTurnInTimeline(peakTurnTrend.turnId, peakTurnTrend.firstStepId)
+                onClick={event => {
+                  event.stopPropagation()
+                  if (onInspectContextAtTurn) {
+                    onInspectContextAtTurn(peakTurnTrend?.turnId)
+                  } else if (peakTurnTrend) {
+                    onInspectTurnInTimeline(peakTurnTrend.turnId, peakTurnTrend.firstStepId)
+                  }
                 }}
-                title={t('trace.dash.rank.turns.inspect.hint')}
+                title={onInspectContextAtTurn
+                  ? t('trace.dash.kpi.context.inspect')
+                  : t('trace.dash.rank.turns.inspect.hint')}
               >
-                #{tokens.peakTurnNumber}
+                #{peakContextTurnNumber}
               </button>
             )}
           </div>
           <div className='cx-tod-kpi-value-row'>
             <strong className='cx-tod-kpi-value'>
-              {tokens.source === 'estimated' ? '~' : ''}
+              {isPeakContextEstimated ? '~' : ''}
               {formatCompactNumber(peakDisplayTokens)}
             </strong>
             {tokens.contextWindow && (
@@ -409,11 +439,13 @@ export function TraceOverviewDashboard({
             </div>
           )}
           <span className='cx-tod-kpi-sub'>
-            {contextUtilText
-              ? `${t('trace.dash.kpi.window.util')} ${contextUtilText} · ${t('trace.dash.kpi.payload.vol')} ${
-                formatBytesShort(tokens.totalPayloadBytes)
-              }`
-              : `${t('trace.dash.kpi.payload.vol')} ${formatBytesShort(tokens.totalPayloadBytes)}`}
+            {[
+              contextUtilText ? `${t('trace.dash.kpi.window.util')} ${contextUtilText}` : undefined,
+              showCumulativePeakNote
+                ? `${t('trace.dash.kpi.turn.cumulative')} ${formatCompactNumber(tokens.peakTurnTokens)}`
+                : undefined,
+              `${t('trace.dash.kpi.payload.vol')} ${formatBytesShort(tokens.totalPayloadBytes)}`,
+            ].filter(Boolean).join(' · ')}
           </span>
         </article>
       </section>

@@ -1,5 +1,5 @@
 import type { CordisXSessionProjection } from 'cordisx/contracts'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import type { Copy } from './locales.js'
 import { CloseSmallIcon, CopyIcon } from './message-action-icons.js'
 import { formatCompactNumber, formatDurationMs } from './trace-analytics.js'
@@ -10,24 +10,29 @@ import { resolveTraceTurnFocusPlan, type TraceTurnFocusRequest } from './trace-t
 import {
   buildTraceTimelineScale,
   computeScaledRulerTicks,
+  formatWallClockMs,
   projectGapToRange,
   remapRangeAcrossScales,
 } from './trace-waterfall-gaps.js'
 import {
+  computeTurnAxisRulerTicks,
   filterWaterfallEntries,
   formatByteSize,
   formatWaterfallSummary,
   FULL_WATERFALL_RANGE,
   isWaterfallRangeBrushed,
-  projectBarToRange,
+  resolveWaterfallBarPosition,
   type TraceWaterfallData,
+  type WaterfallAxisMode,
   type WaterfallEntry,
   type WaterfallEntryCategory,
   type WaterfallEntryStatus,
   type WaterfallFilterKind,
   type WaterfallRange,
+  type WaterfallTurnSpan,
 } from './trace-waterfall-model.js'
 import './trace-waterfall.css'
+import './trace-waterfall-turn-axis.css'
 
 type InspectorTab = 'payload' | 'timing' | 'response' | 'raw'
 
@@ -93,7 +98,15 @@ function entryTimeText(entry: WaterfallEntry): string {
   return `~${Math.max(1, Math.round(entry.widthPct))}%`
 }
 
-function entryOffsetText(entry: WaterfallEntry): string {
+function entryOffsetText(entry: WaterfallEntry, axisMode: WaterfallAxisMode): string {
+  if (axisMode === 'turn') {
+    if (entry.turnOffsetMs !== undefined) {
+      const base = `+${formatDurationMs(entry.turnOffsetMs) ?? '0ms'}`
+      const dur = formatDurationMs(entry.turnDurationMs)
+      return dur ? `${base} / ${dur}` : base
+    }
+    return `${Math.round(entry.turnStartPct)}%`
+  }
   if (entry.startOffsetMs !== undefined) return `+${formatDurationMs(entry.startOffsetMs) ?? '0ms'}`
   return `${Math.round(entry.startPct)}%`
 }
@@ -124,6 +137,7 @@ export function TraceWaterfall({
   onExportJson,
 }: Props) {
   const [typeFilter, setTypeFilter] = useState<WaterfallFilterKind>('all')
+  const [axisMode, setAxisMode] = useState<WaterfallAxisMode>('turn')
   const [query, setQuery] = useState('')
   const [range, setRange] = useState<WaterfallRange>(FULL_WATERFALL_RANGE)
   const [collapseIdleGaps, setCollapseIdleGaps] = useState(true)
@@ -254,12 +268,28 @@ export function TraceWaterfall({
     [range, scale],
   )
 
+  const turnSpanById = useMemo(() => {
+    const map = new Map<string, WaterfallTurnSpan>()
+    for (const span of activeWaterfall.turnSpans) map.set(span.turnId, span)
+    return map
+  }, [activeWaterfall.turnSpans])
+
+  const activeRulerTicks = useMemo(
+    () =>
+      axisMode === 'turn'
+        ? computeTurnAxisRulerTicks(filteredEntries, activeWaterfall.turnSpans)
+        : detailedRulerTicks,
+    [axisMode, filteredEntries, activeWaterfall.turnSpans, detailedRulerTicks],
+  )
+
   const projectedRowGaps = useMemo(
     () =>
-      scale.collapsedGaps
-        .map(gap => ({ gap, proj: projectGapToRange(gap, range) }))
-        .filter(item => item.proj.visible),
-    [scale.collapsedGaps, range],
+      axisMode === 'session'
+        ? scale.collapsedGaps
+          .map(gap => ({ gap, proj: projectGapToRange(gap, range) }))
+          .filter(item => item.proj.visible)
+        : [],
+    [axisMode, scale.collapsedGaps, range],
   )
 
   const handleJumpToTurn = useCallback((turn: OverviewTurnSummary) => {
@@ -365,6 +395,28 @@ export function TraceWaterfall({
         </div>
 
         <div className='cx-wf-filter-right'>
+          <div className='cx-wf-axis-toggle' role='group' aria-label={t('trace.waterfall.axis.label')}>
+            <button
+              type='button'
+              className='cx-wf-axis-btn'
+              data-wf-axis-mode='turn'
+              data-active={axisMode === 'turn' ? 'true' : undefined}
+              aria-pressed={axisMode === 'turn'}
+              onClick={() => setAxisMode('turn')}
+            >
+              {t('trace.waterfall.axis.turn')}
+            </button>
+            <button
+              type='button'
+              className='cx-wf-axis-btn'
+              data-wf-axis-mode='session'
+              data-active={axisMode === 'session' ? 'true' : undefined}
+              aria-pressed={axisMode === 'session'}
+              onClick={() => setAxisMode('session')}
+            >
+              {t('trace.waterfall.axis.session')}
+            </button>
+          </div>
           <div className='cx-wf-search-wrap'>
             <input
               type='search'
@@ -416,7 +468,7 @@ export function TraceWaterfall({
             <div className='cx-wf-col cx-wf-col-time'>{t('trace.waterfall.col.time')}</div>
             <div className='cx-wf-col cx-wf-col-ruler'>
               <div className='cx-wf-ruler-ticks' aria-label={t('trace.waterfall.col.waterfall')}>
-                {detailedRulerTicks.map((tick, idx) => (
+                {activeRulerTicks.map((tick, idx) => (
                   <span key={`${idx}:${tick}`} className='cx-wf-ruler-tick'>
                     {tick}
                   </span>
@@ -425,87 +477,128 @@ export function TraceWaterfall({
             </div>
           </div>
 
-          <div ref={rowsRef} className='cx-wf-rows' role='list'>
+          <div ref={rowsRef} className='cx-wf-rows' role='list' data-wf-axis={axisMode}>
             {filteredEntries.length === 0
               ? <p className='cx-wf-empty'>{t('trace.waterfall.empty.filter')}</p>
-              : filteredEntries.map(entry => {
+              : filteredEntries.map((entry, idx) => {
+                const prevEntry = idx > 0 ? filteredEntries[idx - 1] : undefined
+                const showTurnBand = axisMode === 'turn' && (!prevEntry || prevEntry.turnId !== entry.turnId)
+                const turnSpan = showTurnBand ? turnSpanById.get(entry.turnId) : undefined
+                const turnClock = turnSpan?.absStartMs !== undefined
+                  ? formatWallClockMs(turnSpan.absStartMs)
+                  : undefined
+                const turnDur = formatDurationMs(turnSpan?.durationMs)
+                const turnMidDur = turnSpan?.durationMs !== undefined && turnSpan.durationMs > 0
+                  ? formatDurationMs(Math.round(turnSpan.durationMs / 2))
+                  : undefined
                 const tone = categoryTone(entry)
                 const isSelected = selectedEntry?.id === entry.id
                 const sizeLabel = `~${formatCompactNumber(entry.estTokens)} tok`
                 const byteLabel = formatByteSize(entry.byteSize)
                 const timeLabel = entryTimeText(entry)
-                const barPos = projectBarToRange(entry, range)
+                const barPos = resolveWaterfallBarPosition(entry, range, axisMode)
                 return (
-                  <button
-                    key={entry.id}
-                    type='button'
-                    role='listitem'
-                    className='cx-wf-row'
-                    data-wf-id={entry.id}
-                    data-wf-step-id={entry.stepId}
-                    data-wf-turn-id={entry.turnId}
-                    data-wf-turn-number={entry.turnNumber}
-                    data-wf-category={entry.category}
-                    data-selected={isSelected ? 'true' : undefined}
-                    data-jump-highlight={jumpHighlightId === entry.id ? 'true' : undefined}
-                    data-error={entry.isError ? 'true' : undefined}
-                    aria-pressed={isSelected}
-                    onClick={() => setSelectedId(current => (current === entry.id ? undefined : entry.id))}
-                  >
-                    <span className='cx-wf-col cx-wf-col-name'>
-                      <span className='cx-wf-type-dot' data-tone={tone} aria-hidden='true' />
-                      <span className='cx-wf-name-stack'>
-                        <span className='cx-wf-name-line'>
-                          <span className='cx-wf-name-text'>{entry.name}</span>
-                          <span className='cx-wf-turn-tag'>#{entry.turnNumber}</span>
-                        </span>
-                        {entry.sublabel && <span className='cx-wf-sublabel'>{entry.sublabel}</span>}
-                      </span>
-                    </span>
-
-                    <span className='cx-wf-col cx-wf-col-status'>
-                      <span className='cx-wf-status-pill' data-status={entry.status}>
-                        {statusLabel(entry.status, entry.exitCode, t)}
-                      </span>
-                    </span>
-
-                    <span className='cx-wf-col cx-wf-col-type'>
-                      <span className='cx-wf-type-label' data-tone={tone}>
-                        {categoryLabel(entry.category, t)}
-                      </span>
-                    </span>
-
-                    <span className='cx-wf-col cx-wf-col-size'>
-                      <span className='cx-wf-size-primary'>{sizeLabel}</span>
-                      <span className='cx-wf-size-secondary'>{byteLabel}</span>
-                    </span>
-
-                    <span className='cx-wf-col cx-wf-col-time'>{timeLabel}</span>
-
-                    <span
-                      className='cx-wf-col cx-wf-col-bar'
-                      onMouseEnter={event => showHoverTip(entry, event.currentTarget)}
-                      onMouseLeave={() => setHoverTip(null)}
+                  <Fragment key={entry.id}>
+                    {showTurnBand && (
+                      <div
+                        className='cx-wf-turn-band'
+                        role='presentation'
+                        data-wf-turn-band={entry.turnNumber}
+                      >
+                        <div className='cx-wf-turn-band-meta'>
+                          <span className='cx-wf-turn-band-num'>#{entry.turnNumber}</span>
+                          {turnClock && <span className='cx-wf-turn-band-clock'>{turnClock}</span>}
+                          {turnClock && turnDur && <span className='cx-wf-turn-band-sep' aria-hidden='true'>·</span>}
+                          {turnDur && <span className='cx-wf-turn-band-dur'>{turnDur}</span>}
+                          {turnSpan && (
+                            <>
+                              <span className='cx-wf-turn-band-sep' aria-hidden='true'>·</span>
+                              <span className='cx-wf-turn-band-count'>
+                                {turnSpan.entryCount} {t('trace.overview.steps.unit')}
+                                {turnSpan.toolCount > 0
+                                  ? ` / ${turnSpan.toolCount} ${t('trace.overview.tools.unit')}`
+                                  : ''}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                        <div className='cx-wf-turn-band-ruler' aria-hidden='true'>
+                          <span>{turnDur ? '0ms' : '0%'}</span>
+                          {turnMidDur ? <span>{turnMidDur}</span> : <span>50%</span>}
+                          <span>{turnDur ?? '100%'}</span>
+                        </div>
+                      </div>
+                    )}
+                    <button
+                      type='button'
+                      role='listitem'
+                      className='cx-wf-row'
+                      data-wf-id={entry.id}
+                      data-wf-step-id={entry.stepId}
+                      data-wf-turn-id={entry.turnId}
+                      data-wf-turn-number={entry.turnNumber}
+                      data-wf-category={entry.category}
+                      data-selected={isSelected ? 'true' : undefined}
+                      data-jump-highlight={jumpHighlightId === entry.id ? 'true' : undefined}
+                      data-error={entry.isError ? 'true' : undefined}
+                      aria-pressed={isSelected}
+                      onClick={() => setSelectedId(current => (current === entry.id ? undefined : entry.id))}
                     >
-                      <span className='cx-wf-bar-grid' aria-hidden='true'>
-                        <span className='cx-wf-gridline' style={{ left: '25%' }} />
-                        <span className='cx-wf-gridline' style={{ left: '50%' }} />
-                        <span className='cx-wf-gridline' style={{ left: '75%' }} />
-                        {projectedRowGaps.map(({ gap, proj }) => (
-                          <span
-                            key={gap.id}
-                            className='cx-wf-row-gap-band'
-                            style={{ left: `${proj.leftPct}%`, width: `${proj.widthPct}%` }}
-                          />
-                        ))}
+                      <span className='cx-wf-col cx-wf-col-name'>
+                        <span className='cx-wf-type-dot' data-tone={tone} aria-hidden='true' />
+                        <span className='cx-wf-name-stack'>
+                          <span className='cx-wf-name-line'>
+                            <span className='cx-wf-name-text'>{entry.name}</span>
+                            <span className='cx-wf-turn-tag'>#{entry.turnNumber}</span>
+                          </span>
+                          {entry.sublabel && <span className='cx-wf-sublabel'>{entry.sublabel}</span>}
+                        </span>
                       </span>
+
+                      <span className='cx-wf-col cx-wf-col-status'>
+                        <span className='cx-wf-status-pill' data-status={entry.status}>
+                          {statusLabel(entry.status, entry.exitCode, t)}
+                        </span>
+                      </span>
+
+                      <span className='cx-wf-col cx-wf-col-type'>
+                        <span className='cx-wf-type-label' data-tone={tone}>
+                          {categoryLabel(entry.category, t)}
+                        </span>
+                      </span>
+
+                      <span className='cx-wf-col cx-wf-col-size'>
+                        <span className='cx-wf-size-primary'>{sizeLabel}</span>
+                        <span className='cx-wf-size-secondary'>{byteLabel}</span>
+                      </span>
+
+                      <span className='cx-wf-col cx-wf-col-time'>{timeLabel}</span>
+
                       <span
-                        className='cx-wf-bar'
-                        data-tone={tone}
-                        style={{ left: `${barPos.leftPct}%`, width: `${barPos.widthPct}%` }}
-                      />
-                    </span>
-                  </button>
+                        className='cx-wf-col cx-wf-col-bar'
+                        onMouseEnter={event => showHoverTip(entry, event.currentTarget)}
+                        onMouseLeave={() => setHoverTip(null)}
+                      >
+                        <span className='cx-wf-bar-grid' aria-hidden='true'>
+                          <span className='cx-wf-gridline' style={{ left: '25%' }} />
+                          <span className='cx-wf-gridline' style={{ left: '50%' }} />
+                          <span className='cx-wf-gridline' style={{ left: '75%' }} />
+                          {projectedRowGaps.map(({ gap, proj }) => (
+                            <span
+                              key={gap.id}
+                              className='cx-wf-row-gap-band'
+                              style={{ left: `${proj.leftPct}%`, width: `${proj.widthPct}%` }}
+                            />
+                          ))}
+                        </span>
+                        <span
+                          className='cx-wf-bar'
+                          data-tone={tone}
+                          style={{ left: `${barPos.leftPct}%`, width: `${barPos.widthPct}%` }}
+                        />
+                      </span>
+                    </button>
+                  </Fragment>
                 )
               })}
           </div>
@@ -622,8 +715,12 @@ export function TraceWaterfall({
                         </dd>
                       </div>
                       <div className='cx-wf-meta-row'>
-                        <dt>{t('trace.waterfall.inspector.offset')}</dt>
-                        <dd>{entryOffsetText(selectedEntry)}</dd>
+                        <dt>
+                          {axisMode === 'turn'
+                            ? t('trace.waterfall.inspector.turn-offset')
+                            : t('trace.waterfall.inspector.offset')}
+                        </dt>
+                        <dd>{entryOffsetText(selectedEntry, axisMode)}</dd>
                       </div>
                       <div className='cx-wf-meta-row'>
                         <dt>{t('trace.waterfall.inspector.duration')}</dt>
@@ -715,8 +812,12 @@ export function TraceWaterfall({
             <span className='cx-wf-turn-tag'>#{hoverTip.entry.turnNumber}</span>
           </div>
           <div className='cx-wf-hover-row'>
-            <span>{t('trace.waterfall.inspector.offset')}</span>
-            <span>{entryOffsetText(hoverTip.entry)}</span>
+            <span>
+              {axisMode === 'turn'
+                ? t('trace.waterfall.inspector.turn-offset')
+                : t('trace.waterfall.inspector.offset')}
+            </span>
+            <span>{entryOffsetText(hoverTip.entry, axisMode)}</span>
           </div>
           <div className='cx-wf-hover-row'>
             <span>{t('trace.waterfall.inspector.duration')}</span>

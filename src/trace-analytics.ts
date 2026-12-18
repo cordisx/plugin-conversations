@@ -83,6 +83,8 @@ export type TokenTelemetryBreakdown = {
   readonly peakTurnTokens: number
   readonly peakTurnIndex?: number
   readonly peakContextTokens?: number
+  readonly peakContextTurnIndex?: number
+  readonly peakContextSource?: 'measured' | 'estimated'
   readonly contextWindow?: number
   readonly contextWindowRatio?: number
 }
@@ -622,6 +624,7 @@ export function analyzeSessionTrace(
       toolCount: turnToolCount,
       stepCount: turnStepCount,
       reasoningCount: turnReasoningCount,
+      compactionCount: turnCompactionCount,
       errorCount: turnErrorCount,
       maxConsecutiveTools,
       ...(firstStepId ? { firstStepId } : {}),
