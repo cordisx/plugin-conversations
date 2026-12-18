@@ -244,6 +244,7 @@ export function collectLocalWorkspaces(
 
 type MeshWorkspaceSessionHint = {
   readonly ref?: { readonly providerId: string }
+  readonly hostId?: string
   readonly model?: { readonly providerId: string }
   readonly cwd?: string
 }
@@ -260,7 +261,8 @@ export function collectMeshPeerWorkspaces(
   for (const session of sessions) {
     if (!session.cwd || !isAbsoluteCwd(session.cwd)) continue
     const providerId = session.ref?.providerId || session.model?.providerId
-    if (parseMeshProviderNodeId(providerId) !== cleanNodeId) continue
+    const parsedNodeId = parseMeshProviderNodeId(providerId)
+    if (parsedNodeId !== cleanNodeId && (parsedNodeId !== undefined || session.hostId !== cleanNodeId)) continue
     const normalized = session.cwd.trim()
     if (seen.has(normalized)) continue
     seen.add(normalized)

@@ -65,8 +65,7 @@ const { formatMeshProviderId } = await import('../src/mesh-peer-meta.ts')
 const {
   buildMergedWorkspaceGroups,
   filterWorkspacePickerItems,
-  meshCategoryNodeId,
-  meshCategoryTabId,
+  WORKSPACE_CATEGORY_TABS,
 } = await import('../src/workspace-picker-model.ts')
 const { WorkspacePicker } = await import('../src/workspace-picker.tsx')
 const { WorkspaceVariantFlyout } = await import('../src/workspace-variant-flyout.tsx')
@@ -253,25 +252,21 @@ test('Requirement 1: standalone 目标节点 dropdown is completely removed from
   assert.doesNotMatch(menusSrc, /'node'/u)
 })
 
-test('Requirement 2: WorkspacePicker left rail includes Mesh peers, separates localCwd vs meshCwd, and renders peer trigger badge', () => {
+test('Requirement 2: WorkspacePicker keeps strictly 3 left-rail tabs and groups connected Mesh devices inside Cloud tab', () => {
+  assert.deepEqual(WORKSPACE_CATEGORY_TABS, ['local', 'ssh', 'cloud'])
+
   const local = makeLocalTarget()
-  const peerOnline = makeMeshTarget({ nodeId: 'node_erjie', displayName: '二介', status: 'online' })
-  const peerOffline = makeMeshTarget({
-    nodeId: 'node_sanjie',
-    displayName: '三介',
-    status: 'offline',
-    available: false,
-  })
+  const peerErjie = makeMeshTarget({ nodeId: 'node_erjie', displayName: '二介', status: 'online' })
   const sessions = [
     makeSession({ remoteSessionId: 'l1', cwd: '/Users/dev/local-only' }),
     makeSession({
-      providerId: peerOnline.model.ref.providerId,
+      providerId: peerErjie.model.ref.providerId,
       remoteSessionId: 'm1',
       hostId: 'node_erjie',
       cwd: '/home/erjie/miniapp-mono',
     }),
     makeSession({
-      providerId: peerOnline.model.ref.providerId,
+      providerId: peerErjie.model.ref.providerId,
       remoteSessionId: 'm2',
       hostId: 'node_erjie',
       cwd: '/home/erjie/api-gateway',
@@ -289,7 +284,7 @@ test('Requirement 2: WorkspacePicker left rail includes Mesh peers, separates lo
   const meshWs = resolveCreateWorkspace({
     localCwd: '/Users/dev/local-only',
     meshCwd: '/home/erjie/miniapp-mono',
-    target: peerOnline,
+    target: peerErjie,
     hasRuntimeCatalog: true,
   })
   assert.deepEqual(meshWs, {
@@ -303,7 +298,7 @@ test('Requirement 2: WorkspacePicker left rail includes Mesh peers, separates lo
   const meshNoWs = resolveCreateWorkspace({
     localCwd: '/Users/dev/local-only',
     meshCwd: '',
-    target: peerOnline,
+    target: peerErjie,
     hasRuntimeCatalog: true,
   })
   assert.deepEqual(meshNoWs, {
@@ -314,34 +309,33 @@ test('Requirement 2: WorkspacePicker left rail includes Mesh peers, separates lo
     valid: false,
   })
 
-  assert.equal(pickTargetForMeshPeer([local, peerOnline], 'node_erjie')?.model.hostId, 'node_erjie')
+  assert.equal(pickTargetForMeshPeer([local, peerErjie], 'node_erjie')?.model.hostId, 'node_erjie')
 
   const peers = [
     { nodeId: 'node_erjie', displayName: '二介', groups: ['dev'], status: 'online', available: true },
     { nodeId: 'node_sanjie', displayName: '三介', groups: ['dev'], status: 'offline', available: false },
   ]
-  const tabId = meshCategoryTabId('node_erjie')
-  assert.equal(tabId, 'mesh:node_erjie')
-  assert.equal(meshCategoryNodeId(tabId), 'node_erjie')
 
-  // Custom remote path typing works on an online Mesh peer tab.
+  // Custom remote path typing works on Cloud tab for online Mesh peers (skipping offline peers).
   const customRemote = filterWorkspacePickerItems({
     query: '/home/erjie/new-service',
-    category: tabId,
+    category: 'cloud',
     cloudOptions: [],
     sshOptions: [],
     localDirectories: ['/Users/dev/local-only'],
     canUseLocalWorkspace: true,
     meshPeers: peers,
     meshWorkspacesByNode: { node_erjie: ['/home/erjie/miniapp-mono'] },
+    activeLocation: { kind: 'mesh', nodeId: 'node_erjie', cwd: '/home/erjie/miniapp-mono' },
   })
-  assert.deepEqual(customRemote.customMeshPath, {
+  assert.deepEqual(customRemote.meshDeviceGroups.map(g => g.peer.nodeId), ['node_erjie'])
+  assert.deepEqual(customRemote.meshDeviceGroups[0].customPath, {
     displayPath: '/home/erjie/new-service',
     resolvedPath: '/home/erjie/new-service',
   })
   assert.deepEqual(customRemote.flatNavigable.map(i => i.kind), ['custom-mesh'])
 
-  // SSR renders connected Mesh peers directly in 工作区分类 rail + peer chip in trigger button.
+  // SSR: Left rail has strictly 3 category buttons (本地 / SSH / 云端); active Mesh target highlights 云端 and groups devices inside it.
   const pickerHtml = renderToStaticMarkup(
     React.createElement(WorkspacePicker, {
       t: tZh,
@@ -349,7 +343,7 @@ test('Requirement 2: WorkspacePicker left rail includes Mesh peers, separates lo
       busy: false,
       cwd: '/Users/dev/local-only',
       workspace: meshWs,
-      matchedTarget: peerOnline,
+      matchedTarget: peerErjie,
       canUseLocalWorkspace: true,
       localDirectoryOptions: ['/Users/dev/local-only'],
       pairedSshOptions: [],
@@ -374,15 +368,15 @@ test('Requirement 2: WorkspacePicker left rail includes Mesh peers, separates lo
   assert.match(pickerHtml, /data-workspace-kind="mesh"[^>]*data-mesh-node="node_erjie"/u)
   assert.match(pickerHtml, /class="cx-workspace-peer-name">二介</u)
   assert.match(pickerHtml, /class="cx-workspace-name">miniapp-mono</u)
-  // Left rail contains Local, SSH, Cloud AND both Mesh peers with online/offline status dots & tooltips.
+  // Left rail strictly has 3 category buttons (local, ssh, cloud) — zero 4th icon / zero divider!
   assert.match(pickerHtml, /aria-label="工作区分类"/u)
-  assert.match(
-    pickerHtml,
-    /aria-selected="true"[^>]*aria-label="二介"[^>]*title="云端节点: 二介 · 在线[\s\S]*?data-category="mesh:node_erjie"/u,
-  )
-  assert.match(pickerHtml, /data-category="mesh:node_sanjie"[\s\S]*?data-status="offline"/u)
-  assert.match(pickerHtml, /placeholder="搜索 二介 工作目录"/u)
-  assert.match(pickerHtml, /data-option-id="workspace:none"/u)
+  assert.equal((pickerHtml.match(/class="cx-workspace-rail-tab"/gu) ?? []).length, 3)
+  assert.doesNotMatch(pickerHtml, /cx-workspace-rail-divider|cx-workspace-rail-dot|data-category="mesh:/u)
+  assert.match(pickerHtml, /aria-selected="true"[^>]*aria-label="云端"[^>]*data-category="cloud"/u)
+  assert.match(pickerHtml, /placeholder="搜索云端"/u)
+  assert.match(pickerHtml, /data-mesh-device-group="node_erjie"[\s\S]*?二介/u)
+  assert.match(pickerHtml, /data-mesh-device-group="node_sanjie"[^>]*data-mesh-offline="true"[\s\S]*?三介/u)
+  assert.match(pickerHtml, /data-option-id="mesh-none:node_erjie"/u)
   assert.match(pickerHtml, /data-option-id="mesh:node_erjie:\/home\/erjie\/miniapp-mono"[^>]*data-selected="true"/u)
   assert.match(pickerHtml, /data-workspace-action="switch-to-local"/u)
   assert.equal(pickerHtml.includes('[['), false)

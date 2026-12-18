@@ -22,6 +22,7 @@ export const workspacePickerStrings = {
   ],
   'workspace.picker.ssh.empty': ['暂无已配对 SSH 工作区', 'No paired SSH workspaces'],
   'workspace.picker.cloud.empty': ['暂无已连接云端工作区', 'No cloud workspaces connected'],
+  'workspace.picker.cloud.section': ['云端工作区', 'Cloud workspaces'],
   'workspace.picker.status.connected': ['已连接', 'Connected'],
   'workspace.picker.status.disconnected': ['已断开', 'Disconnected'],
   'workspace.picker.categories': ['工作区分类', 'Workspace categories'],
