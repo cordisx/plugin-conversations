@@ -29,6 +29,7 @@ import {
 } from './execution-policy-preference.js'
 import { ComposerPopover, hasHostPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
+import { useLiveExternalMeshPeers } from './mesh-live-peers.js'
 import { buildMeshNodeCatalog, resolveModelMeshPeer, resolveTargetMeshPeer } from './mesh-peer-meta.js'
 import {
   creationEfforts,
@@ -188,7 +189,19 @@ export function CreateComposer({
   }, [openMenu])
 
   const hasRuntimeCatalog = runtimeTargets.length > 0
-  const meshCatalog = buildMeshNodeCatalog({ targets: runtimeTargets, models, sessions })
+  const externalMeshPeers = useLiveExternalMeshPeers({
+    t,
+    sessions,
+    models,
+    runtimeTargets,
+    enabled: openMenu === 'workspace',
+  })
+  const meshCatalog = buildMeshNodeCatalog({
+    targets: runtimeTargets,
+    models,
+    sessions,
+    externalPeers: externalMeshPeers,
+  })
   const matchedTarget = hasRuntimeCatalog && selectedModel
     ? findTargetForModel(runtimeTargets, selectedModel.ref, selectedModel.hostId)
     : undefined

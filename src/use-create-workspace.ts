@@ -226,12 +226,14 @@ export function useCreateWorkspaceController(input: {
     setPickerInlineNotice('')
     updateMeshCwdForNode(peer.nodeId, trimmed)
     if (activeNodeId !== peer.nodeId) {
-      if (hasRuntimeCatalog) {
-        const nextMesh = pickTargetForMeshPeer(runtimeTargets, peer.nodeId, {
+      const nextMesh = hasRuntimeCatalog
+        ? pickTargetForMeshPeer(runtimeTargets, peer.nodeId, {
           serviceId: matchedTarget?.serviceId,
           modelId: selectedModel?.ref.modelId,
         })
-        if (nextMesh) applyTargetSelection(nextMesh)
+        : undefined
+      if (nextMesh) {
+        applyTargetSelection(nextMesh)
       } else {
         const nextModel = models.find(m => resolveModelMeshPeer(m, meshCatalog)?.nodeId === peer.nodeId)
         if (nextModel) {

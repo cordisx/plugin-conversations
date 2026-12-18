@@ -13,22 +13,9 @@ import {
   workspaceGitMetaKey,
 } from './workspace-git-client.js'
 
-export type MeshWorkspaceCategoryTab = `mesh:${string}`
-export type WorkspaceCategoryTab = 'local' | 'ssh' | 'cloud' | MeshWorkspaceCategoryTab
+export type WorkspaceCategoryTab = 'local' | 'ssh' | 'cloud'
 
-export const WORKSPACE_CATEGORY_TABS: readonly ('local' | 'ssh' | 'cloud')[] = ['local', 'ssh', 'cloud']
-
-export function meshCategoryTabId(nodeId: string): MeshWorkspaceCategoryTab {
-  return `mesh:${nodeId}`
-}
-
-export function isMeshCategoryTab(tab: WorkspaceCategoryTab): tab is MeshWorkspaceCategoryTab {
-  return tab.startsWith('mesh:') && tab.length > 5
-}
-
-export function meshCategoryNodeId(tab: WorkspaceCategoryTab): string | undefined {
-  return isMeshCategoryTab(tab) ? tab.slice(5) : undefined
-}
+export const WORKSPACE_CATEGORY_TABS: readonly WorkspaceCategoryTab[] = ['local', 'ssh', 'cloud']
 
 export type CloudWorkspaceOption = {
   readonly id: string
@@ -84,6 +71,13 @@ export type CustomLocalPathCandidate = {
   readonly resolvedPath: string
 }
 
+export type MeshDeviceCloudGroup = {
+  readonly peer: MeshPeerDescriptor
+  readonly showNoneAction: boolean
+  readonly groups: readonly MergedWorkspaceGroup[]
+  readonly customPath?: CustomLocalPathCandidate
+}
+
 export type WorkspacePickerActionItem =
   | { readonly kind: 'none'; readonly id: 'workspace:none' }
   | { readonly kind: 'local'; readonly id: string; readonly path: string; readonly name: string }
@@ -93,6 +87,7 @@ export type WorkspacePickerActionItem =
     readonly displayPath: string
     readonly resolvedPath: string
   }
+  | { readonly kind: 'mesh-none'; readonly id: string; readonly nodeId: string }
   | {
     readonly kind: 'mesh'
     readonly id: string
@@ -116,8 +111,7 @@ export type FilteredWorkspacePicker = {
   readonly localGroups: readonly MergedWorkspaceGroup[]
   readonly customLocalPath?: CustomLocalPathCandidate
   readonly mesh: readonly MeshWorkspaceItem[]
-  readonly meshGroups: readonly MergedWorkspaceGroup[]
-  readonly customMeshPath?: CustomLocalPathCandidate
+  readonly meshDeviceGroups: readonly MeshDeviceCloudGroup[]
   readonly ssh: readonly PairedSshWorkspaceOption[]
   readonly cloud: readonly CloudWorkspaceOption[]
   readonly flatNavigable: readonly WorkspacePickerActionItem[]
@@ -455,6 +449,24 @@ export function buildMergedWorkspaceGroups(input: {
   return groups
 }
 
+function splitCloudCustomPathQuery(rawQuery: string): {
+  readonly peerTokens: readonly string[]
+  readonly pathQuery: string
+} | undefined {
+  const trimmed = rawQuery.trim()
+  if (!trimmed || trimmed.length > 4096 || /[\r\n\0]/u.test(trimmed)) return undefined
+  if (isAbsoluteCwd(trimmed) || (trimmed.startsWith('~/') && trimmed.length > 2)) {
+    return { peerTokens: [], pathQuery: trimmed }
+  }
+  const match = /^(.+?)\s+((?:\/|[a-zA-Z]:[\\/]|~\/)\S*)$/u.exec(trimmed)
+  if (!match) return undefined
+  const prefix = match[1]?.trim() ?? ''
+  const pathPart = match[2]?.trim() ?? ''
+  if (!prefix || !pathPart) return undefined
+  if (!isAbsoluteCwd(pathPart) && !(pathPart.startsWith('~/') && pathPart.length > 2)) return undefined
+  return { peerTokens: tokenizeWorkspaceQuery(prefix), pathQuery: pathPart }
+}
+
 const NONE_SEARCH_FIELDS = [
   '无工作项目',
   '不选择工作目录',
@@ -486,15 +498,17 @@ export function filterWorkspacePickerItems(input: {
 }): FilteredWorkspacePicker {
   const tokens = tokenizeWorkspaceQuery(input.query)
   const hasQuery = tokens.length > 0
+  const meshPeers = input.meshPeers ?? []
 
-  const showNone = !hasQuery || matchesWorkspaceTokens(tokens, NONE_SEARCH_FIELDS)
+  const showNone = !(input.category === 'cloud' && meshPeers.length > 0)
+    && (!hasQuery || matchesWorkspaceTokens(tokens, NONE_SEARCH_FIELDS))
 
   const localGroupsAll = input.canUseLocalWorkspace && input.category === 'local'
     ? buildMergedWorkspaceGroups({
       scope: { kind: 'local' },
       localDirectories: input.localDirectories,
       localLabel: input.localLabel ?? '本地',
-      meshPeers: input.meshPeers,
+      meshPeers,
       meshWorkspacesByNode: input.meshWorkspacesByNode,
       gitMetaByKey: input.gitMetaByKey,
       activeLocation: input.activeLocation,
@@ -522,53 +536,97 @@ export function filterWorkspacePickerItems(input: {
     ? resolveCustomLocalPath(input.query, input.localDirectories, hintPaths)
     : undefined
 
-  const activeMeshNodeId = meshCategoryNodeId(input.category)
-  const activeMeshPeer = activeMeshNodeId
-    ? input.meshPeers?.find(p => p.nodeId === activeMeshNodeId)
+  const cloudCustomPathSpec = input.category === 'cloud' && meshPeers.length > 0
+    ? splitCloudCustomPathQuery(input.query)
     : undefined
-  const activeMeshDirs = activeMeshNodeId ? (input.meshWorkspacesByNode?.[activeMeshNodeId] ?? []) : []
 
-  const meshGroupsAll = activeMeshNodeId
-    ? buildMergedWorkspaceGroups({
-      scope: { kind: 'mesh', nodeId: activeMeshNodeId },
-      localDirectories: input.localDirectories,
-      localLabel: input.localLabel ?? '本地',
-      meshPeers: input.meshPeers,
-      meshWorkspacesByNode: input.meshWorkspacesByNode,
-      gitMetaByKey: input.gitMetaByKey,
-      activeLocation: input.activeLocation,
+  const meshDeviceGroupsRaw: MeshDeviceCloudGroup[] = []
+  if (input.category === 'cloud' && meshPeers.length > 0) {
+    for (const peer of meshPeers) {
+      const peerDirs = input.meshWorkspacesByNode?.[peer.nodeId] ?? []
+      const peerGroupsAll = buildMergedWorkspaceGroups({
+        scope: { kind: 'mesh', nodeId: peer.nodeId },
+        localDirectories: input.localDirectories,
+        localLabel: input.localLabel ?? '本地',
+        meshPeers,
+        meshWorkspacesByNode: input.meshWorkspacesByNode,
+        gitMetaByKey: input.gitMetaByKey,
+        activeLocation: input.activeLocation,
+      })
+
+      const peerSearchFields = [
+        peer.displayName,
+        peer.nodeId,
+        ...peer.groups,
+        'mesh',
+        '云端',
+        'cloud',
+        '远端',
+        'remote',
+      ]
+
+      const peerGroups = hasQuery
+        ? peerGroupsAll.filter(group =>
+          matchesWorkspaceTokens(tokens, [
+            group.displayName,
+            group.gitOriginKey,
+            ...peerSearchFields,
+            ...group.allVariants.flatMap(v => [v.name, v.path, v.nodeLabel, v.gitMeta?.branch]),
+          ])
+        )
+        : peerGroupsAll
+
+      let customPath: CustomLocalPathCandidate | undefined
+      if (
+        cloudCustomPathSpec
+        && peer.available
+        && matchesWorkspaceTokens(cloudCustomPathSpec.peerTokens, peerSearchFields)
+      ) {
+        const peerHintPaths = input.activeLocation?.kind === 'mesh'
+            && input.activeLocation.nodeId === peer.nodeId
+            && input.activeLocation.cwd
+          ? [input.activeLocation.cwd, ...peerDirs]
+          : peerDirs
+        const candidate = resolveCustomLocalPath(cloudCustomPathSpec.pathQuery, peerDirs, peerHintPaths)
+        if (candidate && isAbsoluteCwd(candidate.resolvedPath)) {
+          customPath = candidate
+        }
+      }
+
+      const peerMatchesQuery = !hasQuery || matchesWorkspaceTokens(tokens, peerSearchFields)
+      const noneMatchesPeerQuery = !hasQuery
+        || matchesWorkspaceTokens(tokens, [...NONE_SEARCH_FIELDS, ...peerSearchFields])
+      const showNoneAction = !customPath && (!hasQuery || peerMatchesQuery || noneMatchesPeerQuery)
+
+      if (!hasQuery || peerGroups.length > 0 || Boolean(customPath) || showNoneAction) {
+        meshDeviceGroupsRaw.push({
+          peer,
+          showNoneAction,
+          groups: peerGroups,
+          ...(customPath ? { customPath } : {}),
+        })
+      }
+    }
+  }
+
+  // When typing a custom absolute remote path while a Mesh peer is active, prioritize that active peer first.
+  const activeMeshNodeId = input.activeLocation?.kind === 'mesh' ? input.activeLocation.nodeId : undefined
+  const meshDeviceGroups: readonly MeshDeviceCloudGroup[] = cloudCustomPathSpec && activeMeshNodeId
+    ? [...meshDeviceGroupsRaw].sort((a, b) => {
+      const aActive = a.peer.nodeId === activeMeshNodeId ? 1 : 0
+      const bActive = b.peer.nodeId === activeMeshNodeId ? 1 : 0
+      return bActive - aActive
     })
-    : []
+    : meshDeviceGroupsRaw
 
-  const meshGroups = meshGroupsAll.filter(group =>
-    matchesWorkspaceTokens(tokens, [
-      group.displayName,
-      group.gitOriginKey,
-      activeMeshPeer?.displayName,
-      activeMeshNodeId,
-      ...group.allVariants.flatMap(v => [v.name, v.path, v.nodeLabel, v.gitMeta?.branch]),
-      'mesh',
-      '远端',
-      'remote',
-    ])
-  )
-
-  const mesh: MeshWorkspaceItem[] = activeMeshNodeId
-    ? meshGroups.map(group => ({
+  const mesh: MeshWorkspaceItem[] = meshDeviceGroups.flatMap(device =>
+    device.groups.map(group => ({
       id: group.id,
-      nodeId: activeMeshNodeId,
+      nodeId: device.peer.nodeId,
       path: group.primary.path,
       name: group.displayName,
     }))
-    : []
-
-  const meshHintPaths = input.activeLocation?.kind === 'mesh' && input.activeLocation.nodeId === activeMeshNodeId
-      && input.activeLocation.cwd
-    ? [input.activeLocation.cwd, ...activeMeshDirs]
-    : activeMeshDirs
-  const customMeshPath = activeMeshNodeId && (!activeMeshPeer || activeMeshPeer.available)
-    ? resolveCustomLocalPath(input.query, activeMeshDirs, meshHintPaths)
-    : undefined
+  )
 
   const ssh = input.category === 'ssh'
     ? input.sshOptions.filter(option =>
@@ -601,7 +659,7 @@ export function filterWorkspacePickerItems(input: {
     : []
 
   const flatNavigable: WorkspacePickerActionItem[] = []
-  if (showNone && (!activeMeshPeer || activeMeshPeer.available)) {
+  if (showNone) {
     flatNavigable.push({ kind: 'none', id: 'workspace:none' })
   }
   for (const item of local) {
@@ -615,23 +673,31 @@ export function filterWorkspacePickerItems(input: {
       resolvedPath: customLocalPath.resolvedPath,
     })
   }
-  if (activeMeshNodeId && (!activeMeshPeer || activeMeshPeer.available)) {
-    for (const item of mesh) {
+  for (const device of meshDeviceGroups) {
+    if (!device.peer.available) continue
+    const nodeId = device.peer.nodeId
+    if (device.showNoneAction && device.groups.length > 0) {
+      flatNavigable.push({ kind: 'mesh-none', id: `mesh-none:${nodeId}`, nodeId })
+    }
+    for (const group of device.groups) {
       flatNavigable.push({
         kind: 'mesh',
-        id: item.id,
-        nodeId: item.nodeId,
-        path: item.path,
-        name: item.name,
+        id: group.id,
+        nodeId,
+        path: group.primary.path,
+        name: group.displayName,
       })
     }
-    if (customMeshPath) {
+    if (device.showNoneAction && device.groups.length === 0) {
+      flatNavigable.push({ kind: 'mesh-none', id: `mesh-none:${nodeId}`, nodeId })
+    }
+    if (device.customPath) {
       flatNavigable.push({
         kind: 'custom-mesh',
-        id: `custom-mesh:${activeMeshNodeId}:${customMeshPath.resolvedPath}`,
-        nodeId: activeMeshNodeId,
-        displayPath: customMeshPath.displayPath,
-        resolvedPath: customMeshPath.resolvedPath,
+        id: `custom-mesh:${nodeId}:${device.customPath.resolvedPath}`,
+        nodeId,
+        displayPath: device.customPath.displayPath,
+        resolvedPath: device.customPath.resolvedPath,
       })
     }
   }
@@ -644,8 +710,7 @@ export function filterWorkspacePickerItems(input: {
     localGroups,
     ...(customLocalPath ? { customLocalPath } : {}),
     mesh,
-    meshGroups,
-    ...(customMeshPath ? { customMeshPath } : {}),
+    meshDeviceGroups,
     ssh,
     cloud,
     flatNavigable,
