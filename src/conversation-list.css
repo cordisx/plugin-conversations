@@ -615,7 +615,7 @@
   height: 6.5px;
   border-radius: 50%;
   box-sizing: border-box;
-  box-shadow: 0 0 0 1.5px var(--cx-surface, Canvas);
+  box-shadow: 0 0 0 1.5px var(--cx-surface-raised, var(--cx-surface, Canvas));
   pointer-events: none;
 }
 

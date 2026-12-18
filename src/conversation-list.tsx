@@ -14,13 +14,19 @@ import { HostLoadingState } from './host-loading-state.js'
 import { ListToolbar } from './list-toolbar.js'
 import { resolveSessionArchiveSupport } from './local-archive.js'
 import type { Copy } from './locales.js'
-import { buildMeshNodeCatalog, type MeshNodeFilter, resolveSessionMeshPeer } from './mesh-peer-meta.js'
+import {
+  buildMeshNodeCatalog,
+  enrichMeshCatalogWithSidebarFilters,
+  type MeshNodeFilter,
+  resolveRemoteOnlySectionPeers,
+  resolveSessionMeshPeer,
+} from './mesh-peer-meta.js'
 import type { ConversationsSidebarFilterRegistryService } from './conversation-sidebar-filter-contract.js'
 import { SidebarContextMenu, type SidebarContextMenuState } from './sidebar-context-menu.js'
 import { SidebarExpandMoreRow } from './sidebar-expand-more-row.js'
 import type { CreateChatIntent } from './sidebar-group-actions.js'
-import { type GroupMoreMenuTrigger, SidebarGroupHeader } from './sidebar-group-header.js'
-import { computeExpandGroupAction, type GroupVisibleLimits, resolveVisibleSlice } from './sidebar-group-pagination.js'
+import { type GroupMoreMenuTrigger, SidebarGroupHeader, useSidebarSectionPagination } from './sidebar-group-header.js'
+import { resolveVisibleSlice } from './sidebar-group-pagination.js'
 import {
   applyDisplayRulesToSections,
   isGroupInWhitelist,
@@ -223,8 +229,6 @@ export function ConversationList({
   const [rulesBypass, setRulesBypass] = useState(false)
   const [rulesDialogOpen, setRulesDialogOpen] = useState(false)
   const [pendingDeleteSession, setPendingDeleteSession] = useState<CordisXSessionSummary | null>(null)
-  const [expandedLimits, setExpandedLimits] = useState<GroupVisibleLimits>({})
-  const [loadingExpandTarget, setLoadingExpandTarget] = useState<string | null>(null)
   const [collapsedCoordinators, setCollapsedCoordinators] = useState<Readonly<Record<string, boolean>>>({})
 
   const [filterTrayOpen, setFilterTrayOpen] = useState(defaultFilterTrayOpen)
@@ -233,17 +237,24 @@ export function ConversationList({
   const listScrollRef = useRef<HTMLDivElement>(null)
   const savedScrollTopRef = useRef(0)
 
-  const meshCatalog = buildMeshNodeCatalog({ targets: runtimeTargets, models, sessions })
+  const baseMeshCatalog = buildMeshNodeCatalog({ targets: runtimeTargets, models, sessions })
   const sidebarFilters = useSidebarFilters({
     t,
     sessions,
     models,
     runtimeTargets,
     searchTerm: filter,
-    meshCatalog,
+    meshCatalog: baseMeshCatalog,
     registry: sidebarFilterRegistry,
     controlledMeshNodeFilter,
     onMeshNodeFilterChange,
+  })
+  const meshCatalog = enrichMeshCatalogWithSidebarFilters({
+    baseCatalog: baseMeshCatalog,
+    targets: runtimeTargets,
+    models,
+    sessions,
+    filterItems: sidebarFilters.visibleItems,
   })
   const sidebarFiltersActive = sidebarFilters.hasActiveFilters
   const activeFilteredSessions = sidebarFilters.filteredSessions
@@ -320,15 +331,6 @@ export function ConversationList({
     })
   }, [renamingGroupId])
 
-  useEffect(() => {
-    if (!loadingMore) setLoadingExpandTarget(null)
-  }, [loadingMore])
-
-  useEffect(() => {
-    setExpandedLimits({})
-    setLoadingExpandTarget(null)
-  }, [org.groupMode])
-
   const { activeDrag, startCardDrag } = useConversationListDrag({
     listScrollRef,
     sectionsRef,
@@ -386,52 +388,28 @@ export function ConversationList({
   const sectionIds = sections.flatMap(s => [s.id, ...(s.children?.map(c => c.id) ?? [])])
   const showInitialLoading = !unavailable && !catalogLoaded && sessions.length === 0
   const searchActive = filter.trim().length > 0
-
-  const isTargetLoading = (targetId: string) =>
-    Boolean(loadingSections?.has(targetId))
-    || (loadingMore && (loadingExpandTarget === targetId || loadingExpandTarget === null))
-
-  const handleToggleSection = (section: ConversationSection) => {
-    onToggleSectionCollapsed(section.id)
-    if (
-      section.collapsed
-      && !searchActive
-      && section.items.length === 0
-      && (section.expectedCount ?? 0) > 0
-      && section.nativeFilter
-      && onLoadSection
-      && !exhaustedSections?.has(section.id)
-      && !loadingSections?.has(section.id)
-    ) {
-      onLoadSection(section.id, section.nativeFilter)
-    }
-  }
-
-  const handleExpandGroup = (section: ConversationSection, totalLoaded: number) => {
-    const dedicated = Boolean(section.nativeFilter && onLoadSection)
-    const outcome = computeExpandGroupAction({
-      sectionId: section.id,
-      sectionKind: section.kind,
-      totalLoaded,
-      expandedLimits,
-      hasMore,
-      loadingMore: isTargetLoading(section.id),
-      expectedTotal: section.expectedCount,
-      serverExhausted: exhaustedSections?.has(section.id),
-      hasDedicatedLoader: dedicated,
-      completeMetadata: section.kind === 'project-root' && hasCompleteProjectMeta,
-    })
-    setExpandedLimits(outcome.nextLimits)
-    if (outcome.shouldLoadMore) {
-      if (section.nativeFilter && onLoadSection) {
-        onLoadSection(section.id, section.nativeFilter)
-      } else {
-        setLoadingExpandTarget(section.id)
-        onClearLoadMoreFailure?.()
-        onLoadMore()
-      }
-    }
-  }
+  const {
+    expandedLimits,
+    isTargetLoading,
+    handleToggleSection,
+    handleExpandGroup,
+  } = useSidebarSectionPagination({
+    sections,
+    groupMode: org.groupMode,
+    archivedOpen,
+    catalogLoaded,
+    unavailable,
+    searchActive,
+    hasMore,
+    loadingMore,
+    hasCompleteProjectMeta,
+    loadingSections,
+    exhaustedSections,
+    onLoadMore,
+    onLoadSection,
+    onClearLoadMoreFailure,
+    onToggleSectionCollapsed,
+  })
 
   const openGroupContextMenu = (trigger: GroupMoreMenuTrigger) => {
     setOpenCardMenu(null)
@@ -471,7 +449,7 @@ export function ConversationList({
             const nativePinned = readNativeSessionMetadata(session).pinned
             const pinned = isSessionPinned(org, session)
             const runtime = resolveSessionRuntime(runtimeTargets, session)
-            const meshPeer = meshCatalog.hasMeshPeers ? resolveSessionMeshPeer(session, meshCatalog) : undefined
+            const meshPeer = resolveSessionMeshPeer(session, meshCatalog)
             const cardControlCaps = resolveSessionControlCapabilities({
               supportedCapabilities: canTaskControl ? ['tasks.control'] : [],
               session,
@@ -553,6 +531,7 @@ export function ConversationList({
                   collapsed: coord.collapsed,
                   org,
                   runtimeTargets,
+                  meshCatalog,
                   selectedKey,
                   activeProjectionKey,
                   activeSessionProjection,
@@ -763,6 +742,7 @@ export function ConversationList({
                       t={t}
                       section={section}
                       icon={renderSectionIcon(section)}
+                      remoteOnlyPeers={resolveRemoteOnlySectionPeers(section, meshCatalog)}
                       canCreate={canCreate}
                       busy={busy}
                       isMenuOpen={sidebarContextMenu?.kind === 'group' && sidebarContextMenu.section.id === section.id}
@@ -807,6 +787,7 @@ export function ConversationList({
                                 t={t}
                                 section={child}
                                 icon={renderSectionIcon(child)}
+                                remoteOnlyPeers={resolveRemoteOnlySectionPeers(child, meshCatalog)}
                                 canCreate={canCreate}
                                 busy={busy}
                                 isMenuOpen={sidebarContextMenu?.kind === 'group'

@@ -1,4 +1,15 @@
-import type { ConversationSection } from './organization.js'
+import type { CordisXSessionSummary } from 'cordisx/contracts'
+import { filterLocallyArchivedSessions } from './archived-sessions.js'
+import { buildChannelTaskHierarchy } from './channel-task.js'
+import { readNativeSessionMetadata } from './native-session-metadata.js'
+import {
+  type ConversationSection,
+  CUSTOM_UNGROUPED_SECTION_ID,
+  isSectionCollapsed,
+  type OrganizationState,
+} from './organization.js'
+import { isPinnedSectionLabel } from './organization-helpers.js'
+import { key } from './session.js'
 
 export const DEFAULT_GROUP_VISIBLE_LIMIT = 10
 export const GROUP_VISIBLE_STEP = 20
@@ -7,6 +18,76 @@ export type GroupVisibleLimits = Readonly<Record<string, number>>
 
 export function isSectionCapped(section: Pick<ConversationSection, 'kind'>): boolean {
   return section.kind !== 'pinned'
+}
+
+/**
+ * Counts how many top-level, non-archived, non-pinned sessions in `sessions`
+ * currently belong to the `最近` (`ungrouped`) bucket under the given `org` state.
+ */
+export function countLoadedUngroupedSessions(
+  sessions: readonly CordisXSessionSummary[],
+  org?: OrganizationState,
+): number {
+  const visible = org ? filterLocallyArchivedSessions(sessions, org.archivedSessions) : sessions
+  const topLevel = buildChannelTaskHierarchy({ sessions: visible }).topLevelSessions
+  let count = 0
+  for (const session of topLevel) {
+    const native = readNativeSessionMetadata(session)
+    if (native.archived) continue
+    const canonical = key(session.ref)
+    const meta = org?.sessions[canonical]
+    const pinned = meta?.pinned ?? native.pinned
+    if (pinned) continue
+    if (meta?.groupId && org?.groups.some(group => group.id === meta.groupId)) continue
+    if (meta?.unassignedGroup) {
+      count += 1
+      continue
+    }
+    if (native.groupName && !isPinnedSectionLabel(native.groupName)) continue
+    if (native.projectName) continue
+    count += 1
+  }
+  return count
+}
+
+/**
+ * Whether an initial catalog Page 1 left the expanded `最近` (`ungrouped`) section
+ * with fewer than `DEFAULT_GROUP_VISIBLE_LIMIT` (10) items even though the server
+ * reports more ungrouped sessions exist.
+ */
+export function needsInitialUngroupedTopUp(input: {
+  readonly sessions: readonly CordisXSessionSummary[]
+  readonly ungroupedCount?: number
+  readonly org?: OrganizationState
+}): boolean {
+  const { sessions, ungroupedCount, org } = input
+  if (ungroupedCount === undefined || ungroupedCount <= 0) return false
+  if (org && org.groupMode !== 'custom') return false
+  if (org && isSectionCollapsed(org, CUSTOM_UNGROUPED_SECTION_ID)) return false
+  const loaded = countLoadedUngroupedSessions(sessions, org)
+  return loaded < Math.min(ungroupedCount, DEFAULT_GROUP_VISIBLE_LIMIT)
+}
+
+/**
+ * Whether an expanded (or about-to-expand) section has fewer than the default
+ * 10 visible items and should trigger one targeted section fetch from the server.
+ */
+export function shouldAutoFillSectionOnExpand(input: {
+  readonly section: Pick<ConversationSection, 'id' | 'kind' | 'items' | 'expectedCount' | 'nativeFilter'>
+  readonly searchActive: boolean
+  readonly hasMore: boolean
+  readonly hasLoader: boolean
+  readonly isLoading: boolean
+  readonly isExhausted: boolean
+}): boolean {
+  const { section, searchActive, hasMore, hasLoader, isLoading, isExhausted } = input
+  if (searchActive || !hasLoader || !section.nativeFilter || isLoading || isExhausted) return false
+  if (!isSectionCapped(section)) return false
+  if (section.items.length >= DEFAULT_GROUP_VISIBLE_LIMIT) return false
+  if (section.expectedCount !== undefined) {
+    return section.items.length < section.expectedCount
+  }
+  return section.kind === 'ungrouped' && hasMore
 }
 
 export type SectionSliceResult<T> = {

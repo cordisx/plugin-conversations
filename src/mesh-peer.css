@@ -3,11 +3,12 @@
 .cx-mesh-node-badge {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
-  max-width: 7.5rem;
+  max-width: 6.25rem;
+  height: 18px;
   flex-shrink: 0;
-  padding: 1px 6px;
+  padding: 0 5px;
   border: 1px solid
     color-mix(in srgb, var(--cx-border, currentColor) 70%, transparent);
   border-radius: 999px;
@@ -15,13 +16,16 @@
   color: var(--cx-muted, inherit);
   font-size: 10px;
   font-weight: 500;
-  line-height: 1.45;
+  line-height: 1;
   white-space: nowrap;
+  box-sizing: border-box;
 }
 
 .cx-mesh-node-badge[data-variant="header"] {
   max-width: 10rem;
-  padding: 2px 8px;
+  height: 22px;
+  padding: 0 8px;
+  gap: 4px;
   font-size: 11px;
   font-weight: 550;
 }
@@ -29,6 +33,19 @@
 .cx-mesh-node-badge[data-mesh-offline="true"] {
   border-style: dashed;
   opacity: 0.72;
+}
+
+.cx-mesh-node-cloud-icon {
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  display: block;
+  opacity: 0.78;
+}
+
+.cx-mesh-node-badge[data-variant="header"] .cx-mesh-node-cloud-icon {
+  width: 11px;
+  height: 11px;
 }
 
 .cx-mesh-node-label {
@@ -39,11 +56,16 @@
 }
 
 .cx-mesh-node-dot {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 999px;
   flex-shrink: 0;
   background: var(--cx-success, #16a34a);
+}
+
+.cx-mesh-node-badge[data-variant="header"] .cx-mesh-node-dot {
+  width: 6px;
+  height: 6px;
 }
 
 .cx-mesh-node-badge[data-mesh-status="offline"] .cx-mesh-node-dot,
@@ -59,6 +81,44 @@
 .cx-mesh-node-badge[data-mesh-status="reconciling"] .cx-mesh-node-dot,
 .cx-mesh-node-dot[data-mesh-status="reconciling"] {
   background: var(--cx-warning, #d97706);
+}
+
+/* Keep hovered/focused row titles legible when hover action buttons reveal on the right. */
+.cx-conversation-item:not([data-swiped="true"]):is(:hover, :focus-within, [data-menu-open="true"])
+  .cx-row-trailing {
+  display: none;
+}
+
+/* Remote-only sidebar group folder icon bottom-left cloud indicator. */
+.cx-group-icon-slot {
+  position: relative;
+}
+
+.cx-group-remote-corner {
+  position: absolute;
+  left: -3px;
+  bottom: -2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--cx-surface-raised, var(--cx-surface, Canvas));
+  color: var(--cx-text, inherit);
+  box-shadow: 0 0 0 1px var(--cx-surface-raised, var(--cx-surface, Canvas));
+  pointer-events: none;
+}
+
+.cx-group-remote-corner[data-mesh-offline="true"] {
+  color: var(--cx-muted, inherit);
+  opacity: 0.72;
+}
+
+.cx-group-remote-corner-icon {
+  width: 9px;
+  height: 9px;
+  display: block;
 }
 
 /* Dimmed offline peer conversation cards */

@@ -99,7 +99,7 @@
       var(--cx-sidebar-icon-gap)
   );
   flex: 1;
-  background: color-mix(in srgb, currentColor 1.8%, transparent);
+  background: var(--cx-surface-raised);
 }
 .cx-chat-main,
 .cx-create-pane,
