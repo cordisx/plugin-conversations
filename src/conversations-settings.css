@@ -319,6 +319,29 @@
   transform: translateX(18px);
 }
 
+.cx-settings-text-input {
+  width: min(260px, 100%);
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--cx-border);
+  border-radius: 8px;
+  background: var(--cx-surface);
+  color: var(--cx-text);
+  font: inherit;
+  font-size: 12.5px;
+  box-sizing: border-box;
+}
+
+.cx-settings-text-input:focus-visible {
+  outline: 2px solid var(--cx-focus);
+  outline-offset: -1px;
+}
+
+.cx-settings-text-input:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
 .cx-settings-empty,
 .cx-settings-note {
   margin: 0;

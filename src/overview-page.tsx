@@ -11,7 +11,7 @@ import {
   transitionRouteViewState,
 } from './conversation-route.js'
 import { isGuestReadOnlyPrincipal, readSessionPrincipal } from './session-principal.js'
-import { buildLiveTurnHandoff, type InitialLiveTurnHandoff } from './chat-pane-types.js'
+import type { InitialLiveTurnHandoff } from './chat-pane-types.js'
 import {
   type Draft,
   key,
@@ -22,6 +22,7 @@ import {
   type ViewMode,
 } from './session.js'
 import { defaults } from './create-settings.js'
+import { parseMeshProviderId } from './mesh-peer-meta.js'
 import { modelSelectionKey } from './model-display.js'
 import {
   CREATE_DRAFT_FILE_SCOPE,
@@ -38,12 +39,7 @@ import {
 import { hydrateInlineQuoteTokens } from './inline-quote-tokens.js'
 import type { QuoteChip } from './quote-attachment.js'
 import type { WorkspaceFileReference } from './workspace-mentions.js'
-import {
-  ArchivedMutationTracker,
-  filterLocallyArchivedSessions,
-  mergeSessionLists,
-  projectionToSummary,
-} from './archived-sessions.js'
+import { ArchivedMutationTracker, filterLocallyArchivedSessions, mergeSessionLists } from './archived-sessions.js'
 import type { ModelProvidersFacade } from './brand-icons.js'
 import { resolveWorkspaceColumns, type WebChatHeaderBridge } from './host-workspace.js'
 import {
@@ -65,7 +61,6 @@ import {
 import type { OrganizationStore } from './organization-store.js'
 import {
   buildLinkedChainIndex,
-  extractLinkedEdgesFromSession,
   type LinkedContinuationEdge,
   mergeKnownLinkedEdges,
   resolveLinkedChainHead,
@@ -74,7 +69,7 @@ import { writeCachedCatalogSnapshot } from './session-cache.js'
 import { useOverviewCatalog } from './use-overview-catalog.js'
 import { useOverviewStartup } from './use-overview-startup.js'
 import { ConversationList } from './conversation-list.js'
-import { ackPendingCreationReceipt, CreationNotices, reconcileCreateFileMigration } from './creation-notices.js'
+import { createOverviewPendingHandlers, CreationNotices } from './creation-notices.js'
 import {
   buildSidebarOptimisticOverlay,
   executeOptimisticCreate,
@@ -91,6 +86,7 @@ import { linkSideConversation } from './side-conversation-relations.js'
 import { useProviderIcons, useWebChatHeaderBridge } from './overview-header-bridge.js'
 import { useOverviewSearch } from './overview-search.js'
 import {
+  buildContinuedSessionHandler,
   buildOverviewChatOrgHandlers,
   buildOverviewListOrgHandlers,
   useOverviewSessionLifecycle,
@@ -100,6 +96,7 @@ import {
   normalizeCreateChatIntent,
   resolveWorkspaceIntentSelection,
 } from './sidebar-group-actions.js'
+import { getWorkspaceGitMetaSnapshot } from './workspace-git-client.js'
 import './conversation.css'
 import './conversation-list.css'
 import './conversation-menus.css'
@@ -151,14 +148,13 @@ function OwnerOverviewPage({
   const status = platform.status(), caps = status.supportedCapabilities
 
   const [chosen, setChosen] = useState(''), [cwd, setCwd] = useState('')
-  const [choices, setChoices] = useState(defaults)
-  const [providerFilter, setProviderFilter] = useState('')
-  const [archivedOpen, setArchivedOpen] = useState(false)
-  const [moreMenuToggleSeq, setMoreMenuToggleSeq] = useState(0)
+  const [meshCwdByNode, setMeshCwdByNode] = useState<Readonly<Record<string, string>>>({})
+  const [choices, setChoices] = useState(defaults), [providerFilter, setProviderFilter] = useState('')
+  const [archivedOpen, setArchivedOpen] = useState(false), [moreMenuToggleSeq, setMoreMenuToggleSeq] = useState(0)
   const [chatSyncSeq, setChatSyncSeq] = useState(0)
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [pending, setPending] = useState(false)
-  const [createError, setCreateError] = useState('')
-  const [failedCreateAttempt, setFailedCreateAttempt] = useState<FailedCreateAttempt>()
+  const [createError, setCreateError] = useState(''),
+    [failedCreateAttempt, setFailedCreateAttempt] = useState<FailedCreateAttempt>()
   const [pendingCreateMigrations, setPendingCreateMigrations] = useState<readonly PendingCreateFileMigrationRecord[]>(
     [],
   )
@@ -297,6 +293,7 @@ function OwnerOverviewPage({
   const latestSnapshot = {
     chosen,
     cwd,
+    meshCwdByNode,
     creating: effectiveCreating,
     createDraft,
     createQuotes,
@@ -468,20 +465,24 @@ function OwnerOverviewPage({
   const editCreateDraft = (next: Draft) => {
     latestRef.current = { ...latestRef.current, createDraft: next }
     setCreateDraft(next)
-    if (journal.current) {
-      void journal.current.saveDraft(next).catch(e => {
-        if (live.current) setError(diagnostic(e, t))
-      })
-    }
+    if (journal.current) void journal.current.saveDraft(next).catch(e => live.current && setError(diagnostic(e, t)))
   }
   const updateCreateQuotes = (next: readonly QuoteChip[]) => {
     latestRef.current = { ...latestRef.current, createQuotes: next }
     setCreateQuotes(next)
   }
-
+  const updateMeshCwdForNode = (nodeId: string, nextCwd: string) => {
+    setMeshCwdByNode(prev => {
+      const next = { ...prev, [nodeId]: nextCwd }
+      latestRef.current = { ...latestRef.current, meshCwdByNode: next }
+      return next
+    })
+  }
   const create = () => {
     setCreateError('')
     setFailedCreateAttempt(undefined)
+    const activeMeshNodeId = parseMeshProviderId(selectedModel?.ref.providerId)?.nodeId
+    const activeMeshCwd = activeMeshNodeId ? (latestRef.current.meshCwdByNode[activeMeshNodeId] ?? '') : undefined
     return work(() =>
       executeOptimisticCreate({
         t,
@@ -492,6 +493,7 @@ function OwnerOverviewPage({
         runtimeTargets,
         chosen,
         cwd,
+        meshCwd: activeMeshCwd,
         choices,
         createDraft: latestRef.current.createDraft,
         createQuotes: latestRef.current.createQuotes,
@@ -540,11 +542,16 @@ function OwnerOverviewPage({
       intent,
       runtimeTargets: latestRef.current.runtimeTargets,
       models: latestRef.current.models,
+      sessions: latestRef.current.sessions,
       chosen: latestRef.current.chosen,
+      gitMetaByKey: getWorkspaceGitMetaSnapshot(),
     })
     if (ws.cwd !== undefined) {
       latestRef.current = { ...latestRef.current, cwd: ws.cwd }
       setCwd(ws.cwd)
+    }
+    if (ws.meshNodeId && ws.meshCwd !== undefined) {
+      updateMeshCwdForNode(ws.meshNodeId, ws.meshCwd)
     }
     if (ws.providerId) setProviderFilter(ws.providerId)
     if (ws.chosen) {
@@ -658,46 +665,34 @@ function OwnerOverviewPage({
     />
   )
 
-  const handleAckPendingCreation = () =>
-    void work(() =>
-      ackPendingCreationReceipt({
-        documents,
-        getJournal: () => journal.current,
-        refresh: () => catalog.refresh(),
-        live: () => live.current,
-        onRecoveredSession: destination => {
-          setCreateError('')
-          setFailedCreateAttempt(undefined)
-          activateSession(destination)
-        },
-        onRecoveredDraft: recovered => {
-          userInteractedRef.current = true
-          setCreateDraft(recovered)
-          if (!navigateTo({ kind: 'create' })) {
-            createMode(true)
-            setMobileList(false)
-          }
-        },
-        onClearedPending: () => {
-          setPending(false)
-          setCreateError('')
-          setFailedCreateAttempt(undefined)
-        },
-      })
-    )
-
-  const handleOpenPendingMigration = (migration: PendingCreateFileMigrationRecord) =>
-    void work(() =>
-      reconcileCreateFileMigration({
-        platform,
-        migration,
-        getJournal: () => journal.current,
-        live: () => live.current,
-        onRecoveredSession: destination => activateSession(destination),
-        onDetachMovedCreateFiles: ids => createFiles.detachLocalFiles(ids),
-        onUpdatePendingCreateMigrations: setPendingCreateMigrations,
-      })
-    )
+  const { handleAckPendingCreation, handleOpenPendingMigration } = createOverviewPendingHandlers({
+    platform,
+    documents,
+    work,
+    getJournal: () => journal.current,
+    refresh: () => catalog.refresh(),
+    live: () => live.current,
+    onRecoveredSession: destination => {
+      setCreateError('')
+      setFailedCreateAttempt(undefined)
+      activateSession(destination)
+    },
+    onRecoveredDraft: recovered => {
+      userInteractedRef.current = true
+      setCreateDraft(recovered)
+      if (!navigateTo({ kind: 'create' })) {
+        createMode(true)
+        setMobileList(false)
+      }
+    },
+    onClearedPending: () => {
+      setPending(false)
+      setCreateError('')
+      setFailedCreateAttempt(undefined)
+    },
+    onDetachMovedCreateFiles: ids => createFiles.detachLocalFiles(ids),
+    onUpdatePendingCreateMigrations: setPendingCreateMigrations,
+  })
 
   const findSessionSummary = (ref: Ref) => effectiveSessions.find(s => key(s.ref) === key(ref))
   const orgHandlerInput = {
@@ -857,6 +852,8 @@ function OwnerOverviewPage({
                   setChoices={setChoices}
                   cwd={cwd}
                   setCwd={setCwd}
+                  meshCwdByNode={meshCwdByNode}
+                  onMeshCwdChange={updateMeshCwdForNode}
                   draft={createDraft}
                   onDraftChange={editCreateDraft}
                   quotes={createQuotes}
@@ -910,26 +907,13 @@ function OwnerOverviewPage({
                   {...chatOrgHandlers}
                   archiveGuard={archiveGuardRef.current}
                   {...lifecycle.sharedSessionHandlers}
-                  onContinuedSession={(destination, notice) => {
-                    const summary = projectionToSummary(destination)
-                    const extra = resolvedSelected && key(resolvedSelected) !== key(destination.ref)
-                      ? [{
-                        source: normalizeSessionRef(resolvedSelected),
-                        destination: normalizeSessionRef(destination.ref),
-                      }]
-                      : []
-                    observeContinuationLinks([...extractLinkedEdgesFromSession(destination), ...extra])
-                    setSessions(old => [summary, ...old.filter(v => key(v.ref) !== key(summary.ref))])
-                    if (notice === undefined) {
-                      setRecentLiveTurn(
-                        buildLiveTurnHandoff(key(destination.ref), {
-                          baselineTurnCount: destination.turns.length,
-                          initialProjection: destination,
-                        }),
-                      )
-                    }
-                    activateSession(destination.ref, notice)
-                  }}
+                  onContinuedSession={buildContinuedSessionHandler({
+                    resolvedSelected,
+                    observeContinuationLinks,
+                    setSessions,
+                    setRecentLiveTurn,
+                    activateSession,
+                  })}
                   onOpenLinkedSession={openLinkedSession}
                   onObserveContinuationLinks={observeContinuationLinks}
                   knownContinuationLinks={knownContinuationLinks}

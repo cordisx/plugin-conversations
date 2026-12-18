@@ -16,6 +16,7 @@ import { resolveCreateHydrationDefaults } from './create-hydration.js'
 import { creationSettings, defaults } from './create-settings.js'
 import { CREATE_DRAFT_FILE_SCOPE } from './draft-files-client.js'
 import { type Copy, diagnostic, messages } from './locales.js'
+import { parseMeshProviderId } from './mesh-peer-meta.js'
 import { modelSelectionKey } from './model-display.js'
 import { readTaskPaginated } from './native-session-metadata.js'
 import type { FailedCreateAttempt } from './optimistic-create-state.js'
@@ -252,6 +253,7 @@ export function SideConversationPane({
   const [chosen, setChosen] = useState(initialHydration.chosen)
   const [providerFilter, setProviderFilter] = useState(initialHydration.providerFilter)
   const [cwd, setCwd] = useState(initialHydration.cwd)
+  const [meshCwdByNode, setMeshCwdByNode] = useState<Readonly<Record<string, string>>>({})
   const [choices, setChoices] = useState(defaults)
   const [draft, setDraft] = useState<Draft>({ text: '', note: '' })
   const [quotes, setQuotes] = useState<readonly QuoteChip[]>([])
@@ -375,7 +377,9 @@ export function SideConversationPane({
       let effectiveParentControlPlaneDiscovery = useFreshInherited
         ? (liveInherited?.parentControlPlaneDiscovery ?? parsedParams.parentControlPlaneDiscovery)
         : (parsedParams.parentControlPlaneDiscovery ?? liveInherited?.parentControlPlaneDiscovery)
-      let effectiveParentCwd = cwd.trim()
+      const activeSideMeshNodeId = parseMeshProviderId(selectedModel?.ref.providerId)?.nodeId
+      const activeSideCwd = activeSideMeshNodeId ? (meshCwdByNode[activeSideMeshNodeId] ?? '') : cwd
+      let effectiveParentCwd = activeSideCwd.trim()
         || (useFreshInherited
           ? (liveInherited?.parentCwd ?? parsedParams.parentCwd)
           : (parsedParams.parentCwd ?? liveInherited?.parentCwd))
@@ -666,6 +670,8 @@ export function SideConversationPane({
         setChoices={setChoices}
         cwd={cwd}
         setCwd={setCwd}
+        meshCwdByNode={meshCwdByNode}
+        onMeshCwdChange={(nodeId, nextCwd) => setMeshCwdByNode(prev => ({ ...prev, [nodeId]: nextCwd }))}
         draft={draft}
         onDraftChange={setDraft}
         quotes={quotes}

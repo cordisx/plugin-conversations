@@ -233,6 +233,7 @@ export type ExecuteOptimisticCreateInput = {
   readonly runtimeTargets: readonly RuntimeTarget[]
   readonly chosen: string
   readonly cwd: string
+  readonly meshCwd?: string
   readonly choices: Choices
   readonly createDraft: Draft
   readonly createQuotes: readonly QuoteChip[]
@@ -286,6 +287,7 @@ export async function executeOptimisticCreate(input: ExecuteOptimisticCreateInpu
     runtimeTargets,
     chosen,
     cwd,
+    meshCwd,
     choices,
     createDraft,
     createQuotes,
@@ -322,7 +324,12 @@ export async function executeOptimisticCreate(input: ExecuteOptimisticCreateInpu
   const matchedTarget = hasRuntimeCatalog && model
     ? findTargetForModel(runtimeTargets, model.ref, model.hostId)
     : undefined
-  const workspace = resolveCreateWorkspace({ localCwd: cwd, target: matchedTarget, hasRuntimeCatalog })
+  const workspace = resolveCreateWorkspace({
+    localCwd: cwd,
+    meshCwd,
+    target: matchedTarget,
+    hasRuntimeCatalog,
+  })
   const hasCreateFiles = createFiles.files.length > 0
   const stagedToSend = createFiles.readyStagedAttachments
   const hasCreateContent = !!(
@@ -334,6 +341,7 @@ export async function executeOptimisticCreate(input: ExecuteOptimisticCreateInpu
   }
   const workspaceAllowed = workspace.valid
     || (workspace.kind === 'local' && !workspace.cwd)
+    || (workspace.kind === 'mesh' && !workspace.cwd)
     || (matchedTarget !== undefined && isCloudRuntimeTarget(matchedTarget))
   if (
     !book || !model || (hasRuntimeCatalog && !matchedTarget) || !workspaceAllowed || !hasCreateContent

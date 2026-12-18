@@ -12,20 +12,40 @@ import { Icon } from 'cordisx/ui'
 import { SelectedCheck } from './brand-icons.js'
 import { ComposerPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
+import { formatMeshPeerTooltip, type MeshPeerDescriptor } from './mesh-peer-meta.js'
 import {
   type PairedSshWorkspaceOption,
   type ResolvedCreateWorkspace,
   type RuntimeTarget,
   workspaceDisplayName,
 } from './runtime-targets.js'
+import type { WorkspaceGitMeta } from './workspace-git-client.js'
+import {
+  ClearGlyph,
+  CloudWorkspaceIcon,
+  LocalFolderIcon,
+  MeshNodeWorkspaceIcon,
+  NoWorkspaceIcon,
+  SearchGlyph,
+  SshWorkspaceIcon,
+} from './workspace-picker-icons.js'
 import {
   type CloudWorkspaceOption,
   filterWorkspacePickerItems,
-  formatSshOptionMeta,
-  WORKSPACE_CATEGORY_TABS,
+  type MergedWorkspaceGroup,
+  meshCategoryNodeId,
+  meshCategoryTabId,
   type WorkspaceCategoryTab,
+  type WorkspaceCheckoutVariant,
   type WorkspacePickerActionItem,
 } from './workspace-picker-model.js'
+import {
+  CloudWorkspaceTabContent,
+  CustomWorkspacePathRow,
+  MergedWorkspaceGroupRow,
+  SshWorkspaceTabContent,
+} from './workspace-picker-rows.js'
+import { WorkspaceVariantFlyout } from './workspace-variant-flyout.js'
 import './workspace-picker.css'
 
 export function handleListboxKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
@@ -46,98 +66,16 @@ export function handleListboxKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) 
   options[nextIndex]?.focus()
 }
 
-function SearchGlyph() {
-  return (
-    <svg className='cx-workspace-search-icon' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-      <circle cx='7.25' cy='7.25' r='4.75' stroke='currentColor' strokeWidth='1.45' />
-      <path d='M10.75 10.75L14 14' stroke='currentColor' strokeWidth='1.45' strokeLinecap='round' />
-    </svg>
-  )
-}
-
-function ClearGlyph({ className = 'cx-workspace-clear-icon' }: { readonly className?: string }) {
-  return (
-    <svg className={className} viewBox='0 0 12 12' fill='none' aria-hidden='true'>
-      <path d='M3 3L9 9M9 3L3 9' stroke='currentColor' strokeWidth='1.45' strokeLinecap='round' />
-    </svg>
-  )
-}
-
-function NoWorkspaceIcon({ className = 'cx-workspace-option-icon' }: { readonly className?: string }) {
-  return (
-    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-      <path
-        d='M2.25 4.75V11.75C2.25 12.3 2.7 12.75 3.25 12.75H11.25M4.5 3.25H6.15L7.45 4.75H12.75C13.3 4.75 13.75 5.2 13.75 5.75V10.5M2.25 2.25L13.75 13.75'
-        stroke='currentColor'
-        strokeWidth='1.35'
-        strokeLinecap='round'
-        strokeLinejoin='round'
-      />
-    </svg>
-  )
-}
-
-function CloudWorkspaceIcon({ className = 'cx-workspace-option-icon' }: { readonly className?: string }) {
-  return (
-    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-      <path
-        d='M4.75 12.25H11.5C12.88 12.25 14 11.16 14 9.82C14 8.56 13.02 7.53 11.78 7.41C11.46 5.47 9.78 4 7.75 4C5.7 4 4.02 5.5 3.72 7.47C2.74 7.72 2 8.61 2 9.68C2 11.1 3.23 12.25 4.75 12.25Z'
-        stroke='currentColor'
-        strokeWidth='1.4'
-        strokeLinecap='round'
-        strokeLinejoin='round'
-      />
-    </svg>
-  )
-}
-
-function SshWorkspaceIcon({ className = 'cx-workspace-option-icon' }: { readonly className?: string }) {
-  return (
-    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-      <rect x='2' y='2.75' width='12' height='10.5' rx='2' stroke='currentColor' strokeWidth='1.4' />
-      <path
-        d='M5 6.25L7.25 8L5 9.75M8.5 9.75H11'
-        stroke='currentColor'
-        strokeWidth='1.4'
-        strokeLinecap='round'
-        strokeLinejoin='round'
-      />
-    </svg>
-  )
-}
-
-function LocalFolderIcon({ className = 'cx-workspace-option-icon' }: { readonly className?: string }) {
-  return (
-    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-      <path
-        d='M2.25 4.25C2.25 3.7 2.7 3.25 3.25 3.25H6.15L7.45 4.75H12.75C13.3 4.75 13.75 5.2 13.75 5.75V11.75C13.75 12.3 13.3 12.75 12.75 12.75H3.25C2.7 12.75 2.25 12.3 2.25 11.75V4.25Z'
-        stroke='currentColor'
-        strokeWidth='1.4'
-        strokeLinejoin='round'
-      />
-    </svg>
-  )
-}
-
-function UsePathIcon({ className = 'cx-workspace-option-icon' }: { readonly className?: string }) {
-  return (
-    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-      <path
-        d='M2.25 4.25C2.25 3.7 2.7 3.25 3.25 3.25H6.15L7.45 4.75H12.75C13.3 4.75 13.75 5.2 13.75 5.75V11.75C13.75 12.3 13.3 12.75 12.75 12.75H3.25C2.7 12.75 2.25 12.3 2.25 11.75V4.25Z'
-        stroke='currentColor'
-        strokeWidth='1.35'
-        strokeLinejoin='round'
-      />
-      <path d='M8 6.75V10.75M6 8.75H10' stroke='currentColor' strokeWidth='1.35' strokeLinecap='round' />
-    </svg>
-  )
-}
-
 function resolveInitialCategory(
   workspace: ResolvedCreateWorkspace,
   activeCloudOption: CloudWorkspaceOption | undefined,
+  meshPeers: readonly MeshPeerDescriptor[],
 ): WorkspaceCategoryTab {
   if (activeCloudOption) return 'cloud'
+  if (workspace.kind === 'mesh') {
+    const known = meshPeers.some(p => p.nodeId === workspace.nodeId)
+    if (known) return meshCategoryTabId(workspace.nodeId)
+  }
   if (workspace.kind === 'ssh' || workspace.kind === 'disconnected-remote') return 'ssh'
   return 'local'
 }
@@ -153,6 +91,12 @@ export type WorkspacePickerProps = {
   readonly cloudOptions?: readonly CloudWorkspaceOption[]
   readonly localDirectoryOptions: readonly string[]
   readonly pairedSshOptions: readonly PairedSshWorkspaceOption[]
+  readonly meshPeers?: readonly MeshPeerDescriptor[]
+  readonly activeMeshPeer?: MeshPeerDescriptor
+  readonly meshWorkspacesByNode?: Readonly<Record<string, readonly string[]>>
+  readonly gitMetaByKey?: ReadonlyMap<string, WorkspaceGitMeta>
+  readonly inlineNotice?: string
+  readonly onDismissInlineNotice?: () => void
   readonly customPathDraft?: string
   readonly onCustomPathDraftChange?: (value: string) => void
   readonly workspaceBtnRef: RefObject<HTMLButtonElement | null>
@@ -163,6 +107,13 @@ export type WorkspacePickerProps = {
   readonly onSelectCloudOption?: (option: CloudWorkspaceOption) => void
   readonly onSelectLocalDirectory: (path: string) => void
   readonly onSelectPairedSshOption: (option: PairedSshWorkspaceOption) => void
+  readonly onSelectMeshWorkspace?: (peer: MeshPeerDescriptor, cwd: string) => void
+  readonly onSwitchRemoteToLocal?: (group: MergedWorkspaceGroup) => void
+}
+
+type OpenVariantFlyout = {
+  readonly groupId: string
+  readonly anchorRow: HTMLElement
 }
 
 export function WorkspacePicker({
@@ -176,6 +127,12 @@ export function WorkspacePicker({
   cloudOptions = [],
   localDirectoryOptions,
   pairedSshOptions,
+  meshPeers = [],
+  activeMeshPeer,
+  meshWorkspacesByNode = {},
+  gitMetaByKey,
+  inlineNotice,
+  onDismissInlineNotice,
   workspaceBtnRef,
   onOpenWorkspacePicker,
   onClose,
@@ -183,20 +140,29 @@ export function WorkspacePicker({
   onSelectCloudOption,
   onSelectLocalDirectory,
   onSelectPairedSshOption,
+  onSelectMeshWorkspace,
+  onSwitchRemoteToLocal,
 }: WorkspacePickerProps) {
   const activeCloudOption = useMemo(
     () => cloudOptions.find(opt => matchedTarget && opt.hostId === matchedTarget.model.hostId),
     [cloudOptions, matchedTarget],
   )
-  const isNoWorkspace = !activeCloudOption && workspace.kind === 'local' && !cwd.trim()
+  const isMeshSelected = !activeCloudOption && workspace.kind === 'mesh'
+  const activeMeshPeerDescriptor = isMeshSelected
+    ? (activeMeshPeer ?? meshPeers.find(p => p.nodeId === workspace.nodeId))
+    : undefined
+  const isNoWorkspace = !activeCloudOption
+    && ((workspace.kind === 'local' && !cwd.trim()) || (workspace.kind === 'mesh' && !workspace.cwd.trim()))
 
-  const initialCategory = resolveInitialCategory(workspace, activeCloudOption)
+  const initialCategory = resolveInitialCategory(workspace, activeCloudOption, meshPeers)
   const initialCategoryRef = useRef(initialCategory)
   initialCategoryRef.current = initialCategory
 
   const [searchQuery, setSearchQuery] = useState('')
   const [activeCategory, setActiveCategory] = useState<WorkspaceCategoryTab>(() => initialCategory)
   const [activeIndex, setActiveIndex] = useState<number>(-1)
+  const [openFlyout, setOpenFlyout] = useState<OpenVariantFlyout | null>(null)
+  const pickerRef = useRef<HTMLDivElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const railRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -207,6 +173,7 @@ export function WorkspacePicker({
       setSearchQuery('')
       setActiveCategory(initialCategoryRef.current)
       setActiveIndex(-1)
+      setOpenFlyout(null)
       return
     }
     setActiveCategory(initialCategoryRef.current)
@@ -215,6 +182,19 @@ export function WorkspacePicker({
     })
     return () => cancelAnimationFrame(raf)
   }, [open])
+
+  useEffect(() => {
+    setOpenFlyout(null)
+  }, [activeCategory, searchQuery])
+
+  const activeLocation = useMemo<
+    { readonly kind: 'local' | 'mesh'; readonly nodeId?: string; readonly cwd: string } | undefined
+  >(() => {
+    if (activeCloudOption) return undefined
+    if (workspace.kind === 'mesh') return { kind: 'mesh', nodeId: workspace.nodeId, cwd: workspace.cwd }
+    if (workspace.kind === 'local') return { kind: 'local', cwd: cwd.trim() }
+    return undefined
+  }, [activeCloudOption, workspace, cwd])
 
   const filtered = useMemo(
     () =>
@@ -226,8 +206,26 @@ export function WorkspacePicker({
         localDirectories: localDirectoryOptions,
         canUseLocalWorkspace,
         currentCwd: cwd,
+        meshPeers,
+        meshWorkspacesByNode,
+        gitMetaByKey,
+        localLabel: t('workspace.picker.tab.local'),
+        activeLocation,
       }),
-    [searchQuery, activeCategory, cloudOptions, pairedSshOptions, localDirectoryOptions, canUseLocalWorkspace, cwd],
+    [
+      searchQuery,
+      activeCategory,
+      cloudOptions,
+      pairedSshOptions,
+      localDirectoryOptions,
+      canUseLocalWorkspace,
+      cwd,
+      meshPeers,
+      meshWorkspacesByNode,
+      gitMetaByKey,
+      t,
+      activeLocation,
+    ],
   )
 
   useEffect(() => {
@@ -249,13 +247,51 @@ export function WorkspacePicker({
     return map
   }, [filtered.flatNavigable])
 
+  const activeMeshTabNodeId = meshCategoryNodeId(activeCategory)
+  const activeMeshTabPeer = activeMeshTabNodeId
+    ? meshPeers.find(peer => peer.nodeId === activeMeshTabNodeId)
+    : undefined
+
+  const handleSelectNoWorkspace = () => {
+    setOpenFlyout(null)
+    if (activeMeshTabPeer) {
+      if (!activeMeshTabPeer.available) return
+      onSelectMeshWorkspace?.(activeMeshTabPeer, '')
+      return
+    }
+    onClearWorkspace?.()
+  }
+
+  const handleSelectVariant = (variant: WorkspaceCheckoutVariant) => {
+    setOpenFlyout(null)
+    if (variant.locationKind === 'local') {
+      onSelectLocalDirectory(variant.path)
+      return
+    }
+    if (variant.nodeId) {
+      const peer = meshPeers.find(p => p.nodeId === variant.nodeId)
+      if (peer && peer.available) onSelectMeshWorkspace?.(peer, variant.path)
+    }
+  }
+
   const activateItem = (item: WorkspacePickerActionItem) => {
+    setOpenFlyout(null)
     if (item.kind === 'none') {
-      onClearWorkspace?.()
+      handleSelectNoWorkspace()
       return
     }
     if (item.kind === 'custom-local') {
       onSelectLocalDirectory(item.resolvedPath)
+      return
+    }
+    if (item.kind === 'mesh') {
+      const peer = meshPeers.find(p => p.nodeId === item.nodeId)
+      if (peer && peer.available) onSelectMeshWorkspace?.(peer, item.path)
+      return
+    }
+    if (item.kind === 'custom-mesh') {
+      const peer = meshPeers.find(p => p.nodeId === item.nodeId)
+      if (peer && peer.available) onSelectMeshWorkspace?.(peer, item.resolvedPath)
       return
     }
     if (item.kind === 'cloud') {
@@ -280,12 +316,48 @@ export function WorkspacePicker({
     })
   }
 
+  const railTabs: readonly {
+    readonly id: WorkspaceCategoryTab
+    readonly label: string
+    readonly tooltip: string
+    readonly icon: ReactElement
+    readonly peer?: MeshPeerDescriptor
+  }[] = [
+    {
+      id: 'local',
+      label: t('workspace.picker.tab.local'),
+      tooltip: t('workspace.picker.tab.local'),
+      icon: <LocalFolderIcon className='cx-workspace-rail-icon' />,
+    },
+    {
+      id: 'ssh',
+      label: t('workspace.picker.tab.ssh'),
+      tooltip: t('workspace.picker.tab.ssh'),
+      icon: <SshWorkspaceIcon className='cx-workspace-rail-icon' />,
+    },
+    {
+      id: 'cloud',
+      label: t('workspace.picker.tab.cloud'),
+      tooltip: t('workspace.picker.tab.cloud'),
+      icon: <CloudWorkspaceIcon className='cx-workspace-rail-icon' />,
+    },
+    ...meshPeers.map(peer => ({
+      id: meshCategoryTabId(peer.nodeId),
+      label: peer.displayName,
+      tooltip: formatMeshPeerTooltip(peer, t),
+      icon: <MeshNodeWorkspaceIcon className='cx-workspace-rail-icon' />,
+      peer,
+    })),
+  ]
+
   const stepCategory = (delta: number, focusTabButton: boolean) => {
-    const currentIdx = WORKSPACE_CATEGORY_TABS.indexOf(activeCategory)
-    const nextIdx = (currentIdx + delta + WORKSPACE_CATEGORY_TABS.length) % WORKSPACE_CATEGORY_TABS.length
-    const nextTab = WORKSPACE_CATEGORY_TABS[nextIdx] ?? 'local'
+    const tabIds = railTabs.map(tab => tab.id)
+    const currentIdx = tabIds.indexOf(activeCategory)
+    const nextIdx = (currentIdx + delta + tabIds.length) % tabIds.length
+    const nextTab = tabIds[nextIdx] ?? 'local'
     setActiveCategory(nextTab)
     setActiveIndex(-1)
+    setOpenFlyout(null)
     if (scrollRef.current) scrollRef.current.scrollTop = 0
     if (focusTabButton) {
       requestAnimationFrame(() => {
@@ -298,6 +370,8 @@ export function WorkspacePicker({
 
   const workspaceTriggerName = activeCloudOption
     ? activeCloudOption.name
+    : workspace.kind === 'mesh'
+    ? (workspace.cwd ? workspaceDisplayName(workspace.cwd) : t('workspace.picker.none'))
     : workspace.kind === 'ssh'
     ? workspaceDisplayName(workspace.cwd)
     : workspace.kind === 'disconnected-remote'
@@ -305,15 +379,21 @@ export function WorkspacePicker({
     : workspace.kind === 'invalid-remote'
     ? t('workspace.ssh.badge')
     : (cwd.trim() ? workspaceDisplayName(cwd) : t('workspace.picker.none'))
+
   const workspaceTriggerPath = activeCloudOption
     ? (activeCloudOption.cwd ?? activeCloudOption.environment ?? activeCloudOption.name)
+    : workspace.kind === 'mesh'
+    ? (workspace.cwd || (activeMeshPeerDescriptor?.displayName ?? workspace.nodeId))
     : workspace.kind === 'ssh' || workspace.kind === 'disconnected-remote'
     ? workspace.cwd
     : workspace.kind === 'local' && cwd.trim()
     ? cwd.trim()
     : ''
+
   const workspaceKindLabel = activeCloudOption
     ? t('workspace.picker.tab.cloud')
+    : workspace.kind === 'mesh'
+    ? (activeMeshPeerDescriptor?.displayName ?? workspace.nodeId)
     : isNoWorkspace
     ? t('workspace.picker.none')
     : workspace.kind === 'ssh'
@@ -323,13 +403,19 @@ export function WorkspacePicker({
     : workspace.kind === 'invalid-remote'
     ? t('workspace.ssh.invalid')
     : t('workspace.local.badge')
+
   const workspaceIconName = workspace.kind === 'local'
     ? 'folder'
     : workspace.kind === 'ssh'
     ? 'host:link'
     : 'host:warning'
+
   const workspaceTriggerAria = activeCloudOption
     ? `${t('directory')}: ${t('workspace.picker.tab.cloud')} · ${activeCloudOption.name}`
+    : workspace.kind === 'mesh'
+    ? `${t('directory')}: ${activeMeshPeerDescriptor?.displayName ?? workspace.nodeId} · ${
+      workspace.cwd || t('workspace.picker.none')
+    }`
     : workspace.kind === 'ssh'
     ? `${t('workspace.ssh.directory')}: ${workspace.cwd}`
     : workspace.kind === 'disconnected-remote'
@@ -340,7 +426,9 @@ export function WorkspacePicker({
     ? `${t('directory')}: ${workspaceTriggerPath}`
     : `${t('directory')}: ${t('workspace.picker.none')}`
 
-  const searchPlaceholder = activeCategory === 'ssh'
+  const searchPlaceholder = activeMeshTabPeer
+    ? t('workspace.picker.search.mesh', { node: activeMeshTabPeer.displayName })
+    : activeCategory === 'ssh'
     ? t('workspace.picker.search.ssh')
     : activeCategory === 'cloud'
     ? t('workspace.picker.search.cloud')
@@ -350,36 +438,25 @@ export function WorkspacePicker({
     && workspace.kind === 'disconnected-remote'
     && (!filtered.hasQuery || workspace.cwd.toLowerCase().includes(searchQuery.trim().toLowerCase()))
 
-  const railTabs: readonly {
-    readonly id: WorkspaceCategoryTab
-    readonly label: string
-    readonly icon: ReactElement
-  }[] = [
-    {
-      id: 'local',
-      label: t('workspace.picker.tab.local'),
-      icon: <LocalFolderIcon className='cx-workspace-rail-icon' />,
-    },
-    {
-      id: 'ssh',
-      label: t('workspace.picker.tab.ssh'),
-      icon: <SshWorkspaceIcon className='cx-workspace-rail-icon' />,
-    },
-    {
-      id: 'cloud',
-      label: t('workspace.picker.tab.cloud'),
-      icon: <CloudWorkspaceIcon className='cx-workspace-rail-icon' />,
-    },
-  ]
-
   const activeItem = activeIndex >= 0 ? filtered.flatNavigable[activeIndex] : undefined
   const activeDescendantId = activeItem ? `${listboxId}-opt-${activeIndex}` : undefined
   const customActionId = filtered.customLocalPath
     ? `custom-local:${filtered.customLocalPath.resolvedPath}`
     : undefined
+  const customMeshActionId = activeMeshTabNodeId && filtered.customMeshPath
+    ? `custom-mesh:${activeMeshTabNodeId}:${filtered.customMeshPath.resolvedPath}`
+    : undefined
 
-  const hasListContentBelowNone = activeCategory === 'local'
-    ? (!canUseLocalWorkspace || filtered.local.length > 0 || Boolean(filtered.customLocalPath) || !filtered.hasQuery)
+  const isNoneSelectedInActiveTab = activeMeshTabPeer
+    ? (workspace.kind === 'mesh' && workspace.nodeId === activeMeshTabPeer.nodeId && !workspace.cwd.trim())
+    : (activeCategory === 'local' ? isNoWorkspace : isNoWorkspace && workspace.kind === 'local')
+
+  const hasListContentBelowNone = activeMeshTabPeer
+    ? (!activeMeshTabPeer.available || filtered.meshGroups.length > 0 || Boolean(filtered.customMeshPath)
+      || !filtered.hasQuery)
+    : activeCategory === 'local'
+    ? (!canUseLocalWorkspace || filtered.localGroups.length > 0 || Boolean(filtered.customLocalPath)
+      || !filtered.hasQuery)
     : activeCategory === 'ssh'
     ? (showDisconnectedSshRow || filtered.ssh.length > 0 || !filtered.hasQuery)
     : (filtered.cloud.length > 0 || !filtered.hasQuery)
@@ -392,6 +469,10 @@ export function WorkspacePicker({
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
+      if (openFlyout) {
+        setOpenFlyout(null)
+        return
+      }
       if (isSearchInput && searchQuery.length > 0) {
         setSearchQuery('')
         return
@@ -452,7 +533,18 @@ export function WorkspacePicker({
     }
   }
 
-  const showClearButton = !isNoWorkspace && !busy && Boolean(onClearWorkspace)
+  const hasSelectionOnTrigger = !isNoWorkspace || isMeshSelected
+  const showClearButton = hasSelectionOnTrigger && !busy && Boolean(onClearWorkspace)
+
+  const openFlyoutGroup = useMemo(() => {
+    if (!openFlyout) return undefined
+    const pool = activeMeshTabPeer ? filtered.meshGroups : filtered.localGroups
+    return pool.find(group => group.id === openFlyout.groupId)
+  }, [openFlyout, activeMeshTabPeer, filtered.meshGroups, filtered.localGroups])
+
+  const toggleFlyout = (groupId: string, anchorRow: HTMLElement) => {
+    setOpenFlyout(cur => (cur?.groupId === groupId ? null : { groupId, anchorRow }))
+  }
 
   return (
     <ComposerPopover
@@ -469,7 +561,7 @@ export function WorkspacePicker({
       trigger={
         <span
           className='cx-workspace-control'
-          data-has-selection={!isNoWorkspace ? 'true' : undefined}
+          data-has-selection={hasSelectionOnTrigger ? 'true' : undefined}
           data-has-clear={showClearButton ? 'true' : undefined}
           data-expanded={open ? 'true' : undefined}
           data-disabled={busy ? 'true' : undefined}
@@ -479,7 +571,8 @@ export function WorkspacePicker({
             type='button'
             className='cx-workspace-trigger'
             data-workspace-kind={activeCloudOption ? 'cloud' : workspace.kind}
-            data-empty={isNoWorkspace ? 'true' : undefined}
+            data-mesh-node={workspace.kind === 'mesh' ? workspace.nodeId : undefined}
+            data-empty={isNoWorkspace && !isMeshSelected ? 'true' : undefined}
             aria-label={workspaceTriggerAria}
             title={workspaceTriggerPath || t('workspace.choose')}
             aria-haspopup='dialog'
@@ -495,16 +588,24 @@ export function WorkspacePicker({
             >
               {activeCloudOption
                 ? <CloudWorkspaceIcon className='cx-workspace-trigger-svg' />
+                : isMeshSelected
+                ? <MeshNodeWorkspaceIcon className='cx-workspace-trigger-svg' />
                 : isNoWorkspace
                 ? <NoWorkspaceIcon className='cx-workspace-trigger-svg' />
-                : (
-                  <Icon
-                    name={workspaceIconName}
-                    className='cx-cwd-icon'
-                    aria-hidden='true'
-                  />
-                )}
+                : <Icon name={workspaceIconName} className='cx-cwd-icon' aria-hidden='true' />}
             </span>
+            {isMeshSelected && (
+              <span
+                className='cx-workspace-peer-chip'
+                data-mesh-status={activeMeshPeerDescriptor?.status ?? 'online'}
+                data-mesh-offline={activeMeshPeerDescriptor && !activeMeshPeerDescriptor.available ? 'true' : undefined}
+              >
+                <span className='cx-workspace-peer-dot' aria-hidden='true' />
+                <span className='cx-workspace-peer-name'>
+                  {activeMeshPeerDescriptor?.displayName ?? workspace.nodeId}
+                </span>
+              </span>
+            )}
             <span className='cx-workspace-name'>{workspaceTriggerName}</span>
           </button>
           {showClearButton && onClearWorkspace && (
@@ -524,7 +625,7 @@ export function WorkspacePicker({
         </span>
       }
       content={
-        <div className='cx-workspace-picker' onKeyDown={handlePickerKeyDown}>
+        <div ref={pickerRef} className='cx-workspace-picker' onKeyDown={handlePickerKeyDown}>
           <div className='cx-workspace-main'>
             <div
               ref={railRef}
@@ -533,27 +634,40 @@ export function WorkspacePicker({
               aria-orientation='vertical'
               aria-label={t('workspace.picker.categories')}
             >
-              {railTabs.map(tab => {
+              {railTabs.map((tab, tabIndex) => {
                 const selected = activeCategory === tab.id
+                const showDividerBefore = Boolean(tab.peer) && !railTabs[tabIndex - 1]?.peer
                 return (
-                  <button
-                    key={tab.id}
-                    type='button'
-                    role='tab'
-                    aria-selected={selected}
-                    aria-label={tab.label}
-                    title={tab.label}
-                    className='cx-workspace-rail-tab'
-                    data-category={tab.id}
-                    onClick={() => {
-                      setActiveCategory(tab.id)
-                      setActiveIndex(-1)
-                      if (scrollRef.current) scrollRef.current.scrollTop = 0
-                      searchInputRef.current?.focus({ preventScroll: true })
-                    }}
-                  >
-                    {tab.icon}
-                  </button>
+                  <div key={tab.id} className='cx-workspace-rail-slot'>
+                    {showDividerBefore && <div className='cx-workspace-rail-divider' role='separator' />}
+                    <button
+                      type='button'
+                      role='tab'
+                      aria-selected={selected}
+                      aria-label={tab.label}
+                      title={tab.tooltip}
+                      className='cx-workspace-rail-tab'
+                      data-category={tab.id}
+                      data-mesh-peer={tab.peer ? tab.peer.nodeId : undefined}
+                      data-mesh-status={tab.peer?.status}
+                      onClick={() => {
+                        setActiveCategory(tab.id)
+                        setActiveIndex(-1)
+                        setOpenFlyout(null)
+                        if (scrollRef.current) scrollRef.current.scrollTop = 0
+                        searchInputRef.current?.focus({ preventScroll: true })
+                      }}
+                    >
+                      {tab.icon}
+                      {tab.peer && (
+                        <span
+                          className='cx-workspace-rail-dot'
+                          data-status={tab.peer.available ? 'online' : 'offline'}
+                          aria-hidden='true'
+                        />
+                      )}
+                    </button>
+                  </div>
                 )
               })}
             </div>
@@ -566,7 +680,7 @@ export function WorkspacePicker({
               aria-label={t('workspace.choose')}
               data-active-category={activeCategory}
             >
-              {filtered.showNone && (() => {
+              {filtered.showNone && (!activeMeshTabPeer || activeMeshTabPeer.available) && (() => {
                 const idx = indexByActionId.get('workspace:none') ?? -1
                 const isActive = idx >= 0 && idx === activeIndex
                 return (
@@ -574,21 +688,21 @@ export function WorkspacePicker({
                     id={idx >= 0 ? `${listboxId}-opt-${idx}` : undefined}
                     type='button'
                     role='option'
-                    aria-selected={isNoWorkspace}
+                    aria-selected={isNoneSelectedInActiveTab}
                     className='cx-workspace-option cx-workspace-none-option'
                     data-option-id='workspace:none'
                     data-option-index={idx}
-                    data-selected={isNoWorkspace ? 'true' : undefined}
+                    data-selected={isNoneSelectedInActiveTab ? 'true' : undefined}
                     data-active={isActive ? 'true' : undefined}
                     title={t('workspace.picker.none.desc')}
                     onMouseEnter={() => setActiveIndex(idx)}
-                    onClick={() => onClearWorkspace?.()}
+                    onClick={handleSelectNoWorkspace}
                   >
                     <span className='cx-workspace-option-leading' aria-hidden='true'>
                       <NoWorkspaceIcon />
                     </span>
                     <span className='cx-workspace-option-name'>{t('workspace.picker.none')}</span>
-                    {isNoWorkspace && (
+                    {isNoneSelectedInActiveTab && (
                       <span className='cx-workspace-option-trailing'>
                         <SelectedCheck />
                       </span>
@@ -597,93 +711,56 @@ export function WorkspacePicker({
                 )
               })()}
 
-              {filtered.showNone && hasListContentBelowNone && (
-                <div
-                  className='cx-workspace-divider'
-                  role='separator'
-                />
+              {filtered.showNone && (!activeMeshTabPeer || activeMeshTabPeer.available) && hasListContentBelowNone && (
+                <div className='cx-workspace-divider' role='separator' />
               )}
 
               {activeCategory === 'local' && (
                 canUseLocalWorkspace
                   ? (
                     <>
-                      {filtered.local.map(item => {
-                        const idx = indexByActionId.get(item.id) ?? -1
-                        const isSelected = !activeCloudOption
-                          && workspace.kind === 'local'
-                          && cwd.trim() === item.path
-                        const isActive = idx >= 0 && idx === activeIndex
+                      {filtered.localGroups.map(group => {
+                        const idx = indexByActionId.get(group.id) ?? -1
                         return (
-                          <button
-                            key={item.id}
-                            id={idx >= 0 ? `${listboxId}-opt-${idx}` : undefined}
-                            type='button'
-                            role='option'
-                            aria-selected={isSelected}
-                            className='cx-workspace-option'
-                            data-option-id={item.id}
-                            data-option-index={idx}
-                            data-selected={isSelected ? 'true' : undefined}
-                            data-active={isActive ? 'true' : undefined}
-                            title={item.path}
-                            onMouseEnter={() => setActiveIndex(idx)}
-                            onClick={() => onSelectLocalDirectory(item.path)}
-                          >
-                            <span className='cx-workspace-option-leading' aria-hidden='true'>
-                              <LocalFolderIcon />
-                            </span>
-                            <span className='cx-workspace-option-name' data-has-sub='true'>
-                              {item.name}
-                            </span>
-                            <span className='cx-workspace-option-sub'>{item.path}</span>
-                            {isSelected && (
-                              <span className='cx-workspace-option-trailing'>
-                                <SelectedCheck />
-                              </span>
-                            )}
-                          </button>
+                          <MergedWorkspaceGroupRow
+                            key={group.id}
+                            t={t}
+                            group={group}
+                            mode={{ kind: 'local' }}
+                            listboxId={listboxId}
+                            optionIndex={idx}
+                            isActive={idx >= 0 && idx === activeIndex}
+                            activeLocation={activeLocation}
+                            canUseLocalWorkspace={canUseLocalWorkspace}
+                            isFlyoutOpen={openFlyout?.groupId === group.id}
+                            onHoverIndex={setActiveIndex}
+                            onSelectLocalDirectory={path => {
+                              setOpenFlyout(null)
+                              onSelectLocalDirectory(path)
+                            }}
+                            onToggleFlyout={toggleFlyout}
+                            onSwitchRemoteToLocal={onSwitchRemoteToLocal}
+                          />
                         )
                       })}
 
                       {filtered.customLocalPath && customActionId && (() => {
-                        const candidate = filtered.customLocalPath
                         const idx = indexByActionId.get(customActionId) ?? -1
-                        const isActive = idx >= 0 && idx === activeIndex
-                        const usePathLabel = `${t('workspace.picker.use.path')}: ${candidate.displayPath}`
                         return (
-                          <button
-                            id={idx >= 0 ? `${listboxId}-opt-${idx}` : undefined}
-                            type='button'
-                            role='option'
-                            aria-selected={false}
-                            aria-label={`${t('workspace.custom.input')}: ${candidate.displayPath}`}
-                            className='cx-workspace-option cx-workspace-custom-option'
-                            data-option-id={customActionId}
-                            data-option-index={idx}
-                            data-custom-path='true'
-                            data-active={isActive ? 'true' : undefined}
-                            title={candidate.resolvedPath}
-                            onMouseEnter={() => setActiveIndex(idx)}
-                            onClick={() => onSelectLocalDirectory(candidate.resolvedPath)}
-                          >
-                            <span className='cx-workspace-option-leading' aria-hidden='true'>
-                              <UsePathIcon />
-                            </span>
-                            <span
-                              className='cx-workspace-option-name'
-                              data-has-sub={candidate.resolvedPath !== candidate.displayPath ? 'true' : undefined}
-                            >
-                              {usePathLabel}
-                            </span>
-                            {candidate.resolvedPath !== candidate.displayPath && (
-                              <span className='cx-workspace-option-sub'>{candidate.resolvedPath}</span>
-                            )}
-                          </button>
+                          <CustomWorkspacePathRow
+                            t={t}
+                            listboxId={listboxId}
+                            actionId={customActionId}
+                            optionIndex={idx}
+                            isActive={idx >= 0 && idx === activeIndex}
+                            candidate={filtered.customLocalPath}
+                            onHoverIndex={setActiveIndex}
+                            onSelect={onSelectLocalDirectory}
+                          />
                         )
                       })()}
 
-                      {filtered.local.length === 0 && !filtered.customLocalPath && (!filtered.hasQuery
+                      {filtered.localGroups.length === 0 && !filtered.customLocalPath && (!filtered.hasQuery
                         ? (
                           <p className='cx-workspace-empty-state' role='status'>
                             {t('workspace.picker.local.empty')}
@@ -699,140 +776,123 @@ export function WorkspacePicker({
                   : <p className='cx-workspace-empty-state' role='status'>{t('workspace.none')}</p>
               )}
 
-              {activeCategory === 'ssh' && (
+              {activeMeshTabPeer && (
                 <>
-                  {showDisconnectedSshRow && (
-                    <div
-                      className='cx-workspace-option'
-                      data-selected='true'
-                      role='status'
-                      title={t('workspace.ssh.disconnected')}
-                    >
-                      <span className='cx-workspace-option-leading' aria-hidden='true'>
-                        <SshWorkspaceIcon />
-                      </span>
-                      <span className='cx-workspace-option-name' data-has-sub='true'>
-                        {workspaceDisplayName(workspace.cwd) || t('workspace.ssh.disconnected.badge')}
-                      </span>
-                      <span className='cx-workspace-option-sub'>{workspace.cwd}</span>
-                      <span className='cx-workspace-option-trailing'>
-                        <span className='cx-workspace-status-dot' data-status='disconnected' />
-                        <span className='cx-workspace-status-tag'>{t('workspace.picker.status.disconnected')}</span>
-                      </span>
-                    </div>
+                  {!activeMeshTabPeer.available && (
+                    <p className='cx-workspace-empty-state cx-workspace-mesh-offline-note' role='status'>
+                      {t('workspace.picker.mesh.offline', { node: activeMeshTabPeer.displayName })}
+                    </p>
                   )}
 
-                  {filtered.ssh.map(option => {
-                    const idx = indexByActionId.get(option.id) ?? -1
-                    const isSelected = workspace.kind === 'ssh'
-                      && matchedTarget?.model.hostId === option.hostId
-                      && workspace.cwd === option.cwd
-                    const isActive = idx >= 0 && idx === activeIndex
-                    const metaLabel = formatSshOptionMeta(option)
-                    const sshSubLabel = metaLabel ? `${metaLabel} · ${option.cwd}` : option.cwd
+                  {filtered.meshGroups.map(group => {
+                    const idx = indexByActionId.get(group.id) ?? -1
                     return (
-                      <button
-                        key={option.id}
-                        id={idx >= 0 ? `${listboxId}-opt-${idx}` : undefined}
-                        type='button'
-                        role='option'
-                        aria-selected={isSelected}
-                        className='cx-workspace-option'
-                        data-option-id={option.id}
-                        data-option-index={idx}
-                        data-selected={isSelected ? 'true' : undefined}
-                        data-active={isActive ? 'true' : undefined}
-                        title={`${option.runtimeLabel}${metaLabel ? ` · ${metaLabel}` : ''} — ${option.cwd}`}
-                        onMouseEnter={() => setActiveIndex(idx)}
-                        onClick={() => onSelectPairedSshOption(option)}
-                      >
-                        <span className='cx-workspace-option-leading' aria-hidden='true'>
-                          <SshWorkspaceIcon />
-                        </span>
-                        <span className='cx-workspace-option-name' data-has-sub='true'>
-                          {option.name}
-                        </span>
-                        <span className='cx-workspace-option-sub'>{sshSubLabel}</span>
-                        <span className='cx-workspace-option-trailing'>
-                          <span
-                            className='cx-workspace-status-dot'
-                            data-status='connected'
-                            title={t('workspace.picker.status.connected')}
-                          />
-                          {isSelected && <SelectedCheck />}
-                        </span>
-                      </button>
+                      <MergedWorkspaceGroupRow
+                        key={group.id}
+                        t={t}
+                        group={group}
+                        mode={{ kind: 'mesh', peer: activeMeshTabPeer }}
+                        listboxId={listboxId}
+                        optionIndex={idx}
+                        isActive={idx >= 0 && idx === activeIndex}
+                        activeLocation={activeLocation}
+                        canUseLocalWorkspace={canUseLocalWorkspace}
+                        isFlyoutOpen={openFlyout?.groupId === group.id}
+                        onHoverIndex={setActiveIndex}
+                        onSelectLocalDirectory={path => {
+                          setOpenFlyout(null)
+                          onSelectLocalDirectory(path)
+                        }}
+                        onSelectMeshWorkspace={(peer, nextPath) => {
+                          setOpenFlyout(null)
+                          onSelectMeshWorkspace?.(peer, nextPath)
+                        }}
+                        onToggleFlyout={toggleFlyout}
+                        onSwitchRemoteToLocal={onSwitchRemoteToLocal}
+                      />
                     )
                   })}
 
-                  {filtered.ssh.length === 0 && !showDisconnectedSshRow && (!filtered.hasQuery
-                    ? <p className='cx-workspace-empty-state' role='status'>{t('workspace.picker.ssh.empty')}</p>
-                    : !filtered.showNone && (
-                      <p className='cx-workspace-empty-state' role='status'>{t('workspace.picker.search.empty')}</p>
-                    ))}
+                  {filtered.customMeshPath && customMeshActionId && activeMeshTabPeer.available && (() => {
+                    const idx = indexByActionId.get(customMeshActionId) ?? -1
+                    return (
+                      <CustomWorkspacePathRow
+                        t={t}
+                        listboxId={listboxId}
+                        actionId={customMeshActionId}
+                        optionIndex={idx}
+                        isActive={idx >= 0 && idx === activeIndex}
+                        candidate={filtered.customMeshPath}
+                        onHoverIndex={setActiveIndex}
+                        onSelect={resolved => onSelectMeshWorkspace?.(activeMeshTabPeer, resolved)}
+                      />
+                    )
+                  })()}
+
+                  {filtered.meshGroups.length === 0 && !filtered.customMeshPath && activeMeshTabPeer.available
+                    && (!filtered.hasQuery
+                      ? (
+                        <p className='cx-workspace-empty-state' role='status'>
+                          {t('workspace.picker.mesh.empty')}
+                        </p>
+                      )
+                      : !filtered.showNone && (
+                        <p className='cx-workspace-empty-state' role='status'>
+                          {t('workspace.picker.search.empty')}
+                        </p>
+                      ))}
                 </>
+              )}
+
+              {activeCategory === 'ssh' && (
+                <SshWorkspaceTabContent
+                  t={t}
+                  listboxId={listboxId}
+                  workspace={workspace}
+                  matchedTarget={matchedTarget}
+                  sshOptions={filtered.ssh}
+                  showDisconnectedSshRow={showDisconnectedSshRow}
+                  showNone={filtered.showNone}
+                  hasQuery={filtered.hasQuery}
+                  activeIndex={activeIndex}
+                  indexByActionId={indexByActionId}
+                  onHoverIndex={setActiveIndex}
+                  onSelectPairedSshOption={onSelectPairedSshOption}
+                />
               )}
 
               {activeCategory === 'cloud' && (
-                <>
-                  {filtered.cloud.map(option => {
-                    const idx = indexByActionId.get(option.id) ?? -1
-                    const isSelected = activeCloudOption?.id === option.id
-                    const isActive = idx >= 0 && idx === activeIndex
-                    const subLabel = option.environment && option.cwd
-                      ? `${option.environment} · ${option.cwd}`
-                      : (option.cwd ?? option.environment ?? option.serviceLabels.join(' · '))
-                    return (
-                      <button
-                        key={option.id}
-                        id={idx >= 0 ? `${listboxId}-opt-${idx}` : undefined}
-                        type='button'
-                        role='option'
-                        aria-selected={isSelected}
-                        className='cx-workspace-option'
-                        data-option-id={option.id}
-                        data-option-index={idx}
-                        data-selected={isSelected ? 'true' : undefined}
-                        data-active={isActive ? 'true' : undefined}
-                        title={`${option.name}${subLabel ? ` — ${subLabel}` : ''}`}
-                        onMouseEnter={() => setActiveIndex(idx)}
-                        onClick={() => onSelectCloudOption?.(option)}
-                      >
-                        <span className='cx-workspace-option-leading' aria-hidden='true'>
-                          <CloudWorkspaceIcon />
-                        </span>
-                        <span
-                          className='cx-workspace-option-name'
-                          data-has-sub={subLabel ? 'true' : undefined}
-                        >
-                          {option.name}
-                        </span>
-                        {subLabel && <span className='cx-workspace-option-sub'>{subLabel}</span>}
-                        <span className='cx-workspace-option-trailing'>
-                          <span
-                            className='cx-workspace-status-dot'
-                            data-status={option.connected ? 'connected' : 'disconnected'}
-                            title={t(
-                              option.connected
-                                ? 'workspace.picker.status.connected'
-                                : 'workspace.picker.status.disconnected',
-                            )}
-                          />
-                          {isSelected && <SelectedCheck />}
-                        </span>
-                      </button>
-                    )
-                  })}
-
-                  {filtered.cloud.length === 0 && (!filtered.hasQuery
-                    ? <p className='cx-workspace-empty-state' role='status'>{t('workspace.picker.cloud.empty')}</p>
-                    : !filtered.showNone && (
-                      <p className='cx-workspace-empty-state' role='status'>{t('workspace.picker.search.empty')}</p>
-                    ))}
-                </>
+                <CloudWorkspaceTabContent
+                  t={t}
+                  listboxId={listboxId}
+                  cloudOptions={filtered.cloud}
+                  activeCloudOption={activeCloudOption}
+                  showNone={filtered.showNone}
+                  hasQuery={filtered.hasQuery}
+                  activeIndex={activeIndex}
+                  indexByActionId={indexByActionId}
+                  onHoverIndex={setActiveIndex}
+                  onSelectCloudOption={onSelectCloudOption}
+                />
               )}
             </div>
           </div>
+
+          {inlineNotice && (
+            <div className='cx-workspace-inline-notice' role='status' data-testid='workspace-picker-inline-notice'>
+              <span className='cx-workspace-inline-notice-text'>{inlineNotice}</span>
+              {onDismissInlineNotice && (
+                <button
+                  type='button'
+                  className='cx-workspace-inline-notice-close'
+                  aria-label={t('cancel')}
+                  onClick={onDismissInlineNotice}
+                >
+                  <ClearGlyph />
+                </button>
+              )}
+            </div>
+          )}
 
           <div
             className='cx-workspace-search'
@@ -872,6 +932,31 @@ export function WorkspacePicker({
               <ClearGlyph />
             </button>
           </div>
+
+          {openFlyout && openFlyoutGroup && (
+            <WorkspaceVariantFlyout
+              t={t}
+              group={openFlyoutGroup}
+              activeLocation={activeLocation}
+              anchorRow={openFlyout.anchorRow}
+              menuContainer={pickerRef.current}
+              canUseLocalWorkspace={canUseLocalWorkspace}
+              onSelectVariant={handleSelectVariant}
+              onSwitchRemoteToLocal={group => {
+                setOpenFlyout(null)
+                onSwitchRemoteToLocal?.(group)
+              }}
+              onClose={restoreFocus => {
+                const anchor = openFlyout.anchorRow
+                setOpenFlyout(null)
+                if (restoreFocus) {
+                  requestAnimationFrame(() => {
+                    anchor.querySelector<HTMLButtonElement>('.cx-workspace-action-expand')?.focus()
+                  })
+                }
+              }}
+            />
+          )}
         </div>
       }
     />

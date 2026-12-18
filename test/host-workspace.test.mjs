@@ -202,12 +202,14 @@ test('list toolbar exposes single-row standard header, More menu with grouping s
 
 test('create composer workspace selector lists authorized directories and paired SSH targets while keeping file pickers strictly for message attachments', async () => {
   const composerSource = await readFile(new URL('../src/create-composer.tsx', import.meta.url), 'utf8')
+  const workspaceCtrlSource = await readFile(new URL('../src/use-create-workspace.ts', import.meta.url), 'utf8')
   const pickerSource = await readFile(new URL('../src/workspace-picker.tsx', import.meta.url), 'utf8')
-  const combined = `${composerSource}\n${pickerSource}`
+  const pickerRowsSource = await readFile(new URL('../src/workspace-picker-rows.tsx', import.meta.url), 'utf8')
+  const combined = `${composerSource}\n${workspaceCtrlSource}\n${pickerSource}\n${pickerRowsSource}`
   assert.match(combined, /collectLocalWorkspaces/u)
   assert.match(combined, /collectPairedSshWorkspaces/u)
   assert.match(pickerSource, /cx-workspace-trigger/u)
-  assert.match(pickerSource, /workspace\.custom\.input/u)
+  assert.match(`${pickerSource}\n${pickerRowsSource}`, /workspace\.custom\.input/u)
   // Narrow workspace trigger omits wide 'local' badge/path text while preserving kind icon aria-label & full-path aria-label/title.
   assert.doesNotMatch(pickerSource, /cx-cwd-kind-badge|cx-workspace-path/u)
   assert.match(pickerSource, /className='cx-cwd-icon-wrap'[\s\S]*?role='img'[\s\S]*?aria-label=\{workspaceKindLabel\}/u)

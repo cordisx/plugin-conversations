@@ -42,6 +42,8 @@ type Props = {
   readonly setChoices: (next: Choices) => void
   readonly cwd: string
   readonly setCwd: (next: string) => void
+  readonly meshCwdByNode?: Readonly<Record<string, string>>
+  readonly onMeshCwdChange?: (nodeId: string, nextCwd: string) => void
   readonly draft: Draft
   readonly onDraftChange: (next: Draft) => void
   readonly quotes?: readonly QuoteChip[]
@@ -174,6 +176,8 @@ export function OverviewCreatePane({
   setChoices,
   cwd,
   setCwd,
+  meshCwdByNode,
+  onMeshCwdChange,
   draft,
   onDraftChange,
   quotes,
@@ -340,6 +344,8 @@ export function OverviewCreatePane({
         setChoices={setChoices}
         cwd={cwd}
         setCwd={setCwd}
+        meshCwdByNode={meshCwdByNode}
+        onMeshCwdChange={onMeshCwdChange}
         draft={draft}
         onDraftChange={onDraftChange}
         quotes={quotes}

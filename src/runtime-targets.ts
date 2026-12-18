@@ -2,14 +2,21 @@ import type { PlatformRuntimeModelsV1, PlatformRuntimeTargetV1 } from '@cordisx/
 import type { CordisXModelDescriptor, CordisXPlatform } from 'cordisx/contracts'
 import type { ModelPreferencesState } from './model-preferences.js'
 
-function isMeshProviderId(providerId: string | undefined): boolean {
-  if (typeof providerId !== 'string' || !providerId.startsWith('mesh:')) return false
+function parseMeshProviderNodeId(providerId: string | undefined): string | undefined {
+  if (typeof providerId !== 'string' || !providerId.startsWith('mesh:')) return undefined
   const rest = providerId.slice(5)
   const sep = rest.indexOf(':')
-  if (sep <= 0 || sep >= rest.length - 1) return false
+  if (sep <= 0 || sep >= rest.length - 1) return undefined
   const nodeId = rest.slice(0, sep)
   const remoteProviderId = rest.slice(sep + 1)
-  return nodeId.length <= 128 && remoteProviderId.length <= 256 && !/\s/u.test(nodeId) && !/\s/u.test(remoteProviderId)
+  if (nodeId.length > 128 || remoteProviderId.length > 256 || /\s/u.test(nodeId) || /\s/u.test(remoteProviderId)) {
+    return undefined
+  }
+  return nodeId
+}
+
+function isMeshProviderId(providerId: string | undefined): boolean {
+  return parseMeshProviderNodeId(providerId) !== undefined
 }
 
 const MODEL_PINNED_FEATURE = 'model-pinned/v1'
@@ -66,6 +73,13 @@ export type ResolvedCreateWorkspace =
     readonly valid: boolean
   }
   | {
+    readonly kind: 'mesh'
+    readonly nodeId: string
+    readonly cwd: string
+    readonly editable: true
+    readonly valid: boolean
+  }
+  | {
     readonly kind: 'ssh'
     readonly cwd: string
     readonly editable: false
@@ -110,17 +124,29 @@ export function pairedSshWorkspace(target: RuntimeTarget | undefined): PairedSsh
 /** Resolve the exact working directory for creation without overwriting the user's local draft. */
 export function resolveCreateWorkspace(input: {
   readonly localCwd: string
+  readonly meshCwd?: string
   readonly target?: RuntimeTarget
   readonly hasRuntimeCatalog: boolean
   readonly disconnectedRemoteCwd?: string
 }): ResolvedCreateWorkspace {
-  const { localCwd, target, disconnectedRemoteCwd } = input
+  const { localCwd, meshCwd, target, disconnectedRemoteCwd } = input
   if (hasRawWorkspace(target)) {
     const ssh = pairedSshWorkspace(target)
     if (ssh !== undefined) {
       return { kind: 'ssh', cwd: ssh.cwd, editable: false, valid: true }
     }
     return { kind: 'invalid-remote', cwd: '', editable: false, valid: false }
+  }
+  const meshNodeId = parseMeshProviderNodeId(target?.model.ref.providerId)
+  if (meshNodeId) {
+    const resolvedMeshCwd = (meshCwd ?? '').trim()
+    return {
+      kind: 'mesh',
+      nodeId: meshNodeId,
+      cwd: resolvedMeshCwd,
+      editable: true,
+      valid: isAbsoluteCwd(resolvedMeshCwd),
+    }
   }
   if (!target && disconnectedRemoteCwd?.trim()) {
     return {
@@ -214,6 +240,53 @@ export function collectLocalWorkspaces(
     result.push(normalized)
   }
   return result
+}
+
+type MeshWorkspaceSessionHint = {
+  readonly ref?: { readonly providerId: string }
+  readonly model?: { readonly providerId: string }
+  readonly cwd?: string
+}
+
+/** Collect unique remote working directories discovered from a specific Mesh peer's sessions. */
+export function collectMeshPeerWorkspaces(
+  sessions: readonly MeshWorkspaceSessionHint[],
+  nodeId: string,
+): readonly string[] {
+  const cleanNodeId = nodeId.trim()
+  if (!cleanNodeId) return []
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const session of sessions) {
+    if (!session.cwd || !isAbsoluteCwd(session.cwd)) continue
+    const providerId = session.ref?.providerId || session.model?.providerId
+    if (parseMeshProviderNodeId(providerId) !== cleanNodeId) continue
+    const normalized = session.cwd.trim()
+    if (seen.has(normalized)) continue
+    seen.add(normalized)
+    result.push(normalized)
+  }
+  return result
+}
+
+export function pickTargetForMeshPeer(
+  targets: readonly RuntimeTarget[],
+  nodeId: string,
+  current?: { readonly serviceId?: string; readonly modelId?: string },
+): RuntimeTarget | undefined {
+  const cleanNodeId = nodeId.trim()
+  if (!cleanNodeId) return undefined
+  const pool = targets.filter(target => parseMeshProviderNodeId(target.model.ref.providerId) === cleanNodeId)
+  if (!pool.length) return undefined
+  if (current?.serviceId && current.modelId) {
+    const exact = pool.find(t => t.serviceId === current.serviceId && t.model.ref.modelId === current.modelId)
+    if (exact) return exact
+  }
+  if (current?.modelId) {
+    const sameModel = pool.find(t => t.model.ref.modelId === current.modelId)
+    if (sameModel) return sameModel
+  }
+  return pickDefaultTarget(pool)
 }
 
 export type PairedSshWorkspaceOption = {

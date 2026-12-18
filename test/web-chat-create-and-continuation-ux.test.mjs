@@ -508,14 +508,15 @@ test('Defect 3: dismissed/failed continuation modal never permanently locks send
 })
 
 test('source wiring contract: ChatPane, OverviewPage, and ContinuationBanner wire all 3 UX fixes cleanly', async () => {
-  const [chatPaneSrc, overviewSrc, bannerSrc] = await Promise.all([
+  const [chatPaneSrc, overviewSrc, lifecycleSrc, bannerSrc] = await Promise.all([
     readFile(new URL('../src/chat-pane.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/overview-page.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/overview-session-lifecycle.ts', import.meta.url), 'utf8'),
     readFile(new URL('../src/continuation-banner.tsx', import.meta.url), 'utf8'),
   ])
   assert.match(chatPaneSrc, /useLiveSessionTurn/)
   assert.match(chatPaneSrc, /chat=\{displayedChat\}/)
-  assert.match(overviewSrc, /buildLiveTurnHandoff/)
+  assert.match(`${overviewSrc}\n${lifecycleSrc}`, /buildLiveTurnHandoff/)
   assert.match(overviewSrc, /initialLiveTurn=/)
   assert.match(bannerSrc, /continuation\.clear-and-continue/)
   assert.match(bannerSrc, /continuation\.reconcile\.unknown/)

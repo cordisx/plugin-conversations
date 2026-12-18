@@ -9,11 +9,13 @@ import {
 } from './composer-status-layout.js'
 import {
   readConversationsUiPreferences,
+  setDefaultCloneDir,
   setShowRightDockHideButton,
   setShowSessionTimeline,
   writeConversationsUiPreferences,
 } from './conversations-ui-preferences.js'
 import type { GroupMode, OrganizationState } from './organization.js'
+import { DEFAULT_CLONE_DIR, normalizeDefaultCloneDir } from './workspace-git-client.js'
 
 export const CONVERSATIONS_UI_NAMESPACE = 'conversations.ui'
 
@@ -25,6 +27,7 @@ export const CONVERSATIONS_UI_PREF_KEYS = [
   'listCollapsed',
   'showSessionTimeline',
   'showRightDockHideButton',
+  'defaultCloneDir',
   'statusDockLayout',
 ] as const
 
@@ -48,6 +51,7 @@ export type ConversationsLayeredValues = {
   readonly listCollapsed: boolean
   readonly showSessionTimeline: boolean
   readonly showRightDockHideButton: boolean
+  readonly defaultCloneDir: string
   readonly statusDockLayout: ConversationsStatusDockLayoutPref
 }
 
@@ -96,6 +100,7 @@ export const DEFAULT_CONVERSATIONS_LAYERED_VALUES: ConversationsLayeredValues = 
   listCollapsed: false,
   showSessionTimeline: true,
   showRightDockHideButton: true,
+  defaultCloneDir: DEFAULT_CLONE_DIR,
   statusDockLayout: DEFAULT_STATUS_DOCK_LAYOUT_PREF,
 })
 
@@ -107,6 +112,7 @@ const DEFAULT_PROVENANCE: Readonly<Record<ConversationsLayeredPrefKey, LayeredCo
   listCollapsed: 'default',
   showSessionTimeline: 'default',
   showRightDockHideButton: 'default',
+  defaultCloneDir: 'default',
   statusDockLayout: 'default',
 })
 
@@ -118,6 +124,7 @@ const DEFAULT_LOCKED: Readonly<Record<ConversationsLayeredPrefKey, boolean>> = O
   listCollapsed: false,
   showSessionTimeline: false,
   showRightDockHideButton: false,
+  defaultCloneDir: false,
   statusDockLayout: false,
 })
 
@@ -231,6 +238,7 @@ export function parseConversationsLayeredValues(raw: unknown): ConversationsLaye
     showRightDockHideButton: typeof record.showRightDockHideButton === 'boolean'
       ? record.showRightDockHideButton
       : true,
+    defaultCloneDir: normalizeDefaultCloneDir(record.defaultCloneDir),
     statusDockLayout: Object.freeze(extractStatusDockLayoutPref(dockNormalized)),
   })
 }
@@ -245,6 +253,7 @@ function parseLayeredResponse(payload: LayeredApiResponse): ConversationsLayered
     listCollapsed: normalizeLayerName(payload.provenance?.listCollapsed),
     showSessionTimeline: normalizeLayerName(payload.provenance?.showSessionTimeline),
     showRightDockHideButton: normalizeLayerName(payload.provenance?.showRightDockHideButton),
+    defaultCloneDir: normalizeLayerName(payload.provenance?.defaultCloneDir),
     statusDockLayout: normalizeLayerName(payload.provenance?.statusDockLayout),
   }
   const locked: Record<ConversationsLayeredPrefKey, boolean> = {
@@ -255,6 +264,7 @@ function parseLayeredResponse(payload: LayeredApiResponse): ConversationsLayered
     listCollapsed: payload.locked?.listCollapsed === true,
     showSessionTimeline: payload.locked?.showSessionTimeline === true,
     showRightDockHideButton: payload.locked?.showRightDockHideButton === true,
+    defaultCloneDir: payload.locked?.defaultCloneDir === true,
     statusDockLayout: payload.locked?.statusDockLayout === true,
   }
   const lockedKeys = Array.isArray(payload.lockedKeys)
@@ -301,6 +311,9 @@ function syncEffectiveToLocalStores(effective: ConversationsLayeredValues): void
   }
   if (nextUi.showRightDockHideButton !== effective.showRightDockHideButton) {
     nextUi = setShowRightDockHideButton(nextUi, effective.showRightDockHideButton)
+  }
+  if (nextUi.defaultCloneDir !== effective.defaultCloneDir) {
+    nextUi = setDefaultCloneDir(nextUi, effective.defaultCloneDir)
   }
   if (nextUi !== currentUi) {
     writeConversationsUiPreferences(nextUi)

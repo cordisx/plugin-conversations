@@ -79,6 +79,47 @@ export async function reconcileCreateFileMigration(input: {
   input.onUpdatePendingCreateMigrations(readPendingCreateFileMigrations(book.data))
 }
 
+export function createOverviewPendingHandlers(input: {
+  readonly platform: CordisXPlatform
+  readonly documents: Context['documents']
+  readonly work: (run: () => Promise<unknown>) => Promise<void>
+  readonly getJournal: () => Notebook | undefined
+  readonly refresh: () => Promise<unknown>
+  readonly live: () => boolean
+  readonly onRecoveredSession: (destination: Ref) => void
+  readonly onRecoveredDraft: (draft: Draft) => void
+  readonly onClearedPending: () => void
+  readonly onDetachMovedCreateFiles: (ids: readonly string[]) => void
+  readonly onUpdatePendingCreateMigrations: (next: readonly PendingCreateFileMigrationRecord[]) => void
+}) {
+  return {
+    handleAckPendingCreation: () =>
+      void input.work(() =>
+        ackPendingCreationReceipt({
+          documents: input.documents,
+          getJournal: input.getJournal,
+          refresh: input.refresh,
+          live: input.live,
+          onRecoveredSession: input.onRecoveredSession,
+          onRecoveredDraft: input.onRecoveredDraft,
+          onClearedPending: input.onClearedPending,
+        })
+      ),
+    handleOpenPendingMigration: (migration: PendingCreateFileMigrationRecord) =>
+      void input.work(() =>
+        reconcileCreateFileMigration({
+          platform: input.platform,
+          migration,
+          getJournal: input.getJournal,
+          live: input.live,
+          onRecoveredSession: input.onRecoveredSession,
+          onDetachMovedCreateFiles: input.onDetachMovedCreateFiles,
+          onUpdatePendingCreateMigrations: input.onUpdatePendingCreateMigrations,
+        })
+      ),
+  }
+}
+
 type Props = {
   readonly t: Copy
   readonly platform?: CordisXPlatform

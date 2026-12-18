@@ -29,13 +29,7 @@ import {
 } from './execution-policy-preference.js'
 import { ComposerPopover, hasHostPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
-import {
-  buildMeshNodeCatalog,
-  type MeshPeerDescriptor,
-  resolveModelMeshPeer,
-  resolveTargetMeshPeer,
-} from './mesh-peer-meta.js'
-import { MeshCreateNodePicker } from './mesh-peer-ui.js'
+import { buildMeshNodeCatalog, resolveModelMeshPeer, resolveTargetMeshPeer } from './mesh-peer-meta.js'
 import {
   creationEfforts,
   modelTargetKey,
@@ -44,30 +38,20 @@ import {
   restoreRememberedEffort,
 } from './reasoning-effort.js'
 import {
-  collectLocalWorkspaces,
-  collectPairedSshWorkspaces,
   findTargetForModel,
   isAbsoluteCwd,
   isLocalRuntimeTarget,
-  type PairedSshWorkspaceOption,
   pickDefaultTarget,
-  pickTargetForLocalWorkspace,
-  pickTargetForPairedSshWorkspace,
-  resolveCreateWorkspace,
   type RuntimeTarget,
 } from './runtime-targets.js'
 import type { Draft } from './session.js'
 import { ComposerSkillMenu, useComposerSkills } from './composer-skill-menu.js'
 import { inferComposerSkillRuntimeId } from './composer-skills.js'
+import { useCreateWorkspaceController } from './use-create-workspace.js'
+import { WorkspaceCloneDialog } from './workspace-clone-dialog.js'
 import { useWorkspaceMentions, WorkspaceMentionMenuItem, WorkspaceMentionOverlay } from './workspace-mention-picker.js'
 import type { WorkspaceFileReference } from './workspace-mentions.js'
 import { WorkspacePicker } from './workspace-picker.js'
-import {
-  type CloudWorkspaceOption,
-  collectCloudWorkspaces,
-  isCloudRuntimeTarget,
-  pickTargetForCloudWorkspace,
-} from './workspace-picker-model.js'
 
 export { isAbsoluteCwd }
 
@@ -90,6 +74,8 @@ type Props = {
   setChoices: (choices: Choices) => void
   cwd: string
   setCwd: (cwd: string) => void
+  meshCwdByNode?: Readonly<Record<string, string>>
+  onMeshCwdChange?: (nodeId: string, nextCwd: string) => void
   draft: Draft
   onDraftChange: (draft: Draft) => void
   quotes?: readonly QuoteChip[]
@@ -122,6 +108,8 @@ export function CreateComposer({
   setChoices,
   cwd,
   setCwd,
+  meshCwdByNode,
+  onMeshCwdChange,
   draft,
   onDraftChange,
   quotes = [],
@@ -138,12 +126,10 @@ export function CreateComposer({
 }: Props) {
   const [openMenu, setOpenMenu] = useState<CreateOpenMenu>(null)
   const [noteOpen, setNoteOpen] = useState(false)
-  const [customPathDraft, setCustomPathDraft] = useState('')
   const toolbarLeftRef = useRef<HTMLDivElement>(null)
   const actionsRef = useRef<HTMLDivElement>(null)
   const metaBarRef = useRef<HTMLDivElement>(null)
   const plusWrapRef = useRef<HTMLDivElement>(null)
-  const nodeBtnRef = useRef<HTMLButtonElement>(null)
   const runtimeBtnRef = useRef<HTMLButtonElement>(null)
   const providerBtnRef = useRef<HTMLButtonElement>(null)
   const modelBtnRef = useRef<HTMLButtonElement>(null)
@@ -154,7 +140,6 @@ export function CreateComposer({
   const editorRef = useRef<MarkdownEditorHandle>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const noteRef = useRef<HTMLTextAreaElement>(null)
-  const lastLocalTargetKeyRef = useRef<string | undefined>(undefined)
   const lastRemoteSelectionRef = useRef<{ readonly selectionKey: string; readonly cwd: string } | undefined>(undefined)
   const targetEffortsRef = useRef<Record<string, string>>({})
 
@@ -164,8 +149,6 @@ export function CreateComposer({
     if (!restoreFocus || !current) return
     const target = current === 'plus'
       ? plusWrapRef.current?.querySelector<HTMLButtonElement>('button') ?? null
-      : current === 'node'
-      ? nodeBtnRef.current
       : current === 'runtime'
       ? runtimeBtnRef.current
       : current === 'provider'
@@ -225,9 +208,6 @@ export function CreateComposer({
       : models.filter(m => resolveModelMeshPeer(m, meshCatalog)?.nodeId === activeNodeId))
     : models
   const effectiveModels = nodeScopedModels.length > 0 ? nodeScopedModels : models
-  const hasLocalNodeTargets = hasRuntimeCatalog
-    ? runtimeTargets.some(rt => !resolveTargetMeshPeer(rt, meshCatalog))
-    : models.some(m => !resolveModelMeshPeer(m, meshCatalog))
   const defaultTarget = hasRuntimeCatalog ? pickDefaultTarget(effectiveTargets) : undefined
   const runtimes = hasRuntimeCatalog
     ? [...new Map(effectiveTargets.map(rt => [rt.runtimeId, rt.runtimeLabel])).entries()].map(([id, label]) => ({
@@ -299,47 +279,6 @@ export function CreateComposer({
     closeMenu(true)
   }
 
-  const selectLocalNode = () => {
-    if (activeNodeId === 'local') return
-    if (hasRuntimeCatalog) {
-      const nextTarget = pickDefaultTarget(runtimeTargets.filter(rt => !resolveTargetMeshPeer(rt, meshCatalog)))
-      if (nextTarget) {
-        if (isLocalRuntimeTarget(nextTarget)) lastRemoteSelectionRef.current = undefined
-        setChosen(modelSelectionKey(nextTarget.model))
-        setProviderFilter(nextTarget.model.ref.providerId)
-        setChoices({ ...defaults, effort: resolveNextEffort(nextTarget.model, false) })
-      }
-      return
-    }
-    const nextModel = models.find(m => !resolveModelMeshPeer(m, meshCatalog))
-    if (nextModel) {
-      setChosen(modelSelectionKey(nextModel))
-      setProviderFilter(nextModel.ref.providerId)
-      setChoices({ ...defaults, effort: resolveNextEffort(nextModel, false) })
-    }
-  }
-
-  const selectMeshPeerNode = (peer: MeshPeerDescriptor) => {
-    if (!peer.available || activeNodeId === peer.nodeId) return
-    lastRemoteSelectionRef.current = undefined
-    if (hasRuntimeCatalog) {
-      const peerTargets = runtimeTargets.filter(rt => resolveTargetMeshPeer(rt, meshCatalog)?.nodeId === peer.nodeId)
-      const nextTarget = pickDefaultTarget(peerTargets)
-      if (nextTarget) {
-        setChosen(modelSelectionKey(nextTarget.model))
-        setProviderFilter(nextTarget.model.ref.providerId)
-        setChoices({ ...defaults, effort: resolveNextEffort(nextTarget.model, false) })
-      }
-      return
-    }
-    const nextModel = models.find(m => resolveModelMeshPeer(m, meshCatalog)?.nodeId === peer.nodeId)
-    if (nextModel) {
-      setChosen(modelSelectionKey(nextModel))
-      setProviderFilter(nextModel.ref.providerId)
-      setChoices({ ...defaults, effort: resolveNextEffort(nextModel, false) })
-    }
-  }
-
   const resolveNextEffort = (nextModel: CordisXModelDescriptor, preserveCurrent: boolean): string => {
     const allowed = creationEfforts(nextModel)
     if (allowed.length === 0) return ''
@@ -353,100 +292,35 @@ export function CreateComposer({
     return preserveCompatibleEffort(nextModel, choices.effort || undefined) ?? ''
   }
 
-  const disconnectedRemoteCwd = !matchedTarget && lastRemoteSelectionRef.current?.selectionKey === chosen
-    ? lastRemoteSelectionRef.current.cwd
-    : undefined
-  const workspace = resolveCreateWorkspace({
-    localCwd: cwd,
-    target: matchedTarget,
+  const wsCtrl = useCreateWorkspaceController({
+    t,
+    openMenu,
+    setOpenMenu,
+    closeMenu,
     hasRuntimeCatalog,
-    disconnectedRemoteCwd,
+    runtimeTargets,
+    models,
+    sessions,
+    meshCatalog,
+    activeMeshPeer,
+    activeNodeId,
+    matchedTarget,
+    selectedModel,
+    chosen,
+    setChosen,
+    setProviderFilter,
+    setChoices,
+    resolveNextEffort,
+    cwd,
+    setCwd,
+    meshCwdByNode,
+    onMeshCwdChange,
+    lastRemoteSelectionRef,
   })
-  const localTargets = hasRuntimeCatalog
-    ? runtimeTargets.filter(target => isLocalRuntimeTarget(target) && !isCloudRuntimeTarget(target))
-    : []
-  const canUseLocalWorkspace = !hasRuntimeCatalog || localTargets.length > 0
-  const cloudOptions = collectCloudWorkspaces(runtimeTargets)
-  const pairedSshOptions = collectPairedSshWorkspaces(runtimeTargets)
-  const discoveredLocalDirs = collectLocalWorkspaces(sessions, runtimeTargets)
-  const localDirectoryOptions = isAbsoluteCwd(cwd) && !discoveredLocalDirs.includes(cwd.trim())
-    ? [cwd.trim(), ...discoveredLocalDirs]
-    : discoveredLocalDirs
+  const { workspace, isCloudSelected } = wsCtrl
 
-  const isCloudSelected = Boolean(matchedTarget && isCloudRuntimeTarget(matchedTarget))
-
-  if (workspace.kind === 'local' && matchedTarget && !isCloudSelected) {
-    lastLocalTargetKeyRef.current = modelSelectionKey(matchedTarget.model)
-    lastRemoteSelectionRef.current = undefined
-  } else if (workspace.kind === 'ssh' && matchedTarget) {
-    lastRemoteSelectionRef.current = {
-      selectionKey: modelSelectionKey(matchedTarget.model),
-      cwd: workspace.cwd,
-    }
-  }
-
-  const applyTargetSelection = (nextTarget: RuntimeTarget) => {
-    setChosen(modelSelectionKey(nextTarget.model))
-    setProviderFilter(nextTarget.model.ref.providerId)
-    setChoices({ ...defaults, effort: resolveNextEffort(nextTarget.model, true) })
-  }
-
-  const switchToLocalTargetIfNeeded = () => {
-    if (!hasRuntimeCatalog || (workspace.kind === 'local' && !isCloudSelected)) return
-    const nextLocal = pickTargetForLocalWorkspace(localTargets, lastLocalTargetKeyRef.current, {
-      serviceId: matchedTarget?.serviceId,
-      modelId: selectedModel?.ref.modelId,
-    })
-    if (nextLocal) applyTargetSelection(nextLocal)
-  }
-
-  const clearWorkspace = () => {
-    lastRemoteSelectionRef.current = undefined
-    setCwd('')
-    setCustomPathDraft('')
-    switchToLocalTargetIfNeeded()
-    closeMenu(true)
-  }
-
-  const selectLocalDirectory = (nextPath: string) => {
-    const trimmed = nextPath.trim()
-    if (!isAbsoluteCwd(trimmed)) return
-    lastRemoteSelectionRef.current = undefined
-    setCwd(trimmed)
-    switchToLocalTargetIfNeeded()
-    setCustomPathDraft('')
-    closeMenu(true)
-  }
-
-  const selectCloudOption = (option: CloudWorkspaceOption) => {
-    lastRemoteSelectionRef.current = undefined
-    const nextCloud = pickTargetForCloudWorkspace(runtimeTargets, option, {
-      serviceId: matchedTarget?.serviceId,
-      modelId: selectedModel?.ref.modelId,
-    })
-    if (nextCloud) applyTargetSelection(nextCloud)
-    closeMenu(true)
-  }
-
-  const selectPairedSshOption = (option: PairedSshWorkspaceOption) => {
-    const nextRemote = pickTargetForPairedSshWorkspace(runtimeTargets, option, {
-      serviceId: matchedTarget?.serviceId,
-      modelId: selectedModel?.ref.modelId,
-    })
-    if (nextRemote) applyTargetSelection(nextRemote)
-    closeMenu(true)
-  }
-
-  const openWorkspacePicker = () => {
-    if (openMenu === 'workspace') {
-      closeMenu(true)
-      return
-    }
-    setCustomPathDraft(workspace.kind === 'local' ? cwd : '')
-    setOpenMenu('workspace')
-  }
-
-  const isNoWorkspace = !isCloudSelected && workspace.kind === 'local' && !workspace.cwd
+  const isNoWorkspace = !isCloudSelected
+    && ((workspace.kind === 'local' && !workspace.cwd) || (workspace.kind === 'mesh' && !workspace.cwd))
   const cwdValid = workspace.valid || isNoWorkspace || isCloudSelected
   const runtimeMatched = !hasRuntimeCatalog || !!matchedTarget
   const showNote = noteOpen || !!draft.note
@@ -705,7 +579,7 @@ export function CreateComposer({
                           t={t}
                           hasWorkspace={workspaceMentions.hasWorkspace}
                           disabled={busy}
-                          disabledReason={isCloudSelected || workspace.kind === 'ssh'
+                          disabledReason={isCloudSelected || workspace.kind === 'ssh' || workspace.kind === 'mesh'
                             ? t('mentions.remote.unavailable')
                             : t('mentions.no.workspace')}
                           onSelect={() => {
@@ -752,21 +626,6 @@ export function CreateComposer({
                     }
                   />
                 </div>
-
-                {meshCatalog.hasMeshPeers && (
-                  <MeshCreateNodePicker
-                    t={t}
-                    catalog={meshCatalog}
-                    activeNodeId={activeNodeId}
-                    hasLocalTargets={hasLocalNodeTargets}
-                    open={openMenu === 'node'}
-                    onOpenChange={next => setOpenMenu(next ? 'node' : null)}
-                    onSelectLocal={selectLocalNode}
-                    onSelectPeer={selectMeshPeerNode}
-                    triggerRef={nodeBtnRef}
-                    busy={busy}
-                  />
-                )}
 
                 <CreateTargetMenus
                   t={t}
@@ -856,20 +715,31 @@ export function CreateComposer({
                       cwd={cwd}
                       workspace={workspace}
                       matchedTarget={matchedTarget}
-                      canUseLocalWorkspace={canUseLocalWorkspace}
-                      cloudOptions={cloudOptions}
-                      localDirectoryOptions={localDirectoryOptions}
-                      pairedSshOptions={pairedSshOptions}
-                      customPathDraft={customPathDraft}
-                      onCustomPathDraftChange={setCustomPathDraft}
+                      canUseLocalWorkspace={wsCtrl.canUseLocalWorkspace}
+                      cloudOptions={wsCtrl.cloudOptions}
+                      localDirectoryOptions={wsCtrl.localDirectoryOptions}
+                      pairedSshOptions={wsCtrl.pairedSshOptions}
+                      meshPeers={meshCatalog.peers}
+                      activeMeshPeer={activeMeshPeer}
+                      meshWorkspacesByNode={wsCtrl.meshWorkspacesByNode}
+                      gitMetaByKey={wsCtrl.gitMetaByKey}
+                      inlineNotice={wsCtrl.pickerInlineNotice}
+                      onDismissInlineNotice={() => wsCtrl.setPickerInlineNotice('')}
+                      customPathDraft={wsCtrl.customPathDraft}
+                      onCustomPathDraftChange={wsCtrl.setCustomPathDraft}
                       workspaceBtnRef={workspaceBtnRef}
                       customPathInputRef={customPathInputRef}
-                      onOpenWorkspacePicker={openWorkspacePicker}
-                      onClose={closeMenu}
-                      onClearWorkspace={clearWorkspace}
-                      onSelectCloudOption={selectCloudOption}
-                      onSelectLocalDirectory={selectLocalDirectory}
-                      onSelectPairedSshOption={selectPairedSshOption}
+                      onOpenWorkspacePicker={wsCtrl.openWorkspacePicker}
+                      onClose={restore => {
+                        wsCtrl.setPickerInlineNotice('')
+                        closeMenu(restore)
+                      }}
+                      onClearWorkspace={wsCtrl.clearWorkspace}
+                      onSelectCloudOption={wsCtrl.selectCloudOption}
+                      onSelectLocalDirectory={wsCtrl.selectLocalDirectory}
+                      onSelectPairedSshOption={wsCtrl.selectPairedSshOption}
+                      onSelectMeshWorkspace={wsCtrl.selectMeshWorkspace}
+                      onSwitchRemoteToLocal={group => void wsCtrl.handleSwitchRemoteToLocal(group)}
                     />
                     {hasMcp && (
                       <details className='cx-disclosure cx-mcp-disclosure'>
@@ -910,14 +780,21 @@ export function CreateComposer({
                     t,
                     explicitKind: isCloudSelected
                       ? 'cloud'
+                      : workspace.kind === 'mesh'
+                      ? (workspace.cwd ? 'remote' : 'none')
                       : workspace.kind === 'ssh' || workspace.kind === 'disconnected-remote'
                           || workspace.kind === 'invalid-remote'
                       ? 'remote'
                       : cwd.trim()
                       ? 'local'
                       : 'none',
-                    explicitPath: cwd.trim() || undefined,
-                    explicitDisconnected: workspace.kind === 'disconnected-remote',
+                    explicitPath: workspace.kind === 'mesh'
+                      ? (workspace.cwd || undefined)
+                      : workspace.kind === 'ssh' || workspace.kind === 'disconnected-remote'
+                      ? workspace.cwd
+                      : (cwd.trim() || undefined),
+                    explicitHost: workspace.kind === 'mesh' ? activeMeshPeer?.displayName : undefined,
+                    explicitDisconnected: workspace.kind === 'disconnected-remote' || isSelectedMeshPeerOffline,
                   }),
               },
               {
@@ -967,6 +844,13 @@ export function CreateComposer({
           </p>
         )}
       </div>
+      <WorkspaceCloneDialog
+        t={t}
+        request={wsCtrl.pendingCloneRequest}
+        defaultCloneDir={wsCtrl.effectiveDefaultCloneDir}
+        onClose={() => wsCtrl.setPendingCloneRequest(null)}
+        onCloned={wsCtrl.handleClonedToLocal}
+      />
     </div>
   )
 }

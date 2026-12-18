@@ -345,6 +345,7 @@ test('ConversationsSettingsPage delegates all 6 standard fields to Host declarat
           'listCollapsed',
           'showSessionTimeline',
           'showRightDockHideButton',
+          'defaultCloneDir',
         ],
       )
       assert.deepEqual(
@@ -352,6 +353,7 @@ test('ConversationsSettingsPage delegates all 6 standard fields to Host declarat
         [
           'dock-defaults',
           'dock-defaults',
+          'conversation-layout',
           'conversation-layout',
           'conversation-layout',
           'conversation-layout',
@@ -372,6 +374,8 @@ test('ConversationsSettingsPage delegates all 6 standard fields to Host declarat
       assert.equal(byKey.get('listCollapsed')?.disabled, true)
       assert.equal(byKey.get('showSessionTimeline')?.disabled, undefined)
       assert.equal(byKey.get('showRightDockHideButton')?.disabled, undefined)
+      assert.equal(byKey.get('defaultCloneDir')?.disabled, undefined)
+      assert.equal(byKey.get('defaultCloneDir')?.type, 'string')
       assert.equal(byKey.get('groupMode')?.options?.length, 5)
       assert.equal(byKey.get('groupMode')?.options?.[0]?.label, expectedGroupLabel)
       assert.equal(props.value.defaultTopCollapsed, true)
@@ -379,6 +383,7 @@ test('ConversationsSettingsPage delegates all 6 standard fields to Host declarat
       assert.equal(props.value.groupMode, 'custom')
       assert.equal(props.value.showSessionTimeline, true)
       assert.equal(props.value.showRightDockHideButton, true)
+      assert.equal(props.value.defaultCloneDir, '~/Projects')
 
       // Verify ready org state enables the 3 org fields cleanly.
       const readyFields = buildConversationsSettingsFields(t, false)
@@ -408,6 +413,7 @@ test('ConversationsSettingsPage delegates all 6 standard fields to Host declarat
           listCollapsed: true,
           showSessionTimeline: false,
           showRightDockHideButton: true,
+          defaultCloneDir: '~/Projects',
         },
       )
     }
@@ -421,6 +427,7 @@ test('ConversationsSettingsPage delegates all 6 standard fields to Host declarat
         defaultBottomCollapsed: true,
         showSessionTimeline: false,
         showRightDockHideButton: false,
+        defaultCloneDir: '~/Workspaces',
       },
       valid: true,
       issues: [],
@@ -430,6 +437,7 @@ test('ConversationsSettingsPage delegates all 6 standard fields to Host declarat
     assert.equal(persistedLayout.defaultBottomCollapsed, true)
     assert.equal(readConversationsUiPreferences(storage).showSessionTimeline, false)
     assert.equal(readConversationsUiPreferences(storage).showRightDockHideButton, false)
+    assert.equal(readConversationsUiPreferences(storage).defaultCloneDir, '~/Workspaces')
   } finally {
     if (prevStorage === undefined) {
       delete globalThis.localStorage
