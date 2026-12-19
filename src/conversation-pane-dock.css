@@ -147,7 +147,7 @@
   flex-direction: column;
   flex: 0 0 var(--cx-right-dock-width, 440px);
   width: var(--cx-right-dock-width, 440px);
-  max-width: calc(100% - 360px);
+  max-width: calc(100% - 300px);
   min-width: 300px;
   min-height: 0;
   overflow: hidden;

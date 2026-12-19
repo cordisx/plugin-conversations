@@ -30,6 +30,8 @@ import { RightDockToggleIcon, useConversationDockRuntime } from './conversation-
 import {
   clampRightDockWidth,
   RIGHT_DOCK_DEFAULT_WIDTH_PX,
+  RIGHT_DOCK_MIN_CHAT_WIDTH_PX,
+  RIGHT_DOCK_MIN_WIDTH_PX,
   RIGHT_DOCK_MOBILE_BREAKPOINT_PX,
   RIGHT_DOCK_NARROW_BREAKPOINT_PX,
 } from './conversation-pane-state.js'
@@ -232,7 +234,8 @@ export function ConversationPaneDock({
   const effectiveFullscreen = Boolean(fullscreen) && !isMobileOverlay
   const effectiveSlideOver = !isMobileOverlay && !effectiveFullscreen && (
     (typeof viewportWidthPx === 'number' && viewportWidthPx < RIGHT_DOCK_NARROW_BREAKPOINT_PX)
-    || (typeof containerWidthPx === 'number' && containerWidthPx > 0 && containerWidthPx < 700)
+    || (typeof containerWidthPx === 'number' && containerWidthPx > 0
+      && containerWidthPx < RIGHT_DOCK_MIN_WIDTH_PX + RIGHT_DOCK_MIN_CHAT_WIDTH_PX)
   )
 
   const clampedWidthPx = useMemo(

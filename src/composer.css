@@ -5,15 +5,15 @@
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  padding: 24px 22px 20px;
+  padding: 24px clamp(12px, 4%, 22px) 13px;
 }
 .cx-create-stage[data-docked="true"] {
   flex: 0 0 auto;
   overflow: visible;
-  padding: 0.5rem 22px 1.1rem;
+  padding: 0.5rem clamp(12px, 4%, 22px) 13px;
 }
 .cx-create-pane[data-embedded-right-dock="true"] .cx-create-stage {
-  padding-bottom: 1.1rem;
+  padding-bottom: 13px;
 }
 .cx-create-composer-frame {
   display: flex;
@@ -27,7 +27,7 @@
 .cx-composer-dock {
   flex-shrink: 0;
   overflow: visible;
-  padding: 0.65rem 22px 1.1rem;
+  padding: 0.65rem clamp(12px, 4%, 22px) 13px;
 }
 .cx-composer-inner {
   display: flex;
@@ -40,8 +40,9 @@
 }
 .cx-composer-stack {
   --cx-composer-radius: 16px;
-  --cx-composer-pad-inline-start: 14px;
-  --cx-composer-pad-inline-end: 12px;
+  --cx-composer-pad-inline-start: 8px;
+  --cx-composer-pad-inline-end: 8px;
+  --cx-composer-subcard-pad-block: 8px;
   --cx-composer-control-size: 28px;
   --cx-composer-subcard-icon-size: 14px;
   --cx-composer-subcard-trigger-pad-start: calc(
@@ -64,8 +65,8 @@
   flex-direction: column;
   gap: 6px;
   width: 100%;
-  padding: 12px var(--cx-composer-pad-inline-end, 12px) 8px
-    var(--cx-composer-pad-inline-start, 14px);
+  padding: 12px var(--cx-composer-pad-inline-end, 8px) 8px
+    var(--cx-composer-pad-inline-start, 8px);
   border: 1px solid
     var(--cx-border, color-mix(in srgb, currentColor 14%, transparent));
   border-radius: var(--cx-composer-radius, 16px);
@@ -93,7 +94,7 @@
   width: 100%;
   min-height: 2.25rem;
   max-height: 12rem;
-  padding: 2px 0;
+  padding: 2px 6px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -572,9 +573,11 @@
   gap: 8px;
   width: 100%;
   margin: calc(var(--cx-composer-radius, 16px) * -1) 0 0;
-  padding: calc(var(--cx-composer-radius, 16px) + 5px)
-    var(--cx-composer-pad-inline-end, 12px) 5px
-    var(--cx-composer-pad-inline-start, 14px);
+  padding: calc(
+    var(--cx-composer-radius, 16px) + var(--cx-composer-subcard-pad-block, 8px)
+  ) var(--cx-composer-pad-inline-end, 8px)
+    var(--cx-composer-subcard-pad-block, 8px)
+    var(--cx-composer-pad-inline-start, 8px);
   border: 1px solid
     color-mix(in srgb, var(--cx-border, currentColor) 85%, transparent);
   border-top: 0;

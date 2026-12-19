@@ -336,7 +336,7 @@ test('Headless Chrome 2x E2E: inherited side chat + live composer, 12+ tabs over
     await new Promise(resolve => setTimeout(resolve, 100))
     assert.equal(await evalJson(`window.__UX_DEMO__.getState().dockWidth`), 440)
 
-    // 6. Responsive clamping: at 1024px desktop width left ChatPane stays >= 360px even if dock width requested is 780px
+    // 6. Responsive clamping: at 1024px desktop width left ChatPane can narrow down to 300px without composer overflow
     await evalJson(`window.__UX_DEMO__.setDockWidthRaw(780)`)
     await cdp('Emulation.setDeviceMetricsOverride', {
       width: 1024,
@@ -345,11 +345,21 @@ test('Headless Chrome 2x E2E: inherited side chat + live composer, 12+ tabs over
       mobile: false,
     })
     await new Promise(resolve => setTimeout(resolve, 200))
-    const desktopClamp = await evalJson(`({
-      primaryWidth: Math.round(document.querySelector('.cx-chat-split-primary').getBoundingClientRect().width),
-      slideOver: document.querySelector('.cx-right-dock')?.getAttribute('data-slide-over') || '',
-    })`)
-    assert.ok(desktopClamp.primaryWidth >= 355, `Expected left ChatPane >= 360px, got ${desktopClamp.primaryWidth}`)
+    const desktopClamp = await evalJson(`(() => {
+      const primary = document.querySelector('.cx-chat-split-primary')
+      const primaryRect = primary.getBoundingClientRect()
+      const composerRect = primary.querySelector('.cx-composer-box')?.getBoundingClientRect()
+      return {
+        primaryWidth: Math.round(primaryRect.width),
+        composerOverflows: Boolean(composerRect && composerRect.right > primaryRect.right + 0.5),
+        slideOver: document.querySelector('.cx-right-dock')?.getAttribute('data-slide-over') || '',
+      }
+    })()`)
+    assert.ok(
+      desktopClamp.primaryWidth >= 295 && desktopClamp.primaryWidth <= 305,
+      `Expected left ChatPane clamped around 300px, got ${desktopClamp.primaryWidth}`,
+    )
+    assert.equal(desktopClamp.composerOverflows, false, 'Composer must not overflow at 300px split width')
     assert.equal(desktopClamp.slideOver, '')
 
     // 7. Narrow viewport (<960px -> 820px) seamlessly enters slide-over panel with backdrop; clicking backdrop closes dock
