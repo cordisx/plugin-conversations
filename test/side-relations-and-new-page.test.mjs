@@ -400,14 +400,18 @@ test('listLaunchTargets contract, group merging, URL normalization, and ultra-cl
   assert.equal(phoneIconHtml.includes('data-icon-name="host:smartphone"'), false, phoneIconHtml)
 })
 
-test('right-dock top bar and New Page align horizontal inset to canonical --cx-column-inset (12px)', async () => {
+test('right-dock top bar, tab pills, and New Page lock leading icon axis to exact 16px from pane left', async () => {
   const [dockCss, newPageCss] = await Promise.all([
     readFile(new URL('../src/conversation-pane-dock.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/conversation-pane-new-page.css', import.meta.url), 'utf8'),
   ])
-  assert.match(dockCss, /\.cx-right-dock-bar\s*\{[^}]*padding:\s*0 var\(--cx-column-inset, 12px\);/u)
-  assert.match(newPageCss, /\.cx-right-dock-new-sticky\s*\{[^}]*padding:\s*14px var\(--cx-column-inset, 12px\) 10px;/u)
-  assert.match(newPageCss, /\.cx-right-dock-new-scroll\s*\{[^}]*padding:\s*6px var\(--cx-column-inset, 12px\) 24px;/u)
+  assert.match(dockCss, /\.cx-right-dock-bar\s*\{[^}]*padding:\s*0 8px;/u)
+  assert.match(dockCss, /\.cx-right-dock-bar-placeholder\s*\{[^}]*padding-inline:\s*8px 4px;/u)
+  assert.match(dockCss, /\.cx-right-dock-tab\s*\{[^}]*padding:\s*0 6px 0 7px;/u)
+  assert.match(dockCss, /\.cx-right-dock-main-tab\s*\{[^}]*padding-inline:\s*7px 10px;/u)
+  assert.match(newPageCss, /\.cx-right-dock-new-sticky\s*\{[^}]*padding:\s*14px 8px 10px;/u)
+  assert.match(newPageCss, /\.cx-right-dock-new-scroll\s*\{[^}]*padding:\s*6px 8px 24px;/u)
+  assert.match(newPageCss, /\.cx-right-dock-new-sticky\s+\.cx-right-dock-new-search\s*\{[^}]*padding:\s*0 12px 0 7px;/u)
 })
 
 test('New Page 2-level Plugin -> Device tree, direct navigatePath setup cards, manage-devices quick-link, and two-level search', () => {

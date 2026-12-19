@@ -236,7 +236,8 @@
   min-height: var(--cx-header-height, 53px);
   flex: 0 0 var(--cx-header-height, 53px);
   box-sizing: border-box;
-  padding: 0 var(--cx-column-inset, 12px);
+  /* Lock leading icon axis to 16px from pane left: 8px bar + 1px tab border + 7px tab padding (or 8px + 8px icon-btn inset). */
+  padding: 0 8px;
   border-bottom: 1px solid color-mix(in srgb, currentColor 8%, transparent);
   min-width: 0;
 }
@@ -261,7 +262,7 @@
   font-weight: 600;
   color: var(--cx-muted, inherit);
   opacity: 0.78;
-  padding-inline: 4px;
+  padding-inline: 8px 4px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -274,7 +275,7 @@
   height: var(--cx-header-control-size, 32px);
   min-width: 112px;
   max-width: 196px;
-  padding: 0 6px 0 10px;
+  padding: 0 6px 0 7px;
   border: 1px solid color-mix(in srgb, currentColor 9%, transparent);
   border-radius: var(--cx-right-dock-radius);
   background: color-mix(in srgb, currentColor 3.5%, transparent);
@@ -435,7 +436,7 @@ svg.cx-right-dock-provider-icon {
 }
 
 .cx-right-dock-main-tab {
-  padding-inline: 10px;
+  padding-inline: 7px 10px;
 }
 
 .cx-right-dock-controls .cx-right-dock-icon-btn + .cx-right-dock-icon-btn {

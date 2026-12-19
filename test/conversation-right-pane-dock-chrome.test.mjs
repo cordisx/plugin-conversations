@@ -149,6 +149,23 @@ test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split
     })()`)
     await new Promise(resolve => setTimeout(resolve, 150))
 
+    // Verify empty-dock placeholder title ("多窗口工作区") text starts on exact 16px left axis
+    const emptyAxis = await evalJson(`(() => {
+      const dockInner = document.querySelector('.cx-right-dock-inner')
+      const placeholder = document.querySelector('.cx-right-dock-bar-placeholder')
+      const dockInnerRect = dockInner.getBoundingClientRect()
+      const range = document.createRange()
+      range.selectNodeContents(placeholder)
+      const textRect = range.getBoundingClientRect()
+      return {
+        placeholderTextOffset: textRect.left - dockInnerRect.left,
+      }
+    })()`)
+    assert.ok(
+      Math.abs(emptyAxis.placeholderTextOffset - 16) <= 0.5,
+      `Expected empty dock placeholder text at 16px from dock inner left, got ${emptyAxis.placeholderTextOffset}px`,
+    )
+
     // 2. Open built-in Side Conversation browse picker from empty launcher & pick a thread
     await evalJson(`(() => {
       const item = document.querySelector('[data-quick-launch="side-conversation-browse"]')
@@ -167,18 +184,26 @@ test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split
     await new Promise(resolve => setTimeout(resolve, 250))
 
     // Verify header hairline alignment between ChatHeader and Right Dock Tab Bar (both 53px)
+    // and exact 16px left icon axis on first tab leading icon
     const alignment = await evalJson(`(() => {
       const leftHeader = document.querySelector('.cx-pane-header').getBoundingClientRect()
       const rightBar = document.querySelector('.cx-right-dock-bar').getBoundingClientRect()
+      const dockInner = document.querySelector('.cx-right-dock-inner').getBoundingClientRect()
+      const firstTabIcon = document.querySelector('.cx-right-dock-tab .cx-right-dock-tab-icon').getBoundingClientRect()
       return {
         leftHeight: Math.round(leftHeader.height),
         rightHeight: Math.round(rightBar.height),
         bottomDelta: Math.abs(leftHeader.bottom - rightBar.bottom),
+        firstTabIconOffset: firstTabIcon.left - dockInner.left,
       }
     })()`)
     assert.equal(alignment.leftHeight, 53)
     assert.equal(alignment.rightHeight, 53)
     assert.ok(alignment.bottomDelta <= 1, `Header hairline mismatch: ${alignment.bottomDelta}`)
+    assert.ok(
+      Math.abs(alignment.firstTabIconOffset - 16) <= 0.5,
+      `Expected first single-icon tab icon at 16px from dock inner left, got ${alignment.firstTabIconOffset}px`,
+    )
 
     // 3. Click [+] -> enters in-pane New Page with active [+] state (zero popover menu) and capture screenshot
     await evalJson(`document.querySelector('[data-right-dock-action="add"]').click()`)

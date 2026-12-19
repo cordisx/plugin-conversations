@@ -461,7 +461,13 @@ test('Headless Chrome 2x E2E: composite tab iconStack (4-layer + 3-layer incogni
       const mdnLayers = Array.from(mdnTab.querySelectorAll('.cx-right-dock-icon-layer')).map(el => el.dataset.iconLayerKind)
       const mdnBrand = mdnTab.querySelector('[data-icon-layer-kind="browser"]')?.dataset.iconBrand || ''
       const ffBrand = ffTab.querySelector('[data-icon-layer-kind="browser"]')?.dataset.iconBrand || ''
+      const dockInnerRect = document.querySelector('.cx-right-dock-inner').getBoundingClientRect()
+      const ghFirstLayerRect = ghTab.querySelector('.cx-right-dock-icon-layer').getBoundingClientRect()
+      const ghFirstImgRect = ghTab.querySelector('.cx-right-dock-icon-layer-img').getBoundingClientRect()
       return {
+        dockInnerLeft: dockInnerRect.left,
+        ghFirstLayerOffset: ghFirstLayerRect.left - dockInnerRect.left,
+        ghFirstImgOffset: ghFirstImgRect.left - dockInnerRect.left,
         ghTabWidth: Math.round(ghTab.getBoundingClientRect().width),
         mdnTabLeft: Math.round(mdnTab.getBoundingClientRect().left),
         ghSlotWidth: Math.round(ghSlot.getBoundingClientRect().width),
@@ -478,6 +484,15 @@ test('Headless Chrome 2x E2E: composite tab iconStack (4-layer + 3-layer incogni
         sideHasFallbackIcon: Boolean(sideTab.querySelector('.cx-right-dock-tab-icon')),
       }
     })()`)
+
+    assert.ok(
+      Math.abs(collapsed.ghFirstLayerOffset - 16) <= 0.5,
+      `Expected stacked first tab leading icon layer at 16px from dock inner left, got ${collapsed.ghFirstLayerOffset}px`,
+    )
+    assert.ok(
+      Math.abs(collapsed.ghFirstImgOffset - 16) <= 0.5,
+      `Expected stacked first tab favicon <img> at 16px from dock inner left, got ${collapsed.ghFirstImgOffset}px`,
+    )
 
     assert.deepEqual(
       collapsed.ghLayers.map(l => l.kind),

@@ -809,10 +809,7 @@ test('Headless Chrome 2x E2E: unified side-by-side real ChatPane, open-in-right-
     const newPage = await evalJson(`(() => {
       const page = document.querySelector('[data-right-dock-new-page="true"]')
       const text = page?.textContent || ''
-      const tabRect = document.querySelector('.cx-right-dock-tab')?.getBoundingClientRect()
-      const searchRect = page.querySelector('[data-right-dock-new-search="true"]')?.getBoundingClientRect()
-      const groupRect = page.querySelector('.cx-right-dock-target-group-head')?.getBoundingClientRect()
-      const cardRect = page.querySelector('.cx-right-dock-target-card')?.getBoundingClientRect()
+      const dockInnerLeft = document.querySelector('.cx-right-dock-inner')?.getBoundingClientRect().left ?? -1
       const groups = Array.from(page.querySelectorAll('.cx-right-dock-target-group')).map(g => ({
         id: g.dataset.targetGroupId,
         count: g.querySelector('.cx-right-dock-target-group-count')?.textContent?.trim() ?? null,
@@ -821,6 +818,8 @@ test('Headless Chrome 2x E2E: unified side-by-side real ChatPane, open-in-right-
         actionKinds: Array.from(g.querySelectorAll('.cx-right-dock-group-action')).map(a => a.dataset.groupActionKind),
       }))
       const liveThumbRect = page.querySelector('[data-launch-target-id="gh-pr-115"] .cx-right-dock-target-thumb')?.getBoundingClientRect()
+      const lefts = ['.cx-right-dock-tab', '[data-right-dock-new-search="true"]', '.cx-right-dock-target-group-head', '.cx-right-dock-target-card'].map(s => (document.querySelector(s)?.getBoundingClientRect().left ?? -1) - dockInnerLeft)
+      const iconOffsets = ['.cx-right-dock-tab .cx-right-dock-tab-icon', '[data-right-dock-new-search="true"] .cxh-search-icon'].map(s => (document.querySelector(s)?.getBoundingClientRect().left ?? -1) - dockInnerLeft)
       return {
         pillCount: page.querySelectorAll('.cx-right-dock-quick-pill').length,
         groups,
@@ -828,19 +827,16 @@ test('Headless Chrome 2x E2E: unified side-by-side real ChatPane, open-in-right-
         thumbWidth: Math.round(liveThumbRect?.width ?? 0),
         thumbHeight: Math.round(liveThumbRect?.height ?? 0),
         avatarCount: page.querySelectorAll('.cx-right-dock-target-avatar').length,
-        tabLeft: tabRect?.left ?? -1,
-        searchLeft: searchRect?.left ?? -1,
-        groupLeft: groupRect?.left ?? -1,
-        cardLeft: cardRect?.left ?? -1,
+        lefts,
+        iconOffsets,
         insets: ['.cx-pane-header', '.cx-right-dock-bar', '.cx-right-dock-new-sticky', '.cx-right-dock-new-scroll'].map(s => getComputedStyle(document.querySelector(s)).paddingLeft),
       }
     })()`)
     assert.equal(newPage.pillCount, 0, 'Must render grouped cards, zero bare quick pill buttons')
     assert.equal(newPage.hasJunkCopy, false)
-    assert.deepEqual(newPage.insets, ['12px', '12px', '12px', '12px'])
-    assert.ok(Math.abs(newPage.tabLeft - newPage.searchLeft) <= 0.5)
-    assert.ok(Math.abs(newPage.searchLeft - newPage.groupLeft) <= 0.5)
-    assert.ok(Math.abs(newPage.searchLeft - newPage.cardLeft) <= 0.5)
+    assert.deepEqual(newPage.insets, ['12px', '8px', '8px', '8px'])
+    assert.ok(newPage.lefts.every(x => Math.abs(x - 8) <= 0.5), JSON.stringify(newPage.lefts))
+    assert.ok(newPage.iconOffsets.every(x => Math.abs(x - 16) <= 0.5), JSON.stringify(newPage.iconOffsets))
     assert.deepEqual(
       newPage.groups.map(g => ({ id: g.id, count: g.count, deviceCount: g.deviceCount, cards: g.cards })),
       [
