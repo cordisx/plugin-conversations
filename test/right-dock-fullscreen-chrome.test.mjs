@@ -628,7 +628,9 @@ test('Headless Chrome 2x E2E: right dock hides duplicate toggle, unifies PanelRi
     const fsWithSidebarOpen = await evalJson(`(() => {
       const splitBody = document.querySelector('.cx-chat-split-body')
       const dock = document.querySelector('.cx-right-dock')
+      const dockInner = document.querySelector('.cx-right-dock-inner')
       const mainTab = document.querySelector('[data-main-conversation-tab="true"]')
+      const mainTabIcon = mainTab.querySelector('.cx-right-dock-tab-icon')
       const firstRightTab = document.querySelector('.cx-right-dock-tab[data-pane-id="pane-gh"]')
       const primary = document.querySelector('.cx-chat-split-primary')
       return {
@@ -636,6 +638,7 @@ test('Headless Chrome 2x E2E: right dock hides duplicate toggle, unifies PanelRi
         splitWidth: Math.round(splitBody.getBoundingClientRect().width),
         dockWidth: Math.round(dock.getBoundingClientRect().width),
         hasDuplicateSidebarBtn: Boolean(document.querySelector('[data-right-dock-action="toggle-sidebar"]')),
+        mainTabIconOffset: mainTabIcon.getBoundingClientRect().left - dockInner.getBoundingClientRect().left,
         mainTabRight: Math.round(mainTab.getBoundingClientRect().right),
         mainTabText: mainTab.textContent.trim(),
         mainTabHasClose: Boolean(mainTab.querySelector('[data-tab-action="close"]')),
@@ -650,6 +653,10 @@ test('Headless Chrome 2x E2E: right dock hides duplicate toggle, unifies PanelRi
       fsWithSidebarOpen.hasDuplicateSidebarBtn,
       false,
       'Must not render duplicate sidebar toggle in tab bar while left sidebar header is visible',
+    )
+    assert.ok(
+      Math.abs(fsWithSidebarOpen.mainTabIconOffset - 16) <= 0.5,
+      `Expected fullscreen main tab icon at 16px from dock inner left, got ${fsWithSidebarOpen.mainTabIconOffset}px`,
     )
     assert.ok(fsWithSidebarOpen.mainTabRight <= fsWithSidebarOpen.firstRightTabLeft)
     assert.equal(fsWithSidebarOpen.mainTabText, '设计右侧全屏标签页工作区')
@@ -680,6 +687,7 @@ test('Headless Chrome 2x E2E: right dock hides duplicate toggle, unifies PanelRi
       }
       return {
         barWidth: Math.round(barRect.width),
+        sidebarSvgOffset: sidebarBtn.querySelector('svg').getBoundingClientRect().left - document.querySelector('.cx-right-dock-inner').getBoundingClientRect().left,
         sidebarBtnRight: Math.round(sidebarBtn.getBoundingClientRect().right),
         sidebarBtnSize: [
           Math.round(sidebarBtn.getBoundingClientRect().width),
@@ -705,6 +713,10 @@ test('Headless Chrome 2x E2E: right dock hides duplicate toggle, unifies PanelRi
     assert.equal(fsMetrics.expandedAttr, 'false')
     assert.deepEqual(fsMetrics.sidebarBtnSize, [32, 32])
     assert.deepEqual(fsMetrics.sidebarSvgSize, [16, 16])
+    assert.ok(
+      Math.abs(fsMetrics.sidebarSvgOffset - 16) <= 0.5,
+      `Expected fullscreen sidebar toggle icon at 16px from dock inner left, got ${fsMetrics.sidebarSvgOffset}px`,
+    )
     assert.ok(fsMetrics.sidebarBtnRight <= fsMetrics.mainTabLeft, 'Sidebar toggle must sit to the left of main tab')
     assert.ok(fsMetrics.maxCenterDelta <= 0.5, `Optical center delta exceeded 0.5px: ${fsMetrics.maxCenterDelta}`)
 
