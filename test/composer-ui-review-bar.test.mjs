@@ -274,7 +274,7 @@ test('ComposerUiReviewBar renders compact attachment pill, opens upward popover,
     // 1. Hidden when empty.
     assert.equal(mounted.render({ t: tZh, binding: makeBinding() }), null)
 
-    // 2. Add two comments -> compact attachment pill with latest thumbnail, count, muted target preview & [×].
+    // 2. Add two comments (both with screenshots) -> slim attachment pill with monochrome CommentIcon, count & [×] only.
     store = addPendingUiReviewComment(store, convKey, {
       id: 'c1',
       paneType: 'browser-cdp',
@@ -306,16 +306,23 @@ test('ComposerUiReviewBar renders compact attachment pill, opens upward popover,
     assert.equal(popoverHost.props['data-placement'], 'top')
     assert.equal(popoverHost.props['data-align'], 'start')
 
-    const pillThumb = findAll(tree, n => n.type === 'img' && n.props?.className === 'cx-ui-review-pill-thumb-img')[0]
-    assert.equal(pillThumb?.props.src, SAMPLE_PNG_2)
+    const pillEl = findAll(tree, n => n.props?.className === 'cx-ui-review-pill')[0]
+    assert.ok(pillEl)
+    const pillIcon = findAll(pillEl, n => n.props?.className === 'cx-ui-review-pill-icon')[0]
+    assert.ok(pillIcon, 'Expected monochrome CommentIcon inside pill even when comments carry screenshots')
+    assert.equal(findAll(pillEl, n => n.type === 'img').length, 0, 'Pill must never render a single crop thumbnail')
+    assert.equal(findAll(pillEl, n => n.props?.className === 'cx-ui-review-pill-preview').length, 0)
     const collapsedText = collectText(tree)
-    assert.match(collapsedText, /2 条界面批注/u)
-    assert.match(collapsedText, /strong#frame-num/u)
+    assert.equal(collapsedText, '2 条界面批注')
+    assert.doesNotMatch(collapsedText, /strong#frame-num/u)
+    assert.doesNotMatch(collapsedText, /顶部标题栏/u)
     assert.equal(findAll(tree, n => n.props?.className === 'cx-ui-review-popover-list').length, 0)
 
     // 3. Click attachment pill -> opens upward Popover with header, hint, clear action, and #1..#2 cards.
     const pillTrigger = findAll(tree, n => n.props?.className === 'cx-ui-review-pill-trigger')[0]
     assert.ok(pillTrigger)
+    assert.equal(pillTrigger.props['aria-label'], '2 条界面批注')
+    assert.equal(pillTrigger.props.title, '2 条界面批注')
     pillTrigger.props.onClick()
     tree = mounted.render({ t: tZh, binding: makeBinding() })
     assert.equal(tree.props['data-open'], 'true')
@@ -438,22 +445,24 @@ test('ComposerUiReviewBar renders clean English copy via IntlMessageFormat and r
   try {
     let tree = mounted.render({ t: tEn, binding: makeBinding('conv-a') })
     const text = collectText(tree)
-    assert.match(text, /1 UI comment/u)
-    assert.match(text, /Header/u)
+    assert.equal(text, '1 UI comment')
+    assert.doesNotMatch(text, /Header/u)
     assert.doesNotMatch(text, /\[\[conversations:/u)
 
-    // Open popover in conv-a -> check English popover header & hint, then switch to conv-b -> resets to closed.
+    // Open popover in conv-a -> check English popover header, target & hint, then switch to conv-b -> resets to closed.
     findAll(tree, n => n.props?.className === 'cx-ui-review-pill-trigger')[0].props.onClick()
     tree = mounted.render({ t: tEn, binding: makeBinding('conv-a') })
     assert.equal(tree.props['data-open'], 'true')
     const openText = collectText(tree)
     assert.match(openText, /Pending comments \(1\)/u)
     assert.match(openText, /Automatically attached on send/u)
+    assert.match(openText, /Header/u)
     assert.match(openText, /Clear/u)
 
     tree = mounted.render({ t: tEn, binding: makeBinding('conv-b') })
     assert.equal(tree.props['data-open'], 'false')
-    assert.match(collectText(tree), /Footer/u)
+    assert.equal(collectText(tree), '1 UI comment')
+    assert.doesNotMatch(collectText(tree), /Footer/u)
   } finally {
     mounted.unmount()
   }
@@ -468,4 +477,8 @@ test('ComposerUiReviewBar CSS owns dark-mode-safe transparent action buttons wit
   assert.match(cssSrc, /\.cx-ui-review-card-action\s*\{[^}]*background:\s*transparent;/su)
   assert.match(cssSrc, /\.cx-ui-review-card-action\s*\{[^}]*color:\s*var\(--cx-muted/su)
   assert.match(cssSrc, /\.cx-ui-review-card-action-danger:hover:not\(:disabled\)\s*\{[^}]*var\(--cx-danger/su)
+  assert.match(cssSrc, /\.cx-ui-review-popover\s*\{[^}]*z-index:\s*2147483605;/su)
+  assert.match(cssSrc, /\.cx-ui-review-popover\[data-side="top"\]\s*\{[^}]*margin-top:\s*-14px;/su)
+  assert.doesNotMatch(cssSrc, /\.cx-ui-review-pill-thumb\b/u)
+  assert.doesNotMatch(cssSrc, /\.cx-ui-review-pill-preview\b/u)
 })

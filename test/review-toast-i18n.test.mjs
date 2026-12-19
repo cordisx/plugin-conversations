@@ -288,8 +288,11 @@ test('CreateComposer renders ComposerUiReviewBar as an inside-composer attachmen
     'Expected ComposerUiReviewBar inside .cx-composer-box directly above the editor',
   )
   assert.match(populatedHtml, /cx-ui-review-pill/u)
+  assert.match(populatedHtml, /cx-ui-review-pill-icon/u)
   assert.match(populatedHtml, /1 条界面批注/u)
-  assert.match(populatedHtml, /发送按钮/u)
+  assert.doesNotMatch(populatedHtml, /cx-ui-review-pill-thumb/u)
+  assert.doesNotMatch(populatedHtml, /cx-ui-review-pill-preview/u)
+  assert.doesNotMatch(populatedHtml, /发送按钮/u)
   assert.doesNotMatch(populatedHtml, /cx-ui-review-popover-list/u, 'Popover must be closed by default')
   // Composer input remains completely clean.
   assert.doesNotMatch(populatedHtml, /review-browser-cdp/u)

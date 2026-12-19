@@ -74,11 +74,6 @@ function buildTargetSummary(item: PendingUiReviewComment): {
   }
 }
 
-function buildPillTargetPreview(item: PendingUiReviewComment | undefined): string {
-  if (!item) return ''
-  return buildTargetSummary(item).primary || collapseText(item.comment)
-}
-
 function formatReviewCountLabel(t: Copy, count: number): string {
   if (count === 1) return t('composer.review.bar.count.one')
   return t('composer.review.bar.count', { count }).replace('{count}', String(count))
@@ -173,9 +168,6 @@ export function ComposerUiReviewBar({
 
   const count = effectiveItems.length
   const countLabel = formatReviewCountLabel(t, count)
-  const latestItem = effectiveItems[count - 1]
-  const latestThumbUrl = isSafeImageDataUrl(latestItem?.screenshotDataUrl) ? latestItem.screenshotDataUrl : undefined
-  const latestTargetPreview = buildPillTargetPreview(latestItem)
 
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen)
@@ -216,25 +208,14 @@ export function ComposerUiReviewBar({
         className='cx-ui-review-pill-trigger'
         aria-expanded={open}
         aria-haspopup='dialog'
-        aria-label={latestTargetPreview ? `${countLabel} · ${latestTargetPreview}` : countLabel}
-        title={latestTargetPreview ? `${countLabel} · ${latestTargetPreview}` : countLabel}
+        aria-label={countLabel}
+        title={countLabel}
         onClick={() => handleOpenChange(!open)}
       >
-        {latestThumbUrl
-          ? (
-            <span className='cx-ui-review-pill-thumb'>
-              <img className='cx-ui-review-pill-thumb-img' src={latestThumbUrl} alt='' />
-            </span>
-          )
-          : <CommentIcon className='cx-ui-review-pill-icon' />}
+        <CommentIcon className='cx-ui-review-pill-icon' />
         <span className='cx-ui-review-pill-count' data-review-count={count}>
           {countLabel}
         </span>
-        {latestTargetPreview && (
-          <span className='cx-ui-review-pill-preview' title={latestTargetPreview}>
-            {latestTargetPreview}
-          </span>
-        )}
       </button>
       {handleClearAll && (
         <button
