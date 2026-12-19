@@ -10,6 +10,14 @@ import type { QuoteChip } from './quote-attachment.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import { type Draft, type DraftAnnotation, type Notebook, type Ref, sameDraft } from './session.js'
 import type { CordisXStagedAttachment } from './staged-attachments.js'
+import {
+  cleanupUnusedUploadedReviewAttachments,
+  hasPendingUiReviewScreenshots,
+  MAX_OUTGOING_REVIEW_TEXT_CHARS,
+  type PendingUiReviewComment,
+  prepareReviewCommentAttachmentsForSend,
+  spliceUiReviewCommentsIntoText,
+} from './ui-review-comments.js'
 import type { ComposerFilesController } from './use-composer-files.js'
 import { restoreComposedUnsentDraft, type useComposerQuotes } from './use-composer-quotes.js'
 import type { useFileReceiptReconciliation } from './use-file-receipt-reconciliation.js'
@@ -32,6 +40,7 @@ export async function dispatchComposedChatSend(input: {
   readonly stagedAttachments?: readonly CordisXStagedAttachment[]
   readonly quotesSnapshot: readonly QuoteChip[]
   readonly annotationsSnapshot: readonly DraftAnnotation[]
+  readonly reviewCommentsSnapshot?: readonly PendingUiReviewComment[]
   readonly fileReferences?: readonly HostFileReferencePayload[]
   readonly models: readonly CordisXModelDescriptor[]
   readonly runtimeTargets: readonly RuntimeTarget[]
@@ -50,6 +59,8 @@ export async function dispatchComposedChatSend(input: {
   readonly showError: (message: string) => void
   readonly onClearSentMeta: () => void
   readonly onClearSentFileReferences?: () => void
+  readonly onClearSentReviewComments?: (sentIds: readonly string[]) => void
+  readonly onReviewImageWarning?: () => void
   readonly onContinuedSession?: (destination: CordisXSessionProjection, notice?: string) => void
 }): Promise<void> {
   const {
@@ -68,6 +79,7 @@ export async function dispatchComposedChatSend(input: {
     stagedAttachments,
     quotesSnapshot,
     annotationsSnapshot,
+    reviewCommentsSnapshot,
     fileReferences,
     models,
     runtimeTargets,
@@ -85,34 +97,72 @@ export async function dispatchComposedChatSend(input: {
     showError,
     onClearSentMeta,
     onClearSentFileReferences,
+    onClearSentReviewComments,
+    onReviewImageWarning,
     onContinuedSession,
   } = input
 
   const editorDraftSnapshot: Draft = { ...draft }
   const capturedDraftEditVersion = book.currentDraftEditVersion()
+  const reviewSnapshot = overrideText === undefined ? (reviewCommentsSnapshot ?? []) : []
+  const sentReviewIds = reviewSnapshot.map(item => item.id)
+  if (reviewSnapshot.length > 0 && mode === 'queue' && hasPendingUiReviewScreenshots(reviewSnapshot)) {
+    throw Error('attach.block.running')
+  }
+  const preparedReview = reviewSnapshot.length > 0
+    ? await prepareReviewCommentAttachmentsForSend({
+      platform,
+      comments: reviewSnapshot,
+      stagingMode: composerFiles.stagingMode,
+      existingLegacyFileCount: hasFiles ? composerFiles.files.length : 0,
+      existingLegacyTotalBytes: hasFiles ? composerFiles.files.reduce((sum, f) => sum + f.byteLength, 0) : 0,
+      allowLegacyImages: mode === 'steer'
+        ? composerFiles.steerCapability.canSteerImages
+        : composerFiles.capability.canSelectImages,
+    })
+    : undefined
+  if (preparedReview && preparedReview.failedScreenshotCount > 0) {
+    onReviewImageWarning?.()
+  }
+  let effectiveSource = source
+  if (reviewSnapshot.length > 0) {
+    const splicedText = spliceUiReviewCommentsIntoText(source.text, reviewSnapshot, {
+      screenshotNoteById: preparedReview?.screenshotNoteById,
+    })
+    if (splicedText.length > MAX_OUTGOING_REVIEW_TEXT_CHARS) {
+      if (preparedReview?.uploadedStagedAttachments.length) {
+        void cleanupUnusedUploadedReviewAttachments(platform, preparedReview.uploadedStagedAttachments)
+      }
+      showError(t('invalid.text'))
+      return
+    }
+    effectiveSource = { ...source, text: splicedText }
+  }
   const hasComposedMeta = overrideText !== undefined || annotationsSnapshot.length > 0 || quotesSnapshot.length > 0
-    || Boolean(fileReferences?.length) || !sameDraft(editorDraftSnapshot, source)
+    || reviewSnapshot.length > 0 || Boolean(fileReferences?.length) || !sameDraft(editorDraftSnapshot, effectiveSource)
   const restoreUnsentDraft = () =>
     restoreComposedUnsentDraft({
       hasComposedMeta,
       book,
       capturedDraftEditVersion,
-      source,
+      source: effectiveSource,
       editorDraftSnapshot,
       live,
       setDraft,
     })
-  if (hasFiles) {
-    const filesSnapshot = [...composerFiles.files]
+  const reviewLegacyFiles = preparedReview?.legacyTurnFiles ?? []
+  if (hasFiles || reviewLegacyFiles.length > 0) {
+    const composerFilesSnapshot = hasFiles ? [...composerFiles.files] : []
+    const filesSnapshot = [...composerFilesSnapshot, ...reviewLegacyFiles]
     const sentSelection = activeSelection
-    const preSendBatch = fileHandoffStore.buildPendingFileBatch(target, filesSnapshot)
-    fileHandoffCallbacks?.onRecordFileBatch(preSendBatch)
+    const preSendBatch = fileHandoffStore.buildPendingFileBatch(target, composerFilesSnapshot)
+    if (composerFilesSnapshot.length > 0) fileHandoffCallbacks?.onRecordFileBatch(preSendBatch)
     const outcome = await sendSessionWithFiles({
       platform,
       documents,
       book,
       target,
-      source,
+      source: effectiveSource,
       files: filesSnapshot,
       mode,
       ...(expectedTurnId ? { expectedTurnId } : {}),
@@ -124,6 +174,7 @@ export async function dispatchComposedChatSend(input: {
       live,
     })
     if (outcome.status === 'accepted' && outcome.destination) {
+      if (sentReviewIds.length > 0) onClearSentReviewComments?.(sentReviewIds)
       const unchangedDraftVersion = book.currentDraftEditVersion() === capturedDraftEditVersion
       if (unchangedDraftVersion) {
         composerQuotes.clearSentQuotes(quotesSnapshot)
@@ -134,7 +185,7 @@ export async function dispatchComposedChatSend(input: {
         turnId: outcome.turnId,
         persistedAccepted: outcome.persistedAccepted,
         destinationDraftEditVersion: outcome.destinationDraftEditVersion,
-        sourceDraft: source,
+        sourceDraft: effectiveSource,
         callbacks: fileHandoffCallbacks,
         sentSelection,
         latestSelection: latestSelectionRef.current,
@@ -165,24 +216,28 @@ export async function dispatchComposedChatSend(input: {
         outcome,
         mode,
         target,
-        sourceDraft: source,
+        sourceDraft: effectiveSource,
         editorDraft: editorDraftSnapshot,
         annotations: annotationsSnapshot,
         quotes: quotesSnapshot,
-        files: filesSnapshot,
+        ...(sentReviewIds.length > 0 ? { reviewCommentIds: sentReviewIds } : {}),
+        files: composerFilesSnapshot,
         draftEditVersion: capturedDraftEditVersion,
         callbacks: fileHandoffCallbacks,
         recordAcceptedSend: args => fileReceiptReconciliation.recordAcceptedSend({ currentBook: book, ...args }),
       })
-      if (live() && outcome.status === 'accepted') {
-        onClearSentFileReferences?.()
-        liveTurn.markSubmittedTurn({
-          mode,
-          turnId: outcome.turnId,
-          ...(outcome.inputId ? { inputId: outcome.inputId } : {}),
-          draft: source,
-          baselineTurnCount: chat?.turns.length ?? 0,
-        })
+      if (outcome.status === 'accepted') {
+        if (sentReviewIds.length > 0) onClearSentReviewComments?.(sentReviewIds)
+        if (live()) {
+          onClearSentFileReferences?.()
+          liveTurn.markSubmittedTurn({
+            mode,
+            turnId: outcome.turnId,
+            ...(outcome.inputId ? { inputId: outcome.inputId } : {}),
+            draft: effectiveSource,
+            baselineTurnCount: chat?.turns.length ?? 0,
+          })
+        }
       }
       if (warn && live()) {
         showError(t(warn === 'uncertain-warning' ? 'attach.uncertain' : 'attach.accepted.reconcile'))
@@ -193,8 +248,11 @@ export async function dispatchComposedChatSend(input: {
     await restoreUnsentDraft()
     throw Error('code' in outcome ? outcome.code : 'rejected')
   }
-  const stagedSnapshot = stagedAttachments
+  const composerStagedSnapshot = stagedAttachments
     ?? (overrideText === undefined ? [...composerFiles.readyStagedAttachments] : [])
+  const uploadedReviewAttachments = preparedReview?.uploadedStagedAttachments ?? []
+  const combinedStagedSnapshot = [...composerStagedSnapshot, ...uploadedReviewAttachments]
+  let submitted = false
   try {
     await sendSessionTextTurn({
       t,
@@ -202,8 +260,8 @@ export async function dispatchComposedChatSend(input: {
       documents,
       book,
       target,
-      source,
-      ...(stagedSnapshot.length ? { stagedAttachments: stagedSnapshot } : {}),
+      source: effectiveSource,
+      ...(combinedStagedSnapshot.length ? { stagedAttachments: combinedStagedSnapshot } : {}),
       ...(fileReferences?.length ? { fileReferences } : {}),
       mode,
       models,
@@ -214,7 +272,7 @@ export async function dispatchComposedChatSend(input: {
       read,
       live,
       onDraftSync: next => {
-        if (hasComposedMeta && sameDraft(next, source) && !sameDraft(editorDraftSnapshot, source)) {
+        if (hasComposedMeta && sameDraft(next, effectiveSource) && !sameDraft(editorDraftSnapshot, effectiveSource)) {
           return
         }
         if (book.currentDraftEditVersion() !== capturedDraftEditVersion) return
@@ -225,13 +283,17 @@ export async function dispatchComposedChatSend(input: {
         )
       },
       onSubmitted: () => {
-        if (stagedSnapshot.length > 0) composerFiles.consumeStagedAttachments(stagedSnapshot.map(item => item.id))
+        submitted = true
+        if (composerStagedSnapshot.length > 0) {
+          composerFiles.consumeStagedAttachments(composerStagedSnapshot.map(item => item.id))
+        }
+        if (sentReviewIds.length > 0) onClearSentReviewComments?.(sentReviewIds)
         onClearSentMeta()
         if (live()) {
           liveTurn.markSubmittedTurn({
             mode,
             ...(book.data.receipt?.turn ? { turnId: book.data.receipt.turn } : {}),
-            draft: source,
+            draft: effectiveSource,
             baselineTurnCount: chat?.turns.length ?? 0,
           })
         }
@@ -239,8 +301,14 @@ export async function dispatchComposedChatSend(input: {
       onError: showError,
       onContinuedSession,
     })
+    if (!submitted && uploadedReviewAttachments.length > 0) {
+      void cleanupUnusedUploadedReviewAttachments(platform, uploadedReviewAttachments)
+    }
     await restoreUnsentDraft()
   } catch (err) {
+    if (!submitted && uploadedReviewAttachments.length > 0) {
+      void cleanupUnusedUploadedReviewAttachments(platform, uploadedReviewAttachments)
+    }
     await restoreUnsentDraft()
     throw err
   }

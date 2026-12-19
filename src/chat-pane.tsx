@@ -65,6 +65,7 @@ import { ComposerMarkdownEditor } from './composer-markdown-editor.js'
 import { hasHostPopover } from './host-popover.js'
 import { writeTextToClipboard } from './session-menu-actions.js'
 import { useLiveProjectionStatusSync } from './session-status-icon.js'
+import { hasPendingUiReviewScreenshots } from './ui-review-comments.js'
 import type { CordisXSessionProjection } from 'cordisx/contracts'
 import { active, type Draft, key, type Notebook, sameDraft } from './session.js'
 
@@ -94,22 +95,15 @@ export function ChatPane(
     onExpandList,
     resolveSessionLink,
     org,
-    onTogglePin,
-    onSetCustomTitle,
-    onSetSessionGroup,
-    onCreateGroupAndMove,
-    onSetSessionTags,
-    onArchiveSession,
-    onRestoreSession,
-    onForkedSession,
-    onDeletedSession,
     onContinuedSession,
     onOpenLinkedSession,
     onObserveContinuationLinks,
     onStartNewChatWithQuotes,
     knownContinuationLinks,
     rightDock,
+    uiReviewComments,
     embeddedInRightDock = false,
+    ...headerSessionHandlers
   }: ChatPaneProps,
 ) {
   const [book, setBook] = useState<Notebook>()
@@ -388,6 +382,7 @@ export function ChatPane(
     removeSentFiles: composerFiles.removeFiles,
     clearSentAnnotations: messageAnnotations.clearSentAnnotations,
     clearSentQuotes: composerQuotes.clearSentQuotes,
+    clearSentReviewComments: uiReviewComments?.clearSent,
     resolveCompletedFileDigests: fileHandoffCallbacks?.onResolveCompletedFileDigests,
     onReconcilePersistedDeletes: fileHandoffCallbacks?.onReconcilePersistedDeletes,
     onCompletedBatch: c => fileHandoffCallbacks?.onCompleteFileBatch(c.session, c.fileIds, c.handoffId),
@@ -412,6 +407,7 @@ export function ChatPane(
       const hasStaged = overrideText === undefined && composerFiles.readyStagedAttachments.length > 0
       const quotesSnapshot = overrideText === undefined ? [...composerQuotes.quotes] : []
       const annotationsSnapshot = overrideText === undefined ? [...messageAnnotations.annotations] : []
+      const reviewSnapshot = overrideText === undefined ? [...(uiReviewComments?.getItems() ?? [])] : []
       const fileRefsSnapshot = overrideText === undefined ? [...workspaceMentions.references] : []
       const composed = composeOutgoingDraftForSend({
         draft: overrideText !== undefined ? { text: overrideText, note: '' } : draft,
@@ -441,6 +437,7 @@ export function ChatPane(
         hasFiles,
         quotesSnapshot,
         annotationsSnapshot,
+        reviewCommentsSnapshot: reviewSnapshot,
         fileReferences: composed.fileReferences,
         models,
         runtimeTargets,
@@ -463,6 +460,8 @@ export function ChatPane(
           clearSentRefs()
         },
         onClearSentFileReferences: clearSentRefs,
+        onClearSentReviewComments: uiReviewComments?.clearSent,
+        onReviewImageWarning: () => void pushToast({ tone: 'info', message: t('right.dock.review.image.failed') }),
         onContinuedSession,
       })
     })
@@ -507,6 +506,8 @@ export function ChatPane(
     quoteCount: composerQuotes.quotes.length,
     annotationCount: messageAnnotations.annotations.length,
     fileRefCount: workspaceMentions.references.length,
+    reviewCommentCount: uiReviewComments?.items.length ?? 0,
+    hasReviewScreenshots: hasPendingUiReviewScreenshots(uiReviewComments?.items ?? []),
     files: composerFiles,
     busy,
     running: !!run,
@@ -596,15 +597,17 @@ export function ChatPane(
     bridgeRef: embeddedInRightDock ? undefined : rightDock?.reviewCommentBridgeRef,
     t,
     draft,
-    draftRef,
     editDraft: edit,
-    saveDraftState,
-    addQuote: composerQuotes.addQuote,
     replaceAppContextChip: composerQuotes.replaceAppContextChip,
-    composerFiles,
     canSubmitTurn: caps.includes('turns.submit'),
     canSendDirect: canSendMcpDirect,
+    canSteer,
+    canControlTurn: caps.includes('turns.control'),
+    steerDisabled,
     isRunning: !!run,
+    runningTurnId: run?.id,
+    hasComposerFiles: hasFiles || composerFiles.readyStagedAttachments.length > 0,
+    getPendingReviewComments: uiReviewComments?.getItems,
     send,
     focusComposer,
     onFeedback: setTransientFeedback,
@@ -644,15 +647,7 @@ export function ChatPane(
           onBack={onBack}
           resolveSessionLink={resolveSessionLink}
           org={org}
-          onTogglePin={onTogglePin}
-          onSetCustomTitle={onSetCustomTitle}
-          onSetSessionGroup={onSetSessionGroup}
-          onCreateGroupAndMove={onCreateGroupAndMove}
-          onSetSessionTags={onSetSessionTags}
-          onArchiveSession={onArchiveSession}
-          onRestoreSession={onRestoreSession}
-          onForkedSession={onForkedSession}
-          onDeletedSession={onDeletedSession}
+          {...headerSessionHandlers}
           work={work}
           read={read}
           live={() => alive.current}

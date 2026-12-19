@@ -17,6 +17,7 @@ import type { QuoteChip } from './quote-attachment.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import type { Draft, Ref } from './session.js'
 import type { ReviewCommentBridgeRef } from './use-chat-review-bridge.js'
+import type { ChatPaneUiReviewCommentsBinding } from './use-ui-review-comments.js'
 
 export type ChatPaneRightDockBinding = {
   readonly rightDockOpen: boolean
@@ -87,6 +88,7 @@ export type ChatPaneProps = {
   onStartNewChatWithQuotes?: (quotes: readonly QuoteChip[]) => void
   knownContinuationLinks?: readonly LinkedContinuationEdge[]
   rightDock?: ChatPaneRightDockBinding
+  uiReviewComments?: ChatPaneUiReviewCommentsBinding
   /** Omit outer ChatHeader and avoid hijacking the primary review-comment bridge when mounted in a Right Dock tab. */
   embeddedInRightDock?: boolean
 }

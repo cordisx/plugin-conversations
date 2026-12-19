@@ -907,18 +907,20 @@ test(
       assert.equal(afterReload.dockWidth, 504)
       await assertNoVisibleFileInputs('New Conversation after reload')
 
-      // 6. Submit a review comment + PNG screenshot from CDP Browser into the New Conversation composer!
+      // 6. Submit a review comment + PNG screenshot from CDP Browser into the unified pending store (without polluting composer)!
       await evalJson(`document.querySelector('[data-pane-active="true"] [data-browser-send-review="true"]').click()`)
-      await waitForSelector('.cx-file-chip')
       await new Promise(r => setTimeout(r, 150))
 
       const injected = await evalJson(`({
       textareaValue: document.querySelector('.cx-create-pane textarea[aria-label="消息"]')?.value ?? '',
       fileChipCount: document.querySelectorAll('.cx-create-pane .cx-file-chip').length,
       quoteChipCount: document.querySelectorAll('.cx-create-pane .cx-quote-chip, .cx-create-pane [data-quote-chip-id]').length,
+      sendDisabled: Boolean(document.querySelector('.cx-create-pane button.cx-composer-send')?.disabled),
     })`)
-      assert.ok(injected.textareaValue.includes('请统一新建对话页的右侧停靠栏与输入框体验'))
-      assert.equal(injected.fileChipCount, 1)
+      assert.equal(injected.textareaValue, '')
+      assert.equal(injected.fileChipCount, 0)
+      assert.equal(injected.quoteChipCount, 0)
+      assert.equal(injected.sendDisabled, false)
 
       // 7. Send the first message from New Conversation -> hands off ALL right-side tabs + active tab seamlessly to new ChatPane!
       await evalJson(`document.querySelector('.cx-create-pane button.cx-composer-send').click()`)

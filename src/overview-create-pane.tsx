@@ -51,6 +51,7 @@ type Props = {
   readonly onRemoveQuote?: (id: string) => void
   readonly fileReferences?: readonly WorkspaceFileReference[]
   readonly onFileReferencesChange?: (next: readonly WorkspaceFileReference[]) => void
+  readonly pendingReviewCommentCount?: number
   readonly filesController: ComposerFilesController
   readonly busy: boolean
   readonly pending: boolean
@@ -185,6 +186,7 @@ export function OverviewCreatePane({
   onRemoveQuote,
   fileReferences,
   onFileReferencesChange,
+  pendingReviewCommentCount = 0,
   filesController,
   busy,
   pending,
@@ -353,6 +355,7 @@ export function OverviewCreatePane({
         onRemoveQuote={onRemoveQuote}
         fileReferences={fileReferences}
         onFileReferencesChange={onFileReferencesChange}
+        pendingReviewCommentCount={pendingReviewCommentCount}
         filesController={filesController}
         busy={busy}
         pending={pending}

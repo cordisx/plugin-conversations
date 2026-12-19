@@ -29,6 +29,13 @@ import {
 } from './session.js'
 import { applyCreateIntentToOrg, type CreateChatIntent, maybePinSessionNatively } from './sidebar-group-actions.js'
 import { isHydratingSessionModel, registerCreatedSessionTarget } from './target-selection.js'
+import {
+  cleanupUnusedUploadedReviewAttachments,
+  MAX_OUTGOING_REVIEW_TEXT_CHARS,
+  type PendingUiReviewComment,
+  prepareReviewCommentAttachmentsForSend,
+  spliceUiReviewCommentsIntoText,
+} from './ui-review-comments.js'
 import type { ComposerFilesController } from './use-composer-files.js'
 import { composeCreateDraft, type QuoteChip } from './use-composer-quotes.js'
 import type { WorkspaceFileReference } from './workspace-mentions.js'
@@ -238,6 +245,7 @@ export type ExecuteOptimisticCreateInput = {
   readonly createDraft: Draft
   readonly createQuotes: readonly QuoteChip[]
   readonly createFileRefs: readonly WorkspaceFileReference[]
+  readonly createReviewComments?: readonly PendingUiReviewComment[]
   readonly createFiles: ComposerFilesController
   readonly pending: boolean
   readonly pendingCreateMigrations: readonly PendingCreateFileMigrationRecord[]
@@ -264,6 +272,8 @@ export type ExecuteOptimisticCreateInput = {
   readonly setCreateDraft: (next: Draft) => void
   readonly setCreateQuotes: (next: readonly QuoteChip[]) => void
   readonly setCreateFileRefs: (next: readonly WorkspaceFileReference[]) => void
+  readonly onClearSentReviewComments?: (sentIds: readonly string[]) => void
+  readonly onReviewImageWarning?: () => void
   readonly clearCreateComposer: () => void
   readonly setSessions: (fn: (old: readonly CordisXSessionSummary[]) => readonly CordisXSessionSummary[]) => void
   readonly mutateOrg: (edit: (state: OrganizationState) => OrganizationState) => void
@@ -292,6 +302,7 @@ export async function executeOptimisticCreate(input: ExecuteOptimisticCreateInpu
     createDraft,
     createQuotes,
     createFileRefs,
+    createReviewComments,
     createFiles,
     pending,
     pendingCreateMigrations,
@@ -309,6 +320,8 @@ export async function executeOptimisticCreate(input: ExecuteOptimisticCreateInpu
     setCreateDraft,
     setCreateQuotes,
     setCreateFileRefs,
+    onClearSentReviewComments,
+    onReviewImageWarning,
     clearCreateComposer,
     setSessions,
     mutateOrg,
@@ -332,8 +345,11 @@ export async function executeOptimisticCreate(input: ExecuteOptimisticCreateInpu
   })
   const hasCreateFiles = createFiles.files.length > 0
   const stagedToSend = createFiles.readyStagedAttachments
+  const reviewSnapshot = createReviewComments ?? []
+  const sentReviewIds = reviewSnapshot.map(item => item.id)
   const hasCreateContent = !!(
     createDraft.text.trim() || createQuotes.length || createFileRefs.length || hasCreateFiles || stagedToSend.length
+    || reviewSnapshot.length
   )
   if (hasBlockedCreateMigrationFiles(pendingCreateMigrations, createFiles.files)) {
     setError(t('attach.accepted.reconcile'))
@@ -362,13 +378,51 @@ export async function executeOptimisticCreate(input: ExecuteOptimisticCreateInpu
     setError(t('invalid.text'))
     return
   }
-  const { draft, fileReferences: createFileRefsPayload } = prepared
+  const preparedReview = reviewSnapshot.length > 0
+    ? await prepareReviewCommentAttachmentsForSend({
+      platform,
+      comments: reviewSnapshot,
+      stagingMode: createFiles.stagingMode,
+      existingLegacyFileCount: hasCreateFiles ? createFiles.files.length : 0,
+      existingLegacyTotalBytes: hasCreateFiles ? createFiles.files.reduce((sum, f) => sum + f.byteLength, 0) : 0,
+      allowLegacyImages: createFiles.capability.canSelectImages,
+    })
+    : undefined
+  if (preparedReview && preparedReview.failedScreenshotCount > 0) {
+    onReviewImageWarning?.()
+  }
+  let { draft } = prepared
+  const { fileReferences: createFileRefsPayload } = prepared
+  if (reviewSnapshot.length > 0) {
+    const splicedText = spliceUiReviewCommentsIntoText(draft.text, reviewSnapshot, {
+      screenshotNoteById: preparedReview?.screenshotNoteById,
+    })
+    if (splicedText.length > MAX_OUTGOING_REVIEW_TEXT_CHARS) {
+      if (preparedReview?.uploadedStagedAttachments.length) {
+        void cleanupUnusedUploadedReviewAttachments(platform, preparedReview.uploadedStagedAttachments)
+      }
+      setError(t('invalid.text'))
+      return
+    }
+    draft = { ...draft, text: splicedText }
+  }
   const filesToSend = hasCreateFiles ? [...createFiles.files] : undefined
+  const reviewExtraFiles = preparedReview?.legacyTurnFiles.length ? preparedReview.legacyTurnFiles : undefined
+  const hasAnyLegacyFiles = Boolean(filesToSend?.length || reviewExtraFiles?.length)
+  const uploadedReviewAttachments = preparedReview?.uploadedStagedAttachments ?? []
+  const composerStagedIds = stagedToSend.map(a => a.id)
+  const combinedStagedToSend = [...stagedToSend, ...uploadedReviewAttachments]
+  const optimisticDraft: Draft = initialCreateDraft.text.trim()
+    ? initialCreateDraft
+    : reviewSnapshot.length > 0
+    ? { text: reviewSnapshot[0]?.comment || draft.text, note: initialCreateDraft.note }
+    : initialCreateDraft
   const optimisticSession = createOptimisticSessionState({
-    draft: initialCreateDraft,
+    draft: optimisticDraft,
     attachmentNames: [
       ...(filesToSend?.map(file => file.name) ?? []),
-      ...stagedToSend.map(item => item.name),
+      ...(reviewExtraFiles?.map(file => file.name) ?? []),
+      ...combinedStagedToSend.map(item => item.name),
       ...initialCreateFileRefs.map(ref => ref.name),
     ],
     model,
@@ -398,16 +452,24 @@ export async function executeOptimisticCreate(input: ExecuteOptimisticCreateInpu
       settings,
       draft,
       files: filesToSend,
-      stagedAttachments: stagedToSend,
+      extraFiles: reviewExtraFiles,
+      stagedAttachments: combinedStagedToSend,
       fileReferences: createFileRefsPayload,
       live: isLive,
     })
     if (outcome.status === 'cancelled') {
+      if (uploadedReviewAttachments.length > 0) {
+        void cleanupUnusedUploadedReviewAttachments(platform, uploadedReviewAttachments)
+      }
       if (isLive()) restoreCreateInput()
       return
     }
-    if (stagedToSend.length > 0 && outcome.sendError === undefined) {
-      createFiles.consumeStagedAttachments(stagedToSend.map(a => a.id))
+    const sendAccepted = hasAnyLegacyFiles ? outcome.fileSendStatus === 'accepted' : outcome.sendError === undefined
+    if (sendAccepted) {
+      if (composerStagedIds.length > 0) createFiles.consumeStagedAttachments(composerStagedIds)
+      if (sentReviewIds.length > 0) onClearSentReviewComments?.(sentReviewIds)
+    } else if (uploadedReviewAttachments.length > 0) {
+      void cleanupUnusedUploadedReviewAttachments(platform, uploadedReviewAttachments)
     }
     let allFilesMoved = true
     if (filesToSend) {
@@ -576,6 +638,9 @@ export async function executeOptimisticCreate(input: ExecuteOptimisticCreateInpu
       setOptimisticCreate(undefined)
     }
   } catch (err) {
+    if (uploadedReviewAttachments.length > 0) {
+      void cleanupUnusedUploadedReviewAttachments(platform, uploadedReviewAttachments)
+    }
     if (isLive()) {
       restoreCreateInput()
       const message = diagnostic(err, t)

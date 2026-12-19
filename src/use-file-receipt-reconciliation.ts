@@ -23,6 +23,7 @@ export type PendingFileSendSnapshot = {
   readonly editorDraft: Draft
   readonly annotations: readonly DraftAnnotation[]
   readonly quotes?: readonly QuoteChip[]
+  readonly reviewCommentIds?: readonly string[]
   readonly fileIds: readonly string[]
   readonly draftEditVersion?: string
 }
@@ -36,6 +37,7 @@ export type AcceptedFileSendHandoff = {
   readonly editorDraft: Draft
   readonly annotations: readonly DraftAnnotation[]
   readonly quotes?: readonly QuoteChip[]
+  readonly reviewCommentIds?: readonly string[]
   readonly fileIds: readonly string[]
   readonly draftEditVersion?: string
 }
@@ -64,6 +66,7 @@ export function useFileReceiptReconciliation(input: {
   readonly removeSentFiles: (ids: readonly string[]) => void
   readonly clearSentAnnotations: (sent: readonly DraftAnnotation[]) => void
   readonly clearSentQuotes?: (sent: readonly QuoteChip[]) => void
+  readonly clearSentReviewComments?: (sentIds: readonly string[]) => void
   readonly resolveCompletedFileDigests?: (
     session: Ref,
     fileIds: readonly string[],
@@ -82,6 +85,7 @@ export function useFileReceiptReconciliation(input: {
     removeSentFiles,
     clearSentAnnotations,
     clearSentQuotes,
+    clearSentReviewComments,
     resolveCompletedFileDigests,
     onReconcilePersistedDeletes,
     onCompletedBatch,
@@ -188,6 +192,7 @@ export function useFileReceiptReconciliation(input: {
       onReconcilePersistedDeletes?.(currentBook, snap.session)
       if (!live()) return
       removeSentFiles(snap.fileIds)
+      if (snap.reviewCommentIds?.length) clearSentReviewComments?.(snap.reviewCommentIds)
       const sameEditVersion = snap.draftEditVersion !== undefined
         && currentBook.currentDraftEditVersion() === snap.draftEditVersion
       if (sameEditVersion) {
@@ -215,6 +220,7 @@ export function useFileReceiptReconciliation(input: {
     readonly editorDraft: Draft
     readonly annotations: readonly DraftAnnotation[]
     readonly quotes?: readonly QuoteChip[]
+    readonly reviewCommentIds?: readonly string[]
     readonly fileIds: readonly string[]
     readonly draftEditVersion?: string
   }) => {
@@ -238,6 +244,7 @@ export function useFileReceiptReconciliation(input: {
       editorDraft: args.editorDraft,
       annotations: args.annotations,
       ...(args.quotes?.length ? { quotes: args.quotes } : {}),
+      ...(args.reviewCommentIds?.length ? { reviewCommentIds: args.reviewCommentIds } : {}),
       fileIds: args.fileIds,
       ...(args.draftEditVersion !== undefined ? { draftEditVersion: args.draftEditVersion } : {}),
     }
@@ -268,6 +275,7 @@ export function useFileReceiptReconciliation(input: {
         editorDraft: initialHandoff.editorDraft,
         annotations: initialHandoff.annotations,
         ...(initialHandoff.quotes?.length ? { quotes: initialHandoff.quotes } : {}),
+        ...(initialHandoff.reviewCommentIds?.length ? { reviewCommentIds: initialHandoff.reviewCommentIds } : {}),
         fileIds: initialHandoff.fileIds,
         ...(initialHandoff.draftEditVersion !== undefined ? { draftEditVersion: initialHandoff.draftEditVersion } : {}),
       })

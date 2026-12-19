@@ -65,7 +65,11 @@ export const rightPaneStrings = {
   'right.dock.provider.close': ['关闭此卡片', 'Close card'],
   'right.dock.provider.error': ['右侧窗口渲染发生异常。', 'This right-side window encountered a rendering error.'],
   'right.dock.provider.retry': ['重试渲染', 'Retry'],
-  'right.dock.review.added': ['已将批注与上下文插入左侧输入框', 'Inserted review comment into the composer'],
+  'right.dock.review.added': ['已添加批注（待发送 {count} 条）', 'Comment added ({count} pending)'],
+  'right.dock.review.limit': [
+    '当前对话最多暂存 {max} 条界面批注，请先发送或删除后再添加',
+    'Up to {max} pending UI review comments per conversation. Send or remove some first.',
+  ],
   'right.dock.review.sent': ['已将批注直接发送至当前对话', 'Sent review comment to the active conversation'],
   'right.dock.review.image.failed': [
     '截图附件暂无法附带，已保留文字与结构化上下文',

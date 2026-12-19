@@ -90,7 +90,9 @@ import {
   createConversationPaneRegistry,
   ensureDefaultConversationPaneProviders,
 } from ${p('src/conversation-pane-contract.ts')}
-import { applyReviewCommentToComposer } from ${p('src/conversation-pane-review.ts')}
+import { submitPaneReviewComment } from ${p('src/conversation-pane-review.ts')}
+import { resolveUiReviewConversationKey } from ${p('src/ui-review-comments.ts')}
+import { useUiReviewComments } from ${p('src/use-ui-review-comments.ts')}
 import { MessageActionBar } from ${p('src/message-action-bar.tsx')}
 import { buildSideConversationInheritedContext } from ${p('src/side-conversation-context.ts')}
 import { BUILTIN_CONVERSATION_PANE_PROVIDERS, SIDE_CONVERSATION_PANE_TYPE } from ${p('src/side-conversation-pane.tsx')}
@@ -336,36 +338,18 @@ function UxDemoApp() {
     onCreatedSideSession: created => setSessions(prev => [created, ...prev]),
   }), [platform, sessions, activeSession.ref, activeProjection, handleOpenSideConversation])
 
-  const handleSubmitReviewComment = async payload => {
-    await applyReviewCommentToComposer(payload, {
-      getDraftText: () => draftRef.current,
-      setDraftText: next => {
-        draftRef.current = next
-        setDraftText(next)
+  const uiReviewComments = useUiReviewComments()
+  const activeReviewKey = resolveUiReviewConversationKey(activeConvKey)
+
+  const handleSubmitReviewComment = async (payload, meta) => {
+    await submitPaneReviewComment(
+      payload,
+      {
+        enqueue: item => uiReviewComments.addComment(activeReviewKey, item),
+        onDraftAdded: count => setFeedback(t('right.dock.review.added').replace('{count}', String(count))),
       },
-      addQuote: quoteInput => {
-        const res = addQuoteChip(quotesRef.current, {
-          excerpt: quoteInput.excerpt,
-          roleLabel: quoteInput.roleLabel ?? 'Side Chat',
-          originSummary: quoteInput.originSummary,
-        })
-        if (!res.ok) return false
-        quotesRef.current = res.quotes
-        setQuotes(res.quotes)
-        const token = formatInlineQuoteToken(res.chip.id)
-        if (!draftRef.current.includes(token)) {
-          const inserted = insertInlineQuoteTokens(
-            draftRef.current,
-            { start: draftRef.current.length, end: draftRef.current.length },
-            [res.chip.id],
-          )
-          draftRef.current = inserted.text
-          setDraftText(inserted.text)
-        }
-        return true
-      },
-      onDraftAdded: () => setFeedback(t('right.dock.review.added')),
-    })
+      meta,
+    )
   }
 
   window.__UX_DEMO__ = {

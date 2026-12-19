@@ -181,6 +181,7 @@ export function buildAcceptedFileBatch(input: {
   readonly editorDraft: Draft
   readonly annotations: readonly DraftAnnotation[]
   readonly quotes?: readonly QuoteChip[]
+  readonly reviewCommentIds?: readonly string[]
   readonly files: readonly StagedTurnFile[]
   readonly draftEditVersion?: string
 }): PendingFileHandoffBatch & { readonly acceptedHandoff: AcceptedFileSendHandoff } {
@@ -193,6 +194,7 @@ export function buildAcceptedFileBatch(input: {
     editorDraft: input.editorDraft,
     annotations: input.annotations,
     ...(input.quotes?.length ? { quotes: input.quotes } : {}),
+    ...(input.reviewCommentIds?.length ? { reviewCommentIds: input.reviewCommentIds } : {}),
     fileIds: input.files.map(file => file.id),
     ...(input.draftEditVersion !== undefined ? { draftEditVersion: input.draftEditVersion } : {}),
   }
@@ -228,6 +230,7 @@ export function recordFileSendHandoffOutcome(input: {
   readonly editorDraft: Draft
   readonly annotations: readonly DraftAnnotation[]
   readonly quotes?: readonly QuoteChip[]
+  readonly reviewCommentIds?: readonly string[]
   readonly files: readonly StagedTurnFile[]
   readonly draftEditVersion?: string
   readonly callbacks?: PendingFileHandoffCallbacks
@@ -246,6 +249,7 @@ export function recordFileSendHandoffOutcome(input: {
       editorDraft: input.editorDraft,
       annotations: input.annotations,
       ...(input.quotes?.length ? { quotes: input.quotes } : {}),
+      ...(input.reviewCommentIds?.length ? { reviewCommentIds: input.reviewCommentIds } : {}),
       files: input.files,
       ...(input.draftEditVersion !== undefined ? { draftEditVersion: input.draftEditVersion } : {}),
     })
