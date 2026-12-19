@@ -799,7 +799,6 @@ export function ChatPane(
                           onDismissReselectNotice={() =>
                             setReselectNotice(false)}
                         />
-                        <ComposerUiReviewBar t={t} binding={uiReviewComments} disabled={busy} />
                         <ChatComposerDock
                           t={t}
                           chat={chat}
@@ -833,6 +832,7 @@ export function ChatPane(
                               <WorkspaceMentionOverlay t={t} controller={workspaceMentions} disabled={busy} />
                               <ComposerSkillMenu t={t} controller={composerSkills} />
                               <ComposerStagedAttachments t={t} controller={composerFiles} busy={busy} />
+                              <ComposerUiReviewBar t={t} binding={uiReviewComments} disabled={busy} />
                               <ChatComposerQuoteSurface
                                 t={t}
                                 appContextChips={composerQuotes.appContextChips}

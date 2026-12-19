@@ -123,6 +123,7 @@ test('review toast and composer review bar i18n keys resolve cleanly in zh-CN an
       'right.dock.review.no.session',
       'composer.review.bar.label',
       'composer.review.bar.count.one',
+      'composer.review.bar.popover.hint',
       'composer.review.bar.expand',
       'composer.review.bar.collapse',
       'composer.review.bar.clear',
@@ -141,7 +142,9 @@ test('review toast and composer review bar i18n keys resolve cleanly in zh-CN an
   }
 
   assert.equal(tZh('composer.review.bar.count', { count: 2 }), '2 条界面批注')
-  assert.equal(tEn('composer.review.bar.count', { count: 2 }), '2 UI review comments')
+  assert.equal(tEn('composer.review.bar.count', { count: 2 }), '2 UI comments')
+  assert.equal(tZh('composer.review.bar.popover.title', { count: 2 }), '待发送批注 (2)')
+  assert.equal(tEn('composer.review.bar.popover.title', { count: 2 }), 'Pending comments (2)')
 })
 
 test('every parameterized locale key call in src/ passes all required ICU parameters', async () => {
@@ -181,7 +184,7 @@ test('every parameterized locale key call in src/ passes all required ICU parame
   assert.deepEqual(violations, [], `Parameterized t() calls missing params: ${violations.join(', ')}`)
 })
 
-test('CreateComposer renders ComposerUiReviewBar above the composer box while keeping composer input clean', () => {
+test('CreateComposer renders ComposerUiReviewBar as an inside-composer attachment pill while keeping composer input clean', () => {
   const tZh = createHostTranslator(0)
   const first = addPendingUiReviewComment({}, NEW_CHAT_REVIEW_CONVERSATION_KEY, {
     id: 'rev-create-1',
@@ -268,22 +271,26 @@ test('CreateComposer renders ComposerUiReviewBar above the composer box while ke
   )
   assert.doesNotMatch(emptyHtml, /cx-ui-review-bar/u)
 
-  // Rendered directly above .cx-composer-stack / .cx-composer-box when pending comments exist.
+  // Rendered INSIDE .cx-composer-box top attachment area directly above the editor.
   const populatedHtml = renderToStaticMarkup(
     React.createElement(CreateComposer, {
       ...baseProps,
       uiReviewComments: binding,
     }),
   )
-  const barIdx = populatedHtml.indexOf('class="cx-ui-review-bar"')
   const stackIdx = populatedHtml.indexOf('class="cx-composer-stack"')
   const boxIdx = populatedHtml.indexOf('class="cx-composer-box"')
+  const barIdx = populatedHtml.indexOf('class="cx-ui-review-bar"')
+  const editorIdx = populatedHtml.indexOf('class="cx-composer-editor"')
   assert.ok(barIdx > -1, 'Expected ComposerUiReviewBar in CreateComposer')
-  assert.ok(stackIdx > barIdx && boxIdx > stackIdx, 'Expected ComposerUiReviewBar directly above .cx-composer-stack')
+  assert.ok(
+    stackIdx > -1 && boxIdx > stackIdx && barIdx > boxIdx && editorIdx > barIdx,
+    'Expected ComposerUiReviewBar inside .cx-composer-box directly above the editor',
+  )
+  assert.match(populatedHtml, /cx-ui-review-pill/u)
   assert.match(populatedHtml, /1 条界面批注/u)
-  assert.match(populatedHtml, /查看详情/u)
-  assert.match(populatedHtml, /清空/u)
-  assert.doesNotMatch(populatedHtml, /cx-ui-review-bar-panel/u, 'Bar must be collapsed by default')
+  assert.match(populatedHtml, /发送按钮/u)
+  assert.doesNotMatch(populatedHtml, /cx-ui-review-popover-list/u, 'Popover must be closed by default')
   // Composer input remains completely clean.
   assert.doesNotMatch(populatedHtml, /review-browser-cdp/u)
   assert.doesNotMatch(populatedHtml, /❝ URL:/u)
@@ -301,16 +308,19 @@ test('ChatPane, OverviewCreatePane, OverviewPage, and OverviewRightDockShell kee
     readFile(new URL('../src/overview-right-dock-shell.tsx', import.meta.url), 'utf8'),
   ])
 
-  // ChatPane renders ComposerUiReviewBar right above ChatComposerDock (outside cx-composer-box).
+  // ChatPane renders ComposerUiReviewBar inside .cx-composer-box alongside ComposerStagedAttachments.
+  const chatStagedIdx = chatPaneSrc.indexOf(
+    '<ComposerStagedAttachments t={t} controller={composerFiles} busy={busy} />',
+  )
   const chatBarIdx = chatPaneSrc.indexOf('<ComposerUiReviewBar t={t} binding={uiReviewComments} disabled={busy} />')
-  const chatDockIdx = chatPaneSrc.indexOf('<ChatComposerDock')
+  const chatQuoteIdx = chatPaneSrc.indexOf('<ChatComposerQuoteSurface')
   assert.ok(
-    chatBarIdx > -1 && chatDockIdx > chatBarIdx,
-    'ChatPane must render ComposerUiReviewBar above ChatComposerDock',
+    chatStagedIdx > -1 && chatBarIdx > chatStagedIdx && chatQuoteIdx > chatBarIdx,
+    'ChatPane must render ComposerUiReviewBar inside .cx-composer-box right after ComposerStagedAttachments',
   )
 
   // OverviewPage passes the unified getChatBinding to both OverviewCreatePane and LazyChatPane,
-  // while OverviewRightDockShell keeps passing reviewComments to ConversationPaneDock.
+  // while OverviewRightDockShell keeps passing reviewComments to ConversationPaneDock without a redundant added toast.
   assert.match(
     overviewPageSrc,
     /uiReviewComments=\{uiReviewComments\.getChatBinding\(NEW_CHAT_REVIEW_CONVERSATION_KEY\)\}/u,
@@ -320,7 +330,7 @@ test('ChatPane, OverviewCreatePane, OverviewPage, and OverviewRightDockShell kee
     /uiReviewComments=\{selectedKey \? uiReviewComments\.getChatBinding\(selectedKey\) : undefined\}/u,
   )
   assert.match(createPaneSrc, /uiReviewComments=\{uiReviewComments\}/u)
-  assert.match(rightDockShellSrc, /t\('right\.dock\.review\.added', \{ count \}\)/u)
+  assert.doesNotMatch(rightDockShellSrc, /right\.dock\.review\.added/u)
   assert.match(
     rightDockShellSrc,
     /t\('right\.dock\.review\.limit', \{\s*max: MAX_PENDING_UI_REVIEW_COMMENTS_PER_CONVERSATION,/u,

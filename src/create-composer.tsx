@@ -442,7 +442,6 @@ export function CreateComposer({
           onRemoveFile={filesController.removeFile}
           onDismissNotices={filesController.dismissNotices}
         />
-        <ComposerUiReviewBar t={t} binding={uiReviewComments} disabled={busy} />
         <div className='cx-composer-stack'>
           <div
             ref={composerBoxRef}
@@ -453,6 +452,7 @@ export function CreateComposer({
             <WorkspaceMentionOverlay t={t} controller={workspaceMentions} disabled={busy} />
             <ComposerSkillMenu t={t} controller={composerSkills} />
             <ComposerStagedAttachments t={t} controller={filesController} busy={busy} />
+            <ComposerUiReviewBar t={t} binding={uiReviewComments} disabled={busy} />
             <InlineQuotePreviewPopover
               t={t}
               preview={createInlineQuotes.preview}
