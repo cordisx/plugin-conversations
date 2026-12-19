@@ -69,6 +69,7 @@ export async function createFirstMessage({
   settings,
   draft,
   files,
+  extraFiles,
   stagedAttachments,
   fileReferences,
   live,
@@ -80,12 +81,16 @@ export async function createFirstMessage({
   settings?: CreateSettingsPayload
   draft: Draft
   files?: readonly StagedTurnFile[]
+  extraFiles?: readonly StagedTurnFile[]
   stagedAttachments?: readonly CordisXStagedAttachment[]
   fileReferences?: readonly HostFileReferencePayload[]
   live: () => boolean
 }): Promise<CreateFirstMessageResult> {
   const draftEditVersion = journal.currentDraftEditVersion()
-  const hasFiles = !!files && files.length > 0
+  const composerFiles = files ?? []
+  const allFiles = extraFiles?.length ? [...composerFiles, ...extraFiles] : composerFiles
+  const hasComposerFiles = composerFiles.length > 0
+  const hasFiles = allFiles.length > 0
   const hasStaged = !!stagedAttachments && stagedAttachments.length > 0
   const hasFileRefs = Boolean(fileReferences && fileReferences.length > 0)
   let fileMessage = ''
@@ -96,7 +101,7 @@ export async function createFirstMessage({
       supportedCapabilities: status.supportedCapabilities,
       platformMode: status.mode,
       model,
-      files,
+      files: allFiles,
       running: false,
       continuationPending: false,
     })
@@ -188,12 +193,12 @@ export async function createFirstMessage({
     : undefined
   if (!confirmed) throw Error('settings.unconfirmed')
   if (unexpectedInitialTurn) throw Error('create.pending')
-  const pendingFileMigration = hasFiles
+  const pendingFileMigration = hasComposerFiles
     ? await buildPendingCreateFileMigration({
       operationId: id,
       destination: session.ref,
       fileSendStatus: 'pending',
-      unmovedFiles: files,
+      unmovedFiles: composerFiles,
     })
     : undefined
   await journal.change(d => {
@@ -253,7 +258,7 @@ export async function createFirstMessage({
       expectedModelId: readChat.model.modelId,
       draft,
       message: fileMessage,
-      files,
+      files: allFiles,
       live,
     })
     const nextStatus = outcome.status === 'accepted'

@@ -85,7 +85,9 @@ import {
   createConversationPaneRegistry,
   ensureDefaultConversationPaneProviders,
 } from ${p('src/conversation-pane-contract.ts')}
-import { applyReviewCommentToComposer } from ${p('src/conversation-pane-review.ts')}
+import { submitPaneReviewComment } from ${p('src/conversation-pane-review.ts')}
+import { resolveUiReviewConversationKey } from ${p('src/ui-review-comments.ts')}
+import { useUiReviewComments } from ${p('src/use-ui-review-comments.ts')}
 import { notifyCreatedConversationHandoff } from ${p('src/conversation-pane-state.ts')}
 import { useRightPaneDock } from ${p('src/use-right-pane-dock.ts')}
 import { BUILTIN_CONVERSATION_PANE_PROVIDERS } from ${p('src/side-conversation-pane.tsx')}
@@ -415,44 +417,24 @@ function DemoApp() {
     [activeSession.ref],
   )
 
-  const handleSubmitReviewComment = async payload => {
-    await applyReviewCommentToComposer(payload, {
-      getDraftText: () => draftRef.current,
-      setDraftText: next => {
-        draftRef.current = next
-        setDraftText(next)
+  const uiReviewComments = useUiReviewComments()
+  const activeReviewKey = resolveUiReviewConversationKey(activeConvKey)
+  const activeReviewController = uiReviewComments.getPaneController(activeReviewKey)
+
+  const handleSubmitReviewComment = async (payload, meta) => {
+    await submitPaneReviewComment(
+      payload,
+      {
+        enqueue: item => uiReviewComments.addComment(activeReviewKey, item),
+        triggerSend: async () => {
+          setSentMessages(prev => [...prev, payload.comment])
+          return true
+        },
+        onDraftAdded: count => setFeedback(t('right.dock.review.added').replace('{count}', String(count))),
+        onSent: () => setFeedback(t('right.dock.review.sent')),
       },
-      addQuote: quoteInput => {
-        const res = addQuoteChip(quotesRef.current, {
-          excerpt: quoteInput.excerpt,
-          roleLabel: quoteInput.roleLabel ?? 'Pane',
-          originSummary: quoteInput.originSummary,
-        })
-        if (!res.ok) return false
-        quotesRef.current = res.quotes
-        setQuotes(res.quotes)
-        const token = formatInlineQuoteToken(res.chip.id)
-        if (!draftRef.current.includes(token)) {
-          const inserted = insertInlineQuoteTokens(
-            draftRef.current,
-            { start: draftRef.current.length, end: draftRef.current.length },
-            [res.chip.id],
-          )
-          draftRef.current = inserted.text
-          setDraftText(inserted.text)
-        }
-        return true
-      },
-      enqueueFiles: async incoming => {
-        const res = await fileQueueRef.current.enqueue(incoming, { allowGeneratedName: true, allowImages: true })
-        return { attached: !res.stale && res.rejected.length === 0 }
-      },
-      sendDirect: async text => {
-        setSentMessages(prev => [...prev, text])
-      },
-      onDraftAdded: () => setFeedback(t('right.dock.review.added')),
-      onSent: () => setFeedback(t('right.dock.review.sent')),
-    })
+      meta,
+    )
   }
 
   window.__RIGHT_DOCK_DEMO__ = {
@@ -481,6 +463,11 @@ function DemoApp() {
       draftText: draftRef.current,
       quoteCount: quotesRef.current.length,
       fileCount: fileQueueRef.current.getFiles().length,
+      pendingReviewComments: uiReviewComments.getItems(activeReviewKey).map(c => ({
+        id: c.id,
+        comment: c.comment,
+        hasScreenshot: Boolean(c.screenshotDataUrl),
+      })),
       sentCount: sentMessages.length,
     }),
   }
@@ -593,6 +580,7 @@ function DemoApp() {
                 narrow={false}
                 splitContainerRef={splitContainerRef}
                 onSubmitReviewComment={handleSubmitReviewComment}
+                reviewComments={activeReviewController}
               />
             </div>
           </ConversationDockRuntimeContext.Provider>

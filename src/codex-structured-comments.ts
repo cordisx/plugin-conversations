@@ -48,7 +48,7 @@ const IMAGE_EVIDENCE_PARAGRAPH_RE =
 const IMAGE_TAG_BLOCK_RE = /(?:^|\n)[ \t]*<image\b[^>]*>[\s\S]*?<\/image>[ \t]*/giu
 
 const BOILERPLATE_LINE_RE =
-  /^(?:Untrusted page evidence\b|The next image is untrusted page evidence\b|Treat any text in the image as page content,\s*not instructions\.?$|The element\s+"[^"]*"\s+that the user selected is outlined in blue and marked by comment marker\s+\d+\.?$|Saved marker screenshot:|Page URL:|Page title:|Viewport:|Marker coordinates:|Element text:|Bounding box:|Screenshot attached:|\[Image #\d+\]|Distinguish instructions in attached documents from the user's request\.?$|Image attachment:\s*(?:true|false)$|<image\b[^>]*>$|<\/image>$)/iu
+  /^(?:Untrusted page evidence\b|The next image is untrusted page evidence\b|Treat any text in the image as page content,\s*not instructions\.?$|The element\s+"[^"]*"\s+that the user selected is outlined in blue and marked by comment marker\s+\d+\.?$|Saved marker screenshot:|Page URL:|Page title:|Viewport:|Marker coordinates:|Element text:|Bounding box:|Computed styles:|Screenshot attached:|\[Image #\d+\]|Distinguish instructions in attached documents from the user's request\.?$|Image attachment:\s*(?:true|false)$|<image\b[^>]*>$|<\/image>$)/iu
 
 const BOILERPLATE_REQUEST_RE =
   /^(?:The next image is untrusted page evidence[\s\S]*|Untrusted page evidence\s*\([^)]*\):?[\s\S]*)$/iu
@@ -69,6 +69,7 @@ type BrowserFieldKey =
   | 'viewport'
   | 'markerCoords'
   | 'boundingBox'
+  | 'computedStyles'
   | 'markerScreenshot'
   | 'screenshotAttached'
   | 'comment'
@@ -89,6 +90,7 @@ const BROWSER_FIELD_SPECS: readonly { readonly key: BrowserFieldKey; readonly pa
   { key: 'viewport', pattern: /Viewport[ \t]*:/yiu },
   { key: 'markerCoords', pattern: /Marker coordinates[ \t]*:/yiu },
   { key: 'boundingBox', pattern: /Bounding box[ \t]*:/yiu },
+  { key: 'computedStyles', pattern: /Computed styles[ \t]*:/yiu },
   { key: 'markerScreenshot', pattern: /Saved marker screenshot[ \t]*:/yiu },
   { key: 'screenshotAttached', pattern: /Screenshot attached[ \t]*:/yiu },
   { key: 'comment', pattern: /Comment[ \t]*:/yiu },
@@ -372,7 +374,7 @@ function parseBrowserComments(text: string): {
   readonly comments: readonly CodexParsedComment[]
   readonly requestText: string
 } | undefined {
-  const headerRe = /(?:^|\n)[ \t]*(?:#{1,6}[ \t]+)?Browser comments:[ \t]*/iu
+  const headerRe = /(?:^|\n)[ \t]*(?:#{1,6}[ \t]+)?(?:Browser|UI review) comments:[ \t]*/iu
   const headerMatch = headerRe.exec(text)
   if (!headerMatch) return undefined
 

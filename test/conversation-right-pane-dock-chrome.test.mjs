@@ -251,11 +251,14 @@ test('Headless Chrome 2x E2E: right multi-window dock tabs, provider menu, split
     await evalJson(`document.querySelector('[data-browser-send-review="true"]').click()`)
     await new Promise(resolve => setTimeout(resolve, 250))
 
-    // Verify left composer now holds browser review quote + comment text + attached PNG screenshot!
+    // Verify review comment went into the unified pending store WITHOUT polluting composer draft, quotes, or files!
     const composerState = await evalJson(`window.__RIGHT_DOCK_DEMO__.getState()`)
-    assert.equal(composerState.quoteCount, 1)
-    assert.equal(composerState.fileCount, 1)
-    assert.ok(composerState.draftText.includes('请把工具栏操作按钮统一为 8px 圆角'))
+    assert.equal(composerState.quoteCount, 0)
+    assert.equal(composerState.fileCount, 0)
+    assert.equal(composerState.draftText, '')
+    assert.equal(composerState.pendingReviewComments.length, 1)
+    assert.equal(composerState.pendingReviewComments[0].hasScreenshot, true)
+    assert.ok(composerState.pendingReviewComments[0].comment.includes('请把工具栏操作按钮统一为 8px 圆角'))
 
     // Verify NO inline pin button is rendered on tab chips, and pin/unpin works via tab right-click context menu
     const inlinePinCount = await evalJson(`document.querySelectorAll('.cx-right-dock-tab-pin').length`)

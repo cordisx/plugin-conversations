@@ -66,6 +66,8 @@ export function computeChatComposerGuards(input: {
   readonly quoteCount: number
   readonly annotationCount: number
   readonly fileRefCount: number
+  readonly reviewCommentCount?: number
+  readonly hasReviewScreenshots?: boolean
   readonly files: {
     readonly files: readonly unknown[]
     readonly readyStagedAttachments: readonly unknown[]
@@ -84,12 +86,14 @@ export function computeChatComposerGuards(input: {
   const { draft, book, chat, files } = input
   const hasFiles = files.files.length > 0
   const hasPathAttachments = files.readyStagedAttachments.length > 0
+  const hasReviewComments = (input.reviewCommentCount ?? 0) > 0
+  const hasReviewScreenshots = Boolean(input.hasReviewScreenshots)
   const fileIoBlocked = files.reading || files.stagedUploading || files.pasteRejectionBlocked
   const filesBlocked = fileIoBlocked || (hasFiles && !files.sendEvaluation.allowed)
   const steerFilesBlocked = fileIoBlocked || (hasFiles && !files.steerEvaluation.allowed)
   const hasOutgoingContent = Boolean(
     draft.text.trim() || input.quoteCount > 0 || input.annotationCount > 0 || hasFiles || hasPathAttachments
-      || input.fileRefCount > 0,
+      || input.fileRefCount > 0 || hasReviewComments,
   )
   const hasReceipt = !!book?.data.receipt
   const hasModelChange = !!book?.data.modelChange
@@ -99,13 +103,14 @@ export function computeChatComposerGuards(input: {
   const commonBlocked = input.busy || Boolean(input.meshPeerOffline) || !!book?.data.creationUnverified
     || !hasOutgoingContent || chat?.state !== 'active' || !input.hasSelectedModel || hasReceipt || hasContinuation
     || hasModelChange
-  const submitDisabled = commonBlocked || filesBlocked || ((hasFiles || hasPathAttachments) && input.running)
+  const submitDisabled = commonBlocked || filesBlocked
+    || ((hasFiles || hasPathAttachments || hasReviewScreenshots) && input.running)
     || (input.resumeNeeded && !input.canControlTasks) || (!input.running && hasQueue)
   const steerDisabled = commonBlocked || steerFilesBlocked
   const canSendMcpDirect = !input.busy && !input.meshPeerOffline && !input.running && !hasOutstanding
     && chat?.state === 'active'
     && input.hasSelectedModel && !book?.data.creationUnverified && !hasFiles && !hasPathAttachments
-    && input.quoteCount === 0 && input.annotationCount === 0
+    && input.quoteCount === 0 && input.annotationCount === 0 && !hasReviewComments
   return {
     hasFiles,
     hasPathAttachments,

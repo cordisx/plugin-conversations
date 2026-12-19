@@ -372,3 +372,34 @@ test('preserves colons inside user comment body and merges multi-item turn evide
   assert.equal(timeline.length, 1)
   assert.equal(timeline[0]?.snippet, 'Frame: 改成 12px，Target: 不要换行')
 })
+
+test('parses # UI review comments: envelope into structured comment badges with optional # User request:', () => {
+  const raw = [
+    '# UI review comments:',
+    '',
+    '## User Comment 1',
+    'Page URL: http://127.0.0.1:4382/settings',
+    'Target selector: header.toolbar > button.annotate',
+    'Target: "批注按钮"',
+    'Bounding box: x=820, y=12, width=32, height=32',
+    'Element text: "<button class=\'annotate\'>批注</button>"',
+    'Computed styles: border-radius: 8px; height: 32px',
+    'Saved marker screenshot: attached as a labeled image for Comment 1 (review-browser-cdp.png)',
+    'Comment:',
+    '右上角加上当前对话的待发送批注数量角标。',
+    '',
+    '# User request:',
+    '改完后验证亮暗色对比度。',
+  ].join('\n')
+
+  const parsed = parseCodexStructuredUserMessage(raw)
+  assert.ok(parsed)
+  assert.equal(parsed.comments.length, 1)
+  assert.equal(parsed.comments[0]?.targetBadge, 'button')
+  assert.equal(parsed.comments[0]?.targetDetail, 'header.toolbar > button.annotate')
+  assert.equal(parsed.comments[0]?.pageUrl, 'http://127.0.0.1:4382/settings')
+  assert.equal(parsed.comments[0]?.targetText, '批注按钮')
+  assert.equal(parsed.comments[0]?.hasMarkerScreenshot, true)
+  assert.equal(parsed.comments[0]?.text, '右上角加上当前对话的待发送批注数量角标。')
+  assert.equal(parsed.requestText, '改完后验证亮暗色对比度。')
+})

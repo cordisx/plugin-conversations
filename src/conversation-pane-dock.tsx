@@ -19,6 +19,7 @@ import type {
   ConversationPaneLaunchTarget,
   ConversationPaneRenderContext,
   ConversationPaneReviewComment,
+  ConversationPaneReviewCommentsController,
 } from './conversation-pane-contract.js'
 import { RightDockExitFullscreenIcon, RightDockFullscreenIcon, RightDockPlusIcon } from './conversation-pane-icons.js'
 import {
@@ -100,7 +101,11 @@ export type ConversationPaneDockProps = {
   readonly activeConversationId: string | null
   readonly narrow: boolean
   readonly splitContainerRef: RefObject<HTMLDivElement | null>
-  readonly onSubmitReviewComment: (payload: ConversationPaneReviewComment) => Promise<void>
+  readonly onSubmitReviewComment: (
+    payload: ConversationPaneReviewComment,
+    meta?: { readonly paneId?: string },
+  ) => Promise<void>
+  readonly reviewComments?: ConversationPaneReviewCommentsController
   readonly fullscreen?: boolean
   readonly fullscreenMainActive?: boolean
   readonly mainTabTitle?: string
@@ -122,6 +127,7 @@ export function ConversationPaneDock({
   narrow,
   splitContainerRef,
   onSubmitReviewComment,
+  reviewComments,
   fullscreen = false,
   fullscreenMainActive = false,
   mainTabTitle,
@@ -498,8 +504,9 @@ export function ConversationPaneDock({
       locale,
       updatePane: patch => controller.updatePane(pane.paneId, patch),
       closePane: () => controller.closePane(pane.paneId),
+      ...(reviewComments ? { reviewComments } : {}),
       submitReviewComment: async payload => {
-        await onSubmitReviewComment(payload)
+        await onSubmitReviewComment(payload, { paneId: pane.paneId })
         emitPaneObservabilityEvent({
           conversationId: activeConversationId,
           paneId: pane.paneId,

@@ -22,6 +22,7 @@ import {
   type ConversationPaneReviewComment,
   ensureDefaultConversationPaneProviders,
 } from './conversation-pane-contract.js'
+import { submitPaneReviewComment } from './conversation-pane-review.js'
 import { RIGHT_DOCK_MOBILE_BREAKPOINT_PX } from './conversation-pane-state.js'
 import type { RuntimeDefaultPolicyMap } from './execution-policy-preference.js'
 import type { SideConversationRelationKind } from './side-conversation-relations.js'
@@ -38,17 +39,20 @@ import {
 import type { Copy } from './locales.js'
 import type { OrganizationState } from './organization.js'
 import { resolveSessionDisplayTitle } from './prefix.js'
-import type { QuoteChip } from './quote-attachment.js'
 import type { RuntimeTarget } from './runtime-targets.js'
-import { type Draft, key, type Ref } from './session.js'
+import { key, type Ref } from './session.js'
 import { buildSideConversationInheritedContext } from './side-conversation-context.js'
 import { LAZY_SIDE_CONVERSATION_PANE_PROVIDER } from './side-conversation-pane-builtin.js'
 import { pushToast } from './toast-notifications.js'
+import {
+  MAX_PENDING_UI_REVIEW_COMMENTS_PER_CONVERSATION,
+  resolveUiReviewConversationKey,
+} from './ui-review-comments.js'
+import type { UiReviewCommentsStoreController } from './use-ui-review-comments.js'
 
 const SIDE_CONVERSATION_PANE_TYPE = 'side-conversation' as const
 const BUILTIN_CONVERSATION_PANE_PROVIDERS = [LAZY_SIDE_CONVERSATION_PANE_PROVIDER] as const
-import { applyReviewCommentToCreateComposer, type ReviewCommentBridgeRef } from './use-chat-review-bridge.js'
-import type { ComposerFilesController } from './use-composer-files.js'
+import type { ReviewCommentBridgeRef } from './use-chat-review-bridge.js'
 import { useRightPaneDock } from './use-right-pane-dock.js'
 
 export type OverviewRightDockControls = {
@@ -84,13 +88,9 @@ type Props = {
   readonly runtimeDefaultPolicies?: RuntimeDefaultPolicyMap
   readonly org?: OrganizationState
   readonly providerIcons?: ProviderIconMap
-  readonly createDraft: Draft
-  readonly createQuotes: readonly QuoteChip[]
-  readonly createFiles: Pick<ComposerFilesController, 'enqueueExternalFiles'>
+  readonly uiReviewComments: UiReviewCommentsStoreController
   readonly canCreateAndSend: boolean
   readonly resolveSessionLink?: (ref: Ref) => Promise<string | undefined>
-  readonly onEditCreateDraft: (next: Draft) => void
-  readonly onSetCreateQuotes: (next: readonly QuoteChip[]) => void
   readonly onOpenCreate: () => void
   readonly onSendCreate: () => Promise<void>
   readonly onOpenSessionInMain: (ref: Ref) => void
@@ -125,13 +125,9 @@ export function OverviewRightDockShell({
   runtimeDefaultPolicies,
   org,
   providerIcons,
-  createDraft,
-  createQuotes,
-  createFiles,
+  uiReviewComments,
   canCreateAndSend,
   resolveSessionLink,
-  onEditCreateDraft,
-  onSetCreateQuotes,
   onOpenCreate,
   onSendCreate,
   onOpenSessionInMain,
@@ -148,30 +144,22 @@ export function OverviewRightDockShell({
   ensureDefaultConversationPaneProviders(BUILTIN_CONVERSATION_PANE_PROVIDERS)
 
   const splitContainerRef = useRef<HTMLDivElement>(null)
-  const reviewCommentBridgeRef = useRef<((payload: ConversationPaneReviewComment) => Promise<void>) | undefined>(
-    undefined,
-  )
+  const reviewCommentBridgeRef = useRef<(() => Promise<boolean>) | undefined>(undefined)
   const latestCreateRef = useRef({
     creating,
-    createDraft,
-    createQuotes,
-    createFiles,
+    activeConversationId,
     canCreateAndSend,
-    onEditCreateDraft,
-    onSetCreateQuotes,
     onOpenCreate,
     onSendCreate,
+    uiReviewComments,
   })
   latestCreateRef.current = {
     creating,
-    createDraft,
-    createQuotes,
-    createFiles,
+    activeConversationId,
     canCreateAndSend,
-    onEditCreateDraft,
-    onSetCreateQuotes,
     onOpenCreate,
     onSendCreate,
+    uiReviewComments,
   }
 
   const dock = useRightPaneDock({
@@ -455,34 +443,76 @@ export function OverviewRightDockShell({
     ],
   )
 
+  const activeReviewConversationKey = resolveUiReviewConversationKey(activeConversationId)
+  const activeReviewCommentsController = useMemo(
+    () => uiReviewComments.getPaneController(activeReviewConversationKey),
+    [uiReviewComments, activeReviewConversationKey],
+  )
+
   const handleSubmitReviewComment = useCallback(
-    async (payload: ConversationPaneReviewComment) => {
-      if (reviewCommentBridgeRef.current) {
-        await reviewCommentBridgeRef.current(payload)
-        if (effectiveMobile) dock.setOpen(false)
-        return
-      }
+    async (payload: ConversationPaneReviewComment, meta?: { readonly paneId?: string }) => {
       const cfg = latestCreateRef.current
-      if (!cfg.creating) {
+      const hasChatBridge = Boolean(reviewCommentBridgeRef.current)
+      if (!hasChatBridge && !cfg.creating) {
         if (payload.mode === 'send') {
           void pushToast({ tone: 'error', message: t('right.dock.review.no.session') })
         }
         cfg.onOpenCreate()
       }
-      await applyReviewCommentToCreateComposer(
-        cfg.creating ? payload : { ...payload, mode: 'draft' },
-        {
-          t,
-          getDraft: () => latestCreateRef.current.createDraft,
-          setDraft: next => latestCreateRef.current.onEditCreateDraft(next),
-          getQuotes: () => latestCreateRef.current.createQuotes,
-          setQuotes: next => latestCreateRef.current.onSetCreateQuotes(next),
-          filesController: latestCreateRef.current.createFiles,
-          canSend: latestCreateRef.current.canCreateAndSend,
-          onSend: () => latestCreateRef.current.onSendCreate(),
-        },
+      const conversationKey = resolveUiReviewConversationKey(
+        hasChatBridge ? cfg.activeConversationId : null,
       )
-      if (effectiveMobile) dock.setOpen(false)
+      const effectivePayload: ConversationPaneReviewComment = !hasChatBridge && !cfg.creating
+        ? { ...payload, mode: 'draft' }
+        : payload
+      let enqueuedId: string | undefined
+      const triggerSend = hasChatBridge
+        ? async () => {
+          const ran = await reviewCommentBridgeRef.current!()
+          if (!ran) return false
+          return enqueuedId
+            ? !cfg.uiReviewComments.getItems(conversationKey).some(c => c.id === enqueuedId)
+            : true
+        }
+        : cfg.creating && cfg.canCreateAndSend
+        ? async () => {
+          await cfg.onSendCreate()
+          return enqueuedId
+            ? !cfg.uiReviewComments.getItems(conversationKey).some(c => c.id === enqueuedId)
+            : true
+        }
+        : undefined
+      const outcome = await submitPaneReviewComment(
+        effectivePayload,
+        {
+          enqueue: item => {
+            const res = cfg.uiReviewComments.addComment(conversationKey, item)
+            enqueuedId = res.item?.id
+            return res
+          },
+          ...(triggerSend ? { triggerSend } : {}),
+          onDraftAdded: count => {
+            void pushToast({
+              tone: 'info',
+              message: t('right.dock.review.added').replace('{count}', String(count)),
+            })
+          },
+          onSent: () => {
+            void pushToast({ tone: 'info', message: t('right.dock.review.sent') })
+          },
+          onLimitReached: () => {
+            void pushToast({
+              tone: 'info',
+              message: t('right.dock.review.limit').replace(
+                '{max}',
+                String(MAX_PENDING_UI_REVIEW_COMMENTS_PER_CONVERSATION),
+              ),
+            })
+          },
+        },
+        meta,
+      )
+      if (effectiveMobile && outcome.sent) dock.setOpen(false)
     },
     [dock.setOpen, effectiveMobile, t],
   )
@@ -525,6 +555,7 @@ export function OverviewRightDockShell({
               narrow={narrow}
               splitContainerRef={splitContainerRef}
               onSubmitReviewComment={handleSubmitReviewComment}
+              reviewComments={activeReviewCommentsController}
               fullscreen={isFullscreen}
               fullscreenMainActive={fullscreenMainActive}
               mainTabTitle={mainTabTitle}

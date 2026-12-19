@@ -97,6 +97,9 @@ import {
   resolveWorkspaceIntentSelection,
 } from './sidebar-group-actions.js'
 import { getWorkspaceGitMetaSnapshot } from './workspace-git-client.js'
+import { pushToast } from './toast-notifications.js'
+import { NEW_CHAT_REVIEW_CONVERSATION_KEY } from './ui-review-comments.js'
+import { useUiReviewComments } from './use-ui-review-comments.js'
 import './conversation.css'
 import './conversation-list.css'
 import './conversation-menus.css'
@@ -190,6 +193,7 @@ function OwnerOverviewPage({
   }
 
   const layeredPrefs = useLayeredConversationsPrefs()
+  const uiReviewComments = useUiReviewComments()
 
   const mutateOrg = (edit: (state: OrganizationState) => OrganizationState) => {
     const store = orgStoreRef.current
@@ -498,6 +502,7 @@ function OwnerOverviewPage({
         createDraft: latestRef.current.createDraft,
         createQuotes: latestRef.current.createQuotes,
         createFileRefs,
+        createReviewComments: uiReviewComments.getItems(NEW_CHAT_REVIEW_CONVERSATION_KEY),
         createFiles,
         pending,
         pendingCreateMigrations,
@@ -520,6 +525,10 @@ function OwnerOverviewPage({
         setCreateDraft,
         setCreateQuotes,
         setCreateFileRefs,
+        onClearSentReviewComments: sentIds => uiReviewComments.clearSent(NEW_CHAT_REVIEW_CONVERSATION_KEY, sentIds),
+        onReviewImageWarning: () => {
+          void pushToast({ tone: 'info', message: t('right.dock.review.image.failed') })
+        },
         clearCreateComposer: () => {
           setCreateDraft({ text: '', note: '' })
           setCreateQuotes([])
@@ -815,13 +824,9 @@ function OwnerOverviewPage({
         sessions={chainIndex.sessions}
         {...sharedCatalogProps}
         org={chainIndex.org}
-        createDraft={createDraft}
-        createQuotes={createQuotes}
-        createFiles={createFiles}
+        uiReviewComments={uiReviewComments}
         canCreateAndSend={caps.includes('tasks.create') && caps.includes('turns.submit')}
         resolveSessionLink={effectiveResolveSessionLink}
-        onEditCreateDraft={editCreateDraft}
-        onSetCreateQuotes={updateCreateQuotes}
         onOpenCreate={() => openCreate()}
         onSendCreate={create}
         onOpenSessionInMain={ref => activateSession(ref)}
@@ -860,6 +865,7 @@ function OwnerOverviewPage({
                   onQuotesChange={updateCreateQuotes}
                   fileReferences={createFileRefs}
                   onFileReferencesChange={setCreateFileRefs}
+                  pendingReviewCommentCount={uiReviewComments.getItems(NEW_CHAT_REVIEW_CONVERSATION_KEY).length}
                   filesController={createFiles}
                   busy={busy}
                   pending={pending}
@@ -930,6 +936,7 @@ function OwnerOverviewPage({
                   platform={platform}
                   documents={documents}
                   rightDock={rightDock}
+                  uiReviewComments={selectedKey ? uiReviewComments.getChatBinding(selectedKey) : undefined}
                 />
               </Suspense>
             )

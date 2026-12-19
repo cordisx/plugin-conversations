@@ -73,14 +73,15 @@ const {
 } = await import('../src/conversation-pane-state.ts')
 
 const {
-  applyReviewCommentToComposer,
-  buildReviewCommentQuotePayload,
   decodeReviewScreenshotDataUrl,
+  submitPaneReviewComment,
 } = await import('../src/conversation-pane-review.ts')
 
-const { createComposerFileIntakeQueue } = await import('../src/composer-file-queue.ts')
-const { addQuoteChip, composeOutgoingDraftWithQuotes } = await import('../src/quote-attachment.ts')
-const { formatInlineQuoteToken, insertInlineQuoteTokens } = await import('../src/inline-quote-tokens.ts')
+const {
+  addPendingUiReviewComment,
+  listPendingUiReviewComments,
+  spliceUiReviewCommentsIntoText,
+} = await import('../src/ui-review-comments.ts')
 const { ConversationPaneDock, ConversationPaneErrorBoundary } = await import('../src/conversation-pane-dock.tsx')
 const {
   createSideConversationPaneProvider,
@@ -338,7 +339,7 @@ test('dock state engine manages tabs, conversation vs global pinning, closing ne
   assert.equal(RIGHT_DOCK_DEFAULT_WIDTH_PX, 440)
 })
 
-test('review comment bridge formats rich metadata, attaches PNG screenshots to composer file queue, supports draft batching and direct send', async () => {
+test('review comment bridge decodes PNG screenshots and delivers into unified pending UI review store without polluting composer draft/quotes/files', async () => {
   const decodedOk = decodeReviewScreenshotDataUrl(SAMPLE_PNG_DATA_URL, 'browser-cdp')
   assert.equal(decodedOk.ok, true)
   assert.equal(decodedOk.mediaType, 'image/png')
@@ -363,66 +364,33 @@ test('review comment bridge formats rich metadata, attaches PNG screenshots to c
     mode: 'draft',
   }
 
-  const built = buildReviewCommentQuotePayload(reviewPayload)
-  assert.equal(built.quoteInput.roleLabel, 'CDP 浏览器 · button.save-primary')
-  assert.ok(built.quoteInput.originSummary?.includes('pane:browser-cdp'))
-  assert.ok(built.quoteInput.originSummary?.includes('node:mac-office'))
-  assert.ok(built.quoteInput.excerpt.includes('Selector: `main > form button.save-primary`'))
-  assert.ok(built.quoteInput.excerpt.includes('Bounds: (412, 188) 96×32'))
-  assert.ok(built.quoteInput.excerpt.includes('border-radius: 8px'))
-  assert.ok(built.fullDirectMessage.includes('请把保存按钮的左右内边距稍微收紧 4px。'))
-
-  // Wire into real quote-attachment + composer-file-queue pipeline
-  let draftText = ''
-  let quotes = []
-  let focused = 0
-  let draftNotified = 0
-  const fileQueue = createComposerFileIntakeQueue({ initialScopeKey: 'session-1' })
+  let store = {}
+  const draftCounts = []
+  let sentCount = 0
+  let triggeredSendCount = 0
 
   const target = {
-    getDraftText: () => draftText,
-    setDraftText: next => {
-      draftText = next
+    enqueue: item => {
+      const res = addPendingUiReviewComment(store, 'session-1', item)
+      store = res.state
+      return res
     },
-    addQuote: quoteInput => {
-      const res = addQuoteChip(quotes, {
-        excerpt: quoteInput.excerpt,
-        roleLabel: quoteInput.roleLabel ?? 'Pane',
-        originSummary: quoteInput.originSummary,
-      })
-      if (!res.ok) return false
-      quotes = res.quotes
-      const inserted = insertInlineQuoteTokens(draftText, { start: draftText.length, end: draftText.length }, [
-        res.chip.id,
-      ])
-      draftText = inserted.text
-      return true
-    },
-    enqueueFiles: async files => {
-      const res = await fileQueue.enqueue(files, { allowGeneratedName: true, allowImages: true })
-      return { attached: !res.stale && res.rejected.length === 0 }
-    },
-    focusComposer: () => {
-      focused += 1
-    },
-    onDraftAdded: () => {
-      draftNotified += 1
+    onDraftAdded: count => draftCounts.push(count),
+    onSent: () => {
+      sentCount += 1
     },
   }
 
-  const draftOutcome = await applyReviewCommentToComposer(reviewPayload, target)
+  const draftOutcome = await submitPaneReviewComment(reviewPayload, target, { paneId: 'p-browser' })
   assert.equal(draftOutcome.mode, 'draft')
-  assert.equal(draftOutcome.attachedScreenshot, true)
-  assert.equal(quotes.length, 1)
-  assert.equal(fileQueue.getFiles().length, 1)
-  assert.equal(fileQueue.getFiles()[0].mediaType, 'image/png')
-  assert.ok(draftText.includes(formatInlineQuoteToken(quotes[0].id)))
-  assert.ok(draftText.includes('请把保存按钮的左右内边距稍微收紧 4px。'))
-  assert.equal(focused, 1)
-  assert.equal(draftNotified, 1)
+  assert.equal(draftOutcome.added, true)
+  assert.equal(draftOutcome.count, 1)
+  assert.deepEqual(draftCounts, [1])
+  assert.equal(listPendingUiReviewComments(store, 'session-1').length, 1)
+  assert.equal(listPendingUiReviewComments(store, 'session-1')[0]?.paneId, 'p-browser')
 
-  // Batch a second review comment from side-conversation into the SAME draft
-  await applyReviewCommentToComposer(
+  // Batch a second review comment into the same conversation store
+  const secondOutcome = await submitPaneReviewComment(
     {
       paneType: 'side-conversation',
       paneTitle: '架构评审对话',
@@ -433,46 +401,16 @@ test('review comment bridge formats rich metadata, attaches PNG screenshots to c
     },
     target,
   )
-  assert.equal(quotes.length, 2)
-  const composed = composeOutgoingDraftWithQuotes({ draft: { text: draftText, note: '' }, quotes })
-  assert.equal(composed.ok, true)
-  assert.ok(composed.source.text.includes('main > form button.save-primary'))
-  assert.ok(composed.source.text.includes('建议保持 Host 单色设计语言'))
-  assert.ok(composed.source.text.includes('按这个建议统一配色。'))
+  assert.equal(secondOutcome.count, 2)
+  const spliced = spliceUiReviewCommentsIntoText('一并修改', listPendingUiReviewComments(store, 'session-1'))
+  assert.ok(spliced.includes('# UI review comments:'))
+  assert.ok(spliced.includes('main > form button.save-primary'))
+  assert.ok(spliced.includes('建议保持 Host 单色设计语言'))
+  assert.ok(spliced.includes('按这个建议统一配色。'))
+  assert.ok(spliced.includes('# User request:\n一并修改'))
 
-  // Direct send mode without screenshot uses sendDirect without mutating existing draft
-  const directSent = []
-  let sentNotified = 0
-  const beforeDraft = draftText
-  const sendOutcome = await applyReviewCommentToComposer(
-    {
-      paneType: 'side-conversation',
-      paneTitle: '子代理日志',
-      domSnippet: 'Build finished in 1.8s.',
-      comment: '直接继续下一步发布检查。',
-      mode: 'send',
-    },
-    {
-      ...target,
-      sendDirect: async text => {
-        directSent.push(text)
-      },
-      onSent: () => {
-        sentNotified += 1
-      },
-    },
-  )
-  assert.equal(sendOutcome.mode, 'send')
-  assert.equal(sendOutcome.attachedScreenshot, false)
-  assert.equal(directSent.length, 1)
-  assert.ok(directSent[0].includes('Build finished in 1.8s.'))
-  assert.ok(directSent[0].includes('直接继续下一步发布检查。'))
-  assert.equal(draftText, beforeDraft)
-  assert.equal(sentNotified, 1)
-
-  // Send mode WITH screenshot stages screenshot and calls sendCurrentComposer
-  let currentComposerSent = 0
-  const sendWithShotOutcome = await applyReviewCommentToComposer(
+  // Send mode enqueues into the same pending store and immediately triggers unified send
+  const sendOutcome = await submitPaneReviewComment(
     {
       ...reviewPayload,
       comment: '附上截图直接发送修复。',
@@ -480,15 +418,17 @@ test('review comment bridge formats rich metadata, attaches PNG screenshots to c
     },
     {
       ...target,
-      sendCurrentComposer: async () => {
-        currentComposerSent += 1
+      triggerSend: async () => {
+        triggeredSendCount += 1
+        return true
       },
     },
   )
-  assert.equal(sendWithShotOutcome.mode, 'send')
-  assert.equal(sendWithShotOutcome.attachedScreenshot, true)
-  assert.equal(currentComposerSent, 1)
-  assert.equal(fileQueue.getFiles().length, 2)
+  assert.equal(sendOutcome.mode, 'send')
+  assert.equal(sendOutcome.sent, true)
+  assert.equal(triggeredSendCount, 1)
+  assert.equal(sentCount, 1)
+  assert.equal(listPendingUiReviewComments(store, 'session-1').length, 3)
 })
 
 test('ConversationPaneDock SSR renders tabs, keepAlive suspension, third-party mock plugin pane, ErrorBoundary, and built-in side-conversation pane', () => {
@@ -551,6 +491,22 @@ test('ConversationPaneDock SSR renders tabs, keepAlive suspension, third-party m
     },
   ]
 
+  const mockReviewController = {
+    items: [
+      {
+        id: 'pending-1',
+        createdAt: 1000,
+        paneType: 'browser-cdp',
+        paneTitle: 'CDP 浏览器',
+        comment: '待发送批注',
+      },
+    ],
+    count: 1,
+    updateComment: () => {},
+    removeComment: () => {},
+    clearAll: () => {},
+  }
+
   const html = renderToStaticMarkup(
     React.createElement(ConversationPaneDock, {
       t: tZh,
@@ -558,6 +514,7 @@ test('ConversationPaneDock SSR renders tabs, keepAlive suspension, third-party m
       narrow: false,
       splitContainerRef: { current: null },
       onSubmitReviewComment: async () => {},
+      reviewComments: mockReviewController,
       controller: {
         providers,
         providerByType,
@@ -596,6 +553,8 @@ test('ConversationPaneDock SSR renders tabs, keepAlive suspension, third-party m
   assert.equal(seenContexts.length, 1)
   assert.equal(seenContexts[0].activeConversationId, 'conv-1')
   assert.equal(seenContexts[0].pane.targetNodeId, 'local-mac')
+  assert.equal(seenContexts[0].reviewComments?.count, 1)
+  assert.equal(seenContexts[0].reviewComments?.items[0]?.id, 'pending-1')
 
   // Built-in SideConversationPane renders quick session list when no session picked yet
   const sideHtml = renderToStaticMarkup(
@@ -812,6 +771,22 @@ test('iconStack sanitizes URLs, caps at 4 layers, persists across reload, and re
     provider,
     { type: SIDE_CONVERSATION_PANE_TYPE, title: '侧边对话', icon: 'host:chat', render: () => null },
   ]
+  const mockReviewController = {
+    items: [
+      {
+        id: 'pending-1',
+        createdAt: 1000,
+        paneType: 'browser-cdp',
+        paneTitle: 'CDP 浏览器',
+        comment: '待发送批注',
+      },
+    ],
+    count: 1,
+    updateComment: () => {},
+    removeComment: () => {},
+    clearAll: () => {},
+  }
+
   const html = renderToStaticMarkup(
     React.createElement(ConversationPaneDock, {
       t: tZh,
@@ -819,6 +794,7 @@ test('iconStack sanitizes URLs, caps at 4 layers, persists across reload, and re
       narrow: false,
       splitContainerRef: { current: null },
       onSubmitReviewComment: async () => {},
+      reviewComments: mockReviewController,
       controller: {
         providers,
         providerByType: new Map(providers.map(item => [item.type, item])),
@@ -898,6 +874,22 @@ test('supportsDetachHide preserves provider hook and renders Hide button strictl
     },
   ]
   const providers = registry.list()
+  const mockReviewController = {
+    items: [
+      {
+        id: 'pending-1',
+        createdAt: 1000,
+        paneType: 'browser-cdp',
+        paneTitle: 'CDP 浏览器',
+        comment: '待发送批注',
+      },
+    ],
+    count: 1,
+    updateComment: () => {},
+    removeComment: () => {},
+    clearAll: () => {},
+  }
+
   const html = renderToStaticMarkup(
     React.createElement(ConversationPaneDock, {
       t: tZh,
@@ -905,6 +897,7 @@ test('supportsDetachHide preserves provider hook and renders Hide button strictl
       narrow: false,
       splitContainerRef: { current: null },
       onSubmitReviewComment: async () => {},
+      reviewComments: mockReviewController,
       controller: {
         providers,
         providerByType: new Map(providers.map(item => [item.type, item])),

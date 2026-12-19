@@ -84,6 +84,7 @@ type Props = {
   onRemoveQuote?: (id: string) => void
   fileReferences?: readonly WorkspaceFileReference[]
   onFileReferencesChange?: (next: readonly WorkspaceFileReference[]) => void
+  pendingReviewCommentCount?: number
   filesController: ComposerFilesController
   busy: boolean
   pending: boolean
@@ -118,6 +119,7 @@ export function CreateComposer({
   onRemoveQuote,
   fileReferences,
   onFileReferencesChange,
+  pendingReviewCommentCount = 0,
   filesController,
   busy,
   pending,
@@ -401,7 +403,8 @@ export function CreateComposer({
     textareaRef,
   })
   const hasOutgoingContent = Boolean(
-    draft.text.trim() || quotes.length > 0 || workspaceMentions.references.length > 0 || hasFiles || hasPathAttachments,
+    draft.text.trim() || quotes.length > 0 || workspaceMentions.references.length > 0 || hasFiles || hasPathAttachments
+      || pendingReviewCommentCount > 0,
   )
   const isSelectedMeshPeerOffline = Boolean(activeMeshPeer && !activeMeshPeer.available)
   const sendDisabled = busy || pending || !canCreateAndSend || !selectedModel || !runtimeMatched || !cwdValid
