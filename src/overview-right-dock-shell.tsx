@@ -491,12 +491,6 @@ export function OverviewRightDockShell({
             return res
           },
           ...(triggerSend ? { triggerSend } : {}),
-          onDraftAdded: count => {
-            void pushToast({
-              tone: 'info',
-              message: t('right.dock.review.added', { count }).replace('{count}', String(count)),
-            })
-          },
           onSent: () => {
             void pushToast({ tone: 'info', message: t('right.dock.review.sent') })
           },

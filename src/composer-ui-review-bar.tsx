@@ -1,7 +1,7 @@
-import { type ComponentType, type ReactNode, useEffect, useId, useRef, useState } from 'cordisx/react'
+import { type ComponentType, type ReactNode, useEffect, useRef, useState } from 'cordisx/react'
 import * as cordisxUi from 'cordisx/ui'
-import { TriggerCaret } from './brand-icons.js'
 import { formatCommentPageUrlLabel } from './codex-structured-comments.js'
+import { ComposerPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
 import { CloseSmallIcon, CommentIcon, DeleteTrashIcon, EditDraftIcon } from './message-action-icons.js'
 import type { PendingUiReviewComment } from './ui-review-comments.js'
@@ -74,17 +74,18 @@ function buildTargetSummary(item: PendingUiReviewComment): {
   }
 }
 
-function buildLatestPreview(item: PendingUiReviewComment | undefined): string {
+function buildPillTargetPreview(item: PendingUiReviewComment | undefined): string {
   if (!item) return ''
-  const target = buildTargetSummary(item).primary ?? ''
-  const comment = collapseText(item.comment)
-  if (target && comment) return `${target} · ${comment}`
-  return comment || target
+  return buildTargetSummary(item).primary || collapseText(item.comment)
 }
 
 function formatReviewCountLabel(t: Copy, count: number): string {
   if (count === 1) return t('composer.review.bar.count.one')
   return t('composer.review.bar.count', { count }).replace('{count}', String(count))
+}
+
+function formatPopoverTitle(t: Copy, count: number): string {
+  return t('composer.review.bar.popover.title', { count }).replace('{count}', String(count))
 }
 
 export type ComposerUiReviewBarProps = {
@@ -98,9 +99,9 @@ export type ComposerUiReviewBarProps = {
 }
 
 /**
- * Collapsible pending UI review comments bar anchored directly above the chat/create composer card.
- * Keeps the composer input box untouched while letting users inspect crop thumbnails, metadata,
- * inline-edit comments, delete single items, or clear all before sending.
+ * Compact attachment tag rendered inside the composer's top attachment area right above the editor.
+ * Clicking the tag opens an anchored upward Popover listing all pending UI review comments with
+ * crop thumbnails, zoom lightbox, inline editing, single-item removal, and clear-all actions.
  */
 export function ComposerUiReviewBar({
   t,
@@ -117,15 +118,14 @@ export function ComposerUiReviewBar({
   const handleClearAll = binding ? () => binding.clearAll() : onClearAll
   const scopeKey = binding?.conversationKey
 
-  const [expanded, setExpanded] = useState(false)
+  const [open, setOpen] = useState(false)
   const [editingId, setEditingId] = useState<string | undefined>(undefined)
   const [editDraft, setEditDraft] = useState('')
   const [zoomedId, setZoomedId] = useState<string | undefined>(undefined)
   const editTextareaRef = useRef<HTMLTextAreaElement>(null)
-  const panelId = useId()
 
   useEffect(() => {
-    setExpanded(false)
+    setOpen(false)
     setEditingId(undefined)
     setEditDraft('')
     setZoomedId(undefined)
@@ -133,7 +133,7 @@ export function ComposerUiReviewBar({
 
   useEffect(() => {
     if (effectiveItems.length === 0) {
-      setExpanded(false)
+      setOpen(false)
       setEditingId(undefined)
       setEditDraft('')
       setZoomedId(undefined)
@@ -173,7 +173,25 @@ export function ComposerUiReviewBar({
 
   const count = effectiveItems.length
   const countLabel = formatReviewCountLabel(t, count)
-  const latestPreview = buildLatestPreview(effectiveItems[count - 1])
+  const latestItem = effectiveItems[count - 1]
+  const latestThumbUrl = isSafeImageDataUrl(latestItem?.screenshotDataUrl) ? latestItem.screenshotDataUrl : undefined
+  const latestTargetPreview = buildPillTargetPreview(latestItem)
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen)
+    if (!nextOpen) {
+      setEditingId(undefined)
+      setEditDraft('')
+    }
+  }
+
+  const clearAllComments = () => {
+    setOpen(false)
+    setEditingId(undefined)
+    setEditDraft('')
+    setZoomedId(undefined)
+    handleClearAll?.()
+  }
 
   const submitEdit = (id: string) => {
     const trimmed = editDraft.trim()
@@ -186,216 +204,258 @@ export function ComposerUiReviewBar({
   const closeZoom = () => setZoomedId(undefined)
   const HostDialog = resolveHostDialog()
 
-  return (
-    <section
-      className='cx-ui-review-bar'
-      data-expanded={expanded ? 'true' : 'false'}
-      aria-label={t('composer.review.bar.label')}
+  const pillTrigger = (
+    <div
+      className='cx-ui-review-pill'
+      data-open={open ? 'true' : undefined}
+      contentEditable={false}
+      suppressContentEditableWarning
     >
-      <div className='cx-ui-review-bar-head'>
+      <button
+        type='button'
+        className='cx-ui-review-pill-trigger'
+        aria-expanded={open}
+        aria-haspopup='dialog'
+        aria-label={latestTargetPreview ? `${countLabel} · ${latestTargetPreview}` : countLabel}
+        title={latestTargetPreview ? `${countLabel} · ${latestTargetPreview}` : countLabel}
+        onClick={() => handleOpenChange(!open)}
+      >
+        {latestThumbUrl
+          ? (
+            <span className='cx-ui-review-pill-thumb'>
+              <img className='cx-ui-review-pill-thumb-img' src={latestThumbUrl} alt='' />
+            </span>
+          )
+          : <CommentIcon className='cx-ui-review-pill-icon' />}
+        <span className='cx-ui-review-pill-count' data-review-count={count}>
+          {countLabel}
+        </span>
+        {latestTargetPreview && (
+          <span className='cx-ui-review-pill-preview' title={latestTargetPreview}>
+            {latestTargetPreview}
+          </span>
+        )}
+      </button>
+      {handleClearAll && (
         <button
           type='button'
-          className='cx-ui-review-bar-toggle'
-          aria-expanded={expanded}
-          aria-controls={panelId}
-          onClick={() => setExpanded(current => !current)}
+          className='cx-ui-review-pill-clear'
+          disabled={disabled}
+          data-review-action='clear-all'
+          aria-label={t('composer.review.bar.clear.label')}
+          title={t('composer.review.bar.clear.label')}
+          onClick={event => {
+            event.stopPropagation()
+            clearAllComments()
+          }}
         >
-          <span className='cx-ui-review-bar-lead'>
-            <CommentIcon className='cx-ui-review-bar-icon' />
-            <span className='cx-ui-review-bar-count' data-review-count={count}>
-              {countLabel}
-            </span>
-            {latestPreview && (
-              <span className='cx-ui-review-bar-preview' title={latestPreview}>
-                {latestPreview}
-              </span>
-            )}
-          </span>
-          <span className='cx-ui-review-bar-cue'>
-            <span className='cx-ui-review-bar-cue-label'>
-              {expanded ? t('composer.review.bar.collapse') : t('composer.review.bar.expand')}
-            </span>
-            <span className='cx-ui-review-bar-chevron' data-expanded={expanded ? 'true' : undefined}>
-              <TriggerCaret />
-            </span>
-          </span>
+          <CloseSmallIcon className='cx-ui-review-pill-clear-icon' />
         </button>
+      )}
+    </div>
+  )
+
+  const popoverContent = (
+    <div className='cx-ui-review-popover-body'>
+      <div className='cx-ui-review-popover-head'>
+        <div className='cx-ui-review-popover-heading'>
+          <strong className='cx-ui-review-popover-title'>{formatPopoverTitle(t, count)}</strong>
+          <span className='cx-ui-review-popover-hint'>{t('composer.review.bar.popover.hint')}</span>
+        </div>
         {handleClearAll && (
           <button
             type='button'
-            className='cx-ui-review-bar-clear'
+            className='cx-ui-review-popover-clear'
             disabled={disabled}
-            data-review-action='clear-all'
+            data-review-action='popover-clear-all'
             aria-label={t('composer.review.bar.clear.label')}
             title={t('composer.review.bar.clear.label')}
-            onClick={() => {
-              setExpanded(false)
-              setEditingId(undefined)
-              setEditDraft('')
-              setZoomedId(undefined)
-              handleClearAll()
-            }}
+            onClick={clearAllComments}
           >
-            <DeleteTrashIcon className='cx-ui-review-bar-clear-icon' />
+            <DeleteTrashIcon className='cx-ui-review-popover-clear-icon' />
             <span>{t('composer.review.bar.clear')}</span>
           </button>
         )}
       </div>
 
-      {expanded && (
-        <div id={panelId} className='cx-ui-review-bar-panel' role='list'>
-          {effectiveItems.map((item, index) => {
-            const isEditing = editingId === item.id
-            const boundsLabel = formatBoundsLabel(item)
-            const targetSummary = buildTargetSummary(item)
-            const hasScreenshot = isSafeImageDataUrl(item.screenshotDataUrl)
-            const paneBadge = collapseText(item.paneTitle) || collapseText(item.paneType)
+      <div className='cx-ui-review-popover-list' role='list'>
+        {effectiveItems.map((item, index) => {
+          const isEditing = editingId === item.id
+          const boundsLabel = formatBoundsLabel(item)
+          const targetSummary = buildTargetSummary(item)
+          const hasScreenshot = isSafeImageDataUrl(item.screenshotDataUrl)
+          const paneBadge = collapseText(item.paneTitle) || collapseText(item.paneType)
 
-            return (
-              <div
-                key={item.id}
-                className='cx-ui-review-card'
-                role='listitem'
-                data-review-comment-id={item.id}
-              >
-                <div className='cx-ui-review-card-head'>
-                  <div className='cx-ui-review-card-meta'>
-                    <span className='cx-ui-review-card-index'>#{index + 1}</span>
-                    {paneBadge && (
-                      <span className='cx-ui-review-card-pane' title={paneBadge}>
-                        {paneBadge}
-                      </span>
+          return (
+            <div
+              key={item.id}
+              className='cx-ui-review-card'
+              role='listitem'
+              data-review-comment-id={item.id}
+            >
+              <div className='cx-ui-review-card-head'>
+                <div className='cx-ui-review-card-meta'>
+                  <span className='cx-ui-review-card-index'>#{index + 1}</span>
+                  {paneBadge && (
+                    <span className='cx-ui-review-card-pane' title={paneBadge}>
+                      {paneBadge}
+                    </span>
+                  )}
+                  {boundsLabel && <span className='cx-ui-review-card-bounds'>{boundsLabel}</span>}
+                </div>
+                {!isEditing && (handleUpdate || handleRemove) && (
+                  <div className='cx-ui-review-card-actions'>
+                    {handleUpdate && (
+                      <button
+                        type='button'
+                        className='cx-ui-review-card-action'
+                        disabled={disabled}
+                        data-review-action='edit'
+                        aria-label={t('composer.review.bar.edit')}
+                        title={t('composer.review.bar.edit')}
+                        onClick={() => {
+                          setEditingId(item.id)
+                          setEditDraft(item.comment)
+                        }}
+                      >
+                        <EditDraftIcon className='cx-ui-review-card-action-icon' />
+                      </button>
                     )}
-                    {boundsLabel && <span className='cx-ui-review-card-bounds'>{boundsLabel}</span>}
-                    {targetSummary.primary && (
-                      <span className='cx-ui-review-card-target' title={targetSummary.tooltip}>
-                        {targetSummary.primary}
-                      </span>
-                    )}
-                    {targetSummary.secondary && (
-                      <code className='cx-ui-review-card-selector' title={targetSummary.tooltip}>
-                        {targetSummary.secondary}
-                      </code>
+                    {handleRemove && (
+                      <button
+                        type='button'
+                        className='cx-ui-review-card-action cx-ui-review-card-action-danger'
+                        disabled={disabled}
+                        data-review-action='delete'
+                        aria-label={t('composer.review.bar.delete')}
+                        title={t('composer.review.bar.delete')}
+                        onClick={() => handleRemove(item.id)}
+                      >
+                        <DeleteTrashIcon className='cx-ui-review-card-action-icon' />
+                      </button>
                     )}
                   </div>
-                  {!isEditing && (handleUpdate || handleRemove) && (
-                    <div className='cx-ui-review-card-actions'>
-                      {handleUpdate && (
-                        <button
-                          type='button'
-                          className='cx-msg-icon-btn cx-msg-icon-btn-sm'
-                          disabled={disabled}
-                          data-review-action='edit'
-                          aria-label={t('composer.review.bar.edit')}
-                          title={t('composer.review.bar.edit')}
-                          onClick={() => {
-                            setEditingId(item.id)
-                            setEditDraft(item.comment)
-                          }}
-                        >
-                          <EditDraftIcon />
-                        </button>
-                      )}
-                      {handleRemove && (
-                        <button
-                          type='button'
-                          className='cx-msg-icon-btn cx-msg-icon-btn-sm cx-msg-icon-btn-danger'
-                          disabled={disabled}
-                          data-review-action='delete'
-                          aria-label={t('composer.review.bar.delete')}
-                          title={t('composer.review.bar.delete')}
-                          onClick={() => handleRemove(item.id)}
-                        >
-                          <DeleteTrashIcon />
-                        </button>
-                      )}
-                    </div>
+                )}
+              </div>
+
+              {(targetSummary.primary || targetSummary.secondary) && (
+                <div className='cx-ui-review-card-target-row'>
+                  {targetSummary.primary && (
+                    <span className='cx-ui-review-card-target' title={targetSummary.tooltip}>
+                      {targetSummary.primary}
+                    </span>
+                  )}
+                  {targetSummary.secondary && (
+                    <code className='cx-ui-review-card-selector' title={targetSummary.tooltip}>
+                      {targetSummary.secondary}
+                    </code>
                   )}
                 </div>
+              )}
 
-                <div className='cx-ui-review-card-body'>
-                  {hasScreenshot && (
-                    <button
-                      type='button'
-                      className='cx-ui-review-thumb-btn'
-                      data-review-action='zoom'
-                      aria-label={t('composer.review.bar.zoom')}
-                      title={t('composer.review.bar.zoom')}
-                      onClick={() => setZoomedId(item.id)}
-                    >
-                      <img
-                        className='cx-ui-review-thumb-img'
-                        src={item.screenshotDataUrl}
-                        alt={targetSummary.primary || t('composer.review.bar.zoom.title')}
-                      />
-                    </button>
-                  )}
+              <div className='cx-ui-review-card-body'>
+                {hasScreenshot && (
+                  <button
+                    type='button'
+                    className='cx-ui-review-thumb-btn'
+                    data-review-action='zoom'
+                    aria-label={t('composer.review.bar.zoom')}
+                    title={t('composer.review.bar.zoom')}
+                    onClick={() => setZoomedId(item.id)}
+                  >
+                    <img
+                      className='cx-ui-review-thumb-img'
+                      src={item.screenshotDataUrl}
+                      alt={targetSummary.primary || t('composer.review.bar.zoom.title')}
+                    />
+                  </button>
+                )}
 
-                  <div className='cx-ui-review-card-content'>
-                    {isEditing
-                      ? (
-                        <div className='cx-ui-review-editor'>
-                          <textarea
-                            ref={editTextareaRef}
-                            className='cx-chat-input cx-ui-review-edit-textarea'
-                            aria-label={t('composer.review.bar.edit')}
-                            disabled={disabled}
-                            maxLength={2000}
-                            value={editDraft}
-                            onChange={event => setEditDraft(event.currentTarget.value)}
-                            onKeyDown={event => {
-                              if (event.key === 'Escape') {
-                                event.preventDefault()
-                                event.stopPropagation()
-                                setEditingId(undefined)
-                                setEditDraft('')
-                                return
-                              }
-                              if (
-                                (event.metaKey || event.ctrlKey)
-                                && event.key === 'Enter'
-                                && !event.nativeEvent.isComposing
-                              ) {
-                                event.preventDefault()
-                                submitEdit(item.id)
-                              }
+                <div className='cx-ui-review-card-content'>
+                  {isEditing
+                    ? (
+                      <div className='cx-ui-review-editor'>
+                        <textarea
+                          ref={editTextareaRef}
+                          className='cx-chat-input cx-ui-review-edit-textarea'
+                          aria-label={t('composer.review.bar.edit')}
+                          disabled={disabled}
+                          maxLength={2000}
+                          value={editDraft}
+                          onChange={event => setEditDraft(event.currentTarget.value)}
+                          onKeyDown={event => {
+                            if (event.key === 'Escape') {
+                              event.preventDefault()
+                              event.stopPropagation()
+                              setEditingId(undefined)
+                              setEditDraft('')
+                              return
+                            }
+                            if (
+                              (event.metaKey || event.ctrlKey)
+                              && event.key === 'Enter'
+                              && !event.nativeEvent.isComposing
+                            ) {
+                              event.preventDefault()
+                              submitEdit(item.id)
+                            }
+                          }}
+                        />
+                        <div className='cx-ui-review-editor-actions'>
+                          <Button
+                            variant='ghost'
+                            onClick={() => {
+                              setEditingId(undefined)
+                              setEditDraft('')
                             }}
-                          />
-                          <div className='cx-ui-review-editor-actions'>
-                            <Button
-                              variant='ghost'
-                              onClick={() => {
-                                setEditingId(undefined)
-                                setEditDraft('')
-                              }}
-                            >
-                              {t('cancel')}
-                            </Button>
-                            <Button
-                              variant='primary'
-                              disabled={disabled || editDraft.trim().length === 0}
-                              onClick={() => submitEdit(item.id)}
-                            >
-                              {t('composer.review.bar.save')}
-                            </Button>
-                          </div>
+                          >
+                            {t('cancel')}
+                          </Button>
+                          <Button
+                            variant='primary'
+                            disabled={disabled || editDraft.trim().length === 0}
+                            onClick={() => submitEdit(item.id)}
+                          >
+                            {t('composer.review.bar.save')}
+                          </Button>
                         </div>
-                      )
-                      : (
-                        <p
-                          className='cx-ui-review-card-comment'
-                          data-empty={item.comment ? undefined : 'true'}
-                        >
-                          {item.comment || t('composer.review.bar.no.comment')}
-                        </p>
-                      )}
-                  </div>
+                      </div>
+                    )
+                    : (
+                      <p
+                        className='cx-ui-review-card-comment'
+                        data-empty={item.comment ? undefined : 'true'}
+                      >
+                        {item.comment || t('composer.review.bar.no.comment')}
+                      </p>
+                    )}
                 </div>
               </div>
-            )
-          })}
-        </div>
-      )}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+
+  return (
+    <div
+      className='cx-ui-review-bar'
+      data-open={open ? 'true' : 'false'}
+      contentEditable={false}
+      suppressContentEditableWarning
+    >
+      <ComposerPopover
+        open={open}
+        onOpenChange={handleOpenChange}
+        placement='top'
+        align='start'
+        role='dialog'
+        className='cx-ui-review-popover'
+        aria-label={t('composer.review.bar.label')}
+        trigger={pillTrigger}
+        content={popoverContent}
+      />
 
       {zoomedItem && zoomedImageUrl && (
         HostDialog
@@ -437,13 +497,13 @@ export function ComposerUiReviewBar({
                   <strong className='cx-ui-review-lightbox-title'>{t('composer.review.bar.zoom.title')}</strong>
                   <button
                     type='button'
-                    className='cx-msg-icon-btn cx-msg-icon-btn-sm'
+                    className='cx-ui-review-card-action'
                     data-review-action='close-zoom'
                     aria-label={t('composer.review.bar.close')}
                     title={t('composer.review.bar.close')}
                     onClick={closeZoom}
                   >
-                    <CloseSmallIcon />
+                    <CloseSmallIcon className='cx-ui-review-card-action-icon' />
                   </button>
                 </div>
                 <div className='cx-ui-review-lightbox-body'>
@@ -458,6 +518,6 @@ export function ComposerUiReviewBar({
             </div>
           )
       )}
-    </section>
+    </div>
   )
 }

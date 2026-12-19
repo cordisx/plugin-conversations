@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 import IntlMessageFormat from 'intl-messageformat'
@@ -76,6 +77,13 @@ const CORDISX_UI_TEST_SHIM = `
 import React from 'react'
 export const Button = ({ children, ...props }) => React.createElement('button', { type: 'button', ...props }, children)
 export const Icon = ({ name, className, ...rest }) => React.createElement('span', { className, 'data-icon': name, ...rest })
+export const Popover = ({ open, onOpenChange, trigger, content, placement, align, role, className, 'aria-label': ariaLabel }) =>
+  React.createElement(
+    'div',
+    { 'data-host-popover': 'true', 'data-placement': placement, 'data-align': align, onOpenChange },
+    trigger,
+    open ? React.createElement('div', { className, role, 'aria-label': ariaLabel, 'data-popover-open': 'true' }, content) : null,
+  )
 export const Dialog = ({ open, title, description, children, actions, onClose }) =>
   open
     ? React.createElement(
@@ -239,7 +247,7 @@ function collectText(node) {
   return ''
 }
 
-test('ComposerUiReviewBar supports collapsed default, expand detail cards, screenshot zoom, inline edit, single delete, and clear all', () => {
+test('ComposerUiReviewBar renders compact attachment pill, opens upward popover, and supports zoom, inline edit, delete, and clear all', () => {
   const tZh = createHostTranslator(0)
   const convKey = 'codex:conv-review-bar'
   let store = {}
@@ -266,7 +274,7 @@ test('ComposerUiReviewBar supports collapsed default, expand detail cards, scree
     // 1. Hidden when empty.
     assert.equal(mounted.render({ t: tZh, binding: makeBinding() }), null)
 
-    // 2. Add two comments -> collapsed single-line bar by default.
+    // 2. Add two comments -> compact attachment pill with latest thumbnail, count, muted target preview & [×].
     store = addPendingUiReviewComment(store, convKey, {
       id: 'c1',
       paneType: 'browser-cdp',
@@ -282,8 +290,8 @@ test('ComposerUiReviewBar supports collapsed default, expand detail cards, scree
       id: 'c2',
       paneType: 'desktop-cua',
       paneTitle: '桌面窗口',
-      targetLabel: '主发送按钮',
-      selector: 'button.cx-composer-send',
+      targetLabel: 'strong#frame-num',
+      selector: 'strong#frame-num',
       bounds: { x: 24, y: 80, width: 160, height: 44 },
       screenshotDataUrl: SAMPLE_PNG_2,
       comment: '边框对比度再高一点',
@@ -291,20 +299,31 @@ test('ComposerUiReviewBar supports collapsed default, expand detail cards, scree
 
     let tree = mounted.render({ t: tZh, binding: makeBinding() })
     assert.ok(tree)
-    assert.equal(tree.props['data-expanded'], 'false')
+    assert.equal(tree.props['data-open'], 'false')
+
+    const popoverHost = findAll(tree, n => n.props?.['data-host-popover'] === 'true')[0]
+    assert.ok(popoverHost)
+    assert.equal(popoverHost.props['data-placement'], 'top')
+    assert.equal(popoverHost.props['data-align'], 'start')
+
+    const pillThumb = findAll(tree, n => n.type === 'img' && n.props?.className === 'cx-ui-review-pill-thumb-img')[0]
+    assert.equal(pillThumb?.props.src, SAMPLE_PNG_2)
     const collapsedText = collectText(tree)
     assert.match(collapsedText, /2 条界面批注/u)
-    assert.match(collapsedText, /边框对比度再高一点/u)
-    assert.match(collapsedText, /查看详情/u)
-    assert.match(collapsedText, /清空/u)
-    assert.equal(findAll(tree, n => n.props?.className === 'cx-ui-review-bar-panel').length, 0)
+    assert.match(collapsedText, /strong#frame-num/u)
+    assert.equal(findAll(tree, n => n.props?.className === 'cx-ui-review-popover-list').length, 0)
 
-    // 3. Click header toggle -> expands detail panel with #1..#2, crop thumbnails & metadata.
-    const toggleBtn = findAll(tree, n => n.props?.className === 'cx-ui-review-bar-toggle')[0]
-    assert.ok(toggleBtn)
-    toggleBtn.props.onClick()
+    // 3. Click attachment pill -> opens upward Popover with header, hint, clear action, and #1..#2 cards.
+    const pillTrigger = findAll(tree, n => n.props?.className === 'cx-ui-review-pill-trigger')[0]
+    assert.ok(pillTrigger)
+    pillTrigger.props.onClick()
     tree = mounted.render({ t: tZh, binding: makeBinding() })
-    assert.equal(tree.props['data-expanded'], 'true')
+    assert.equal(tree.props['data-open'], 'true')
+
+    const popoverText = collectText(tree)
+    assert.match(popoverText, /待发送批注 \(2\)/u)
+    assert.match(popoverText, /发送消息时自动拼接附带/u)
+    assert.match(popoverText, /清空/u)
 
     const cards = findAll(tree, n => n.props?.className === 'cx-ui-review-card')
     assert.equal(cards.length, 2)
@@ -320,26 +339,27 @@ test('ComposerUiReviewBar supports collapsed default, expand detail cards, scree
     assert.equal(thumbs[0].props.src, SAMPLE_PNG_1)
     assert.equal(thumbs[1].props.src, SAMPLE_PNG_2)
 
-    // 4. Click crop thumbnail -> opens zoom preview lightbox modal, then close it.
+    // Edit & Delete buttons use self-contained dark-mode-safe classes (never .cx-msg-icon-btn).
+    const editActionBtn = findAll(cards[0], n => n.props?.['data-review-action'] === 'edit')[0]
+    const deleteActionBtn = findAll(cards[0], n => n.props?.['data-review-action'] === 'delete')[0]
+    assert.equal(editActionBtn?.props.className, 'cx-ui-review-card-action')
+    assert.equal(deleteActionBtn?.props.className, 'cx-ui-review-card-action cx-ui-review-card-action-danger')
+
+    // 4. Click crop thumbnail -> opens zoom preview HostDialog lightbox, then close it.
     const zoomBtn = findAll(cards[0], n => n.props?.['data-review-action'] === 'zoom')[0]
     assert.ok(zoomBtn)
     zoomBtn.props.onClick()
     tree = mounted.render({ t: tZh, binding: makeBinding() })
-    const dialog = findAll(tree, n => n.props?.role === 'dialog')[0]
-    assert.ok(dialog, 'Expected zoom preview dialog')
+    const dialog = findAll(tree, n => n.props?.['data-host-dialog'] === 'true')[0]
+    assert.ok(dialog, 'Expected zoom preview HostDialog')
     const lightboxImg = findAll(dialog, n => n.type === 'img' && n.props?.className === 'cx-ui-review-lightbox-img')[0]
     assert.equal(lightboxImg?.props.src, SAMPLE_PNG_1)
     dialog.props.onClose('close')
     tree = mounted.render({ t: tZh, binding: makeBinding() })
-    assert.equal(findAll(tree, n => n.props?.role === 'dialog').length, 0)
+    assert.equal(findAll(tree, n => n.props?.['data-host-dialog'] === 'true').length, 0)
 
     // 5. Inline edit first card -> save updates store and rendered text.
-    const editBtn = findAll(
-      findAll(tree, n => n.props?.className === 'cx-ui-review-card')[0],
-      n => n.props?.['data-review-action'] === 'edit',
-    )[0]
-    assert.ok(editBtn)
-    editBtn.props.onClick()
+    editActionBtn.props.onClick()
     tree = mounted.render({ t: tZh, binding: makeBinding() })
     const textarea = findAll(tree, n => n.type === 'textarea')[0]
     assert.equal(textarea?.props.value, '标题间距偏大')
@@ -362,15 +382,22 @@ test('ComposerUiReviewBar supports collapsed default, expand detail cards, scree
     tree = mounted.render({ t: tZh, binding: makeBinding() })
     assert.equal(listPendingUiReviewComments(store, convKey).length, 1)
     assert.match(collectText(tree), /1 条界面批注/u)
+    assert.match(collectText(tree), /待发送批注 \(1\)/u)
     assert.equal(
       findAll(tree, n => n.props?.className === 'cx-ui-review-card').length,
       1,
     )
 
-    // 7. Clear all empties store and hides bar completely.
+    // 7. Pill [×] clear calls stopPropagation, empties store, auto-closes popover, and hides bar completely.
     const clearBtn = findAll(tree, n => n.props?.['data-review-action'] === 'clear-all')[0]
     assert.ok(clearBtn)
-    clearBtn.props.onClick()
+    let stopped = false
+    clearBtn.props.onClick({
+      stopPropagation() {
+        stopped = true
+      },
+    })
+    assert.equal(stopped, true)
     tree = mounted.render({ t: tZh, binding: makeBinding() })
     assert.equal(listPendingUiReviewComments(store, convKey).length, 0)
     assert.equal(tree, null)
@@ -379,7 +406,7 @@ test('ComposerUiReviewBar supports collapsed default, expand detail cards, scree
   }
 })
 
-test('ComposerUiReviewBar renders clean English copy via IntlMessageFormat and resets collapse on conversation switch', () => {
+test('ComposerUiReviewBar renders clean English copy via IntlMessageFormat and resets popover on conversation switch', () => {
   const tEn = createHostTranslator(1)
   let store = addPendingUiReviewComment({}, 'conv-a', {
     id: 'a1',
@@ -411,20 +438,34 @@ test('ComposerUiReviewBar renders clean English copy via IntlMessageFormat and r
   try {
     let tree = mounted.render({ t: tEn, binding: makeBinding('conv-a') })
     const text = collectText(tree)
-    assert.match(text, /1 UI review comment/u)
-    assert.match(text, /View details/u)
-    assert.match(text, /Clear/u)
+    assert.match(text, /1 UI comment/u)
+    assert.match(text, /Header/u)
     assert.doesNotMatch(text, /\[\[conversations:/u)
 
-    // Expand in conv-a, then switch to conv-b -> resets to collapsed.
-    findAll(tree, n => n.props?.className === 'cx-ui-review-bar-toggle')[0].props.onClick()
+    // Open popover in conv-a -> check English popover header & hint, then switch to conv-b -> resets to closed.
+    findAll(tree, n => n.props?.className === 'cx-ui-review-pill-trigger')[0].props.onClick()
     tree = mounted.render({ t: tEn, binding: makeBinding('conv-a') })
-    assert.equal(tree.props['data-expanded'], 'true')
+    assert.equal(tree.props['data-open'], 'true')
+    const openText = collectText(tree)
+    assert.match(openText, /Pending comments \(1\)/u)
+    assert.match(openText, /Automatically attached on send/u)
+    assert.match(openText, /Clear/u)
 
     tree = mounted.render({ t: tEn, binding: makeBinding('conv-b') })
-    assert.equal(tree.props['data-expanded'], 'false')
-    assert.match(collectText(tree), /Tighten padding/u)
+    assert.equal(tree.props['data-open'], 'false')
+    assert.match(collectText(tree), /Footer/u)
   } finally {
     mounted.unmount()
   }
+})
+
+test('ComposerUiReviewBar CSS owns dark-mode-safe transparent action buttons without cross-feature message-interactions dependency', async () => {
+  const [tsxSrc, cssSrc] = await Promise.all([
+    readFile(new URL('../src/composer-ui-review-bar.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/composer-ui-review-bar.css', import.meta.url), 'utf8'),
+  ])
+  assert.doesNotMatch(tsxSrc, /cx-msg-icon-btn/u)
+  assert.match(cssSrc, /\.cx-ui-review-card-action\s*\{[^}]*background:\s*transparent;/su)
+  assert.match(cssSrc, /\.cx-ui-review-card-action\s*\{[^}]*color:\s*var\(--cx-muted/su)
+  assert.match(cssSrc, /\.cx-ui-review-card-action-danger:hover:not\(:disabled\)\s*\{[^}]*var\(--cx-danger/su)
 })
