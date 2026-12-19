@@ -1,19 +1,24 @@
 .cx-create-stage {
+  --cx-composer-outer-inset: clamp(
+    12px,
+    calc(12px + (100% - 300px) / 14),
+    22px
+  );
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  padding: 24px clamp(12px, 4%, 22px) 13px;
+  padding: 24px var(--cx-composer-outer-inset) var(--cx-composer-outer-inset);
 }
 .cx-create-stage[data-docked="true"] {
   flex: 0 0 auto;
   overflow: visible;
-  padding: 0.5rem clamp(12px, 4%, 22px) 13px;
+  padding: 0.5rem var(--cx-composer-outer-inset) var(--cx-composer-outer-inset);
 }
 .cx-create-pane[data-embedded-right-dock="true"] .cx-create-stage {
-  padding-bottom: 13px;
+  padding-bottom: var(--cx-composer-outer-inset);
 }
 .cx-create-composer-frame {
   display: flex;
@@ -25,9 +30,15 @@
   min-width: 0;
 }
 .cx-composer-dock {
+  --cx-composer-outer-inset: clamp(
+    12px,
+    calc(12px + (100% - 300px) / 14),
+    22px
+  );
   flex-shrink: 0;
   overflow: visible;
-  padding: 0.65rem clamp(12px, 4%, 22px) 13px;
+  padding: 0.65rem var(--cx-composer-outer-inset)
+    var(--cx-composer-outer-inset);
 }
 .cx-composer-inner {
   display: flex;

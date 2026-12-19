@@ -461,10 +461,6 @@
   margin-inline-start: auto;
   gap: 4px;
 }
-.cx-conversations[data-narrow="true"] .cx-composer-dock,
-.cx-conversations[data-narrow="true"] .cx-create-stage {
-  padding-inline: 0.9rem;
-}
 .cx-conversations[data-narrow="true"] .cx-composer-hint {
   display: none;
 }
@@ -490,10 +486,6 @@
   .cx-composer-actions {
     margin-inline-start: auto;
     gap: 4px;
-  }
-  .cx-composer-dock,
-  .cx-create-stage {
-    padding-inline: 0.9rem;
   }
   .cx-composer-hint {
     display: none;
