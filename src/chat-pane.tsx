@@ -20,6 +20,7 @@ import { questionCatalog } from './questions.js'
 import { buildChatTargetSelection, ChatToolbar } from './chat-toolbar.js'
 import { ChatComposerDock, ChatComposerSubcard, ChatPermissionControl } from './composer-subcard.js'
 import { ComposerTopStatusBar } from './composer-top-status-bar.js'
+import { ComposerUiReviewBar } from './composer-ui-review-bar.js'
 import { attachUnavailableNoteKey, ComposerFileTray } from './composer-file-tray.js'
 import { ChatHeader } from './chat-header.js'
 import { historyNoticesSignature, useChatHistoryNotices } from './chat-history-error.js'
@@ -798,6 +799,7 @@ export function ChatPane(
                           onDismissReselectNotice={() =>
                             setReselectNotice(false)}
                         />
+                        <ComposerUiReviewBar t={t} binding={uiReviewComments} disabled={busy} />
                         <ChatComposerDock
                           t={t}
                           chat={chat}

@@ -19,6 +19,7 @@ import type { QuoteChip } from './quote-attachment.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import { type Draft, key, type PendingCreateFileMigrationRecord, type Ref } from './session.js'
 import type { ComposerFilesController } from './use-composer-files.js'
+import type { ChatPaneUiReviewCommentsBinding } from './use-ui-review-comments.js'
 import type { WorkspaceFileReference } from './workspace-mentions.js'
 import './chat-header.css'
 
@@ -52,6 +53,7 @@ type Props = {
   readonly fileReferences?: readonly WorkspaceFileReference[]
   readonly onFileReferencesChange?: (next: readonly WorkspaceFileReference[]) => void
   readonly pendingReviewCommentCount?: number
+  readonly uiReviewComments?: ChatPaneUiReviewCommentsBinding
   readonly filesController: ComposerFilesController
   readonly busy: boolean
   readonly pending: boolean
@@ -187,6 +189,7 @@ export function OverviewCreatePane({
   fileReferences,
   onFileReferencesChange,
   pendingReviewCommentCount = 0,
+  uiReviewComments,
   filesController,
   busy,
   pending,
@@ -356,6 +359,7 @@ export function OverviewCreatePane({
         fileReferences={fileReferences}
         onFileReferencesChange={onFileReferencesChange}
         pendingReviewCommentCount={pendingReviewCommentCount}
+        uiReviewComments={uiReviewComments}
         filesController={filesController}
         busy={busy}
         pending={pending}

@@ -346,7 +346,7 @@ function UxDemoApp() {
       payload,
       {
         enqueue: item => uiReviewComments.addComment(activeReviewKey, item),
-        onDraftAdded: count => setFeedback(t('right.dock.review.added').replace('{count}', String(count))),
+        onDraftAdded: count => setFeedback(t('right.dock.review.added', { count }).replace('{count}', String(count))),
       },
       meta,
     )

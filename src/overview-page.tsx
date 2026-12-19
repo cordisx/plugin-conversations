@@ -866,6 +866,7 @@ function OwnerOverviewPage({
                   fileReferences={createFileRefs}
                   onFileReferencesChange={setCreateFileRefs}
                   pendingReviewCommentCount={uiReviewComments.getItems(NEW_CHAT_REVIEW_CONVERSATION_KEY).length}
+                  uiReviewComments={uiReviewComments.getChatBinding(NEW_CHAT_REVIEW_CONVERSATION_KEY)}
                   filesController={createFiles}
                   busy={busy}
                   pending={pending}
