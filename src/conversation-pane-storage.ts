@@ -7,8 +7,8 @@ import type {
 
 export const RIGHT_DOCK_DEFAULT_WIDTH_PX = 440
 export const RIGHT_DOCK_MIN_WIDTH_PX = 300
-export const RIGHT_DOCK_MAX_WIDTH_PX = 900
-export const RIGHT_DOCK_MIN_CHAT_WIDTH_PX = 360
+export const RIGHT_DOCK_MAX_WIDTH_PX = 2400
+export const RIGHT_DOCK_MIN_CHAT_WIDTH_PX = 300
 export const RIGHT_DOCK_MOBILE_BREAKPOINT_PX = 760
 export const RIGHT_DOCK_NARROW_BREAKPOINT_PX = 960
 export const RIGHT_DOCK_MAX_TABS = 24
@@ -116,11 +116,12 @@ export function toConversationBucketKey(activeConversationId: string | null | un
 
 export function clampRightDockWidth(widthPx: number, containerWidthPx?: number): number {
   const numeric = Number.isFinite(widthPx) ? Math.round(widthPx) : RIGHT_DOCK_DEFAULT_WIDTH_PX
-  const maxByContainer = typeof containerWidthPx === 'number' && Number.isFinite(containerWidthPx)
-      && containerWidthPx > RIGHT_DOCK_MIN_WIDTH_PX + RIGHT_DOCK_MIN_CHAT_WIDTH_PX
-    ? Math.floor(containerWidthPx - RIGHT_DOCK_MIN_CHAT_WIDTH_PX)
+  const hasContainerBudget = typeof containerWidthPx === 'number'
+    && Number.isFinite(containerWidthPx)
+    && containerWidthPx > RIGHT_DOCK_MIN_WIDTH_PX + RIGHT_DOCK_MIN_CHAT_WIDTH_PX
+  const effectiveMax = hasContainerBudget
+    ? Math.max(RIGHT_DOCK_MIN_WIDTH_PX, Math.floor(containerWidthPx - RIGHT_DOCK_MIN_CHAT_WIDTH_PX))
     : RIGHT_DOCK_MAX_WIDTH_PX
-  const effectiveMax = Math.max(RIGHT_DOCK_MIN_WIDTH_PX, Math.min(RIGHT_DOCK_MAX_WIDTH_PX, maxByContainer))
   return Math.max(RIGHT_DOCK_MIN_WIDTH_PX, Math.min(effectiveMax, numeric))
 }
 

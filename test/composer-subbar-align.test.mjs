@@ -19,10 +19,11 @@ function readPxProp(ruleBody, propName) {
 }
 
 test('composer subcard shares exact outer geometry and vertical icon axes with composer box in session and new-chat views', async () => {
-  const [composerCss, badgeCss, settingsCss] = await Promise.all([
+  const [composerCss, badgeCss, settingsCss, topStatusCss] = await Promise.all([
     readCss('composer.css'),
     readCss('composer-workspace-badge.css'),
     readCss('composer-settings.css'),
+    readCss('composer-top-status-bar.css'),
   ])
 
   for (
@@ -30,6 +31,7 @@ test('composer subcard shares exact outer geometry and vertical icon axes with c
       ['composer.css', composerCss],
       ['composer-workspace-badge.css', badgeCss],
       ['composer-settings.css', settingsCss],
+      ['composer-top-status-bar.css', topStatusCss],
     ]
   ) {
     assert.doesNotMatch(css, /!important/u, `${name} must not use !important`)
@@ -41,8 +43,12 @@ test('composer subcard shares exact outer geometry and vertical icon axes with c
   const radius = readPxProp(stackRule, '--cx-composer-radius')
   const padStart = readPxProp(stackRule, '--cx-composer-pad-inline-start')
   const padEnd = readPxProp(stackRule, '--cx-composer-pad-inline-end')
+  const subcardPadBlock = readPxProp(stackRule, '--cx-composer-subcard-pad-block')
   const controlSize = readPxProp(stackRule, '--cx-composer-control-size')
   const subcardIconSize = readPxProp(stackRule, '--cx-composer-subcard-icon-size')
+  assert.equal(padStart, padEnd, 'left and right inline padding tokens must be symmetric')
+  assert.equal(padStart, subcardPadBlock, 'subcard left, right, and bottom padding must match symmetrically')
+  assert.equal(subcardPadBlock, 8, 'concentric corner inset = outer radius (16px) - inner control radius (8px) = 8px')
   assert.match(
     stackRule,
     /--cx-composer-subcard-trigger-pad-start:\s*calc\(\s*\(\s*var\(--cx-composer-control-size\)\s*-\s*var\(--cx-composer-subcard-icon-size\)\s*\)\s*\/\s*2\s*-\s*1px\s*\)/u,
@@ -52,20 +58,27 @@ test('composer subcard shares exact outer geometry and vertical icon axes with c
   const boxRule = extractRuleBody(composerCss, '.cx-composer-box')
   assert.match(boxRule, /box-sizing:\s*border-box;/u)
   assert.match(boxRule, /width:\s*100%;/u)
-  assert.match(boxRule, /var\(--cx-composer-pad-inline-end,\s*12px\)/u)
-  assert.match(boxRule, /var\(--cx-composer-pad-inline-start,\s*14px\)/u)
+  assert.match(boxRule, /var\(--cx-composer-pad-inline-end,\s*8px\)/u)
+  assert.match(boxRule, /var\(--cx-composer-pad-inline-start,\s*8px\)/u)
   assert.match(boxRule, /border-radius:\s*var\(--cx-composer-radius,\s*16px\);/u)
 
   const subcardRule = extractRuleBody(composerCss, '.cx-composer-subcard')
   assert.match(subcardRule, /box-sizing:\s*border-box;/u)
   assert.match(subcardRule, /width:\s*100%;/u)
   assert.match(subcardRule, /margin:\s*calc\(var\(--cx-composer-radius,\s*16px\)\s*\*\s*-1\)\s*0\s*0;/u)
-  assert.match(subcardRule, /var\(--cx-composer-pad-inline-end,\s*12px\)/u)
-  assert.match(subcardRule, /var\(--cx-composer-pad-inline-start,\s*14px\)/u)
+  assert.match(subcardRule, /var\(--cx-composer-subcard-pad-block,\s*8px\)/u)
+  assert.match(subcardRule, /var\(--cx-composer-pad-inline-end,\s*8px\)/u)
+  assert.match(subcardRule, /var\(--cx-composer-pad-inline-start,\s*8px\)/u)
   assert.match(
     subcardRule,
     /border-radius:\s*0\s+0\s+var\(--cx-composer-radius,\s*16px\)\s+var\(--cx-composer-radius,\s*16px\);/u,
   )
+
+  // Status dock zone and interactive item wrappers must not add phantom layout borders that shift subcard alignment.
+  const zoneRule = extractRuleBody(topStatusCss, '.cx-top-status-zone')
+  assert.match(zoneRule, /border:\s*0;/u)
+  const interactiveItemRule = extractRuleBody(topStatusCss, '.cx-top-status-item[data-status-item-interactive="true"]')
+  assert.match(interactiveItemRule, /border:\s*0;/u)
 
   // Narrow-width stylesheets must never re-introduce horizontal inset on .cx-composer-subcard.
   assert.doesNotMatch(settingsCss, /\.cx-composer-subcard\s*\{[^}]*margin-inline:\s*[1-9]/u)

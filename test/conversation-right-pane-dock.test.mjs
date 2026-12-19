@@ -302,10 +302,12 @@ test('dock state engine manages tabs, conversation vs global pinning, closing ne
   const selected = selectPaneTab(updated, 'pane-a', 'conv-1')
   assert.equal(resolveActivePaneId(selected, 'conv-1'), 'pane-a')
 
-  // Width clamping respects min, max, and container chat-width budget
+  // Width clamping respects min, max, and container chat-width budget (300px min chat width)
   assert.equal(clampRightDockWidth(120), RIGHT_DOCK_MIN_WIDTH_PX)
-  assert.equal(clampRightDockWidth(1500), RIGHT_DOCK_MAX_WIDTH_PX)
-  assert.equal(clampRightDockWidth(700, 900), 540) // 900 - 360 min chat width
+  assert.equal(clampRightDockWidth(1500), 1500)
+  assert.equal(clampRightDockWidth(3000), RIGHT_DOCK_MAX_WIDTH_PX)
+  assert.equal(clampRightDockWidth(700, 900), 600) // 900 - 300 min chat width
+  assert.equal(clampRightDockWidth(1400, 1440), 1140) // 1440 - 300 min chat width on wide monitors
 
   const resized = setRightDockWidth(selected, 520, 1280)
   assert.equal(resized.widthPx, 520)

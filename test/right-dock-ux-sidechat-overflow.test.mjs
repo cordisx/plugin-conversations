@@ -325,10 +325,11 @@ test('SideConversationPane SSR renders inherited-context pill, live composer, qu
   assert.equal(chatHtml.includes('cx-side-conv-toolbar'), false, 'Must omit bespoke top toolbar')
 })
 
-test('many-tabs state operations: 16+ tabs, reorder, rename, close-right, close-others, close-all, and >=360px chat width clamping', () => {
-  assert.equal(RIGHT_DOCK_MIN_CHAT_WIDTH_PX, 360)
-  assert.equal(clampRightDockWidth(800, 1000), 640) // 1000 - 360 min left chat width
-  assert.equal(clampRightDockWidth(800, 680), 320) // 680 - 360 = 320
+test('many-tabs state operations: 16+ tabs, reorder, rename, close-right, close-others, close-all, and >=300px chat width clamping', () => {
+  assert.equal(RIGHT_DOCK_MIN_CHAT_WIDTH_PX, 300)
+  assert.equal(clampRightDockWidth(800, 1000), 700) // 1000 - 300 min left chat width
+  assert.equal(clampRightDockWidth(800, 680), 380) // 680 - 300 = 380
+  assert.equal(clampRightDockWidth(1400, 1440), 1140) // 1440 - 300 = 1140 on wide screens
 
   // Keep a tab in conv-other so we prove batch closes never touch other conversations
   let state = openPaneTab(INITIAL_RIGHT_DOCK_STATE, {

@@ -499,7 +499,10 @@ test('Real Headless Chrome 2x Retina: New Chat header icon, removed close button
       const caret = control?.querySelector('.cx-trigger-caret')
       const nestedButton = trigger?.querySelector('button')
       const cwdIcon = control?.querySelector('.cx-cwd-icon-wrap')
-      const plusBtn = document.querySelector('.cx-composer-more-btn')
+      const plusBtn = document.querySelector('.cx-composer-plus')
+      const sendBtn = document.querySelector('.cx-composer-send')
+      const subcard = document.querySelector('.cx-composer-subcard')
+      const runtimeBtn = subcard?.querySelector('.cx-subcard-runtime-btn')
 
       return {
         headerIconRect: rect(headerIcon),
@@ -516,6 +519,9 @@ test('Real Headless Chrome 2x Retina: New Chat header icon, removed close button
         clearAriaLabel: clearBtn?.getAttribute('aria-label') ?? null,
         cwdIconRect: rect(cwdIcon),
         plusBtnRect: rect(plusBtn),
+        sendBtnRect: rect(sendBtn),
+        subcardRect: rect(subcard),
+        runtimeBtnRect: rect(runtimeBtn),
       }
     }`)
 
@@ -556,14 +562,30 @@ test('Real Headless Chrome 2x Retina: New Chat header icon, removed close button
         && inspectInitial.clearRect.bottom <= inspectInitial.controlRect.bottom + 0.5,
       'Clear button must stay strictly inside .cx-workspace-control pill bounds',
     )
-    if (inspectInitial.cwdIconRect && inspectInitial.plusBtnRect) {
-      const cwdCenterX = inspectInitial.cwdIconRect.left + inspectInitial.cwdIconRect.width / 2
-      const plusCenterX = inspectInitial.plusBtnRect.left + inspectInitial.plusBtnRect.width / 2
-      assert.ok(
-        Math.abs(cwdCenterX - plusCenterX) <= 1,
-        `Workspace icon centerX (${cwdCenterX}) must align with composer + button centerX (${plusCenterX})`,
-      )
-    }
+    assert.ok(inspectInitial.cwdIconRect && inspectInitial.plusBtnRect, 'expected workspace icon and composer + button')
+    const cwdCenterX = inspectInitial.cwdIconRect.left + inspectInitial.cwdIconRect.width / 2
+    const plusCenterX = inspectInitial.plusBtnRect.left + inspectInitial.plusBtnRect.width / 2
+    assert.ok(
+      Math.abs(cwdCenterX - plusCenterX) <= 1,
+      `Workspace icon centerX (${cwdCenterX}) must align with composer + button centerX (${plusCenterX})`,
+    )
+    assert.ok(
+      inspectInitial.subcardRect && inspectInitial.runtimeBtnRect && inspectInitial.sendBtnRect,
+      'expected subcard, runtime button, and send button',
+    )
+    const runtimeCenterX = inspectInitial.runtimeBtnRect.left + inspectInitial.runtimeBtnRect.width / 2
+    const sendCenterX = inspectInitial.sendBtnRect.left + inspectInitial.sendBtnRect.width / 2
+    assert.ok(
+      Math.abs(runtimeCenterX - sendCenterX) <= 1,
+      `Runtime icon centerX (${runtimeCenterX}) must align with composer send button centerX (${sendCenterX})`,
+    )
+    const subLeftGap = inspectInitial.controlRect.left - (inspectInitial.subcardRect.left + 1)
+    const subRightGap = (inspectInitial.subcardRect.right - 1) - inspectInitial.runtimeBtnRect.right
+    const subBottomGap = (inspectInitial.subcardRect.bottom - 1) - inspectInitial.controlRect.bottom
+    assert.ok(
+      Math.abs(subLeftGap - subBottomGap) <= 0.5 && Math.abs(subRightGap - subBottomGap) <= 0.5,
+      `Subcard inner spacing must be symmetric on left (${subLeftGap}px), right (${subRightGap}px), and bottom (${subBottomGap}px)`,
+    )
 
     // 4. Open Execution & Approval Permissions popover and verify top header row is removed while aria-label & 4 options remain.
     await cdp.evalJson(`async () => {
