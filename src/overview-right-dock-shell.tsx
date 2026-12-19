@@ -494,7 +494,7 @@ export function OverviewRightDockShell({
           onDraftAdded: count => {
             void pushToast({
               tone: 'info',
-              message: t('right.dock.review.added').replace('{count}', String(count)),
+              message: t('right.dock.review.added', { count }).replace('{count}', String(count)),
             })
           },
           onSent: () => {
@@ -503,7 +503,9 @@ export function OverviewRightDockShell({
           onLimitReached: () => {
             void pushToast({
               tone: 'info',
-              message: t('right.dock.review.limit').replace(
+              message: t('right.dock.review.limit', {
+                max: MAX_PENDING_UI_REVIEW_COMMENTS_PER_CONVERSATION,
+              }).replace(
                 '{max}',
                 String(MAX_PENDING_UI_REVIEW_COMMENTS_PER_CONVERSATION),
               ),

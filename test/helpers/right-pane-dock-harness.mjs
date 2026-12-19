@@ -430,7 +430,7 @@ function DemoApp() {
           setSentMessages(prev => [...prev, payload.comment])
           return true
         },
-        onDraftAdded: count => setFeedback(t('right.dock.review.added').replace('{count}', String(count))),
+        onDraftAdded: count => setFeedback(t('right.dock.review.added', { count }).replace('{count}', String(count))),
         onSent: () => setFeedback(t('right.dock.review.sent')),
       },
       meta,

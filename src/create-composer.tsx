@@ -5,6 +5,7 @@ import { modelSelectionKey } from './model-display.js'
 import { PlusGlyph, type ProviderIconMap, SendArrow } from './brand-icons.js'
 import { ComposerAttachMenuIcon, ComposerNoteMenuIcon } from './chat-toolbar.js'
 import { attachUnavailableNoteKey, ComposerFileTray } from './composer-file-tray.js'
+import { ComposerUiReviewBar } from './composer-ui-review-bar.js'
 import { ComposerMarkdownEditor } from './composer-markdown-editor.js'
 import { InlineQuotePreviewPopover, useCreateInlineQuotes } from './composer-quote-chips.js'
 import { type ComposerDockLocalItem, ComposerStatusDock } from './composer-status-dock.js'
@@ -49,6 +50,7 @@ import type { Draft } from './session.js'
 import { ComposerSkillMenu, useComposerSkills } from './composer-skill-menu.js'
 import { inferComposerSkillRuntimeId } from './composer-skills.js'
 import { useCreateWorkspaceController } from './use-create-workspace.js'
+import type { ChatPaneUiReviewCommentsBinding } from './use-ui-review-comments.js'
 import { WorkspaceCloneDialog } from './workspace-clone-dialog.js'
 import { useWorkspaceMentions, WorkspaceMentionMenuItem, WorkspaceMentionOverlay } from './workspace-mention-picker.js'
 import type { WorkspaceFileReference } from './workspace-mentions.js'
@@ -85,6 +87,7 @@ type Props = {
   fileReferences?: readonly WorkspaceFileReference[]
   onFileReferencesChange?: (next: readonly WorkspaceFileReference[]) => void
   pendingReviewCommentCount?: number
+  uiReviewComments?: ChatPaneUiReviewCommentsBinding
   filesController: ComposerFilesController
   busy: boolean
   pending: boolean
@@ -120,6 +123,7 @@ export function CreateComposer({
   fileReferences,
   onFileReferencesChange,
   pendingReviewCommentCount = 0,
+  uiReviewComments,
   filesController,
   busy,
   pending,
@@ -402,9 +406,10 @@ export function CreateComposer({
     editorRef,
     textareaRef,
   })
+  const effectivePendingReviewCount = uiReviewComments ? uiReviewComments.items.length : pendingReviewCommentCount
   const hasOutgoingContent = Boolean(
     draft.text.trim() || quotes.length > 0 || workspaceMentions.references.length > 0 || hasFiles || hasPathAttachments
-      || pendingReviewCommentCount > 0,
+      || effectivePendingReviewCount > 0,
   )
   const isSelectedMeshPeerOffline = Boolean(activeMeshPeer && !activeMeshPeer.available)
   const sendDisabled = busy || pending || !canCreateAndSend || !selectedModel || !runtimeMatched || !cwdValid
@@ -437,6 +442,7 @@ export function CreateComposer({
           onRemoveFile={filesController.removeFile}
           onDismissNotices={filesController.dismissNotices}
         />
+        <ComposerUiReviewBar t={t} binding={uiReviewComments} disabled={busy} />
         <div className='cx-composer-stack'>
           <div
             ref={composerBoxRef}

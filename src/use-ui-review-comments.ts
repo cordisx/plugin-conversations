@@ -20,6 +20,9 @@ export interface ChatPaneUiReviewCommentsBinding {
   readonly conversationKey: string
   readonly items: readonly PendingUiReviewComment[]
   readonly getItems: () => readonly PendingUiReviewComment[]
+  readonly updateComment: (id: string, comment: string) => void
+  readonly removeComment: (id: string) => void
+  readonly clearAll: (filter?: { readonly paneType?: string }) => void
   readonly clearSent: (sentIds: readonly string[]) => void
   readonly restoreItems: (items: readonly PendingUiReviewComment[]) => void
 }
@@ -133,11 +136,14 @@ export function useUiReviewComments(): UiReviewCommentsStoreController {
         conversationKey,
         items,
         getItems: () => getItems(conversationKey),
+        updateComment: (id, comment) => updateComment(conversationKey, id, comment),
+        removeComment: id => removeComment(conversationKey, id),
+        clearAll: filter => clearAll(conversationKey, filter),
         clearSent: sentIds => clearSent(conversationKey, sentIds),
         restoreItems: itemsToRestore => restoreItems(conversationKey, itemsToRestore),
       }
     },
-    [state, getItems, clearSent, restoreItems],
+    [state, getItems, updateComment, removeComment, clearAll, clearSent, restoreItems],
   )
 
   return useMemo(
