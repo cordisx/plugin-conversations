@@ -131,4 +131,43 @@ test('composer subcard shares exact outer geometry and vertical icon axes with c
   const runtimeCenterFromRight = 1 + padEnd + controlSize / 2
   assert.equal(Math.abs(runtimeCenterFromRight - sendCenterFromRight), 0)
   assert.equal(radius, 16)
+
+  // Outer gap symmetry: .cx-create-stage and .cx-composer-dock share --cx-composer-outer-inset for inline and bottom padding,
+  // with zero phantom padding-bottom on .cx-composer-subcard-shell and no narrow padding-inline override in composer-settings.css.
+  const outerInsetPattern =
+    /--cx-composer-outer-inset:\s*clamp\(\s*12px,\s*calc\(12px \+ \(100% - 300px\) \/ 14\),\s*22px\s*\);/u
+  const createStageRule = extractRuleBody(composerCss, '.cx-create-stage')
+  assert.match(createStageRule, outerInsetPattern)
+  assert.match(
+    createStageRule,
+    /padding:\s*24px\s+var\(--cx-composer-outer-inset\)\s+var\(--cx-composer-outer-inset\);/u,
+  )
+  const dockedCreateRule = extractRuleBody(composerCss, '.cx-create-stage[data-docked="true"]')
+  assert.match(
+    dockedCreateRule,
+    /padding:\s*0\.5rem\s+var\(--cx-composer-outer-inset\)\s+var\(--cx-composer-outer-inset\);/u,
+  )
+  const embeddedCreateRule = extractRuleBody(
+    composerCss,
+    '.cx-create-pane[data-embedded-right-dock="true"] .cx-create-stage',
+  )
+  assert.match(embeddedCreateRule, /padding-bottom:\s*var\(--cx-composer-outer-inset\);/u)
+
+  const composerDockRule = extractRuleBody(composerCss, '.cx-composer-dock')
+  assert.match(composerDockRule, outerInsetPattern)
+  assert.match(
+    composerDockRule,
+    /padding:\s*0\.65rem\s+var\(--cx-composer-outer-inset\)\s+var\(--cx-composer-outer-inset\);/u,
+  )
+
+  assert.doesNotMatch(
+    topStatusCss,
+    /\.cx-composer-subcard-shell\s*\{[^}]*padding-bottom:\s*[1-9]/u,
+    '.cx-composer-subcard-shell must not add phantom bottom padding',
+  )
+  assert.doesNotMatch(
+    settingsCss,
+    /\.cx-composer-dock,\s*\.cx-create-stage\s*\{[^}]*padding-inline:/u,
+    'composer-settings.css must not override composer dock/create-stage padding-inline asymmetrically',
+  )
 })

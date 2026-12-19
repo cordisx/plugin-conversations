@@ -15,14 +15,6 @@
   padding-top: 0;
 }
 
-.cx-composer-subcard-shell {
-  padding-bottom: 9px;
-}
-
-.cx-composer-subcard-shell[data-composer-subcard-collapsed="true"] {
-  padding-bottom: 0;
-}
-
 .cx-composer-collapsible-track {
   position: relative;
   z-index: 1;
@@ -545,7 +537,7 @@
 }
 
 .cx-composer-collapse-btn-bottom {
-  bottom: 1px;
+  bottom: -8px;
 }
 
 .cx-composer-top-status-shell:not([data-composer-top-collapsed="true"]):hover
@@ -621,8 +613,19 @@
   margin-bottom: -1px;
 }
 
+.cx-composer-collapsed-slot-bottom {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+}
+
 .cx-composer-collapsed-slot-bottom[data-visible="true"] {
   margin-top: -1px;
+}
+
+.cx-composer-collapsed-slot-bottom .cx-composer-handle-btn {
+  height: 12px;
 }
 
 .cx-composer-handle-btn {
