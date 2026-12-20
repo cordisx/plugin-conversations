@@ -358,7 +358,7 @@ export const traceStrings = {
   'trace.context.sub.environment': ['环境信息', 'Environment'],
   'trace.context.sub.runtime-context': ['运行时上下文', 'Runtime context'],
   'trace.context.sub.compacted-history': ['压缩留存摘要', 'Compacted history'],
-  'trace.context.sub.unloaded-history': ['未加载历史轮次', 'Unloaded prior turns'],
+  'trace.context.sub.unloaded-history': ['早期历史（未加载）', 'Earlier History (Not Loaded)'],
   'trace.context.sub.unobserved-overhead': ['未观测内置开销', 'Unobserved built-in overhead'],
   'trace.context.sub.tool-input': ['输入参数', 'Input & arguments'],
   'trace.context.sub.tool-output': ['输出结果', 'Output & result'],
@@ -368,8 +368,12 @@ export const traceStrings = {
     'Server-retained compacted & prior history',
   ],
   'trace.context.unloaded.detail': [
-    '当前仅加载末尾轮次，包含未加载的早期历史',
-    'Only tail turns loaded; includes unloaded earlier turns',
+    '前端分页仅加载末尾轮次，包含尚未加载的早期活跃上下文',
+    'Paginated view showing only recent turns; includes earlier active context not yet loaded',
+  ],
+  'trace.context.unloaded.detail.counts': [
+    '前端仅加载末尾 {loaded} 轮，更早 {older} 轮的活跃上下文（共 {total} 轮）',
+    'Showing last {loaded} of {total} turns; {older} earlier turns not yet loaded',
   ],
   'trace.context.unobserved.detail': [
     '服务端隐藏提示模板、内置工具 Schema 或分词估算差值',
@@ -387,6 +391,10 @@ export const traceStrings = {
   'trace.context.detail.derivation.prior': [
     '其中：未加载历史 / 压缩上下文',
     'Unloaded / compacted prior history',
+  ],
+  'trace.context.detail.derivation.unloaded': [
+    '其中：早期历史（未加载）',
+    'Earlier history (not loaded)',
   ],
   'trace.context.detail.derivation.unobserved': [
     '其中：未观测内置开销',

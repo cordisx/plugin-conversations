@@ -77,6 +77,7 @@ export type ContextSourceLabels = {
   readonly priorHistoryDetail?: string
   readonly unloadedHistory?: string
   readonly unloadedHistoryDetail?: string
+  readonly unloadedHistoryCountDetail?: string
   readonly unobservedOverhead?: string
   readonly unobservedOverheadDetail?: string
   readonly systemWithUnloaded?: string
@@ -274,7 +275,7 @@ export function defaultLabelForSubSourceKind(
     case 'compacted-history':
       return labels?.compactedHistory ?? 'Compacted history summary'
     case 'unloaded-history':
-      return labels?.unloadedHistory ?? 'Unloaded prior turns'
+      return labels?.unloadedHistory ?? 'Earlier History (Not Loaded)'
     case 'unobserved-overhead':
       return labels?.unobservedOverhead ?? 'Unobserved built-in overhead'
     case 'tool-input':
@@ -432,6 +433,7 @@ export type ContextOverheadBreakdown = {
   readonly priorHistoryTokens?: number
   readonly unobservedOverheadTokens?: number
   readonly hasUnloadedHistory?: boolean
+  readonly hasCompactedHistory?: boolean
   readonly loadedTurnCount?: number
   readonly totalTurnCount?: number
   readonly unloadedOlderTurnCount?: number
@@ -466,12 +468,25 @@ function formatUnloadedTurnNote(
   labels?: ContextSourceLabels,
 ): string {
   if (pagination.unloadedOlderTurnCount > 0 && pagination.totalTurnCount !== undefined) {
+    if (labels?.unloadedHistoryCountDetail) {
+      return labels.unloadedHistoryCountDetail
+        .replaceAll('{loaded}', String(pagination.loadedTurnCount))
+        .replaceAll('{older}', String(pagination.unloadedOlderTurnCount))
+        .replaceAll('{total}', String(pagination.totalTurnCount))
+    }
     return labels?.unloadedHistoryDetail
       ? `${labels.unloadedHistoryDetail} (${pagination.unloadedOlderTurnCount}/${pagination.totalTurnCount})`
-      : `${pagination.unloadedOlderTurnCount} earlier turns not loaded (showing last ${pagination.loadedTurnCount} of ${pagination.totalTurnCount})`
+      : `Showing last ${pagination.loadedTurnCount} of ${pagination.totalTurnCount} turns; ${pagination.unloadedOlderTurnCount} earlier turns not yet loaded`
   }
   return labels?.unloadedHistoryDetail
-    ?? 'Only tail turns are loaded; measured input includes earlier conversation history'
+    ?? 'Paginated view showing only recent turns; includes earlier active context not yet loaded'
+}
+
+export function isPureUnloadedHistoryChunk(item: {
+  readonly id: string
+  readonly overheadBreakdown?: ContextOverheadBreakdown
+}): boolean {
+  return item.id === 'ctx:prior-history' && item.overheadBreakdown?.hasCompactedHistory === false
 }
 
 export type BaseOverheadBreakdown = {
@@ -599,6 +614,7 @@ export function buildBaselineContextChunks(input: {
     const remainingDelta = Math.max(0, measuredOverheadTokens - parsedSystemTokens)
 
     if (hasPriorHistory) {
+      const hasRealCompactedHistory = parsedCompactedTokens > 0
       const extraPriorTokens = Math.max(0, remainingDelta - parsedCompactedTokens)
       const includeExtraPrior = extraPriorTokens >= MIN_RESIDUAL_TOKENS
       const priorTotalTokens = parsedCompactedTokens + (includeExtraPrior ? extraPriorTokens : 0)
@@ -608,6 +624,7 @@ export function buildBaselineContextChunks(input: {
           parsedSystemTokens,
           priorHistoryTokens: priorTotalTokens,
           unobservedOverheadTokens: 0,
+          hasCompactedHistory: hasRealCompactedHistory,
           ...paginationFields,
           attributionMode: 'parsed-with-history',
         }
@@ -664,7 +681,9 @@ export function buildBaselineContextChunks(input: {
           })
         }
         const priorSubs = normalizeSubSourceShares(priorSubRaw, priorTotalTokens)
-        const priorLabel = labels?.priorHistory ?? 'Unloaded / compacted history'
+        const priorLabel = hasRealCompactedHistory
+          ? (labels?.priorHistory ?? 'Unloaded / compacted history')
+          : defaultLabelForSubSourceKind('unloaded-history', labels)
         const priorOrigin = pagination.hasUnloadedHistory
           ? formatUnloadedTurnNote(pagination, labels)
           : formatSubSourcesOriginSummary(priorSubs) ?? labels?.priorHistoryDetail
