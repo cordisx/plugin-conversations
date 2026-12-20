@@ -107,6 +107,7 @@ export function useOverviewCatalog({
     () => Boolean(initialCache && (initialCache.catalogLoaded || initialCache.sessions.length > 0)),
   )
   const [loadingMore, setLoadingMore] = useState(false)
+  const [loadingServerFilter, setLoadingServerFilter] = useState(false)
   const [loadingSections, setLoadingSections] = useState<ReadonlySet<string>>(() => new Set())
   const [exhaustedSections, setExhaustedSections] = useState<ReadonlySet<string>>(() => new Set())
 
@@ -123,6 +124,8 @@ export function useOverviewCatalog({
   const sectionInFlightRef = useRef<Set<string>>(new Set())
   const hostIdRef = useRef(hostId)
   const refreshSeq = useRef(0)
+  const serverFilterSeqRef = useRef(0)
+  const lastServerFilterSigRef = useRef('')
   const runtimeCatalogSeqRef = useRef(0)
   const runtimeCatalogInFlightRef = useRef<
     { readonly hostId: string; readonly seq: number; readonly promise: Promise<void> } | undefined
@@ -154,6 +157,9 @@ export function useOverviewCatalog({
   useEffect(() => {
     if (hostIdRef.current === hostId) return
     hostIdRef.current = hostId
+    serverFilterSeqRef.current += 1
+    lastServerFilterSigRef.current = ''
+    setLoadingServerFilter(false)
     runtimeCatalogSeqRef.current += 1
     runtimeCatalogInFlightRef.current = undefined
     modelsListSeqRef.current += 1
@@ -687,6 +693,62 @@ export function useOverviewCatalog({
     }
   }
 
+  const canCatalogRead = caps.includes('tasks.catalog.read')
+  const syncServerFilterQuery = (query: Partial<ExtendedTasksListInput>) => {
+    const providerIds = Array.isArray(query.providerIds)
+      ? [...new Set(query.providerIds.filter(id => typeof id === 'string' && id.trim().length > 0))]
+        .sort((a, b) => a.localeCompare(b))
+      : []
+    const sig = providerIds.join('\0')
+    if (sig === lastServerFilterSigRef.current) return
+    if (!sig) {
+      serverFilterSeqRef.current += 1
+      lastServerFilterSigRef.current = ''
+      setLoadingServerFilter(false)
+      return
+    }
+    if (!canCatalogRead) return
+    lastServerFilterSigRef.current = sig
+    const seq = ++serverFilterSeqRef.current
+    const startHostId = hostIdRef.current
+    setLoadingServerFilter(true)
+    const catalogToken = archiveGuardRef.current.captureSnapshot()
+    void listTasksPaginated(platform, { limit: CATALOG_PAGE_LIMIT, providerIds })
+      .then(list => {
+        if (!liveRef.current || hostIdRef.current !== startHostId || serverFilterSeqRef.current !== seq) return
+        if (!list.ok) return
+        const archivedNow = orgStoreRef.current?.state.archivedSessions
+        const activeCatalog = list.value.sessions.filter(s => !readNativeSessionMetadata(s).archived)
+        const freshCatalog = archivedNow
+          ? activeCatalog.filter(s => {
+            const record = archivedNow[key(s.ref)]
+            if (!record) return true
+            if (isLocalArchivedRecord(record)) return false
+            return !archiveGuardRef.current.isStaleForSession(s.ref, catalogToken)
+          })
+          : activeCatalog
+        if (freshCatalog.length === 0) return
+        const computeMerged = (old: readonly CordisXSessionSummary[]): readonly CordisXSessionSummary[] => {
+          const merged = [...new Map([...old, ...freshCatalog].map(s => [key(s.ref), s])).values()]
+          return mergeSessionLists([], merged)
+        }
+        const nextSessions = computeMerged(sessionsRef.current)
+        sessionsRef.current = nextSessions
+        setSessions(old => {
+          const next = computeMerged(old)
+          return areSessionListsEquivalent(old, next) ? old : next
+        })
+      })
+      .catch(() => {
+        /* Fail silently and keep current client-filtered view intact. */
+      })
+      .finally(() => {
+        if (liveRef.current && hostIdRef.current === startHostId && serverFilterSeqRef.current === seq) {
+          setLoadingServerFilter(false)
+        }
+      })
+  }
+
   return {
     initialCachedOrg: initialCache?.org,
     initialCachedKnownLinks: initialCache?.knownContinuationLinks,
@@ -702,12 +764,14 @@ export function useOverviewCatalog({
     nativeProjects,
     catalogLoaded,
     loadingMore,
+    loadingServerFilter,
     loadingSections,
     exhaustedSections,
     refresh,
     refreshRuntimeCatalog,
     loadMorePage,
     loadSectionSessions,
+    syncServerFilterQuery,
     clearFailedMoreCursor: () => {
       failedMoreCursorRef.current = undefined
     },

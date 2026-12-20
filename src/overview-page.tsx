@@ -740,6 +740,7 @@ function OwnerOverviewPage({
       busy={busy}
       catalogLoaded={catalog.catalogLoaded}
       loadingMore={catalog.loadingMore}
+      loadingServerFilter={catalog.loadingServerFilter}
       loadingSections={catalog.loadingSections}
       exhaustedSections={catalog.exhaustedSections}
       unavailable={status.mode === 'unavailable'}
@@ -758,6 +759,7 @@ function OwnerOverviewPage({
       onSearchSubmit={search.submitSearch}
       onLoadMore={() => void catalog.loadMorePage()}
       onLoadSection={(sectionId, sectionFilter) => void catalog.loadSectionSessions(sectionId, sectionFilter)}
+      onServerQueryChange={catalog.syncServerFilterQuery}
       onClearLoadMoreFailure={catalog.clearFailedMoreCursor}
       onRefreshList={() => void work(() => catalog.refresh(false, { forceRuntimeCatalog: true }))}
       onOpenCreate={openCreate}

@@ -1,5 +1,5 @@
 import type { CordisXModelDescriptor, CordisXSessionSummary } from 'cordisx/contracts'
-import { useEffect, useState } from 'cordisx/react'
+import { useEffect, useRef, useState } from 'cordisx/react'
 import {
   type ConversationSidebarFilterContribution,
   type ConversationsSidebarFilterRegistryService,
@@ -63,6 +63,27 @@ export type UseSidebarFiltersResult = {
 
 export function resolveSidebarFilterLocale(t: Copy): SidebarFilterLocale {
   return t('sessions') === '会话' ? 'zh-CN' : 'en'
+}
+
+/** Notify an external catalog loader whenever the active server-query `providerIds` signature changes. */
+export function useSidebarServerQuerySync(
+  serverQuery: Partial<ExtendedTasksListInput>,
+  onServerQueryChange: ((query: Partial<ExtendedTasksListInput>) => void) | undefined,
+): void {
+  const providerIds = Array.isArray(serverQuery.providerIds)
+    ? [...new Set(serverQuery.providerIds.filter(id => typeof id === 'string' && id.trim().length > 0))]
+      .sort((a, b) => a.localeCompare(b))
+    : []
+  const sig = providerIds.join('\0')
+  const hadFilterRef = useRef(false)
+  const callbackRef = useRef(onServerQueryChange)
+  callbackRef.current = onServerQueryChange
+  useEffect(() => {
+    const callback = callbackRef.current
+    if (!callback || (sig.length === 0 && !hadFilterRef.current)) return
+    hadFilterRef.current = sig.length > 0
+    callback(sig.length > 0 ? { ...serverQuery, providerIds } : {})
+  }, [sig])
 }
 
 export function useSidebarFilters({

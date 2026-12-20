@@ -120,6 +120,52 @@ export function readNormalizedUsage(obj: unknown): RawUsageReading | undefined {
   }
 }
 
+export type StepUsageFields = {
+  readonly measuredStepInputTokens?: number
+  readonly measuredStepCachedTokens?: number
+  readonly measuredStepOutputTokens?: number
+}
+
+/** Defensively read optional per-step token usage from a task content item. */
+export function readStepUsageFields(item: unknown): StepUsageFields {
+  if (!item || typeof item !== 'object') return {}
+  const raw = (item as {
+    readonly usage?: {
+      readonly inputTokens?: number
+      readonly cachedInputTokens?: number
+      readonly outputTokens?: number
+      readonly totalTokens?: number
+    }
+  }).usage
+  if (raw && typeof raw === 'object') {
+    const input = typeof raw.inputTokens === 'number' && Number.isFinite(raw.inputTokens) && raw.inputTokens >= 0
+      ? Math.round(raw.inputTokens)
+      : undefined
+    const cached = typeof raw.cachedInputTokens === 'number'
+        && Number.isFinite(raw.cachedInputTokens)
+        && raw.cachedInputTokens >= 0
+      ? Math.round(raw.cachedInputTokens)
+      : undefined
+    const output = typeof raw.outputTokens === 'number' && Number.isFinite(raw.outputTokens) && raw.outputTokens >= 0
+      ? Math.round(raw.outputTokens)
+      : undefined
+    if (input !== undefined || cached !== undefined || output !== undefined) {
+      return {
+        ...(input !== undefined ? { measuredStepInputTokens: input } : {}),
+        ...(cached !== undefined ? { measuredStepCachedTokens: cached } : {}),
+        ...(output !== undefined ? { measuredStepOutputTokens: output } : {}),
+      }
+    }
+  }
+  const norm = readNormalizedUsage(item)
+  if (!norm) return {}
+  return {
+    ...(norm.input !== undefined ? { measuredStepInputTokens: Math.round(norm.input) } : {}),
+    ...(norm.cachedInput !== undefined ? { measuredStepCachedTokens: Math.round(norm.cachedInput) } : {}),
+    ...(norm.output !== undefined ? { measuredStepOutputTokens: Math.round(norm.output) } : {}),
+  }
+}
+
 /** Read explicit measured duration from `durationMs` or `startedAt..completedAt`. */
 export function readMeasuredDurationMs(obj: unknown): number | undefined {
   const explicit = readFiniteNonNegative(obj, ['durationMs', 'elapsedMs', 'latencyMs'])

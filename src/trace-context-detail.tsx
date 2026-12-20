@@ -2,12 +2,12 @@ import { type DOMAttributes, useEffect, useMemo, useRef, useState } from 'cordis
 import type { Copy } from './locales.js'
 import { CopyIcon } from './message-action-icons.js'
 import { formatCompactNumber } from './trace-analytics.js'
+import { CONTEXT_SUBSOURCE_KIND_LABEL_KEY } from './trace-context-labels.js'
 import type {
   ContextChunkCategory,
   ContextChunkItem,
   ContextSnapshot,
   ContextSourceBreakdownItem,
-  ContextSubSourceKind,
   ContextTokenAttribution,
 } from './trace-context-model.js'
 import { isPureUnloadedHistoryChunk } from './trace-context-sources.js'
@@ -16,6 +16,7 @@ import { formatWallClockMs } from './trace-waterfall-gaps.js'
 import { TabCodeBracesIcon, TabFileTextIcon, TabGridIcon, TabLayersIcon } from './trace-tab-icons.js'
 import { formatByteSize } from './trace-waterfall-model.js'
 import './trace-context-detail.css'
+import './trace-context-compaction.css'
 
 type ButtonKeyEvent = Parameters<NonNullable<DOMAttributes<HTMLButtonElement>['onKeyDown']>>[0]
 
@@ -28,21 +29,6 @@ const DETAIL_CATEGORY_LABEL_KEY: Readonly<Record<ContextChunkCategory, Parameter
   tool: 'trace.context.cat.tool',
   reasoning: 'trace.context.cat.reasoning',
   compaction: 'trace.context.cat.compaction',
-}
-
-const SUBSOURCE_KIND_LABEL_KEY: Readonly<Record<ContextSubSourceKind, Parameters<Copy>[0]>> = {
-  'base-instructions': 'trace.context.sub.base-instructions',
-  'agents-md': 'trace.context.sub.agents-md',
-  'developer-instructions': 'trace.context.sub.developer-instructions',
-  skills: 'trace.context.sub.skills',
-  tools: 'trace.context.sub.tools',
-  environment: 'trace.context.sub.environment',
-  'runtime-context': 'trace.context.sub.runtime-context',
-  'compacted-history': 'trace.context.sub.compacted-history',
-  'unloaded-history': 'trace.context.sub.unloaded-history',
-  'unobserved-overhead': 'trace.context.sub.unobserved-overhead',
-  'tool-input': 'trace.context.sub.tool-input',
-  'tool-output': 'trace.context.sub.tool-output',
 }
 
 const ATTRIBUTION_LABEL_KEY: Readonly<Record<ContextTokenAttribution, Parameters<Copy>[0]>> = {
@@ -91,6 +77,9 @@ function hasParsedSystemBreakdown(item: ContextChunkItem): boolean {
 }
 
 function defaultTabForItem(item: ContextChunkItem): ContextDetailTabId {
+  if (item.category === 'compaction' && item.subSources && item.subSources.length > 0) {
+    return 'breakdown'
+  }
   return hasParsedSystemBreakdown(item) ? 'breakdown' : 'overview'
 }
 
@@ -326,8 +315,15 @@ export function TraceContextDetail({
     `${sub.label} · ${sub.source === 'parsed' ? '~' : ''}${formatCompactNumber(sub.tokens)} tok (${
       formatOneDecimal(sub.sharePct)
     }%)`
-  const showSystemSummaryStack = (item.category === 'system' || item.id === 'ctx:prior-history')
+  const showSystemSummaryStack = (
+    item.category === 'system'
+    || item.category === 'compaction'
+    || item.id === 'ctx:prior-history'
+  )
     && subSources.length > 0
+  const encryptedCompactionSub = item.category === 'compaction'
+    ? subSources.find(sub => sub.kind === 'compaction-encrypted')
+    : undefined
   const toolSplit = item.toolIoSplit
   const toolTotalBytes = toolSplit ? Math.max(1, toolSplit.inputBytes + toolSplit.outputBytes) : 1
   const toolInputPct = toolSplit ? Number(((toolSplit.inputBytes / toolTotalBytes) * 100).toFixed(1)) : 0
@@ -340,7 +336,7 @@ export function TraceContextDetail({
     const visibleNames = chipsExpanded ? allNames : allNames.slice(0, MAX_INLINE_CHIPS)
     const hiddenNamesCount = Math.max(0, allNames.length - visibleNames.length)
     const canExpand = Boolean(sub.content || sub.detail || allNames.length > 0)
-    const kindBadgeText = t(SUBSOURCE_KIND_LABEL_KEY[sub.kind])
+    const kindBadgeText = t(CONTEXT_SUBSOURCE_KIND_LABEL_KEY[sub.kind])
     const showDistinctKindBadge = sub.label.trim().toLowerCase() !== kindBadgeText.trim().toLowerCase()
     const isSubFull = fullSubContentIds.has(sub.id)
     const subView = sub.content
@@ -853,6 +849,22 @@ export function TraceContextDetail({
 
         {effectiveTab === 'breakdown' && (
           <div className='cx-ctx-breakdown-pane' data-ctx-breakdown-pane='true'>
+            {encryptedCompactionSub && (
+              <div className='cx-ctx-compaction-notice' data-ctx-encrypted-notice='true'>
+                <div className='cx-ctx-compaction-notice-head'>
+                  <span className='cx-ctx-compaction-notice-dot' aria-hidden='true' />
+                  <span>{t('trace.context.compaction.encrypted.title')}</span>
+                </div>
+                <div className='cx-ctx-compaction-notice-meta'>
+                  {encryptedCompactionSub.byteSize > 0 && (
+                    <span>
+                      {t('trace.context.compaction.encrypted.bytes')} {formatByteSize(encryptedCompactionSub.byteSize)}
+                    </span>
+                  )}
+                  {item.originDetail && <span>{item.originDetail}</span>}
+                </div>
+              </div>
+            )}
             {subSources.length > 0 && (
               <div
                 className='cx-ctx-sub-stack-bar'

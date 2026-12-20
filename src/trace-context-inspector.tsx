@@ -13,6 +13,8 @@ import type { SessionTimelineIndex } from './timeline-index.js'
 import { formatCompactNumber, type SessionTraceAnalytics } from './trace-analytics.js'
 import { getCachedCompletedTurnsMap } from './trace-context-cache.js'
 import { TraceContextDetail } from './trace-context-detail.js'
+import { isCurrentIntraTurnStepItem, TraceContextIntraTurnTimeline } from './trace-context-intra-turn.js'
+import { buildContextTimelineLabels } from './trace-context-labels.js'
 import { buildContextChartBars } from './trace-context-full-timeline.js'
 import {
   buildTraceContextTimeline,
@@ -149,35 +151,7 @@ export function TraceContextInspector({
   const [cacheVersion, setCacheVersion] = useState(0)
   const timeline = useMemo(
     () =>
-      buildTraceContextTimeline(session, analytics, {
-        systemOverhead: t('trace.context.system.overhead'),
-        systemOverheadDetail: t('trace.context.system.overhead.detail'),
-        userMessage: t('trace.waterfall.msg.user'),
-        assistantMessage: t('trace.waterfall.msg.assistant'),
-        reasoning: t('reasoning.event'),
-        compaction: t('trace.compaction.badge'),
-        toolPrefix: t('trace.waterfall.type.tool'),
-        attachments: t('trace.context.attachments'),
-        baseInstructions: t('trace.context.sub.base-instructions'),
-        agentsMd: t('trace.context.sub.agents-md'),
-        developerInstructions: t('trace.context.sub.developer-instructions'),
-        skills: t('trace.context.sub.skills'),
-        tools: t('trace.context.sub.tools'),
-        environment: t('trace.context.sub.environment'),
-        runtimeContext: t('trace.context.sub.runtime-context'),
-        compactedHistory: t('trace.context.sub.compacted-history'),
-        priorHistory: t('trace.context.prior.history'),
-        priorHistoryDetail: t('trace.context.prior.history.detail'),
-        unloadedHistory: t('trace.context.sub.unloaded-history'),
-        unloadedHistoryDetail: t('trace.context.unloaded.detail'),
-        unloadedHistoryCountDetail: (loaded, older, total) =>
-          t('trace.context.unloaded.detail.counts', { loaded, older, total }),
-        unobservedOverhead: t('trace.context.sub.unobserved-overhead'),
-        unobservedOverheadDetail: t('trace.context.unobserved.detail'),
-        systemWithUnloaded: t('trace.context.system.with-unloaded'),
-        toolInput: t('trace.context.sub.tool-input'),
-        toolOutput: t('trace.context.sub.tool-output'),
-      }, {
+      buildTraceContextTimeline(session, analytics, buildContextTimelineLabels(t), {
         ...(timelineIndex ? { timelineIndex } : {}),
         cachedTurns: getCachedCompletedTurnsMap(sessionKey),
       }),
@@ -449,6 +423,11 @@ export function TraceContextInspector({
   }
 
   const activePoint = snapshot.point
+  const activeTurnPoints = useMemo(
+    () => timeline.points.filter(pt => pt.turnId === activePoint.turnId && !pt.isSummaryOnly),
+    [timeline.points, activePoint.turnId],
+  )
+  const hasIntraTurnSteps = activeTurnPoints.length > 1
   const utilPctText = formatPercentRatio(snapshot.utilizationRatio)
   const tone = utilTone(snapshot.utilizationRatio)
   const isAtPeak = clampedIndex === timeline.peakPointIndex
@@ -665,6 +644,15 @@ export function TraceContextInspector({
         </div>
       </header>
 
+      {hasIntraTurnSteps && !snapshot.isSummaryOnly && (
+        <TraceContextIntraTurnTimeline
+          t={t}
+          turnPoints={activeTurnPoints}
+          activePointIndex={clampedIndex}
+          onSelectPointIndex={setSelectedIndex}
+        />
+      )}
+
       {/* Floating hover / scrub tooltip (anchored dynamically on pointer hover or drag) */}
       {hoverTip && tooltipPoint && (
         <div
@@ -761,6 +749,19 @@ export function TraceContextInspector({
                     </div>
 
                     <div className='cx-ctx-summary-badges'>
+                      {activePoint.measuredStepInputTokens !== undefined && (
+                        <span className='cx-ctx-info-badge' data-tone='subtle' data-ctx-measured-step='true'>
+                          {t('trace.context.intraturn.measured.input')}{' '}
+                          {formatCompactNumber(activePoint.measuredStepInputTokens)}
+                        </span>
+                      )}
+                      {activePoint.measuredStepCachedTokens !== undefined && activePoint.measuredStepCachedTokens > 0
+                        && (
+                          <span className='cx-ctx-info-badge' data-tone='subtle'>
+                            {t('trace.context.intraturn.cached')}{' '}
+                            {formatCompactNumber(activePoint.measuredStepCachedTokens)}
+                          </span>
+                        )}
                       {snapshot.lastCompactionTurnNumber !== undefined && (
                         <span className='cx-ctx-info-badge' data-tone='warn'>
                           #{snapshot.lastCompactionTurnNumber} · {t('trace.context.compaction.reset')}
@@ -908,6 +909,7 @@ export function TraceContextInspector({
                       <div ref={itemListRef} className='cx-ctx-item-list' role='list'>
                         {visibleItems.map(item => {
                           const isSelected = selectedItem?.id === item.id
+                          const isCurrentStep = isCurrentIntraTurnStepItem(item, activePoint, hasIntraTurnSteps)
                           const relWidthPct = Math.max(3, Math.round((item.tokens / maxItemTokens) * 100))
                           return (
                             <button
@@ -918,6 +920,7 @@ export function TraceContextInspector({
                               data-ctx-item-id={item.id}
                               data-category={item.category}
                               data-selected={isSelected ? 'true' : undefined}
+                              data-current-step={isCurrentStep ? 'true' : undefined}
                               data-highlighted={highlightedCategory === item.category ? 'true' : undefined}
                               aria-pressed={isSelected}
                               onClick={() => setSelectedItemId(curr => (curr === item.id ? undefined : item.id))}
@@ -930,6 +933,11 @@ export function TraceContextInspector({
                                     : t(CATEGORY_LABEL_KEY[item.category])}
                                 </span>
                                 <span className='cx-ctx-item-source'>{item.sourceLabel}</span>
+                                {isCurrentStep && (
+                                  <span className='cx-ctx-current-step-badge' data-ctx-current-step-badge='true'>
+                                    {t('trace.context.intraturn.current.badge')}
+                                  </span>
+                                )}
                                 {item.originDetail && <span className='cx-ctx-item-origin'>{item.originDetail}</span>}
                                 <span className='cx-ctx-item-metrics'>
                                   <span className='cx-ctx-item-bytes'>{formatByteSize(item.byteSize)}</span>

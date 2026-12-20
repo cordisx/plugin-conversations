@@ -36,6 +36,7 @@ import {
   writeSidebarDisplayRulesConfig,
 } from './sidebar-display-rules.js'
 import {
+  type ExtendedTasksListInput,
   type NativeGroupDescriptor,
   type NativeProjectDescriptor,
   readNativeSessionMetadata,
@@ -56,7 +57,7 @@ import { resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
 import { resolveSessionControlCapabilities } from './session-menu-actions.js'
 import { key, type Ref } from './session.js'
 import { useConversationListDrag } from './use-conversation-list-drag.js'
-import { useSidebarFilters } from './use-sidebar-filters.js'
+import { useSidebarFilters, useSidebarServerQuerySync } from './use-sidebar-filters.js'
 
 type OpenCardMenu = {
   readonly session: CordisXSessionSummary
@@ -89,6 +90,7 @@ type Props = {
   readonly busy: boolean
   readonly catalogLoaded?: boolean
   readonly loadingMore?: boolean
+  readonly loadingServerFilter?: boolean
   readonly loadingSections?: ReadonlySet<string>
   readonly exhaustedSections?: ReadonlySet<string>
   readonly unavailable: boolean
@@ -107,6 +109,7 @@ type Props = {
   readonly onSearchSubmit: () => void
   readonly onLoadMore: () => void
   readonly onLoadSection?: (sectionId: string, filter: NativeSectionFilter) => void
+  readonly onServerQueryChange?: (query: Partial<ExtendedTasksListInput>) => void
   readonly onClearLoadMoreFailure?: () => void
   readonly onRefreshList?: () => void
   readonly onOpenCreate: (intent?: CreateChatIntent) => void
@@ -169,6 +172,7 @@ export function ConversationList({
   busy,
   catalogLoaded = true,
   loadingMore = false,
+  loadingServerFilter = false,
   loadingSections,
   exhaustedSections,
   unavailable,
@@ -187,6 +191,7 @@ export function ConversationList({
   onSearchSubmit,
   onLoadMore,
   onLoadSection,
+  onServerQueryChange,
   onClearLoadMoreFailure,
   onRefreshList,
   onOpenCreate,
@@ -258,6 +263,7 @@ export function ConversationList({
   })
   const sidebarFiltersActive = sidebarFilters.hasActiveFilters
   const activeFilteredSessions = sidebarFilters.filteredSessions
+  useSidebarServerQuerySync(sidebarFilters.serverQuery, onServerQueryChange)
   const trimmedFilter = filter.trim()
   const channelTaskHierarchy = buildChannelTaskHierarchy({
     sessions: filterLocallyArchivedSessions(activeFilteredSessions, org.archivedSessions),
@@ -687,15 +693,32 @@ export function ConversationList({
               : sections.length === 0
                   || (totalVisibleSessions === 0 && org.groups.length === 0 && !hasMetadataBackedSections)
               ? (
-                <p className='cx-list-empty'>
-                  {unavailable
-                    ? t('no.connection')
-                    : filter.trim()
-                    ? t('list.empty.search')
-                    : sidebarFiltersActive
-                    ? t('sidebar.filter.empty.results')
-                    : t('empty')}
-                </p>
+                loadingServerFilter && !unavailable
+                  ? (
+                    <HostLoadingState
+                      variant='panel'
+                      size='sm'
+                      label={t('list.loading')}
+                      fallback={
+                        <div className='cx-list-skeleton' role='status' aria-label={t('list.loading')}>
+                          <span className='cx-list-skeleton-row' />
+                          <span className='cx-list-skeleton-row' />
+                          <span className='cx-list-skeleton-row' />
+                        </div>
+                      }
+                    />
+                  )
+                  : (
+                    <p className='cx-list-empty'>
+                      {unavailable
+                        ? t('no.connection')
+                        : filter.trim()
+                        ? t('list.empty.search')
+                        : sidebarFiltersActive
+                        ? t('sidebar.filter.empty.results')
+                        : t('empty')}
+                    </p>
+                  )
               )
               : sections.map(section => {
                 const orderedKeys = section.items.map(item => key(item.ref))
