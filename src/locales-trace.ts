@@ -249,6 +249,8 @@ export const traceStrings = {
   'trace.waterfall.axis.label': ['时间轴刻度模式', 'Timeline axis scale'],
   'trace.waterfall.axis.turn': ['按轮次时间', 'Per-turn'],
   'trace.waterfall.axis.session': ['按会话全局时间', 'Session'],
+  'trace.waterfall.turns.collapse-all': ['折叠轮次', 'Collapse turns'],
+  'trace.waterfall.turns.expand-all': ['展开轮次', 'Expand turns'],
   'trace.waterfall.inspector.turn-offset': ['轮内偏移', 'In-turn offset'],
   'trace.context.title': ['上下文占用时间线', 'Context timeline'],
   'trace.context.hint': [
@@ -418,4 +420,5 @@ export const traceStrings = {
   'trace.context.detail.more.items': ['展开全部', 'Show all'],
   'trace.context.detail.content.expand': ['展开全部', 'Show all'],
   'trace.context.detail.content.collapse': ['收起', 'Collapse'],
+  'trace.context.backfill.loading': ['正在补齐活跃上下文…', 'Loading active context…'],
 } as const

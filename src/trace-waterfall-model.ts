@@ -661,15 +661,12 @@ export function filterWaterfallEntries(
   })
 }
 
-/** Build a compact summary label for the right edge of the DevTools filter bar. */
+/** Build a compact token and duration summary label for the right edge of the DevTools filter bar. */
 export function formatWaterfallSummary(
-  filteredCount: number,
-  totalCount: number,
   totalTokens: number,
   totalSpanMs: number | undefined,
-  itemsWord: string,
 ): string {
-  const parts = [`${filteredCount} / ${totalCount} ${itemsWord}`, `~${formatCompactNumber(totalTokens)} tok`]
+  const parts = [`~${formatCompactNumber(totalTokens)} tok`]
   const dur = formatDurationMs(totalSpanMs)
   if (dur) parts.push(dur)
   return parts.join(' · ')
