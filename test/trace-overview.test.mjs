@@ -7,8 +7,8 @@ const { HISTORY_ACTIVITY_CONTRACT_V1 } = await import('../src/history-activity.t
 const { buildTraceWaterfall, FULL_WATERFALL_RANGE } = await import('../src/trace-waterfall-model.ts')
 const {
   buildOverviewBuckets,
+  buildOverviewMinimap,
   buildOverviewTurnSummaries,
-  buildOverviewWaterfallLanes,
   computeOverviewAxisTicks,
   computeOverviewBucketCount,
   computeQuickRange,
@@ -222,53 +222,86 @@ test('5-turn small session, quick-window presets, crosshair hit-test, pan, resiz
   assert.equal(rangesNearlyEqual(recent10, { startPct: recent10.startPct, endPct: 100 }), true)
 })
 
-test('TraceOverview horizontal waterfall lanes progress left-to-right and separate message, reasoning, tool, and error tracks', () => {
+test('TraceOverview 1:1 waterfall minimap mirrors row coordinates chronologically without coalescing', () => {
   const session = makeSyntheticSession(4, { withRealTiming: true, errorTurns: [2] })
   const wf = buildTraceWaterfall(session)
-  const layout = buildOverviewWaterfallLanes(wf.entries, {
+  const layout = buildOverviewMinimap(wf.entries, {
     canvasWidthPx: 800,
+    canvasHeightPx: 52,
     hasRealTiming: wf.hasRealTiming,
   })
 
-  assert.deepEqual(
-    layout.lanes.map(l => l.id),
-    ['message', 'reasoning', 'tool', 'error'],
-  )
+  // 1:1 parity: one mini-bar per chronological entry, never merged into giant solid stripes.
+  assert.equal(layout.rowCount, wf.entries.length)
+  assert.equal(layout.bars.length, wf.entries.length)
   assert.ok(layout.errorBeacons.length >= 1)
 
-  const msgLane = layout.lanes.find(l => l.id === 'message')
-  const reasonLane = layout.lanes.find(l => l.id === 'reasoning')
-  const toolLane = layout.lanes.find(l => l.id === 'tool')
-  const errorLane = layout.lanes.find(l => l.id === 'error')
-  assert.ok(msgLane && msgLane.bars.length >= 4)
-  assert.ok(reasonLane && reasonLane.bars.length >= 4)
-  assert.ok(toolLane && toolLane.bars.length >= 4)
-  assert.ok(errorLane && errorLane.bars.length >= 1)
+  // Strictly top-to-bottom diagonal waterfall progression matching row indices 0..N-1.
+  for (let i = 0; i < layout.bars.length; i += 1) {
+    const bar = layout.bars[i]
+    const entry = wf.entries[i]
+    assert.equal(bar.rowIndex, i)
+    assert.equal(bar.entryId, entry.id)
+    assert.ok(bar.height >= 1.5 && bar.height <= 5)
+    assert.ok(
+      Math.abs(bar.leftPct - entry.startPct) <= 0.05,
+      `minimap bar ${bar.id} leftPct ${bar.leftPct} should match row startPct ${entry.startPct}`,
+    )
+    if (entry.widthPct >= 0.3) {
+      assert.ok(
+        Math.abs(bar.widthPct - entry.widthPct) <= 0.05,
+        `minimap bar ${bar.id} widthPct ${bar.widthPct} should match row widthPct ${entry.widthPct}`,
+      )
+    }
+    if (i > 0) {
+      assert.ok(
+        bar.y > layout.bars[i - 1].y,
+        `row ${i} y=${bar.y} should be strictly below row ${i - 1} y=${layout.bars[i - 1].y}`,
+      )
+    }
+  }
 
-  // Within Turn 1, message -> reasoning -> tool -> reply progress strictly left-to-right.
-  const t1MsgBars = msgLane.bars.filter(b => b.turnNumber === 1)
-  const t1ReasonBar = reasonLane.bars.find(b => b.turnNumber === 1)
-  const t1ToolBar = toolLane.bars.find(b => b.turnNumber === 1)
-  assert.ok(t1MsgBars.length === 2 && t1ReasonBar && t1ToolBar)
-  assert.ok(t1MsgBars[0].leftPct < t1ReasonBar.leftPct)
-  assert.ok(t1ReasonBar.leftPct < t1ToolBar.leftPct)
-  assert.ok(t1ToolBar.leftPct < t1MsgBars[1].leftPct)
+  // Within Turn 1, message -> reasoning -> tool -> reply progress strictly left-to-right AND top-to-bottom.
+  const t1Bars = layout.bars.filter(b => b.turnNumber === 1)
+  assert.equal(t1Bars[0]?.tone, 'message')
+  assert.equal(t1Bars[1]?.tone, 'reasoning')
+  assert.equal(t1Bars[2]?.tone, 'tool')
+  assert.equal(t1Bars[t1Bars.length - 1]?.tone, 'message')
+  assert.ok(t1Bars[0].leftPct < t1Bars[1].leftPct)
+  assert.ok(t1Bars[1].leftPct < t1Bars[2].leftPct)
+  assert.ok(t1Bars[2].leftPct < t1Bars[t1Bars.length - 1].leftPct)
 
-  // Without errors, error lane is omitted cleanly.
+  // Dense 60-turn session (370+ entries) keeps smooth monotonic top-to-bottom progression inside canvas height.
+  const denseSession = makeSyntheticSession(60, { withRealTiming: true, errorTurns: [14, 42] })
+  const denseWf = buildTraceWaterfall(denseSession)
+  const denseLayout = buildOverviewMinimap(denseWf.entries, {
+    canvasWidthPx: 800,
+    canvasHeightPx: 52,
+    hasRealTiming: denseWf.hasRealTiming,
+  })
+  assert.equal(denseLayout.bars.length, denseWf.entries.length)
+  assert.equal(denseLayout.bars[0]?.y, 5)
+  assert.ok(
+    denseLayout.bars[denseLayout.bars.length - 1].y + denseLayout.bars[denseLayout.bars.length - 1].height <= 50,
+  )
+  assert.ok(denseLayout.bars[0].y < denseLayout.bars[Math.floor(denseLayout.bars.length / 2)].y)
+  assert.ok(
+    denseLayout.bars[Math.floor(denseLayout.bars.length / 2)].y < denseLayout.bars[denseLayout.bars.length - 1].y,
+  )
+
+  // Without errors, error beacons are omitted cleanly.
   const cleanSession = makeSyntheticSession(3, { withRealTiming: true })
   const cleanWf = buildTraceWaterfall(cleanSession)
-  const cleanLayout = buildOverviewWaterfallLanes(cleanWf.entries, {
+  const cleanLayout = buildOverviewMinimap(cleanWf.entries, {
     canvasWidthPx: 800,
+    canvasHeightPx: 52,
     hasRealTiming: cleanWf.hasRealTiming,
   })
-  assert.deepEqual(
-    cleanLayout.lanes.map(l => l.id),
-    ['message', 'reasoning', 'tool'],
-  )
   assert.equal(cleanLayout.errorBeacons.length, 0)
+  assert.equal(cleanLayout.bars.some(b => b.tone === 'error'), false)
 })
 
-test('TraceOverview UI contract: no crammed per-turn text labels, horizontal waterfall lanes, handles, crosshair, tooltip, and controls', async () => {
+test('TraceOverview UI contract: no crammed per-turn text labels, 1:1 SVG minimap, handles, crosshair, tooltip, and controls', async () => {
   const [ovSrc, ovCss, wfCss] = await Promise.all([
     readFile(new URL('../src/trace-overview.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/trace-overview.css', import.meta.url), 'utf8'),
@@ -278,7 +311,8 @@ test('TraceOverview UI contract: no crammed per-turn text labels, horizontal wat
   assert.doesNotMatch(ovSrc, /cx-wf-overview-turn-marker/u)
   assert.doesNotMatch(wfCss, /cx-wf-overview-turn-marker/u)
   assert.match(ovSrc, /data-wf-waterfall='true'/u)
-  assert.match(ovSrc, /data-wf-lane=\{lane\.id\}/u)
+  assert.match(ovSrc, /data-wf-minimap='true'/u)
+  assert.match(ovSrc, /data-wf-minimap-svg='true'/u)
   assert.match(ovSrc, /data-wf-overview-bar='true'/u)
   assert.match(ovSrc, /data-wf-error-beacon='true'/u)
   assert.match(ovSrc, /data-wf-handle='left'/u)
@@ -288,7 +322,7 @@ test('TraceOverview UI contract: no crammed per-turn text labels, horizontal wat
   assert.match(ovSrc, /data-wf-overview-tooltip='true'/u)
   assert.match(ovSrc, /data-quick-window='recent-10'/u)
   assert.match(ovSrc, /data-quick-window='errors'/u)
-  assert.match(ovCss, /\.cx-wf-overview-hbar/u)
+  assert.match(ovCss, /\.cx-wf-overview-minibar/u)
   assert.match(ovCss, /\.cx-wf-overview-error-beacon/u)
   assert.match(ovCss, /\.cx-wf-overview-crosshair/u)
   assert.match(ovCss, /\.cx-wf-overview-tooltip/u)

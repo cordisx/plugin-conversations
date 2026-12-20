@@ -48,7 +48,20 @@ function ColumnSortFilterIcon({
       </svg>
     )
   }
-  if (sortDir === 'desc') {
+  if (sortDir === 'turn-desc') {
+    return (
+      <svg className='cx-wf-col-trigger-svg' viewBox='0 0 14 14' fill='none' aria-hidden='true'>
+        <path
+          d='M2.5 3.5H7.25M2.5 7H6.25M2.5 10.5H5.25M10.25 2.75V11.25M8.25 9.25L10.25 11.25L12.25 9.25'
+          stroke='currentColor'
+          strokeWidth='1.4'
+          strokeLinecap='round'
+          strokeLinejoin='round'
+        />
+      </svg>
+    )
+  }
+  if (sortDir === 'desc' || sortDir === 'node-desc') {
     return (
       <svg className='cx-wf-col-trigger-svg' viewBox='0 0 14 14' fill='none' aria-hidden='true'>
         <path
@@ -101,7 +114,7 @@ function CheckMarkIcon() {
   )
 }
 
-export function ColumnHeaderControl({
+export function ColumnMenuTriggerButton({
   column,
   label,
   t,
@@ -124,30 +137,70 @@ export function ColumnHeaderControl({
   const sortDir = sort?.column === column ? sort.direction : undefined
   const filtered = isColumnFilterActive(columnFilters, column, typeFilter)
   const active = Boolean(sortDir) || filtered
+  const actionLabel = column === 'trigger'
+    ? (sortDir === 'turn-desc'
+      ? `${label} · ${t('trace.waterfall.col.sort.trigger-turn-desc')}`
+      : sortDir === 'node-desc'
+      ? `${label} · ${t('trace.waterfall.col.sort.trigger-node-desc')}`
+      : `${label} · ${t('trace.waterfall.col.menu.sort-only')}`)
+    : `${label} · ${t('trace.waterfall.col.menu.open')}`
 
+  return (
+    <button
+      type='button'
+      className='cx-wf-col-menu-btn'
+      data-wf-col-trigger={column}
+      data-open={isOpen ? 'true' : undefined}
+      data-active={active ? 'true' : undefined}
+      data-sort-dir={sortDir}
+      data-filtered={filtered ? 'true' : undefined}
+      aria-haspopup='menu'
+      aria-expanded={isOpen}
+      aria-label={actionLabel}
+      title={actionLabel}
+      onClick={event => {
+        event.stopPropagation()
+        onToggleMenu(column, event.currentTarget)
+      }}
+    >
+      <ColumnSortFilterIcon sortDir={sortDir} filtered={filtered} />
+      {filtered && <span className='cx-wf-col-filter-dot' aria-hidden='true' />}
+    </button>
+  )
+}
+
+export function ColumnHeaderControl({
+  column,
+  label,
+  t,
+  openColumn,
+  sort,
+  columnFilters,
+  typeFilter,
+  onToggleMenu,
+}: {
+  readonly column: WaterfallColumnId
+  readonly label: string
+  readonly t: Copy
+  readonly openColumn?: WaterfallColumnId
+  readonly sort: WaterfallColumnSort | null
+  readonly columnFilters: WaterfallColumnFilters
+  readonly typeFilter: WaterfallFilterKind
+  readonly onToggleMenu: (column: WaterfallColumnId, buttonEl: HTMLButtonElement) => void
+}) {
   return (
     <>
       <span className='cx-wf-col-label'>{label}</span>
-      <button
-        type='button'
-        className='cx-wf-col-menu-btn'
-        data-wf-col-trigger={column}
-        data-open={isOpen ? 'true' : undefined}
-        data-active={active ? 'true' : undefined}
-        data-sort-dir={sortDir}
-        data-filtered={filtered ? 'true' : undefined}
-        aria-haspopup='menu'
-        aria-expanded={isOpen}
-        aria-label={`${label} · ${t('trace.waterfall.col.menu.open')}`}
-        title={`${label} · ${t('trace.waterfall.col.menu.open')}`}
-        onClick={event => {
-          event.stopPropagation()
-          onToggleMenu(column, event.currentTarget)
-        }}
-      >
-        <ColumnSortFilterIcon sortDir={sortDir} filtered={filtered} />
-        {filtered && <span className='cx-wf-col-filter-dot' aria-hidden='true' />}
-      </button>
+      <ColumnMenuTriggerButton
+        column={column}
+        label={label}
+        t={t}
+        openColumn={openColumn}
+        sort={sort}
+        columnFilters={columnFilters}
+        typeFilter={typeFilter}
+        onToggleMenu={onToggleMenu}
+      />
     </>
   )
 }
@@ -173,6 +226,7 @@ function columnTitle(column: WaterfallColumnId, t: Copy): string {
   if (column === 'status') return t('trace.waterfall.col.status')
   if (column === 'type') return t('trace.waterfall.col.type')
   if (column === 'size') return t('trace.waterfall.col.size')
+  if (column === 'trigger') return t('trace.waterfall.col.trigger')
   return t('trace.waterfall.col.time')
 }
 
@@ -248,7 +302,7 @@ export function TraceWaterfallColumnMenu({
     const margin = 8
 
     // Prefer aligning left edge for left-most column and right edge for right-aligned columns.
-    const preferRight = anchor.column === 'size' || anchor.column === 'time'
+    const preferRight = anchor.column === 'size' || anchor.column === 'time' || anchor.column === 'trigger'
     const rawLeft = preferRight ? anchor.rect.right - width : anchor.rect.left
     const left = Math.min(Math.max(margin, rawLeft), Math.max(margin, vw - width - margin))
 
@@ -346,61 +400,128 @@ export function TraceWaterfallColumnMenu({
       </div>
 
       <div className='cx-wf-col-section-label'>{t('trace.waterfall.col.sort.section')}</div>
-      <div className='cx-wf-col-option-list'>
-        <button
-          type='button'
-          role='menuitemradio'
-          aria-checked={!isSortedCol}
-          className='cx-wf-col-option'
-          data-wf-sort-option='default'
-          data-active={!isSortedCol ? 'true' : undefined}
-          onClick={() => {
-            onSortChange(null)
-            onClose()
-          }}
-        >
-          <span className='cx-wf-col-option-check'>{!isSortedCol && <CheckMarkIcon />}</span>
-          <span className='cx-wf-col-option-label'>{t('trace.waterfall.col.sort.default')}</span>
-        </button>
-        <button
-          type='button'
-          role='menuitemradio'
-          aria-checked={isSortedCol && sort.direction === 'asc'}
-          className='cx-wf-col-option'
-          data-wf-sort-option='asc'
-          data-active={isSortedCol && sort.direction === 'asc' ? 'true' : undefined}
-          onClick={() => {
-            onSortChange({ column, direction: 'asc' })
-            onClose()
-          }}
-        >
-          <span className='cx-wf-col-option-check'>
-            {isSortedCol && sort.direction === 'asc' && <CheckMarkIcon />}
-          </span>
-          <span className='cx-wf-col-option-label'>{labels.asc}</span>
-        </button>
-        <button
-          type='button'
-          role='menuitemradio'
-          aria-checked={isSortedCol && sort.direction === 'desc'}
-          className='cx-wf-col-option'
-          data-wf-sort-option='desc'
-          data-active={isSortedCol && sort.direction === 'desc' ? 'true' : undefined}
-          onClick={() => {
-            onSortChange({ column, direction: 'desc' })
-            onClose()
-          }}
-        >
-          <span className='cx-wf-col-option-check'>
-            {isSortedCol && sort.direction === 'desc' && <CheckMarkIcon />}
-          </span>
-          <span className='cx-wf-col-option-label'>{labels.desc}</span>
-        </button>
-      </div>
+      {column === 'trigger'
+        ? (
+          <div className='cx-wf-col-option-list'>
+            <button
+              type='button'
+              role='menuitemradio'
+              aria-checked={!isSortedCol}
+              className='cx-wf-col-option cx-wf-col-option-stacked'
+              data-wf-sort-option='default'
+              data-active={!isSortedCol ? 'true' : undefined}
+              onClick={() => {
+                onSortChange(null)
+                onClose()
+              }}
+            >
+              <span className='cx-wf-col-option-check'>{!isSortedCol && <CheckMarkIcon />}</span>
+              <span className='cx-wf-col-option-text'>
+                <span className='cx-wf-col-option-label'>{t('trace.waterfall.col.sort.trigger-default')}</span>
+                <span className='cx-wf-col-option-desc'>{t('trace.waterfall.col.sort.trigger-default-desc')}</span>
+              </span>
+            </button>
+            <button
+              type='button'
+              role='menuitemradio'
+              aria-checked={isSortedCol && sort.direction === 'turn-desc'}
+              className='cx-wf-col-option cx-wf-col-option-stacked'
+              data-wf-sort-option='turn-desc'
+              data-active={isSortedCol && sort.direction === 'turn-desc' ? 'true' : undefined}
+              onClick={() => {
+                onSortChange({ column: 'trigger', direction: 'turn-desc' })
+                onClose()
+              }}
+            >
+              <span className='cx-wf-col-option-check'>
+                {isSortedCol && sort.direction === 'turn-desc' && <CheckMarkIcon />}
+              </span>
+              <span className='cx-wf-col-option-text'>
+                <span className='cx-wf-col-option-label'>{t('trace.waterfall.col.sort.trigger-turn-desc')}</span>
+                <span className='cx-wf-col-option-desc'>{t('trace.waterfall.col.sort.trigger-turn-desc-desc')}</span>
+              </span>
+            </button>
+            <button
+              type='button'
+              role='menuitemradio'
+              aria-checked={isSortedCol && sort.direction === 'node-desc'}
+              className='cx-wf-col-option cx-wf-col-option-stacked'
+              data-wf-sort-option='node-desc'
+              data-active={isSortedCol && sort.direction === 'node-desc' ? 'true' : undefined}
+              onClick={() => {
+                onSortChange({ column: 'trigger', direction: 'node-desc' })
+                onClose()
+              }}
+            >
+              <span className='cx-wf-col-option-check'>
+                {isSortedCol && sort.direction === 'node-desc' && <CheckMarkIcon />}
+              </span>
+              <span className='cx-wf-col-option-text'>
+                <span className='cx-wf-col-option-label'>{t('trace.waterfall.col.sort.trigger-node-desc')}</span>
+                <span className='cx-wf-col-option-desc'>{t('trace.waterfall.col.sort.trigger-node-desc-desc')}</span>
+              </span>
+            </button>
+          </div>
+        )
+        : (
+          <>
+            <div className='cx-wf-col-option-list'>
+              <button
+                type='button'
+                role='menuitemradio'
+                aria-checked={!isSortedCol}
+                className='cx-wf-col-option'
+                data-wf-sort-option='default'
+                data-active={!isSortedCol ? 'true' : undefined}
+                onClick={() => {
+                  onSortChange(null)
+                  onClose()
+                }}
+              >
+                <span className='cx-wf-col-option-check'>{!isSortedCol && <CheckMarkIcon />}</span>
+                <span className='cx-wf-col-option-label'>{t('trace.waterfall.col.sort.default')}</span>
+              </button>
+              <button
+                type='button'
+                role='menuitemradio'
+                aria-checked={isSortedCol && sort.direction === 'asc'}
+                className='cx-wf-col-option'
+                data-wf-sort-option='asc'
+                data-active={isSortedCol && sort.direction === 'asc' ? 'true' : undefined}
+                onClick={() => {
+                  onSortChange({ column, direction: 'asc' })
+                  onClose()
+                }}
+              >
+                <span className='cx-wf-col-option-check'>
+                  {isSortedCol && sort.direction === 'asc' && <CheckMarkIcon />}
+                </span>
+                <span className='cx-wf-col-option-label'>{labels.asc}</span>
+              </button>
+              <button
+                type='button'
+                role='menuitemradio'
+                aria-checked={isSortedCol && sort.direction === 'desc'}
+                className='cx-wf-col-option'
+                data-wf-sort-option='desc'
+                data-active={isSortedCol && sort.direction === 'desc' ? 'true' : undefined}
+                onClick={() => {
+                  onSortChange({ column, direction: 'desc' })
+                  onClose()
+                }}
+              >
+                <span className='cx-wf-col-option-check'>
+                  {isSortedCol && sort.direction === 'desc' && <CheckMarkIcon />}
+                </span>
+                <span className='cx-wf-col-option-label'>{labels.desc}</span>
+              </button>
+            </div>
 
-      <div className='cx-wf-col-divider' role='separator' />
+            <div className='cx-wf-col-divider' role='separator' />
 
-      <div className='cx-wf-col-section-label'>{t('trace.waterfall.col.filter.section')}</div>
+            <div className='cx-wf-col-section-label'>{t('trace.waterfall.col.filter.section')}</div>
+          </>
+        )}
 
       {column === 'name' && (
         <div className='cx-wf-col-filter-body'>
