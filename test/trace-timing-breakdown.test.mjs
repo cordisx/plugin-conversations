@@ -611,14 +611,16 @@ test('TraceTimingBreakdown SSR renders staggered waterfall rows, sub-commands, a
 })
 
 test('CSS and TraceWaterfall drawer wiring follow organization guardrails (zero !important, reduced-motion, inspector-only wiring)', async () => {
-  const [timingCss, waterfallTsx] = await Promise.all([
+  const [timingCss, waterfallTsx, tabsTsx] = await Promise.all([
     readFile(new URL('../src/trace-timing-breakdown.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/trace-waterfall.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/trace-waterfall-inspector-tabs.tsx', import.meta.url), 'utf8'),
   ])
 
   assert.doesNotMatch(timingCss, /!important/iu, 'trace-timing-breakdown.css must never use !important')
   assert.match(timingCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)/u)
   assert.ok(timingCss.split('\n').length <= 1000)
   assert.match(waterfallTsx, /<TraceTimingBreakdown\b/u)
-  assert.match(waterfallTsx, /trace\.timing\.tab/u)
+  assert.match(waterfallTsx, /<TraceWaterfallInspectorTabs\b/u)
+  assert.match(tabsTsx, /trace\.timing\.tab/u)
 })
