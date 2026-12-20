@@ -526,16 +526,46 @@ test(
       )
       assert.equal(afterKey, afterCompactJump.val - 1)
 
-      // 3. Scroll main list -> sticky timeline strip stays pinned at top
-      const stickyAfterScroll = await cdp.evaluate(`(() => {
+      // 3. Only .cx-ctx-item-list scrolls while timeline strip, summary strip, and toolbar remain pinned
+      const scrollCheck = await cdp.evaluate(`(() => {
         const main = document.querySelector('.cx-ctx-main-pane')
-        main.scrollTop = 260
+        const list = document.querySelector('.cx-ctx-item-list')
+        const summaryBefore = Math.round(document.querySelector('[data-ctx-summary="true"]').getBoundingClientRect().top)
+        const toolbarBefore = Math.round(document.querySelector('[data-ctx-items-toolbar="true"]').getBoundingClientRect().top)
+        list.scrollTop = 260
         return {
-          scrollTop: main.scrollTop,
+          mainOverflowY: getComputedStyle(main).overflowY,
+          listOverflowY: getComputedStyle(list).overflowY,
+          listScrollTop: list.scrollTop,
+          summaryDelta: Math.abs(Math.round(document.querySelector('[data-ctx-summary="true"]').getBoundingClientRect().top) - summaryBefore),
+          toolbarDelta: Math.abs(Math.round(document.querySelector('[data-ctx-items-toolbar="true"]').getBoundingClientRect().top) - toolbarBefore),
           stripTop: Math.round(document.querySelector('[data-ctx-sticky-timeline="true"]').getBoundingClientRect().top),
         }
       })()`)
-      assert.ok(stickyAfterScroll.stripTop >= 40 && stickyAfterScroll.stripTop <= 60)
+      assert.equal(scrollCheck.mainOverflowY, 'hidden', '.cx-ctx-main-pane must not scroll on desktop')
+      assert.equal(scrollCheck.listOverflowY, 'auto', '.cx-ctx-item-list must own vertical scrolling')
+      assert.equal(scrollCheck.summaryDelta, 0, 'summary strip must stay pinned when scrolling item list')
+      assert.equal(scrollCheck.toolbarDelta, 0, 'toolbar must stay pinned when scrolling item list')
+      assert.ok(scrollCheck.stripTop >= 40 && scrollCheck.stripTop <= 60)
+
+      // 3b. Click main active-context proportion bar segment -> jumps & highlights matching rows
+      await cdp.evaluate(`document.querySelector('[data-ctx-stack-cat="tool"]').click()`)
+      await cdp.waitFor(`!!document.querySelector('.cx-ctx-item-row[data-category="tool"][data-highlighted="true"]')`)
+
+      // 3c. Hover currently-selected bar hides crosshair (no double line) while keeping tooltip visible
+      const selectedBarCheck = await cdp.evaluate(`(() => {
+        const plot = document.querySelector('.cx-ctx-chart-plot')
+        const playhead = document.querySelector('[data-ctx-playhead="true"]')
+        const pr = plot.getBoundingClientRect()
+        const hr = playhead.getBoundingClientRect()
+        return { x: Math.round(hr.left + hr.width / 2), y: Math.round(pr.top + pr.height / 2), plotLeft: pr.left, plotWidth: pr.width }
+      })()`)
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: selectedBarCheck.x, y: selectedBarCheck.y })
+      await cdp.waitFor(`!!document.querySelector('[data-ctx-tooltip="true"]')`)
+      const sameBarCrosshairCount = await cdp.evaluate(
+        `document.querySelectorAll('[data-ctx-hover-crosshair="true"]').length`,
+      )
+      assert.equal(sameBarCrosshairCount, 0, 'hovering the already-selected bar must hide duplicate hover crosshair')
 
       // 4. Click system overhead item -> opens right-side tabbed detail panel on Breakdown tab
       await cdp.evaluate(`document.querySelector('[data-ctx-item-id="ctx:system-overhead"]').click()`)
@@ -634,7 +664,7 @@ test(
       assert.match(subText, /Repository Guide/u)
       await cdp.evaluate(`document.querySelector('[data-ctx-copy-subsource="src-agents"]').click()`)
 
-      // Switch to Overview tab -> verifies metadata, unloaded-history callout, stacked summary & derivation card
+      // Switch to Overview tab -> verifies metadata, NO unloaded-history warning banner, stacked summary & derivation card
       await cdp.evaluate(`document.querySelector('[data-ctx-detail-tab="overview"]').click()`)
       await cdp.waitFor(`!!document.querySelector('[data-ctx-derivation="true"]')`)
       const overviewCheck = await cdp.evaluate(`({
@@ -643,8 +673,22 @@ test(
         hasOverviewBreakdown: !!document.querySelector('[data-ctx-overview-breakdown="true"]'),
       })`)
       assert.equal(overviewCheck.hasDerivation, true)
-      assert.equal(overviewCheck.hasUnloadedWarn, true)
+      assert.equal(overviewCheck.hasUnloadedWarn, false, 'unloaded-history warning banner must be removed')
       assert.equal(overviewCheck.hasOverviewBreakdown, true)
+
+      // Click interactive breakdown segment inside Overview -> switches to Breakdown tab, expands & highlights target card
+      await cdp.evaluate(
+        `document.querySelector('[data-ctx-overview-breakdown="true"] [data-ctx-stack-target="src-skills"]').click()`,
+      )
+      await cdp.waitFor(
+        `document.querySelector('[data-ctx-detail-panel="true"]')?.getAttribute('data-active-tab') === 'breakdown'`,
+      )
+      await cdp.waitFor(`!!document.querySelector('[data-ctx-subsource-id="src-skills"][data-highlighted="true"]')`)
+      // Return to Overview tab for keyboard navigation assertion below
+      await cdp.evaluate(`document.querySelector('[data-ctx-detail-tab="overview"]').click()`)
+      await cdp.waitFor(
+        `document.querySelector('[data-ctx-detail-panel="true"]')?.getAttribute('data-active-tab') === 'overview'`,
+      )
 
       // Keyboard ArrowRight from Overview -> Breakdown -> Content -> Raw
       await cdp.evaluate(`document.querySelector('[data-ctx-detail-tab="overview"]').focus()`)

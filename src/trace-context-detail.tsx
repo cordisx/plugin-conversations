@@ -182,11 +182,21 @@ export function TraceContextDetail({
   const [activeTab, setActiveTab] = useState<ContextDetailTabId>(() => defaultTabForItem(item))
   const [expandedSubIds, setExpandedSubIds] = useState<ReadonlySet<string>>(() => new Set())
   const [expandedChipIds, setExpandedChipIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [highlightedSubId, setHighlightedSubId] = useState<string | undefined>(undefined)
+  const [pendingSubJumpId, setPendingSubJumpId] = useState<string | undefined>(undefined)
   const tabButtonRefs = useRef<Partial<Record<ContextDetailTabId, HTMLButtonElement | null>>>({})
+  const breakdownListRef = useRef<HTMLDivElement>(null)
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  useEffect(() => () => {
+    if (highlightTimerRef.current !== undefined) clearTimeout(highlightTimerRef.current)
+  }, [])
 
   useEffect(() => {
     setExpandedSubIds(new Set())
     setExpandedChipIds(new Set())
+    setHighlightedSubId(undefined)
+    setPendingSubJumpId(undefined)
     if (manualTab && tabs.includes(manualTab)) {
       setActiveTab(manualTab)
     } else {
@@ -246,6 +256,48 @@ export function TraceContextDetail({
 
   const subSources = item.subSources ?? []
   const hasParsedSubs = hasParsedSystemBreakdown(item)
+
+  const jumpToSubSource = (subId: string) => {
+    const match = subSources.find(sub => sub.id === subId)
+    if (!match) return
+    const canExpand = Boolean(match.content || match.detail || (match.itemNames && match.itemNames.length > 0))
+    if (canExpand) {
+      setExpandedSubIds(curr => {
+        if (curr.has(subId)) return curr
+        const next = new Set(curr)
+        next.add(subId)
+        return next
+      })
+    }
+    if (effectiveTab !== 'breakdown' && tabs.includes('breakdown')) {
+      selectTab('breakdown')
+    }
+    setPendingSubJumpId(subId)
+  }
+
+  useEffect(() => {
+    if (!pendingSubJumpId || effectiveTab !== 'breakdown') return
+    const targetId = pendingSubJumpId
+    setPendingSubJumpId(undefined)
+    setHighlightedSubId(targetId)
+    if (highlightTimerRef.current !== undefined) clearTimeout(highlightTimerRef.current)
+    highlightTimerRef.current = setTimeout(() => setHighlightedSubId(undefined), 1400)
+    const raf = requestAnimationFrame(() => {
+      const container = breakdownListRef.current
+      if (!container) return
+      const card = Array.from(container.querySelectorAll<HTMLElement>('[data-ctx-subsource-id]'))
+        .find(node => node.dataset.ctxSubsourceId === targetId)
+      const reduceMotion = typeof window !== 'undefined'
+        && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      card?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'nearest' })
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [pendingSubJumpId, effectiveTab])
+
+  const formatSubSegmentLabel = (sub: ContextSourceBreakdownItem) =>
+    `${sub.label} · ${sub.source === 'parsed' ? '~' : ''}${formatCompactNumber(sub.tokens)} tok (${
+      formatOneDecimal(sub.sharePct)
+    }%)`
   const showSystemSummaryStack = (item.category === 'system' || item.id === 'ctx:prior-history')
     && subSources.length > 0
   const toolSplit = item.toolIoSplit
@@ -272,6 +324,7 @@ export function TraceContextDetail({
         data-ctx-subsource-id={sub.id}
         data-subkind={sub.kind}
         data-expanded={isExpanded ? 'true' : undefined}
+        data-highlighted={highlightedSubId === sub.id ? 'true' : undefined}
       >
         <button
           type='button'
@@ -519,19 +572,6 @@ export function TraceContextDetail({
               </div>
             </dl>
 
-            {item.overheadBreakdown?.hasUnloadedHistory && (
-              <div className='cx-ctx-unloaded-callout' data-ctx-unloaded-warn='true'>
-                <span>{t('trace.context.detail.unloaded.warn')}</span>
-                {item.overheadBreakdown.unloadedOlderTurnCount !== undefined
-                  && item.overheadBreakdown.unloadedOlderTurnCount > 0
-                  && item.overheadBreakdown.totalTurnCount !== undefined && (
-                  <span className='cx-ctx-unloaded-counts'>
-                    ({item.overheadBreakdown.loadedTurnCount ?? 0}/{item.overheadBreakdown.totalTurnCount})
-                  </span>
-                )}
-              </div>
-            )}
-
             {showSystemSummaryStack && (
               <section className='cx-ctx-overview-card' data-ctx-overview-breakdown='true'>
                 <div className='cx-ctx-overview-card-head'>
@@ -545,15 +585,27 @@ export function TraceContextDetail({
                     {t('trace.context.detail.breakdown.open')} →
                   </button>
                 </div>
-                <div className='cx-ctx-sub-stack-bar' aria-hidden='true'>
-                  {subSources.map(sub => (
-                    <span
-                      key={sub.id}
-                      className='cx-ctx-sub-stack-seg'
-                      data-subkind={sub.kind}
-                      style={{ flexGrow: Math.max(0.5, sub.sharePct) }}
-                    />
-                  ))}
+                <div
+                  className='cx-ctx-sub-stack-bar'
+                  role='group'
+                  aria-label={t('trace.context.detail.breakdown.summary')}
+                >
+                  {subSources.map(sub => {
+                    const segLabel = formatSubSegmentLabel(sub)
+                    return (
+                      <button
+                        key={sub.id}
+                        type='button'
+                        className='cx-ctx-sub-stack-seg'
+                        data-subkind={sub.kind}
+                        data-ctx-stack-target={sub.id}
+                        style={{ flexGrow: Math.max(0.5, sub.sharePct) }}
+                        title={segLabel}
+                        aria-label={segLabel}
+                        onClick={() => jumpToSubSource(sub.id)}
+                      />
+                    )
+                  })}
                 </div>
                 <div className='cx-ctx-overview-sub-list'>
                   {subSources.slice(0, 6).map(sub => (
@@ -585,21 +637,53 @@ export function TraceContextDetail({
                     </button>
                   )}
                 </div>
-                <div className='cx-ctx-sub-stack-bar' aria-hidden='true'>
-                  {toolSplit.inputBytes > 0 && (
-                    <span
-                      className='cx-ctx-sub-stack-seg'
-                      data-subkind='tool-input'
-                      style={{ flexGrow: Math.max(1, toolInputPct) }}
-                    />
-                  )}
-                  {toolSplit.outputBytes > 0 && (
-                    <span
-                      className='cx-ctx-sub-stack-seg'
-                      data-subkind='tool-output'
-                      style={{ flexGrow: Math.max(1, toolOutputPct) }}
-                    />
-                  )}
+                <div
+                  className='cx-ctx-sub-stack-bar'
+                  role='group'
+                  aria-label={t('trace.context.detail.tool.io')}
+                >
+                  {toolSplit.inputBytes > 0 && (() => {
+                    const inputSub = subSources.find(s => s.kind === 'tool-input')
+                    const inputLabel = `${t('trace.context.sub.tool-input')} · ~${
+                      formatCompactNumber(toolSplit.inputTokens)
+                    } tok (${formatOneDecimal(toolInputPct)}%)`
+                    return (
+                      <button
+                        type='button'
+                        className='cx-ctx-sub-stack-seg'
+                        data-subkind='tool-input'
+                        data-ctx-stack-target={inputSub?.id}
+                        style={{ flexGrow: Math.max(1, toolInputPct) }}
+                        title={inputLabel}
+                        aria-label={inputLabel}
+                        onClick={() => {
+                          if (inputSub) jumpToSubSource(inputSub.id)
+                          else if (tabs.includes('breakdown')) selectTab('breakdown')
+                        }}
+                      />
+                    )
+                  })()}
+                  {toolSplit.outputBytes > 0 && (() => {
+                    const outputSub = subSources.find(s => s.kind === 'tool-output')
+                    const outputLabel = `${t('trace.context.sub.tool-output')} · ~${
+                      formatCompactNumber(toolSplit.outputTokens)
+                    } tok (${formatOneDecimal(toolOutputPct)}%)`
+                    return (
+                      <button
+                        type='button'
+                        className='cx-ctx-sub-stack-seg'
+                        data-subkind='tool-output'
+                        data-ctx-stack-target={outputSub?.id}
+                        style={{ flexGrow: Math.max(1, toolOutputPct) }}
+                        title={outputLabel}
+                        aria-label={outputLabel}
+                        onClick={() => {
+                          if (outputSub) jumpToSubSource(outputSub.id)
+                          else if (tabs.includes('breakdown')) selectTab('breakdown')
+                        }}
+                      />
+                    )
+                  })()}
                 </div>
                 <div className='cx-ctx-overview-sub-list'>
                   <div className='cx-ctx-overview-sub-row'>
@@ -695,26 +779,33 @@ export function TraceContextDetail({
 
         {effectiveTab === 'breakdown' && (
           <div className='cx-ctx-breakdown-pane' data-ctx-breakdown-pane='true'>
-            {item.overheadBreakdown?.hasUnloadedHistory && (
-              <div className='cx-ctx-unloaded-callout' data-ctx-unloaded-warn='true'>
-                <span>{t('trace.context.detail.unloaded.warn')}</span>
-              </div>
-            )}
-
             {subSources.length > 0 && (
-              <div className='cx-ctx-sub-stack-bar' data-ctx-breakdown-stack='true' aria-hidden='true'>
-                {subSources.map(sub => (
-                  <span
-                    key={sub.id}
-                    className='cx-ctx-sub-stack-seg'
-                    data-subkind={sub.kind}
-                    style={{ flexGrow: Math.max(0.5, sub.sharePct) }}
-                  />
-                ))}
+              <div
+                className='cx-ctx-sub-stack-bar'
+                data-ctx-breakdown-stack='true'
+                role='group'
+                aria-label={t('trace.context.detail.breakdown.summary')}
+              >
+                {subSources.map(sub => {
+                  const segLabel = formatSubSegmentLabel(sub)
+                  return (
+                    <button
+                      key={sub.id}
+                      type='button'
+                      className='cx-ctx-sub-stack-seg'
+                      data-subkind={sub.kind}
+                      data-ctx-stack-target={sub.id}
+                      style={{ flexGrow: Math.max(0.5, sub.sharePct) }}
+                      title={segLabel}
+                      aria-label={segLabel}
+                      onClick={() => jumpToSubSource(sub.id)}
+                    />
+                  )
+                })}
               </div>
             )}
 
-            <div className='cx-ctx-breakdown-list' data-ctx-breakdown-list='true'>
+            <div ref={breakdownListRef} className='cx-ctx-breakdown-list' data-ctx-breakdown-list='true'>
               {subSources.map(renderSubSourceCard)}
             </div>
           </div>

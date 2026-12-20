@@ -23,6 +23,8 @@ const {
   filterAndSortContextItems,
   findContextPointForTurn,
   readSessionContextSources,
+  resolveChartBarIndexForPoint,
+  resolvePointBarCenterPct,
 } = await import('../src/trace-context-model.ts')
 const {
   compactContextSourcesForStorage,
@@ -543,7 +545,7 @@ test('CSS and UI wiring contracts for Context tab and per-turn waterfall axis', 
   }
 })
 
-test('contextSources parsing separates real system instructions/rules/tools from unloaded & compacted prior history', () => {
+test('contextSources parsing separates real system instructions/rules/tools from unloaded & compacted prior history', async () => {
   const t0 = Date.parse('2026-12-12T09:00:00.000Z')
   const toolNames = [
     'read_file',
@@ -806,6 +808,38 @@ test('contextSources parsing separates real system instructions/rules/tools from
   assert.match(detailHtml, /data-active-tab="breakdown"/u, 'parsed system item should default to breakdown tab')
   assert.match(detailHtml, /AGENTS\.md/u)
   assert.match(detailHtml, /read_file/u)
+  assert.doesNotMatch(detailHtml, /data-ctx-unloaded-warn/u, 'unloaded-history banner must not render')
+  assert.match(detailHtml, /<button[^>]*class="cx-ctx-sub-stack-seg"/u, 'breakdown segments must be clickable buttons')
+
+  // 5. Pure bar-center alignment math (1:1 bars & aggregated bucketed bars)
+  const oneToOne = [0, 1, 2, 3].map(i => ({ startIdx: i, endIdx: i }))
+  assert.equal(resolveChartBarIndexForPoint(0, oneToOne), 0)
+  assert.equal(resolveChartBarIndexForPoint(2, oneToOne), 2)
+  assert.equal(resolvePointBarCenterPct(0, oneToOne), 12.5)
+  assert.equal(resolvePointBarCenterPct(3, oneToOne), 87.5)
+
+  const bucketed = [
+    { startIdx: 0, endIdx: 2 },
+    { startIdx: 3, endIdx: 5 },
+  ]
+  assert.equal(resolveChartBarIndexForPoint(1, bucketed), 0)
+  assert.equal(resolvePointBarCenterPct(1, bucketed), 25)
+  assert.equal(resolvePointBarCenterPct(4, bucketed), 75)
+  assert.equal(resolvePointBarCenterPct(99, bucketed), 75)
+
+  // 6. Scroll container & interactive proportion bar CSS/source contract checks
+  const [inspectorSrc, inspectorCss, detailCss] = await Promise.all([
+    readFile(new URL('../src/trace-context-inspector.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/trace-context-inspector.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/trace-context-detail.css', import.meta.url), 'utf8'),
+  ])
+  assert.match(inspectorSrc, /className='cx-ctx-chart-plot'/u)
+  assert.match(inspectorSrc, /resolvePointBarCenterPct\(/u)
+  assert.match(inspectorSrc, /data-ctx-stack-cat=\{seg\.category\}/u)
+  assert.match(inspectorCss, /\.cx-ctx-main-pane\s*\{[^}]*overflow:\s*hidden/u)
+  assert.match(inspectorCss, /\.cx-ctx-item-list\s*\{[^}]*overflow-y:\s*auto/u)
+  assert.doesNotMatch(detailCss, /\.cx-ctx-unloaded-callout/u)
+  assert.match(detailCss, /\.cx-ctx-sub-card\[data-highlighted="true"\]/u)
 })
 
 test('readTaskPaginated, pickPreservedContextSources, and session-cache preserve contextSources', async () => {

@@ -288,27 +288,6 @@
   color: var(--cx-muted, inherit);
 }
 
-.cx-ctx-unloaded-callout {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid color-mix(in srgb, #f97316 34%, transparent);
-  border-radius: 8px;
-  background: color-mix(in srgb, #f97316 9%, transparent);
-  color: color-mix(in srgb, #f97316 80%, var(--cx-text, currentColor));
-  font-size: 11px;
-  line-height: 1.45;
-}
-
-.cx-ctx-unloaded-counts {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-weight: 600;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
 .cx-ctx-overview-card {
   display: flex;
   flex-direction: column;
@@ -353,7 +332,7 @@
 .cx-ctx-sub-stack-bar {
   display: flex;
   width: 100%;
-  height: 6px;
+  height: 8px;
   border-radius: 999px;
   overflow: hidden;
   gap: 1px;
@@ -363,8 +342,22 @@
 
 .cx-ctx-sub-stack-seg {
   display: block;
+  min-width: 3px;
   height: 100%;
+  padding: 0;
+  border: 0;
   background: var(--cx-sub-color, #64748b);
+  cursor: pointer;
+  transition: filter 100ms ease, opacity 100ms ease;
+}
+
+.cx-ctx-sub-stack-seg:hover {
+  filter: brightness(1.16);
+}
+
+.cx-ctx-sub-stack-seg:focus-visible {
+  outline: 2px solid var(--cx-focus, var(--cx-primary, #3b82f6));
+  outline-offset: -1px;
 }
 
 .cx-ctx-overview-sub-list {
@@ -486,6 +479,21 @@
     var(--cx-sub-color, var(--cx-primary, #3b82f6)) 45%,
     var(--cx-border, transparent)
   );
+}
+
+.cx-ctx-sub-card[data-highlighted="true"] {
+  border-color: var(--cx-sub-color, var(--cx-primary, #3b82f6));
+  background: color-mix(
+    in srgb,
+    var(--cx-sub-color, var(--cx-primary, #3b82f6)) 12%,
+    var(--cx-surface, Canvas)
+  );
+  box-shadow: 0 0 0 1px
+    color-mix(
+      in srgb,
+      var(--cx-sub-color, var(--cx-primary, #3b82f6)) 40%,
+      transparent
+    );
 }
 
 .cx-ctx-sub-head {
@@ -766,7 +774,8 @@
 @media (prefers-reduced-motion: reduce) {
   .cx-ctx-action-btn,
   .cx-ctx-detail-close,
-  .cx-ctx-detail-tab {
+  .cx-ctx-detail-tab,
+  .cx-ctx-sub-stack-seg {
     transition: none;
   }
 }
