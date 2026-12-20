@@ -10,6 +10,7 @@ import type {
   ContextSubSourceKind,
   ContextTokenAttribution,
 } from './trace-context-model.js'
+import { isPureUnloadedHistoryChunk } from './trace-context-sources.js'
 import { formatOneDecimal } from './trace-overview-dashboard-data.js'
 import { formatWallClockMs } from './trace-waterfall-gaps.js'
 import { TabCodeBracesIcon, TabFileTextIcon, TabGridIcon, TabLayersIcon } from './trace-tab-icons.js'
@@ -499,7 +500,9 @@ export function TraceContextDetail({
         <div className='cx-ctx-detail-title-group'>
           <span className='cx-ctx-dot' data-category={item.category} aria-hidden='true' />
           <span className='cx-ctx-cat-badge' data-category={item.category}>
-            {t(DETAIL_CATEGORY_LABEL_KEY[item.category])}
+            {isPureUnloadedHistoryChunk(item)
+              ? t('trace.context.sub.unloaded-history')
+              : t(DETAIL_CATEGORY_LABEL_KEY[item.category])}
           </span>
           <span className='cx-ctx-detail-title'>{item.sourceLabel}</span>
         </div>
@@ -580,7 +583,11 @@ export function TraceContextDetail({
             <dl className='cx-ctx-detail-meta'>
               <div className='cx-ctx-detail-meta-row'>
                 <dt>{t('trace.context.detail.category')}</dt>
-                <dd>{t(DETAIL_CATEGORY_LABEL_KEY[item.category])}</dd>
+                <dd>
+                  {isPureUnloadedHistoryChunk(item)
+                    ? t('trace.context.sub.unloaded-history')
+                    : t(DETAIL_CATEGORY_LABEL_KEY[item.category])}
+                </dd>
               </div>
               <div className='cx-ctx-detail-meta-row'>
                 <dt>{t('trace.context.col.source')}</dt>
@@ -799,7 +806,11 @@ export function TraceContextDetail({
                   {item.overheadBreakdown.priorHistoryTokens !== undefined
                     && item.overheadBreakdown.priorHistoryTokens > 0 && (
                     <div className='cx-ctx-derivation-row'>
-                      <span>{t('trace.context.detail.derivation.prior')}</span>
+                      <span>
+                        {item.overheadBreakdown.hasCompactedHistory === false
+                          ? t('trace.context.detail.derivation.unloaded')
+                          : t('trace.context.detail.derivation.prior')}
+                      </span>
                       <span>~{formatCompactNumber(item.overheadBreakdown.priorHistoryTokens)} tok</span>
                     </div>
                   )}

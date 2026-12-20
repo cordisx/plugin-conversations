@@ -19,6 +19,7 @@ import {
   type ContextTimelinePoint,
   filterAndSortContextItems,
   findContextPointForTurn,
+  isPureUnloadedHistoryChunk,
   resolveChartBarIndexForPoint,
   resolvePointBarCenterPct,
 } from './trace-context-model.js'
@@ -142,6 +143,8 @@ export function TraceContextInspector({
         priorHistoryDetail: t('trace.context.prior.history.detail'),
         unloadedHistory: t('trace.context.sub.unloaded-history'),
         unloadedHistoryDetail: t('trace.context.unloaded.detail'),
+        unloadedHistoryCountDetail: (loaded, older, total) =>
+          t('trace.context.unloaded.detail.counts', { loaded, older, total }),
         unobservedOverhead: t('trace.context.sub.unobserved-overhead'),
         unobservedOverheadDetail: t('trace.context.unobserved.detail'),
         systemWithUnloaded: t('trace.context.system.with-unloaded'),
@@ -197,6 +200,14 @@ export function TraceContextInspector({
     () => timeline.snapshotAt(clampedIndex),
     [timeline, clampedIndex],
   )
+  const compactionIsUnloadedOnly = useMemo(() => {
+    const compItems = snapshot.items.filter(item => item.category === 'compaction')
+    return compItems.length > 0 && compItems.every(isPureUnloadedHistoryChunk)
+  }, [snapshot.items])
+  const categoryLabel = (category: ContextChunkCategory): string =>
+    category === 'compaction' && compactionIsUnloadedOnly
+      ? t('trace.context.sub.unloaded-history')
+      : t(CATEGORY_LABEL_KEY[category])
 
   const visibleItems = useMemo(
     () =>
@@ -724,9 +735,9 @@ export function TraceContextInspector({
                   aria-label={t('trace.context.active.tokens')}
                 >
                   {snapshot.categoryBreakdown.map(seg => {
-                    const segLabel = `${t(CATEGORY_LABEL_KEY[seg.category])} · ${
-                      formatCompactNumber(seg.tokens)
-                    } tok (${formatOneDecimal(seg.sharePct)}%)`
+                    const segLabel = `${categoryLabel(seg.category)} · ${formatCompactNumber(seg.tokens)} tok (${
+                      formatOneDecimal(seg.sharePct)
+                    }%)`
                     return (
                       <button
                         key={seg.category}
@@ -756,7 +767,7 @@ export function TraceContextInspector({
                         onClick={() => setCategoryFilter(curr => (curr === seg.category ? 'all' : seg.category))}
                       >
                         <span className='cx-ctx-dot' data-category={seg.category} aria-hidden='true' />
-                        <span>{t(CATEGORY_LABEL_KEY[seg.category])}</span>
+                        <span>{categoryLabel(seg.category)}</span>
                         <span className='cx-ctx-legend-val'>
                           {formatCompactNumber(seg.tokens)} ({formatOneDecimal(seg.sharePct)}%)
                         </span>
@@ -793,7 +804,7 @@ export function TraceContextInspector({
                       onClick={() => setCategoryFilter(curr => (curr === cat ? 'all' : cat))}
                     >
                       <span className='cx-ctx-dot' data-category={cat} aria-hidden='true' />
-                      <span>{t(CATEGORY_LABEL_KEY[cat])}</span>
+                      <span>{categoryLabel(cat)}</span>
                     </button>
                   )
                 })}
@@ -865,7 +876,9 @@ export function TraceContextInspector({
                         <div className='cx-ctx-item-top'>
                           <span className='cx-ctx-dot' data-category={item.category} aria-hidden='true' />
                           <span className='cx-ctx-cat-badge' data-category={item.category}>
-                            {t(CATEGORY_LABEL_KEY[item.category])}
+                            {isPureUnloadedHistoryChunk(item)
+                              ? t('trace.context.sub.unloaded-history')
+                              : t(CATEGORY_LABEL_KEY[item.category])}
                           </span>
                           <span className='cx-ctx-item-source'>{item.sourceLabel}</span>
                           {item.originDetail && <span className='cx-ctx-item-origin'>{item.originDetail}</span>}

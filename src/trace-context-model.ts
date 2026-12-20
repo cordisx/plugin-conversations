@@ -22,6 +22,7 @@ import {
   type CordisXContextSourceItem,
   estimateTurnSingleCallInput,
   inferSystemOverheadInfo,
+  isPureUnloadedHistoryChunk,
   readSessionContextSources,
   readSessionPaginationSignals,
 } from './trace-context-sources.js'
@@ -37,6 +38,7 @@ export {
   type ContextToolIoSplit,
   type CordisXContextSourceCategory,
   type CordisXContextSourceItem,
+  isPureUnloadedHistoryChunk,
   readSessionContextSources,
 }
 
@@ -235,8 +237,11 @@ function analyzeTurnCompactions(
   }
 
   const explicitByTurn = new Set<number>()
-  const rawInputByTurn = new Map<number, number>()
-  const measuredTurns: Array<{ readonly index: number; readonly singleCallInput: number }> = []
+  const completedMeasured: Array<{
+    readonly index: number
+    readonly rawInput: number
+    readonly callCountEstimate: number
+  }> = []
 
   for (let i = 0; i < session.turns.length; i += 1) {
     const turn = session.turns[i]!
@@ -245,41 +250,44 @@ function analyzeTurnCompactions(
     )
     if (hasExplicit) explicitByTurn.add(i)
     const est = estimateTurnSingleCallInput(turn, contextWindow)
-    if (est) {
-      singleCallInputByTurn.set(i, est.singleCallInput)
-      rawInputByTurn.set(i, est.rawInput)
-      measuredTurns.push({ index: i, singleCallInput: est.singleCallInput })
-    }
+    if (!est) continue
+    singleCallInputByTurn.set(i, est.singleCallInput)
+    if (turn.state === 'in-progress') continue
+    completedMeasured.push({
+      index: i,
+      rawInput: est.rawInput,
+      callCountEstimate: est.callCountEstimate,
+    })
   }
 
   const minPrevInput = contextWindow !== undefined ? Math.max(50_000, Math.round(contextWindow * 0.35)) : 60_000
-  let prevSingleCallInput: number | undefined
+  let prevMeasured: typeof completedMeasured[number] | undefined
   let lastCompactionTurn = -2
 
-  for (let m = 0; m < measuredTurns.length; m += 1) {
-    const curr = measuredTurns[m]!
+  for (let m = 0; m < completedMeasured.length; m += 1) {
+    const curr = completedMeasured[m]!
     if (explicitByTurn.has(curr.index)) {
       lastCompactionTurn = curr.index
-      prevSingleCallInput = curr.singleCallInput
+      prevMeasured = curr
       continue
     }
 
+    const nextMeasured = completedMeasured[m + 1]
     if (
-      prevSingleCallInput !== undefined && prevSingleCallInput >= minPrevInput && curr.index - lastCompactionTurn > 1
+      prevMeasured !== undefined
+      && prevMeasured.callCountEstimate === 1
+      && curr.callCountEstimate === 1
+      && prevMeasured.rawInput >= minPrevInput
+      && curr.index - lastCompactionTurn > 1
+      && curr.rawInput < prevMeasured.rawInput * 0.5
+      && (prevMeasured.rawInput - curr.rawInput) >= 40_000
+      && nextMeasured !== undefined
+      && nextMeasured.rawInput < prevMeasured.rawInput * 0.65
     ) {
-      const rawInput = rawInputByTurn.get(curr.index) ?? curr.singleCallInput
-      const directDrop = rawInput < prevSingleCallInput * 0.6 && (prevSingleCallInput - rawInput) >= 30_000
-      const nextMeasured = measuredTurns[m + 1]?.singleCallInput
-      const multiCallDrop = curr.singleCallInput <= prevSingleCallInput * 0.55
-        && (prevSingleCallInput - curr.singleCallInput) >= 30_000
-        && (nextMeasured === undefined || nextMeasured <= prevSingleCallInput * 0.65)
-
-      if (directDrop || multiCallDrop) {
-        inferredIndices.add(curr.index)
-        lastCompactionTurn = curr.index
-      }
+      inferredIndices.add(curr.index)
+      lastCompactionTurn = curr.index
     }
-    prevSingleCallInput = curr.singleCallInput
+    prevMeasured = curr
   }
 
   return { inferredIndices, singleCallInputByTurn }
