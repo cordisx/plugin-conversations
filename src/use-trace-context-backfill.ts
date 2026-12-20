@@ -1,9 +1,86 @@
 import type { CordisXSessionProjection } from 'cordisx/contracts'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'cordisx/react'
 import { resolveActivityProjection } from './history-activity.js'
+import type { SessionTimelineIndex } from './timeline-index.js'
+import { readSessionTimelineIndex, timelineIndexHasContextMetrics } from './trace-context-cache.js'
 import type { ContextTimelinePoint } from './trace-context-model.js'
 
 export const MAX_CONTEXT_BACKFILL_PAGES = 6
+
+export type CompactionBackfillAssessment = {
+  readonly shouldStop: boolean
+  readonly reason:
+    | 'loaded-compaction'
+    | 'index-compaction-loaded'
+    | 'index-compaction-in-range'
+    | 'index-no-compaction'
+    | 'index-compaction-older'
+    | 'unknown'
+  readonly latestIndexCompactionTurnNumber?: number
+}
+
+/**
+ * Inspect both loaded `session.turns` and optional Host `timelineIndex` compaction markers
+ * so backfill stops immediately with 0 redundant fetches when the latest compaction boundary
+ * is already loaded or when a metric-aware full index confirms no compaction exists.
+ */
+export function assessCompactionBackfillState(
+  session: CordisXSessionProjection | undefined,
+  timelineIndexOverride?: SessionTimelineIndex,
+): CompactionBackfillAssessment {
+  if (hasExplicitCompactionTurn(session)) {
+    return { shouldStop: true, reason: 'loaded-compaction' }
+  }
+  const index = timelineIndexOverride ?? readSessionTimelineIndex(session)
+  if (!index || index.turns.length === 0) {
+    return { shouldStop: false, reason: 'unknown' }
+  }
+
+  let latestCompEntry: SessionTimelineIndex['turns'][number] | undefined
+  for (let i = index.turns.length - 1; i >= 0; i -= 1) {
+    const entry = index.turns[i]!
+    if (entry.isCompaction === true || (entry.compactionCount !== undefined && entry.compactionCount > 0)) {
+      latestCompEntry = entry
+      break
+    }
+  }
+
+  const loadedIds = new Set((session?.turns ?? []).map(t => t.id).filter(Boolean))
+  if (latestCompEntry) {
+    if (latestCompEntry.turnId && loadedIds.has(latestCompEntry.turnId)) {
+      return {
+        shouldStop: true,
+        reason: 'index-compaction-loaded',
+        latestIndexCompactionTurnNumber: latestCompEntry.index,
+      }
+    }
+    const firstLoadedIdx = (() => {
+      for (const entry of index.turns) {
+        if (entry.turnId && loadedIds.has(entry.turnId)) return entry.index
+      }
+      return undefined
+    })()
+    if (firstLoadedIdx !== undefined && latestCompEntry.index >= firstLoadedIdx) {
+      return {
+        shouldStop: true,
+        reason: 'index-compaction-in-range',
+        latestIndexCompactionTurnNumber: latestCompEntry.index,
+      }
+    }
+    return {
+      shouldStop: false,
+      reason: 'index-compaction-older',
+      latestIndexCompactionTurnNumber: latestCompEntry.index,
+    }
+  }
+
+  const coversAllTurns = index.turns.length >= Math.max(index.totalTurns, 1)
+  if (coversAllTurns && timelineIndexHasContextMetrics(index)) {
+    return { shouldStop: true, reason: 'index-no-compaction' }
+  }
+
+  return { shouldStop: false, reason: 'unknown' }
+}
 
 /** Return true when `session.turns` already contains an explicit compaction item. */
 export function hasExplicitCompactionTurn(session: CordisXSessionProjection | undefined): boolean {
@@ -43,13 +120,15 @@ export function shouldTriggerContextBackfill(input: BackfillDecisionInput): bool
 
 export type ContextPlayheadAnchor = {
   readonly pointId: string
+  readonly turnId?: string
   readonly isAtLatest: boolean
 }
 
 /**
- * Keep the Context playhead anchored stably when older turns prepend:
+ * Keep the Context playhead anchored stably when older turns prepend or when an unloaded
+ * summary turn upgrades into detailed step points after an on-demand fetch:
  * - if the user was pinned to the latest point, advance to the new `maxIndex`
- * - otherwise keep them on the exact same `pointId` regardless of how many points prepended
+ * - otherwise match exact `pointId` first, then fall back to matching `turnId` (turn end)
  */
 export function resolveStableSelectedPointIndex(input: {
   readonly points: readonly ContextTimelinePoint[]
@@ -63,6 +142,13 @@ export function resolveStableSelectedPointIndex(input: {
   if (anchor.isAtLatest) return maxIndex
   const matched = points.findIndex(pt => pt.id === anchor.pointId)
   if (matched >= 0) return matched
+  if (anchor.turnId) {
+    let matchedTurnEnd = -1
+    for (let i = 0; i < points.length; i += 1) {
+      if (points[i]!.turnId === anchor.turnId) matchedTurnEnd = i
+    }
+    if (matchedTurnEnd >= 0) return matchedTurnEnd
+  }
   return Math.min(maxIndex, Math.max(0, fallbackIndex))
 }
 
@@ -82,7 +168,7 @@ export function useStableContextPlayhead(input: {
       ? (() => {
         const clamped = Math.min(maxIndex, Math.max(0, initialIndex))
         const pt = points[clamped]
-        return pt ? { pointId: pt.id, isAtLatest: clamped >= maxIndex } : undefined
+        return pt ? { pointId: pt.id, turnId: pt.turnId, isAtLatest: clamped >= maxIndex } : undefined
       })()
       : undefined,
   )
@@ -93,7 +179,7 @@ export function useStableContextPlayhead(input: {
       const target = Math.min(maxIndex, Math.max(0, targetRaw))
       const pt = points[target]
       if (pt) {
-        anchorRef.current = { pointId: pt.id, isAtLatest: target >= maxIndex }
+        anchorRef.current = { pointId: pt.id, turnId: pt.turnId, isAtLatest: target >= maxIndex }
       }
       return target
     })
@@ -103,7 +189,7 @@ export function useStableContextPlayhead(input: {
     const clamped = Math.min(maxIndex, Math.max(0, targetIndex))
     const pt = points[clamped]
     if (pt) {
-      anchorRef.current = { pointId: pt.id, isAtLatest: clamped >= maxIndex }
+      anchorRef.current = { pointId: pt.id, turnId: pt.turnId, isAtLatest: clamped >= maxIndex }
     }
     setSelectedIndexRaw(clamped)
   }, [maxIndex, points])
@@ -116,8 +202,13 @@ export function useStableContextPlayhead(input: {
         fallbackIndex: current,
       })
       const pt = points[stabilized]
-      if (pt && !anchorRef.current) {
-        anchorRef.current = { pointId: pt.id, isAtLatest: stabilized >= maxIndex }
+      if (pt) {
+        const shouldRefreshAnchor = !anchorRef.current
+          || (!anchorRef.current.isAtLatest && pt.id !== anchorRef.current.pointId
+            && pt.turnId === anchorRef.current.turnId)
+        if (shouldRefreshAnchor) {
+          anchorRef.current = { pointId: pt.id, turnId: pt.turnId, isAtLatest: stabilized >= maxIndex }
+        }
       }
       return stabilized
     })
@@ -144,6 +235,7 @@ export function useTraceContextBackfill(input: {
   readonly enabled: boolean
   readonly session: CordisXSessionProjection | undefined
   readonly sessionKey: string
+  readonly timelineIndex?: SessionTimelineIndex
   readonly hasOlderTurns?: boolean
   readonly loadingOlderTurns?: boolean
   readonly onLoadOlderTurns?: () => Promise<void> | void
@@ -152,13 +244,15 @@ export function useTraceContextBackfill(input: {
     enabled,
     session,
     sessionKey,
+    timelineIndex,
     hasOlderTurns = false,
     loadingOlderTurns = false,
     onLoadOlderTurns,
   } = input
 
   const turnCount = session?.turns.length ?? 0
-  const hasCompaction = hasExplicitCompactionTurn(session)
+  const backfillAssessment = assessCompactionBackfillState(session, timelineIndex)
+  const hasCompaction = backfillAssessment.shouldStop
 
   const pagesRef = useRef(0)
   const lastTurnCountBeforeRequestRef = useRef<number | null>(null)

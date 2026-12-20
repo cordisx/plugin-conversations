@@ -421,4 +421,16 @@ export const traceStrings = {
   'trace.context.detail.content.expand': ['展开全部', 'Show all'],
   'trace.context.detail.content.collapse': ['收起', 'Collapse'],
   'trace.context.backfill.loading': ['正在补齐活跃上下文…', 'Loading active context…'],
+  'trace.context.summary.badge': ['摘要', 'Summary'],
+  'trace.context.summary.title': ['历史轮次快照（未加载明细）', 'Historical turn snapshot'],
+  'trace.context.summary.no-metrics': ['暂无 Token 快照', 'No token snapshot'],
+  'trace.context.turn.loading': ['加载该轮次明细…', 'Loading turn detail…'],
+  'trace.context.turn.load': ['加载明细', 'Load detail'],
+  'trace.context.turn.retry': ['重试加载', 'Retry'],
+  'trace.context.turn.error': ['未能加载该轮次明细。', 'Could not load turn detail.'],
+  'trace.context.turn.unavailable': [
+    '当前后端暂不支持按轮次按需加载明细。',
+    'On-demand turn detail loading is unavailable for this backend.',
+  ],
+  'trace.context.summary.cached-hint': ['来自轻量缓存，悬停即时预览', 'From lightweight cache'],
 } as const

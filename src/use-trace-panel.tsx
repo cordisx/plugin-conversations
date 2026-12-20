@@ -3,8 +3,10 @@ import { lazy, type RefObject, Suspense, useEffect, useMemo, useRef, useState } 
 import { HostLoadingState } from './host-loading-state.js'
 import { type Copy, diagnostic } from './locales.js'
 import { writeTextToClipboard } from './session-menu-actions.js'
+import type { SessionTimelineIndex } from './timeline-index.js'
 import { analyzeSessionTrace } from './trace-analytics.js'
 import type { TracePanelTab } from './trace-analytics-panel.js'
+import type { ContextTurnFetchOutcome } from './trace-context-summary-panel.js'
 import type { TraceTurnFocusRequest } from './trace-turn-focus.js'
 import { useTraceScrollRestore } from './use-trace-scroll-restore.js'
 
@@ -18,9 +20,11 @@ export function useTracePanel(input: {
   readonly sessionKey: string
   readonly chat: CordisXSessionProjection | undefined
   readonly customTitle?: string
+  readonly timelineIndex?: SessionTimelineIndex
   readonly hasOlderTurns?: boolean
   readonly loadingOlderTurns?: boolean
   readonly onLoadOlderTurns?: () => Promise<void> | void
+  readonly onFetchContextTurn?: (turnId: string) => Promise<ContextTurnFetchOutcome>
   readonly logRef: RefObject<HTMLDivElement | null>
   readonly stickBottom: { current: boolean }
   readonly jumpToTurn: (turnId: string) => void
@@ -33,9 +37,11 @@ export function useTracePanel(input: {
     sessionKey,
     chat,
     customTitle,
+    timelineIndex,
     hasOlderTurns,
     loadingOlderTurns,
     onLoadOlderTurns,
+    onFetchContextTurn,
     logRef,
     stickBottom,
     jumpToTurn,
@@ -227,9 +233,11 @@ export function useTracePanel(input: {
             analytics={analytics}
             narrow={narrow}
             activeTab={activeTab}
+            timelineIndex={timelineIndex}
             hasOlderTurns={hasOlderTurns}
             loadingOlderTurns={loadingOlderTurns}
             onLoadOlderTurns={onLoadOlderTurns}
+            onFetchContextTurn={onFetchContextTurn}
             selectedTurnId={selectedTurnId}
             selectedStepId={selectedStepId}
             turnFocusRequest={turnFocusRequest}

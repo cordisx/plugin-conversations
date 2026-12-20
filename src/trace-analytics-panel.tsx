@@ -10,7 +10,9 @@ import {
   type SessionTraceAnalytics,
   type TraceIssueEntry,
 } from './trace-analytics.js'
+import type { SessionTimelineIndex } from './timeline-index.js'
 import { type TraceContextFocusRequest, TraceContextInspector } from './trace-context-inspector.js'
+import type { ContextTurnFetchOutcome } from './trace-context-summary-panel.js'
 import { TraceOverviewDashboard } from './trace-overview-dashboard.js'
 import type { TraceTurnFocusRequest } from './trace-turn-focus.js'
 import { buildTraceWaterfall, type TraceWaterfallData } from './trace-waterfall-model.js'
@@ -26,9 +28,11 @@ type Props = {
   readonly waterfall?: TraceWaterfallData
   readonly narrow: boolean
   readonly activeTab: TracePanelTab
+  readonly timelineIndex?: SessionTimelineIndex
   readonly hasOlderTurns?: boolean
   readonly loadingOlderTurns?: boolean
   readonly onLoadOlderTurns?: () => Promise<void> | void
+  readonly onFetchContextTurn?: (turnId: string) => Promise<ContextTurnFetchOutcome>
   readonly selectedTurnId?: string
   readonly selectedStepId?: string
   readonly turnFocusRequest?: TraceTurnFocusRequest
@@ -140,9 +144,11 @@ export function TraceAnalyticsPanel({
   waterfall,
   narrow,
   activeTab,
+  timelineIndex,
   hasOlderTurns,
   loadingOlderTurns,
   onLoadOlderTurns,
+  onFetchContextTurn,
   selectedTurnId,
   selectedStepId,
   turnFocusRequest,
@@ -359,9 +365,11 @@ export function TraceAnalyticsPanel({
             analytics={analytics}
             narrow={narrow}
             focusRequest={contextFocusRequest}
+            timelineIndex={timelineIndex}
             hasOlderTurns={hasOlderTurns}
             loadingOlderTurns={loadingOlderTurns}
             onLoadOlderTurns={onLoadOlderTurns}
+            onFetchContextTurn={onFetchContextTurn}
             onInspectStepInTimeline={handleInspectStepInTimeline}
             onLocateStepInChat={onLocateStepInChat}
             onCopyText={text => onCopyText(text, 'message.copied')}
