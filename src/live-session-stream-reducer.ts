@@ -5,10 +5,11 @@ import type {
   CordisXTaskContentItem,
   CordisXTurnProjection,
 } from 'cordisx/contracts'
-import { isSyntheticTurnId, reconcileHostTurns } from './turn-reconciliation.js'
+import { isSyntheticTurnId, normalizeTurnPromptText, reconcileHostTurns } from './turn-reconciliation.js'
 
 export type CordisXTaskStreamDeltaChannel = 'text' | 'reasoning' | 'tool-input' | 'tool-output'
 export type CordisXTaskStreamItemType = 'message' | 'reasoning' | 'tool'
+export type CordisXTaskStreamMessageRole = 'user' | 'assistant'
 export type CordisXTaskStreamItemStatus = 'in-progress' | 'completed' | 'failed'
 export type CordisXTaskStreamTurnStatus =
   | 'running'
@@ -39,6 +40,7 @@ export type CordisXTaskStreamEvent =
     readonly turnId?: string
     readonly itemId: string
     readonly itemType: CordisXTaskStreamItemType
+    readonly role?: CordisXTaskStreamMessageRole
     readonly status: CordisXTaskStreamItemStatus
     readonly toolName?: string
     readonly text?: string
@@ -148,8 +150,12 @@ function mapTurnStatusToState(status: CordisXTaskStreamTurnStatus): CordisXTurnP
   return 'completed'
 }
 
-function mapItemTypeToKind(itemType: CordisXTaskStreamItemType): CordisXTaskContentItem['kind'] {
-  if (itemType === 'message') return 'assistant-message'
+function mapItemTypeToKind(
+  itemType: CordisXTaskStreamItemType,
+  role?: CordisXTaskStreamMessageRole,
+): CordisXTaskContentItem['kind'] {
+  if (role === 'user' || (itemType as string) === 'user-message') return 'user-message'
+  if (itemType === 'message' || (itemType as string) === 'assistant-message') return 'assistant-message'
   if (itemType === 'reasoning') return 'reasoning'
   return 'tool'
 }
@@ -225,14 +231,26 @@ function finalizeProjectionTurns<T extends CordisXSessionProjection>(
   return { ...base, turns: reconciled }
 }
 
-function turnHasMatchingAssistantText(
+function normalizeMessageText(
+  kind: 'user-message' | 'assistant-message',
+  rawText: string | undefined,
+): string {
+  if (!rawText) return ''
+  return kind === 'user-message'
+    ? normalizeTurnPromptText(rawText)
+    : rawText.replace(/\r\n/gu, '\n').trim()
+}
+
+function turnHasMatchingMessageText(
   turn: CordisXTurnProjection | undefined,
+  itemKind: CordisXTaskContentItem['kind'],
   rawText: string | undefined,
 ): boolean {
-  const target = rawText?.replace(/\r\n/gu, '\n').trim()
+  if (itemKind !== 'assistant-message' && itemKind !== 'user-message') return false
+  const target = normalizeMessageText(itemKind, rawText)
   if (!turn || !target) return false
   return turn.items.some(
-    item => item.kind === 'assistant-message' && item.text?.replace(/\r\n/gu, '\n').trim() === target,
+    item => item.kind === itemKind && normalizeMessageText(itemKind, item.text) === target,
   )
 }
 
@@ -273,6 +291,10 @@ function findOrCreateTurnIndex(
   return turns.length - 1
 }
 
+function isResponseItemIdSwap(existingId: string, incomingId: string): boolean {
+  return incomingId === `msg_${existingId}` || existingId === `msg_${incomingId}`
+}
+
 function findTargetItemIndex(
   items: readonly StreamingTaskContentItem[],
   itemId: string | undefined,
@@ -282,18 +304,20 @@ function findTargetItemIndex(
   if (itemId) {
     const exactIdx = items.findIndex(item => item.id === itemId)
     if (exactIdx !== -1) return exactIdx
+    const swapIdx = items.findIndex(item => item.kind === kind && isResponseItemIdSwap(item.id, itemId))
+    if (swapIdx !== -1) return swapIdx
     const lastIdx = items.length - 1
     const last = lastIdx >= 0 ? items[lastIdx] : undefined
     if (last && last.kind === kind && last.streaming === true && last.id.startsWith(STREAM_ITEM_PREFIX)) {
       return lastIdx
     }
-    if (kind === 'assistant-message') {
-      const normalized = incomingText?.replace(/\r\n/gu, '\n').trim()
+    if (kind === 'assistant-message' || kind === 'user-message') {
+      const normalized = normalizeMessageText(kind, incomingText)
       if (normalized) {
         for (let i = items.length - 1; i >= 0; i -= 1) {
           const candidate = items[i]!
-          if (candidate.kind !== 'assistant-message') continue
-          if (candidate.text?.replace(/\r\n/gu, '\n').trim() === normalized) return i
+          if (candidate.kind !== kind) continue
+          if (normalizeMessageText(kind, candidate.text) === normalized) return i
           break
         }
       }
@@ -432,7 +456,7 @@ export function applyStreamEventToProjection<T extends CordisXSessionProjection>
   }
 
   if (event.kind === 'item') {
-    const itemKind = mapItemTypeToKind(event.itemType)
+    const itemKind = mapItemTypeToKind(event.itemType, event.role)
     let turnIdx = findOrCreateTurnIndex(turns, {
       turnId: event.turnId,
       sessionId: event.sessionId,
@@ -441,12 +465,12 @@ export function applyStreamEventToProjection<T extends CordisXSessionProjection>
       createIfMissing: false,
     })
     if (turnIdx === -1) {
-      // Do not append a duplicate turn for a late terminal assistant-message item already present
+      // Do not append a duplicate turn for a late terminal message item already present
       // in the latest reconciled turn (e.g. under a synthetic raw-transcript turn ID).
       if (
-        itemKind === 'assistant-message'
+        (itemKind === 'assistant-message' || itemKind === 'user-message')
         && event.status !== 'in-progress'
-        && turnHasMatchingAssistantText(turns.at(-1), event.text)
+        && turnHasMatchingMessageText(turns.at(-1), itemKind, event.text)
       ) {
         return chat ? base : undefined
       }
@@ -462,6 +486,10 @@ export function applyStreamEventToProjection<T extends CordisXSessionProjection>
     const items = [...(turn.items as readonly StreamingTaskContentItem[])]
     const itemIdx = findTargetItemIndex(items, event.itemId, itemKind, event.text)
     const existing = itemIdx !== -1 ? items[itemIdx] : undefined
+    const resolvedItemKind =
+      event.role === undefined && event.itemType === 'message' && existing?.kind === 'user-message'
+        ? 'user-message'
+        : itemKind
     const effectiveToolName = event.toolName ?? readExistingToolName(existing)
     const nextText = event.text !== undefined
       ? (event.text.length > 0 || !existing?.text ? event.text : existing.text)
@@ -470,12 +498,12 @@ export function applyStreamEventToProjection<T extends CordisXSessionProjection>
     const updatedItem: StreamingTaskContentItem = {
       ...(existing ?? {}),
       id: event.itemId,
-      kind: itemKind,
+      kind: resolvedItemKind,
       ...(nextText !== undefined ? { text: nextText } : {}),
       streaming: event.status === 'in-progress',
       status: event.status,
       ...(effectiveToolName ? { toolName: effectiveToolName } : {}),
-      ...(itemKind === 'tool' ? { activity: buildToolActivity(event.status, effectiveToolName) } : {}),
+      ...(resolvedItemKind === 'tool' ? { activity: buildToolActivity(event.status, effectiveToolName) } : {}),
     }
 
     if (itemIdx !== -1) items[itemIdx] = updatedItem
