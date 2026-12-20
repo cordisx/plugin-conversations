@@ -16,12 +16,24 @@ const { renderToStaticMarkup } = await import('react-dom/server')
 const { HISTORY_ACTIVITY_CONTRACT_V1 } = await import('../src/history-activity.ts')
 const { messages } = await import('../src/locales.ts')
 const { analyzeSessionTrace } = await import('../src/trace-analytics.ts')
+const { TraceContextDetail } = await import('../src/trace-context-detail.tsx')
 const { TraceContextInspector } = await import('../src/trace-context-inspector.tsx')
 const {
   buildTraceContextTimeline,
   filterAndSortContextItems,
   findContextPointForTurn,
+  readSessionContextSources,
 } = await import('../src/trace-context-model.ts')
+const {
+  compactContextSourcesForStorage,
+  pickPreservedContextSources,
+} = await import('../src/trace-context-sources.ts')
+const {
+  readCachedSessionProjection,
+  resetConversationSwrCacheForTests,
+  writeCachedSessionProjection,
+} = await import('../src/session-cache.ts')
+const { readTaskPaginated } = await import('../src/native-session-metadata.ts')
 const {
   formatOneDecimal,
   resolveTraceOverviewDashboardModel,
@@ -529,4 +541,317 @@ test('CSS and UI wiring contracts for Context tab and per-turn waterfall axis', 
     assert.match(css, /:focus-visible/u, `${name} must style focus-visible`)
     assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/u, `${name} must support reduced motion`)
   }
+})
+
+test('contextSources parsing separates real system instructions/rules/tools from unloaded & compacted prior history', () => {
+  const t0 = Date.parse('2026-12-12T09:00:00.000Z')
+  const toolNames = [
+    'read_file',
+    'edit_file',
+    'write_file',
+    'exec_command',
+    'search_web',
+    'grep_search',
+    'list_dir',
+    'find_by_name',
+    'run_tests',
+    'git_diff',
+    'git_status',
+    'open_url',
+  ]
+  const contextSources = [
+    {
+      id: 'src-base',
+      category: 'base-instructions',
+      label: '基础系统提示',
+      detail: 'Codex system prompt',
+      byteSize: 22_000,
+      estTokens: 5_800,
+      content: 'You are a careful coding assistant.',
+    },
+    {
+      id: 'src-agents',
+      category: 'agents-md',
+      label: 'AGENTS.md',
+      detail: '/workspace/cordisx/AGENTS.md',
+      byteSize: 14_000,
+      estTokens: 3_700,
+      content: '# Repository Guide\nFollow CSS ownership rules.',
+    },
+    {
+      id: 'src-dev',
+      category: 'developer-instructions',
+      label: '开发与权限指令',
+      detail: 'sandbox: workspace-write',
+      byteSize: 3_800,
+      estTokens: 1_000,
+      content: 'Approval policy: never',
+    },
+    {
+      id: 'src-skills',
+      category: 'skills',
+      label: '已启用技能',
+      count: 3,
+      itemNames: ['cordisx', 'cordisx-docs', 'cordisx-qa'],
+      byteSize: 11_400,
+      estTokens: 3_000,
+      content: 'Skill catalog descriptions…',
+    },
+    {
+      id: 'src-tools',
+      category: 'tools',
+      label: '工具定义',
+      count: toolNames.length,
+      itemNames: toolNames,
+      byteSize: 34_200,
+      estTokens: 9_000,
+      content: JSON.stringify(toolNames),
+    },
+    {
+      id: 'src-env',
+      category: 'environment',
+      label: '工作区环境',
+      detail: 'cwd=/workspace/cordisx',
+      byteSize: 1_900,
+      estTokens: 500,
+      content: 'OS: macOS\nShell: zsh',
+    },
+    {
+      id: 'src-compact',
+      category: 'compacted-history',
+      label: '早期压缩摘要',
+      detail: 'Turns #1-#30 compacted',
+      byteSize: 28_000,
+      estTokens: 7_500,
+      content: 'Previous turns refactored trace inspector.',
+    },
+  ]
+
+  // 1. Session with contextSources + paginated tail (hasOlderTurns: true, totalTurnCount: 60)
+  const paginatedSession = makeSession(
+    [
+      {
+        id: 'turn-59',
+        state: 'completed',
+        usage: { inputTokens: 150_000, outputTokens: 800, totalTokens: 150_800, contextWindow: 258_400 },
+        items: [
+          {
+            id: 'u-59',
+            kind: 'user-message',
+            text: 'Polish context detail tabs.',
+            startedAt: new Date(t0).toISOString(),
+          },
+          makeTool(
+            't-59',
+            'read_file',
+            'path: src/trace-context-detail.tsx\nOutput:\nexport function TraceContextDetail() {}',
+            {
+              startedAt: new Date(t0 + 1_000).toISOString(),
+            },
+          ),
+          { id: 'a-59', kind: 'assistant-message', text: 'Done.', startedAt: new Date(t0 + 2_000).toISOString() },
+        ],
+      },
+      {
+        id: 'turn-60',
+        state: 'completed',
+        items: [
+          {
+            id: 'cmp-60',
+            kind: 'unknown',
+            text: 'Fresh compaction summary.',
+            startedAt: new Date(t0 + 10_000).toISOString(),
+            activity: {
+              contract: HISTORY_ACTIVITY_CONTRACT_V1,
+              schemaVersion: 1,
+              kind: 'compaction',
+              state: 'completed',
+            },
+          },
+          {
+            id: 'a-60',
+            kind: 'assistant-message',
+            text: 'Compacted cleanly.',
+            startedAt: new Date(t0 + 11_000).toISOString(),
+          },
+        ],
+      },
+    ],
+    {
+      hasOlderTurns: true,
+      totalTurnCount: 60,
+      contextSources,
+    },
+  )
+
+  const parsed = readSessionContextSources(paginatedSession)
+  assert.equal(parsed.length, 7)
+
+  const timeline = buildTraceContextTimeline(paginatedSession, analyzeSessionTrace(paginatedSession))
+  const preCompact = timeline.snapshotAt(2)
+  const sysItem = preCompact.items.find(i => i.id === 'ctx:system-overhead')
+  const priorItem = preCompact.items.find(i => i.id === 'ctx:prior-history')
+  const toolItem = preCompact.items.find(i => i.stepId === 't-59')
+
+  assert.ok(sysItem, 'real system item must exist')
+  assert.ok(priorItem, 'prior/compacted history item must be separated from system prompt')
+  assert.equal(
+    sysItem.tokens,
+    23_000,
+    'system prompt must only hold real parsed system sources, never 129k unloaded history',
+  )
+  assert.equal(sysItem.tokenAttribution, 'parsed')
+  assert.equal(sysItem.subSources?.length, 6)
+  assert.deepEqual(
+    sysItem.subSources?.map(s => s.kind),
+    ['base-instructions', 'agents-md', 'developer-instructions', 'skills', 'tools', 'environment'],
+  )
+  assert.equal(sysItem.subSources?.find(s => s.kind === 'tools')?.itemNames?.length, 12)
+
+  assert.equal(priorItem.category, 'compaction')
+  assert.ok(priorItem.tokens > 120_000, `prior history should capture remaining delta, got ${priorItem.tokens}`)
+  assert.deepEqual(priorItem.subSources?.map(s => s.kind), ['compacted-history', 'unloaded-history'])
+  assert.equal(priorItem.overheadBreakdown?.hasUnloadedHistory, true)
+  assert.equal(priorItem.overheadBreakdown?.unloadedOlderTurnCount, 58)
+
+  // Search matches sub-source labels and tool itemNames
+  const matchAgents = filterAndSortContextItems(preCompact.items, {
+    category: 'all',
+    query: 'AGENTS.md',
+    sortBy: 'tokens-desc',
+  })
+  assert.ok(matchAgents.some(i => i.id === 'ctx:system-overhead'))
+  const matchToolSchema = filterAndSortContextItems(preCompact.items, {
+    category: 'all',
+    query: 'grep_search',
+    sortBy: 'tokens-desc',
+  })
+  assert.ok(matchToolSchema.some(i => i.id === 'ctx:system-overhead'))
+
+  // Tool item carries structured input/output byte & token split + subSources
+  assert.ok(toolItem?.toolIoSplit)
+  assert.ok(toolItem.toolIoSplit.inputBytes > 0 && toolItem.toolIoSplit.outputBytes > 0)
+  assert.deepEqual(toolItem.subSources?.map(s => s.kind), ['tool-input', 'tool-output'])
+
+  // Explicit compaction evicts ctx:prior-history while retaining real parsed ctx:system-overhead!
+  const afterCompact = timeline.snapshotAt(3)
+  assert.equal(afterCompact.items.some(i => i.id === 'ctx:system-overhead'), true)
+  assert.equal(afterCompact.items.some(i => i.id === 'ctx:prior-history'), false)
+  assert.equal(afterCompact.items.find(i => i.id === 'ctx:system-overhead')?.tokens, 23_000)
+
+  // 2. Fresh session with contextSources & NO older turns -> residual delta goes to unobserved-overhead
+  const freshSession = makeSession(
+    [
+      {
+        id: 'turn-1',
+        state: 'completed',
+        usage: { inputTokens: 40_000, outputTokens: 200, totalTokens: 40_200, contextWindow: 200_000 },
+        items: [
+          { id: 'u-1', kind: 'user-message', text: 'Hello' },
+          { id: 'a-1', kind: 'assistant-message', text: 'Hi!' },
+        ],
+      },
+    ],
+    {
+      hasOlderTurns: false,
+      contextSources: contextSources.filter(s => s.category !== 'compacted-history'),
+    },
+  )
+  const freshTimeline = buildTraceContextTimeline(freshSession, analyzeSessionTrace(freshSession))
+  const freshSys = freshTimeline.snapshotAt(0).items.find(i => i.id === 'ctx:system-overhead')
+  assert.ok(freshSys)
+  assert.equal(freshSys.tokenAttribution, 'mixed')
+  assert.ok(
+    freshSys.subSources?.some(s => s.kind === 'unobserved-overhead' && s.tokens > 15_000),
+    'residual delta without unloaded history must be attributed to unobserved-overhead',
+  )
+  assert.equal(freshTimeline.snapshotAt(0).items.some(i => i.id === 'ctx:prior-history'), false)
+
+  // 3. Older Host without contextSources but with hasOlderTurns -> honest unloaded history attribution
+  const legacyTailSession = makeSession(
+    [
+      {
+        id: 'turn-49',
+        state: 'completed',
+        usage: { inputTokens: 180_000, outputTokens: 300, totalTokens: 180_300, contextWindow: 258_400 },
+        items: [
+          { id: 'u-49', kind: 'user-message', text: 'Continue.' },
+          { id: 'a-49', kind: 'assistant-message', text: 'Continuing.' },
+        ],
+      },
+    ],
+    { hasOlderTurns: true, totalTurnCount: 50 },
+  )
+  const legacyTimeline = buildTraceContextTimeline(legacyTailSession, analyzeSessionTrace(legacyTailSession))
+  const legacySys = legacyTimeline.snapshotAt(0).items.find(i => i.id === 'ctx:system-overhead')
+  assert.ok(legacySys)
+  assert.equal(legacySys.overheadBreakdown?.hasUnloadedHistory, true)
+  assert.equal(legacySys.overheadBreakdown?.unloadedOlderTurnCount, 49)
+  assert.equal(legacySys.subSources?.[0]?.kind, 'unloaded-history')
+
+  // 4. SSR smoke check for tabbed TraceContextDetail
+  const detailHtml = renderToStaticMarkup(
+    React.createElement(TraceContextDetail, {
+      t: tZh,
+      item: sysItem,
+      snapshot: preCompact,
+      onClose: () => {},
+    }),
+  )
+  assert.match(detailHtml, /role="tablist"/u)
+  assert.match(detailHtml, /data-ctx-detail-tab="overview"/u)
+  assert.match(detailHtml, /data-ctx-detail-tab="breakdown"/u)
+  assert.match(detailHtml, /data-ctx-detail-tab="content"/u)
+  assert.match(detailHtml, /data-ctx-detail-tab="raw"/u)
+  assert.match(detailHtml, /data-active-tab="breakdown"/u, 'parsed system item should default to breakdown tab')
+  assert.match(detailHtml, /AGENTS\.md/u)
+  assert.match(detailHtml, /read_file/u)
+})
+
+test('readTaskPaginated, pickPreservedContextSources, and session-cache preserve contextSources', async () => {
+  resetConversationSwrCacheForTests()
+  const bigContent = 'rule line\n'.repeat(1_000)
+  const sampleSources = [
+    {
+      id: 's-1',
+      category: 'agents-md',
+      label: 'AGENTS.md',
+      byteSize: bigContent.length,
+      estTokens: 2_500,
+      content: bigContent,
+    },
+  ]
+  const rawSession = makeSession(
+    [{ id: 't-1', state: 'completed', items: [{ id: 'u-1', kind: 'user-message', text: 'hi' }] }],
+    { hasOlderTurns: false, contextSources: sampleSources },
+  )
+
+  const fakePlatform = {
+    tasks: {
+      async read() {
+        return { ok: true, value: rawSession }
+      },
+    },
+  }
+  const res = await readTaskPaginated(fakePlatform, { session: rawSession.ref, limit: 20 })
+  assert.equal(res.ok, true)
+  assert.equal(res.value.contextSources?.length, 1)
+  assert.equal(res.value.contextSources?.[0]?.id, 's-1')
+
+  // Subsequent incremental read without contextSources preserves previously observed sources
+  const preserved = pickPreservedContextSources({ ...rawSession, contextSources: undefined }, res.value)
+  assert.equal(preserved?.length, 1)
+  assert.equal(preserved?.[0]?.id, 's-1')
+
+  // Cache keeps full in-memory copy and compacts huge content safely for storage
+  writeCachedSessionProjection('codex-local', res.value)
+  const cached = readCachedSessionProjection('codex-local', rawSession.ref)
+  assert.equal(cached?.contextSources?.length, 1)
+  assert.equal(cached?.contextSources?.[0]?.content?.length, bigContent.length)
+
+  const compacted = compactContextSourcesForStorage(res.value, 500)
+  assert.equal(compacted?.length, 1)
+  assert.equal(compacted?.[0]?.truncated, true)
+  assert.ok((compacted?.[0]?.content?.length ?? 0) <= 502)
+  resetConversationSwrCacheForTests()
 })
