@@ -143,7 +143,8 @@ export function TraceContextInspector({
         priorHistoryDetail: t('trace.context.prior.history.detail'),
         unloadedHistory: t('trace.context.sub.unloaded-history'),
         unloadedHistoryDetail: t('trace.context.unloaded.detail'),
-        unloadedHistoryCountDetail: t('trace.context.unloaded.detail.counts'),
+        unloadedHistoryCountDetail: (loaded, older, total) =>
+          t('trace.context.unloaded.detail.counts', { loaded, older, total }),
         unobservedOverhead: t('trace.context.sub.unobserved-overhead'),
         unobservedOverheadDetail: t('trace.context.unobserved.detail'),
         systemWithUnloaded: t('trace.context.system.with-unloaded'),

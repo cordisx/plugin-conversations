@@ -77,7 +77,7 @@ export type ContextSourceLabels = {
   readonly priorHistoryDetail?: string
   readonly unloadedHistory?: string
   readonly unloadedHistoryDetail?: string
-  readonly unloadedHistoryCountDetail?: string
+  readonly unloadedHistoryCountDetail?: (loaded: number, older: number, total: number) => string
   readonly unobservedOverhead?: string
   readonly unobservedOverheadDetail?: string
   readonly systemWithUnloaded?: string
@@ -469,10 +469,11 @@ function formatUnloadedTurnNote(
 ): string {
   if (pagination.unloadedOlderTurnCount > 0 && pagination.totalTurnCount !== undefined) {
     if (labels?.unloadedHistoryCountDetail) {
-      return labels.unloadedHistoryCountDetail
-        .replaceAll('{loaded}', String(pagination.loadedTurnCount))
-        .replaceAll('{older}', String(pagination.unloadedOlderTurnCount))
-        .replaceAll('{total}', String(pagination.totalTurnCount))
+      return labels.unloadedHistoryCountDetail(
+        pagination.loadedTurnCount,
+        pagination.unloadedOlderTurnCount,
+        pagination.totalTurnCount,
+      )
     }
     return labels?.unloadedHistoryDetail
       ? `${labels.unloadedHistoryDetail} (${pagination.unloadedOlderTurnCount}/${pagination.totalTurnCount})`

@@ -19,10 +19,15 @@ const { TraceContextDetail } = await import('../src/trace-context-detail.tsx')
 const { TraceContextInspector } = await import('../src/trace-context-inspector.tsx')
 const { buildTraceContextTimeline } = await import('../src/trace-context-model.ts')
 
+const formatMsg = (dict, key, params) => {
+  const raw = dict[key] ?? key
+  if (!params) return raw
+  return raw.replaceAll(/\{([a-zA-Z0-9_]+)\}/gu, (m, name) => Object.hasOwn(params, name) ? String(params[name]) : m)
+}
 const zhDict = messages(0)
-const tZh = key => zhDict[key] ?? key
+const tZh = (key, params) => formatMsg(zhDict, key, params)
 const enDict = messages(1)
-const tEn = key => enDict[key] ?? key
+const tEn = (key, params) => formatMsg(enDict, key, params)
 
 function makeTool(id, name, text, extra = {}) {
   return {
