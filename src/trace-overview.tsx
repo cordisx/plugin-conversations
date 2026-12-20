@@ -3,8 +3,9 @@ import type { Copy } from './locales.js'
 import { formatCompactNumber, formatDurationMs } from './trace-analytics.js'
 import { TraceOverviewContextMenu } from './trace-overview-context-menu.js'
 import {
+  buildOverviewMinimap,
   buildOverviewTurnSummaries,
-  buildOverviewWaterfallLanes,
+  clipIntervalToActiveSegments,
   computeOverviewAxisTicks,
   computeQuickRange,
   computeTurnBoundaryHairlines,
@@ -130,7 +131,12 @@ export function TraceOverview({
   const rangeRef = useRef(range)
   rangeRef.current = range
 
-  const [canvasWidth, setCanvasWidth] = useState(720)
+  const [canvasSize, setCanvasSize] = useState<{ readonly width: number; readonly height: number }>({
+    width: 720,
+    height: 52,
+  })
+  const canvasWidth = canvasSize.width
+  const canvasHeight = canvasSize.height
   const [hoverTip, setHoverTip] = useState<TooltipState | null>(null)
   const [gapHoverTip, setGapHoverTip] = useState<GapTooltipState | null>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
@@ -141,8 +147,15 @@ export function TraceOverview({
     const el = canvasRef.current
     if (!el) return
     const measure = () => {
-      const next = Math.round(el.getBoundingClientRect().width || el.clientWidth || 720)
-      if (next > 0) setCanvasWidth(current => (Math.abs(current - next) >= 4 ? next : current))
+      const nextWidth = Math.round(el.clientWidth || el.getBoundingClientRect().width || 720)
+      const nextHeight = Math.round(el.clientHeight || el.getBoundingClientRect().height || 52)
+      if (nextWidth > 0 && nextHeight > 0) {
+        setCanvasSize(current =>
+          Math.abs(current.width - nextWidth) >= 4 || Math.abs(current.height - nextHeight) >= 2
+            ? { width: nextWidth, height: nextHeight }
+            : current
+        )
+      }
     }
     measure()
     if (typeof ResizeObserver === 'undefined') return
@@ -158,16 +171,56 @@ export function TraceOverview({
     [waterfall.entries, waterfall.hasRealTiming],
   )
 
-  const waterfallLayout = useMemo(
+  const minimap = useMemo(
     () =>
-      buildOverviewWaterfallLanes(waterfall.entries, {
+      buildOverviewMinimap(waterfall.entries, {
         canvasWidthPx: canvasWidth,
+        canvasHeightPx: canvasHeight,
         hasRealTiming: waterfall.hasRealTiming,
         collapsedGaps: scale?.collapsedGaps,
         segments: scale?.segments,
       }),
-    [waterfall.entries, waterfall.hasRealTiming, canvasWidth, scale?.collapsedGaps, scale?.segments],
+    [waterfall.entries, waterfall.hasRealTiming, canvasWidth, canvasHeight, scale?.collapsedGaps, scale?.segments],
   )
+
+  const minimapSvg = useMemo(() => {
+    const { plotWidthPx, plotHeightPx, activeSegments, bars } = minimap
+    return (
+      <svg
+        className='cx-wf-overview-minimap-svg'
+        data-wf-minimap-svg='true'
+        viewBox={`0 0 ${plotWidthPx} ${plotHeightPx}`}
+        preserveAspectRatio='none'
+        shapeRendering='crispEdges'
+        aria-hidden='true'
+      >
+        {activeSegments.map((seg, segIdx) => (
+          <rect
+            key={`seg:${segIdx}`}
+            className='cx-wf-overview-seg-track'
+            x={Number(((seg.startPct / 100) * plotWidthPx).toFixed(2))}
+            y={0}
+            width={Number((Math.max(0, seg.endPct - seg.startPct) / 100 * plotWidthPx).toFixed(2))}
+            height={plotHeightPx}
+          />
+        ))}
+        {bars.map(bar => (
+          <rect
+            key={bar.id}
+            className='cx-wf-overview-minibar'
+            data-wf-overview-bar='true'
+            data-wf-row-index={bar.rowIndex}
+            data-wf-turn={bar.turnNumber}
+            data-tone={bar.tone}
+            x={Number(((bar.leftPct / 100) * plotWidthPx).toFixed(2))}
+            y={bar.y}
+            width={Number(((bar.widthPct / 100) * plotWidthPx).toFixed(2))}
+            height={bar.height}
+          />
+        ))}
+      </svg>
+    )
+  }, [minimap])
 
   const axisTicks = useMemo(
     () => computeOverviewAxisTicks(turns, canvasWidth, waterfall.hasRealTiming, waterfall.totalSpanMs),
@@ -432,7 +485,14 @@ export function TraceOverview({
     }
   }
 
-  const hoveredTurnNumber = hoverTip?.info.turn.turnNumber
+  const hoveredTurn = hoverTip && !isDragging ? hoverTip.info.turn : undefined
+  const hoveredTurnBands = useMemo(
+    () =>
+      hoveredTurn
+        ? clipIntervalToActiveSegments(hoveredTurn.startPct, hoveredTurn.endPct, minimap.activeSegments)
+        : [],
+    [hoveredTurn, minimap.activeSegments],
+  )
   const detectedGaps = scale?.gaps ?? []
   const collapsedGaps = scale?.collapsedGaps ?? []
   const hasGaps = detectedGaps.length > 0
@@ -602,12 +662,23 @@ export function TraceOverview({
         <div
           className='cx-wf-overview-waterfall'
           data-wf-waterfall='true'
-          data-lane-count={waterfallLayout.lanes.length}
+          data-wf-minimap='true'
+          data-row-count={minimap.rowCount}
           aria-hidden='true'
         >
-          {waterfallLayout.errorBeacons.length > 0 && (
+          {hoveredTurnBands.map((band, idx) => (
+            <span
+              key={`hover:${idx}`}
+              className='cx-wf-overview-turn-highlight'
+              style={{
+                left: `${band.startPct}%`,
+                width: `${Math.max(0, band.endPct - band.startPct)}%`,
+              }}
+            />
+          ))}
+          {minimap.errorBeacons.length > 0 && (
             <div className='cx-wf-overview-error-beacons'>
-              {waterfallLayout.errorBeacons.map(beacon => (
+              {minimap.errorBeacons.map(beacon => (
                 <span
                   key={beacon.id}
                   className='cx-wf-overview-error-beacon'
@@ -617,34 +688,7 @@ export function TraceOverview({
               ))}
             </div>
           )}
-          {waterfallLayout.lanes.map(lane => (
-            <div
-              key={lane.id}
-              className='cx-wf-overview-lane'
-              data-wf-lane={lane.id}
-            >
-              {waterfallLayout.activeSegments.map((seg, segIdx) => (
-                <span
-                  key={`${lane.id}:seg:${segIdx}`}
-                  className='cx-wf-overview-lane-track'
-                  style={{
-                    left: `${seg.startPct}%`,
-                    width: `${Math.max(0, seg.endPct - seg.startPct)}%`,
-                  }}
-                />
-              ))}
-              {lane.bars.map(bar => (
-                <span
-                  key={bar.id}
-                  className='cx-wf-overview-hbar'
-                  data-wf-overview-bar='true'
-                  data-tone={bar.tone}
-                  data-hovered={hoveredTurnNumber === bar.turnNumber ? 'true' : undefined}
-                  style={{ left: `${bar.leftPct}%`, width: `${bar.widthPct}%` }}
-                />
-              ))}
-            </div>
-          ))}
+          {minimapSvg}
         </div>
 
         {hasGaps && (

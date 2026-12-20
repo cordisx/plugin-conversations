@@ -50,23 +50,17 @@ export type OverviewBucket = {
 
 export type OverviewWaterfallTone = 'message' | 'reasoning' | 'tool' | 'notable-tool' | 'error'
 
-export type OverviewWaterfallLaneId = 'message' | 'reasoning' | 'tool' | 'error'
-
-export type OverviewWaterfallBar = {
+export type OverviewMinimapBar = {
   readonly id: string
-  readonly laneId: OverviewWaterfallLaneId
+  readonly entryId: string
+  readonly rowIndex: number
   readonly tone: OverviewWaterfallTone
   readonly leftPct: number
   readonly widthPct: number
+  readonly y: number
+  readonly height: number
   readonly turnNumber: number
-  readonly entryCount: number
   readonly hasError: boolean
-  readonly firstEntryId: string
-}
-
-export type OverviewWaterfallLane = {
-  readonly id: OverviewWaterfallLaneId
-  readonly bars: readonly OverviewWaterfallBar[]
 }
 
 export type OverviewWaterfallErrorBeacon = {
@@ -76,10 +70,13 @@ export type OverviewWaterfallErrorBeacon = {
   readonly turnNumber: number
 }
 
-export type OverviewWaterfallLayout = {
-  readonly lanes: readonly OverviewWaterfallLane[]
+export type OverviewMinimapLayout = {
+  readonly bars: readonly OverviewMinimapBar[]
   readonly activeSegments: readonly { readonly startPct: number; readonly endPct: number }[]
   readonly errorBeacons: readonly OverviewWaterfallErrorBeacon[]
+  readonly plotWidthPx: number
+  readonly plotHeightPx: number
+  readonly rowCount: number
 }
 
 export type OverviewPctGap = {
@@ -343,50 +340,69 @@ function resolveIntervalInsideActiveSegments(
 }
 
 /**
- * Build a true left-to-right horizontal waterfall overview organized into compact swimlanes
- * (`message`, `reasoning`, `tool`, and `error` when errors exist). Every bar is strictly
- * clamped to non-collapsed active segments so it can never overlap collapsed idle break bands.
+ * Clip an arbitrary percentage interval `[startPct, endPct]` to disjoint active segments
+ * so visual overlays (such as hover highlights) never paint across collapsed idle gap bands.
  */
-export function buildOverviewWaterfallLanes(
+export function clipIntervalToActiveSegments(
+  startPct: number,
+  endPct: number,
+  activeSegments: readonly { readonly startPct: number; readonly endPct: number }[],
+): readonly { readonly startPct: number; readonly endPct: number }[] {
+  return resolveIntervalInsideActiveSegments(startPct, endPct, activeSegments)
+    .map(({ startPct: s, endPct: e }) => ({
+      startPct: Number(s.toFixed(3)),
+      endPct: Number(e.toFixed(3)),
+    }))
+    .filter(seg => seg.endPct >= seg.startPct)
+}
+
+/**
+ * Build a 1:1 Chrome-DevTools-style waterfall minimap plotting every entry chronologically
+ * from top to bottom at its exact scaled horizontal coordinates `[leftPct, widthPct]`.
+ * Every mini-bar is strictly clamped inside its non-collapsed active segment and never
+ * coalesces distinct steps into solid stripes or overlaps collapsed idle gap bands.
+ */
+export function buildOverviewMinimap(
   entries: readonly WaterfallEntry[],
   options?: {
     readonly canvasWidthPx?: number
+    readonly canvasHeightPx?: number
     readonly hasRealTiming?: boolean
     readonly collapsedGaps?: readonly OverviewPctGap[]
     readonly segments?: readonly OverviewTimelineSegment[]
   },
-): OverviewWaterfallLayout {
+): OverviewMinimapLayout {
   const hasRealTiming = options?.hasRealTiming ?? false
-  const canvasWidthPx = options?.canvasWidthPx && Number.isFinite(options.canvasWidthPx) && options.canvasWidthPx > 0
-    ? options.canvasWidthPx
+  const plotWidthPx = options?.canvasWidthPx && Number.isFinite(options.canvasWidthPx) && options.canvasWidthPx > 0
+    ? Math.max(120, Math.round(options.canvasWidthPx))
     : 720
+  const plotHeightPx = options?.canvasHeightPx && Number.isFinite(options.canvasHeightPx) && options.canvasHeightPx > 0
+    ? Math.max(32, Math.round(options.canvasHeightPx))
+    : 52
   const activeSegments = resolveActiveOverviewSegments(options?.collapsedGaps, options?.segments)
 
-  const minBarPct = Math.min(1.1, Math.max(0.32, (3.5 / canvasWidthPx) * 100))
-  const mergeGapPct = entries.length > 180 ? 0.35 : 0.1
+  const minBarPct = Math.min(0.8, Math.max(0.16, (2 / plotWidthPx) * 100))
+  const plotTop = 5
+  const plotBottom = 3
+  const usableH = Math.max(16, plotHeightPx - plotTop - plotBottom)
+  const rowCount = entries.length
+  const slotH = rowCount > 0 ? usableH / rowCount : usableH
+  const isSparse = rowCount > 0 && slotH >= 2.6
+  const barHeight = rowCount <= 1
+    ? Math.min(5, usableH)
+    : isSparse
+    ? Number(Math.min(4.5, Math.max(1.75, slotH * 0.72)).toFixed(2))
+    : 2
 
-  type RawLaneBar = OverviewWaterfallBar & { readonly segIndex: number }
-  const laneBuckets: Record<OverviewWaterfallLaneId, RawLaneBar[]> = {
-    message: [],
-    reasoning: [],
-    tool: [],
-    error: [],
-  }
+  const bars: OverviewMinimapBar[] = []
   const rawBeacons: Array<OverviewWaterfallErrorBeacon & { readonly segIndex: number }> = []
 
-  for (let i = 0; i < entries.length; i += 1) {
+  for (let i = 0; i < rowCount; i += 1) {
     const entry = entries[i]!
     const span = effectiveEntrySpan(entries, i, hasRealTiming)
     const clipped = resolveIntervalInsideActiveSegments(span.start, span.end, activeSegments)
 
     const isErr = entry.isError || entry.isRetry || entry.category === 'error'
-    const laneId: OverviewWaterfallLaneId = isErr
-      ? 'error'
-      : entry.category === 'reasoning'
-      ? 'reasoning'
-      : entry.category === 'tool' || entry.category === 'notable-tool'
-      ? 'tool'
-      : 'message'
     const tone: OverviewWaterfallTone = isErr
       ? 'error'
       : entry.category === 'notable-tool'
@@ -396,6 +412,12 @@ export function buildOverviewWaterfallLanes(
       : entry.category === 'reasoning'
       ? 'reasoning'
       : 'message'
+
+    const y = rowCount === 1
+      ? Number((plotTop + (usableH - barHeight) / 2).toFixed(2))
+      : isSparse
+      ? Number((plotTop + i * slotH + (slotH - barHeight) / 2).toFixed(2))
+      : Number((plotTop + (i / (rowCount - 1)) * Math.max(0, usableH - barHeight)).toFixed(2))
 
     for (const part of clipped) {
       const seg = activeSegments[part.segIndex]!
@@ -411,61 +433,35 @@ export function buildOverviewWaterfallLanes(
           left = Math.max(seg.startPct, right - minVis)
         }
       }
-      const leftPct = Number(left.toFixed(2))
-      const widthPct = Number(Math.max(0, Math.min(seg.endPct - leftPct, right - leftPct)).toFixed(2))
+      const leftPct = Number(left.toFixed(3))
+      const widthPct = Number(Math.max(0, Math.min(seg.endPct - leftPct, right - leftPct)).toFixed(3))
       if (widthPct <= 0) continue
 
-      laneBuckets[laneId].push({
+      bars.push({
         id: `${entry.id}:${part.segIndex}`,
-        laneId,
+        entryId: entry.id,
+        rowIndex: i,
         tone,
         leftPct,
         widthPct,
+        y,
+        height: barHeight,
         turnNumber: entry.turnNumber,
-        entryCount: 1,
         hasError: isErr,
-        firstEntryId: entry.id,
-        segIndex: part.segIndex,
       })
 
       if (isErr) {
+        const beaconMin = Math.min(segSpan, Math.max(minVis, (3.5 / plotWidthPx) * 100))
+        const beaconWidth = Math.min(Number((seg.endPct - leftPct).toFixed(3)), Math.max(widthPct, beaconMin))
         rawBeacons.push({
           id: `err:${entry.id}:${part.segIndex}`,
           leftPct,
-          widthPct: Math.min(Number((seg.endPct - leftPct).toFixed(2)), Math.max(widthPct, minVis)),
+          widthPct: Number(beaconWidth.toFixed(3)),
           turnNumber: entry.turnNumber,
           segIndex: part.segIndex,
         })
       }
     }
-  }
-
-  const coalesceBars = (items: RawLaneBar[]): readonly OverviewWaterfallBar[] => {
-    if (items.length === 0) return []
-    const sorted = [...items].sort((a, b) => a.segIndex - b.segIndex || a.leftPct - b.leftPct)
-    const merged: RawLaneBar[] = []
-    for (const item of sorted) {
-      const prev = merged[merged.length - 1]
-      const prevEnd = prev ? prev.leftPct + prev.widthPct : -1
-      const itemEnd = item.leftPct + item.widthPct
-      if (
-        prev
-        && prev.segIndex === item.segIndex
-        && prev.tone === item.tone
-        && item.leftPct <= prevEnd + mergeGapPct
-      ) {
-        const nextEnd = Math.max(prevEnd, itemEnd)
-        merged[merged.length - 1] = {
-          ...prev,
-          widthPct: Number((nextEnd - prev.leftPct).toFixed(2)),
-          entryCount: prev.entryCount + item.entryCount,
-          hasError: prev.hasError || item.hasError,
-        }
-      } else {
-        merged.push(item)
-      }
-    }
-    return merged.map(({ segIndex: _segIdx, ...rest }) => rest)
   }
 
   const coalesceBeacons = (
@@ -482,7 +478,7 @@ export function buildOverviewWaterfallLanes(
         const nextEnd = Math.max(prevEnd, itemEnd)
         merged[merged.length - 1] = {
           ...prev,
-          widthPct: Number((nextEnd - prev.leftPct).toFixed(2)),
+          widthPct: Number((nextEnd - prev.leftPct).toFixed(3)),
         }
       } else {
         merged.push(item)
@@ -491,17 +487,13 @@ export function buildOverviewWaterfallLanes(
     return merged.map(({ segIndex: _segIdx, ...rest }) => rest)
   }
 
-  const laneOrder: OverviewWaterfallLaneId[] = laneBuckets.error.length > 0
-    ? ['message', 'reasoning', 'tool', 'error']
-    : ['message', 'reasoning', 'tool']
-
   return {
-    lanes: laneOrder.map(id => ({
-      id,
-      bars: coalesceBars(laneBuckets[id]),
-    })),
+    bars,
     activeSegments,
     errorBeacons: coalesceBeacons(rawBeacons),
+    plotWidthPx,
+    plotHeightPx,
+    rowCount,
   }
 }
 

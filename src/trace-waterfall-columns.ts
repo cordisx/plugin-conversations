@@ -5,14 +5,21 @@ import type {
   WaterfallFilterKind,
 } from './trace-waterfall-model.js'
 
-export type WaterfallColumnId = 'name' | 'status' | 'type' | 'size' | 'time'
+export type WaterfallColumnId = 'name' | 'status' | 'type' | 'size' | 'time' | 'trigger'
 
-export type WaterfallSortDirection = 'asc' | 'desc'
+export type WaterfallTriggerSortMode = 'turn-desc' | 'node-desc'
 
-export type WaterfallColumnSort = {
-  readonly column: WaterfallColumnId
-  readonly direction: WaterfallSortDirection
-}
+export type WaterfallSortDirection = 'asc' | 'desc' | WaterfallTriggerSortMode
+
+export type WaterfallColumnSort =
+  | {
+    readonly column: Exclude<WaterfallColumnId, 'trigger'>
+    readonly direction: 'asc' | 'desc'
+  }
+  | {
+    readonly column: 'trigger'
+    readonly direction: WaterfallTriggerSortMode
+  }
 
 export type WaterfallColumnFilters = {
   readonly nameQuery: string
@@ -161,7 +168,8 @@ export function isColumnFilterActive(
   if (column === 'status') return filters.statuses.length > 0
   if (column === 'type') return filters.categories.length > 0 || typeFilter !== 'all'
   if (column === 'size') return filters.minTokens > 0
-  return filters.minDurationMs > 0
+  if (column === 'time') return filters.minDurationMs > 0
+  return false
 }
 
 export function resetSingleColumnFilter(
@@ -172,7 +180,16 @@ export function resetSingleColumnFilter(
   if (column === 'status') return { ...filters, statuses: [] }
   if (column === 'type') return { ...filters, categories: [] }
   if (column === 'size') return { ...filters, minTokens: 0 }
-  return { ...filters, minDurationMs: 0 }
+  if (column === 'time') return { ...filters, minDurationMs: 0 }
+  return filters
+}
+
+/**
+ * Return true when the active sort order keeps entries grouped consecutively by turn
+ * (`null` default ascending or `trigger:turn-desc`), so per-turn divider bands remain coherent.
+ */
+export function isTurnGroupedSort(sort: WaterfallColumnSort | null): boolean {
+  return sort === null || (sort.column === 'trigger' && sort.direction === 'turn-desc')
 }
 
 function compareEntriesByColumn(
@@ -180,6 +197,17 @@ function compareEntriesByColumn(
   b: WaterfallEntry,
   sort: WaterfallColumnSort,
 ): number {
+  if (sort.column === 'trigger') {
+    if (sort.direction === 'turn-desc') {
+      return b.turnNumber - a.turnNumber || a.itemIndex - b.itemIndex
+    }
+    // 'node-desc': strictly reverse all step nodes globally by trigger time / appearance order.
+    if (a.absStartMs !== undefined && b.absStartMs !== undefined && a.absStartMs !== b.absStartMs) {
+      return b.absStartMs - a.absStartMs
+    }
+    return b.turnNumber - a.turnNumber || b.itemIndex - a.itemIndex
+  }
+
   const dir = sort.direction === 'asc' ? 1 : -1
   const tieBreak = a.turnNumber - b.turnNumber || a.itemIndex - b.itemIndex
 

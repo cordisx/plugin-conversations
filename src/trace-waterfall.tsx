@@ -7,12 +7,18 @@ import type { OverviewTurnSummary } from './trace-overview-model.js'
 import { TraceOverview } from './trace-overview.js'
 import { TraceTimingBreakdown } from './trace-timing-breakdown-ui.js'
 import { resolveTraceTurnFocusPlan, type TraceTurnFocusRequest } from './trace-turn-focus.js'
-import { ColumnHeaderControl, type ColumnMenuAnchor, TraceWaterfallColumnMenu } from './trace-waterfall-column-menu.js'
+import {
+  ColumnHeaderControl,
+  type ColumnMenuAnchor,
+  ColumnMenuTriggerButton,
+  TraceWaterfallColumnMenu,
+} from './trace-waterfall-column-menu.js'
 import {
   applyWaterfallColumnFiltersAndSort,
   collectColumnFacetCounts,
   EMPTY_WATERFALL_COLUMN_FILTERS,
   hasActiveColumnFilters,
+  isTurnGroupedSort,
   type WaterfallColumnFilters,
   type WaterfallColumnId,
   type WaterfallColumnSort,
@@ -568,6 +574,16 @@ export function TraceWaterfall({
                   </span>
                 ))}
               </div>
+              <ColumnMenuTriggerButton
+                column='trigger'
+                label={t('trace.waterfall.col.trigger')}
+                t={t}
+                openColumn={openColMenu?.column}
+                sort={columnSort}
+                columnFilters={columnFilters}
+                typeFilter={typeFilter}
+                onToggleMenu={handleToggleColumnMenu}
+              />
             </div>
           </div>
 
@@ -577,7 +593,7 @@ export function TraceWaterfall({
               : filteredEntries.map((entry, idx) => {
                 const prevEntry = idx > 0 ? filteredEntries[idx - 1] : undefined
                 const showTurnBand = axisMode === 'turn'
-                  && columnSort === null
+                  && isTurnGroupedSort(columnSort)
                   && (!prevEntry || prevEntry.turnId !== entry.turnId)
                 const turnSpan = showTurnBand ? turnSpanById.get(entry.turnId) : undefined
                 const turnClock = turnSpan?.absStartMs !== undefined
@@ -690,7 +706,11 @@ export function TraceWaterfall({
                         <span
                           className='cx-wf-bar'
                           data-tone={tone}
-                          style={{ left: `${barPos.leftPct}%`, width: `${barPos.widthPct}%` }}
+                          data-instant={barPos.widthPct === 0 ? 'true' : undefined}
+                          style={{
+                            left: `min(calc(100% - 4px), ${barPos.leftPct}%)`,
+                            width: `${barPos.widthPct}%`,
+                          }}
                         />
                       </span>
                     </button>

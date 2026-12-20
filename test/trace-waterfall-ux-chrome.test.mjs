@@ -416,12 +416,13 @@ test(
       await cdp.waitFor(`document.querySelectorAll('.cx-wf-row').length === 15`)
       await new Promise(r => setTimeout(r, 80))
 
-      // 1. Verify zero pixel overlap between collapsed gap bands and horizontal waterfall bars/tracks/beacons/hairlines.
+      // 1. Verify zero pixel overlap between collapsed gap bands and 1:1 SVG minimap bars/tracks/beacons/hairlines,
+      // plus strictly diagonal Y progression and non-overlapping ruler trigger button.
       const geometry = await cdp.evaluate(`(() => {
         const gaps = Array.from(document.querySelectorAll('.cx-wf-gap-band[data-wf-gap-collapsed="true"]'))
           .map(el => ({ id: el.dataset.wfGapId, rect: el.getBoundingClientRect() }))
-        const activeEls = Array.from(document.querySelectorAll('.cx-wf-overview-hbar, .cx-wf-overview-lane-track, .cx-wf-overview-error-beacon, .cx-wf-overview-hairline'))
-          .map(el => ({ cls: el.className, rect: el.getBoundingClientRect() }))
+        const activeEls = Array.from(document.querySelectorAll('.cx-wf-overview-minibar, .cx-wf-overview-seg-track, .cx-wf-overview-error-beacon, .cx-wf-overview-hairline'))
+          .map(el => ({ cls: typeof el.className === 'string' ? el.className : el.className.baseVal, rect: el.getBoundingClientRect() }))
         const overlaps = []
         for (const g of gaps) {
           for (const a of activeEls) {
@@ -431,17 +432,29 @@ test(
             }
           }
         }
-        const lanes = Array.from(document.querySelectorAll('[data-wf-lane]')).map(el => ({
-          id: el.dataset.wfLane,
-          height: el.getBoundingClientRect().height,
-          bars: el.querySelectorAll('.cx-wf-overview-hbar').length,
-        }))
+        const minibars = Array.from(document.querySelectorAll('.cx-wf-overview-minibar')).map(el => {
+          const r = el.getBoundingClientRect()
+          return {
+            rowIndex: Number(el.dataset.wfRowIndex),
+            turn: Number(el.dataset.wfTurn),
+            tone: el.dataset.tone,
+            left: r.left,
+            right: r.right,
+            top: r.top,
+            height: r.height,
+          }
+        })
         const triggers = Array.from(document.querySelectorAll('[data-wf-col-trigger]')).map(el => {
           const r = el.getBoundingClientRect()
           const colR = el.parentElement.getBoundingClientRect()
           return { col: el.dataset.wfColTrigger, w: r.width, h: r.height, insideCol: r.right <= colR.right + 1 && r.left >= colR.left - 1 }
         })
-        return { gapCount: gaps.length, overlaps, lanes, triggers }
+        const triggerBtnRect = document.querySelector('[data-wf-col-trigger="trigger"]')?.getBoundingClientRect()
+        const tickOverlaps = Array.from(document.querySelectorAll('.cx-wf-ruler-tick')).filter(el => {
+          const tr = el.getBoundingClientRect()
+          return triggerBtnRect && Math.min(tr.right, triggerBtnRect.right) - Math.max(tr.left, triggerBtnRect.left) > 0.5
+        }).length
+        return { gapCount: gaps.length, overlaps, minibars, triggers, tickOverlaps }
       })()`)
 
       assert.equal(geometry.gapCount, 2)
@@ -450,21 +463,91 @@ test(
         [],
         `expected zero pixel overlap with collapsed gaps, got ${JSON.stringify(geometry.overlaps)}`,
       )
-      assert.deepEqual(geometry.lanes.map(l => l.id), ['message', 'reasoning', 'tool', 'error'])
-      for (const lane of geometry.lanes) {
-        assert.ok(lane.height >= 6 && lane.height <= 18, `lane ${lane.id} should be compact horizontal track`)
-        assert.ok(lane.bars >= 1, `lane ${lane.id} should have horizontal bars`)
+      assert.equal(geometry.minibars.length, 15, '1:1 minimap must render one bar per chronological row')
+      for (let i = 1; i < geometry.minibars.length; i += 1) {
+        assert.ok(
+          geometry.minibars[i].top > geometry.minibars[i - 1].top,
+          `minimap bar #${i} must sit strictly below #${i - 1}`,
+        )
       }
-      assert.equal(geometry.triggers.length, 5)
+      assert.equal(geometry.triggers.length, 6)
+      assert.equal(geometry.tickOverlaps, 0, 'ruler trigger button must not overlap 0%..100% tick labels')
       for (const tr of geometry.triggers) {
         assert.equal(tr.insideCol, true, `trigger ${tr.col} must fit inside column header`)
       }
       await cdp.saveScreenshot('01-waterfall-light.png')
 
-      // 2. Open Time column dropdown -> sort descending -> verify slowest row (7.8s) is first and turn bands hide when sorted.
+      // 1b. Switch to session-global axis mode and confirm 1:1 horizontal parity between top minimap and row bars.
+      await cdp.evaluate(`document.querySelector('[data-wf-axis-mode="session"]').click()`)
+      await cdp.waitFor(`document.querySelector('.cx-wf-rows')?.dataset.wfAxis === 'session'`)
+      const parity = await cdp.evaluate(`(() => {
+        const canvasRect = document.querySelector('[data-wf-overview-canvas="true"]').getBoundingClientRect()
+        const mini = Array.from(document.querySelectorAll('.cx-wf-overview-minibar')).map(el => {
+          const r = el.getBoundingClientRect()
+          return { leftPct: ((r.left - canvasRect.left) / canvasRect.width) * 100, widthPct: (r.width / canvasRect.width) * 100 }
+        })
+        const rows = Array.from(document.querySelectorAll('.cx-wf-row')).map(row => {
+          const track = row.querySelector('.cx-wf-bar-grid').getBoundingClientRect()
+          const bar = row.querySelector('.cx-wf-bar').getBoundingClientRect()
+          return { leftPct: ((bar.left - track.left) / track.width) * 100, widthPct: (bar.width / track.width) * 100 }
+        })
+        return { mini, rows }
+      })()`)
+      assert.equal(parity.mini.length, parity.rows.length)
+      // Timed turn-1 and turn-3 bars should align horizontally within 1.5% across minimap and table rows.
+      for (const idx of [0, 1, 2, 3, 4, 10, 11, 12, 13, 14]) {
+        assert.ok(
+          Math.abs(parity.mini[idx].leftPct - parity.rows[idx].leftPct) <= 1.5,
+          `row ${idx} minimap left ${parity.mini[idx].leftPct.toFixed(2)}% vs row ${
+            parity.rows[idx].leftPct.toFixed(2)
+          }%`,
+        )
+      }
+      await cdp.saveScreenshot('02-waterfall-session-parity-light.png')
+      await cdp.evaluate(`document.querySelector('[data-wf-axis-mode="turn"]').click()`)
+      await cdp.waitFor(`document.querySelector('.cx-wf-rows')?.dataset.wfAxis === 'turn'`)
+
+      // 2. Trigger-time column menu: switch to Turn descending (#3 -> #2 -> #1, intra-turn asc) & Node descending.
+      await cdp.evaluate(`document.querySelector('[data-wf-col-trigger="trigger"]').click()`)
+      await cdp.waitFor(`!!document.querySelector('[data-wf-col-dropdown="trigger"][data-positioned="true"]')`)
+      await cdp.saveScreenshot('03-trigger-dropdown-light.png')
+      await cdp.evaluate(
+        `document.querySelector('[data-wf-col-dropdown="trigger"] [data-wf-sort-option="turn-desc"]').click()`,
+      )
+      await cdp.waitFor(`document.querySelector('[data-wf-col-trigger="trigger"]').dataset.sortDir === 'turn-desc'`)
+      const turnDescState = await cdp.evaluate(`({
+        turnBands: Array.from(document.querySelectorAll('.cx-wf-turn-band')).map(el => Number(el.dataset.wfTurnBand)),
+        firstFiveStepIds: Array.from(document.querySelectorAll('.cx-wf-row')).slice(0, 5).map(el => el.dataset.wfStepId),
+      })`)
+      assert.deepEqual(turnDescState.turnBands, [3, 2, 1])
+      assert.deepEqual(turnDescState.firstFiveStepIds, ['u-3', 'r-3', 't-3-1', 't-3-2', 'a-3'])
+
+      await cdp.evaluate(`document.querySelector('[data-wf-col-trigger="trigger"]').click()`)
+      await cdp.waitFor(`!!document.querySelector('[data-wf-col-dropdown="trigger"][data-positioned="true"]')`)
+      await cdp.evaluate(
+        `document.querySelector('[data-wf-col-dropdown="trigger"] [data-wf-sort-option="node-desc"]').click()`,
+      )
+      await cdp.waitFor(`document.querySelector('[data-wf-col-trigger="trigger"]').dataset.sortDir === 'node-desc'`)
+      const nodeDescState = await cdp.evaluate(`({
+        turnBandCount: document.querySelectorAll('.cx-wf-turn-band').length,
+        firstStepId: document.querySelector('.cx-wf-row')?.dataset.wfStepId,
+        lastStepId: Array.from(document.querySelectorAll('.cx-wf-row')).at(-1)?.dataset.wfStepId,
+      })`)
+      assert.equal(nodeDescState.turnBandCount, 0)
+      assert.equal(nodeDescState.firstStepId, 'a-3')
+      assert.equal(nodeDescState.lastStepId, 'u-1')
+
+      // Reset trigger sort back to default ascending
+      await cdp.evaluate(`document.querySelector('[data-wf-col-trigger="trigger"]').click()`)
+      await cdp.waitFor(`!!document.querySelector('[data-wf-col-dropdown="trigger"][data-positioned="true"]')`)
+      await cdp.evaluate(
+        `document.querySelector('[data-wf-col-dropdown="trigger"] [data-wf-sort-option="default"]').click()`,
+      )
+      await cdp.waitFor(`!document.querySelector('[data-wf-col-trigger="trigger"]').dataset.sortDir`)
+
+      // 3. Open Time column dropdown -> sort descending -> verify slowest row (7.8s) is first and turn bands hide when sorted.
       await cdp.evaluate(`document.querySelector('[data-wf-col-trigger="time"]').click()`)
       await cdp.waitFor(`!!document.querySelector('[data-wf-col-dropdown="time"][data-positioned="true"]')`)
-      await cdp.saveScreenshot('02-time-dropdown-light.png')
       await cdp.evaluate(`document.querySelector('[data-wf-col-dropdown="time"] [data-wf-sort-option="desc"]').click()`)
       await cdp.waitFor(`document.querySelector('[data-wf-col-trigger="time"]').dataset.sortDir === 'desc'`)
 
@@ -475,7 +558,7 @@ test(
       assert.equal(sortedState.firstTime, '7.8s')
       assert.equal(sortedState.turnBandCount, 0)
 
-      // 3. Open Status column dropdown -> filter failed -> verify 1 matching row + active badge.
+      // 4. Open Status column dropdown -> filter failed -> verify 1 matching row + active badge.
       await cdp.evaluate(`document.querySelector('[data-wf-col-trigger="status"]').click()`)
       await cdp.waitFor(`!!document.querySelector('[data-wf-col-dropdown="status"][data-positioned="true"]')`)
       await cdp.evaluate(`document.querySelector('[data-wf-filter-status="failed"]').click()`)
@@ -485,14 +568,14 @@ test(
       await cdp.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
       await cdp.waitFor(`!document.querySelector('[data-wf-col-dropdown]')`)
 
-      // Clear column controls and switch to Dark theme for dark screenshot
+      // Clear column controls and switch to Dark theme for dark screenshot with trigger menu open
       await cdp.evaluate(`document.querySelector('[data-wf-clear-column-controls="true"]').click()`)
       await cdp.waitFor(`document.querySelectorAll('.cx-wf-row').length === 15`)
       await cdp.evaluate(`window.__TEST_API__.setTheme('dark')`)
       await new Promise(r => setTimeout(r, 80))
-      await cdp.evaluate(`document.querySelector('[data-wf-col-trigger="type"]').click()`)
-      await cdp.waitFor(`!!document.querySelector('[data-wf-col-dropdown="type"][data-positioned="true"]')`)
-      await cdp.saveScreenshot('03-waterfall-type-menu-dark.png')
+      await cdp.evaluate(`document.querySelector('[data-wf-col-trigger="trigger"]').click()`)
+      await cdp.waitFor(`!!document.querySelector('[data-wf-col-dropdown="trigger"][data-positioned="true"]')`)
+      await cdp.saveScreenshot('04-waterfall-trigger-menu-dark.png')
 
       assert.equal(cdp.exceptions.length, 0, `Unexpected page exceptions: ${JSON.stringify(cdp.exceptions)}`)
     } finally {

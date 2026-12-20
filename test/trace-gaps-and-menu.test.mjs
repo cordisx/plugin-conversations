@@ -6,8 +6,8 @@ import './source-imports.mjs'
 const { HISTORY_ACTIVITY_CONTRACT_V1 } = await import('../src/history-activity.ts')
 const {
   buildOverviewBuckets,
+  buildOverviewMinimap,
   buildOverviewTurnSummaries,
-  buildOverviewWaterfallLanes,
   computeTurnBoundaryHairlines,
   zoomWaterfallRangeAt,
 } = await import('../src/trace-overview-model.ts')
@@ -293,7 +293,7 @@ test('buildTraceTimelineScale compresses gaps by default, supports per-gap toggl
   const projOutside = projectGapToRange(firstGap, { startPct: 80, endPct: 100 })
   assert.equal(projOutside.visible, false)
   const bar = projectBarToRange(collapsedWf.entries[0], FULL_WATERFALL_RANGE)
-  assert.ok(bar.widthPct >= 2)
+  assert.ok(bar.widthPct > 0 && bar.widthPct < 3, `expected true proportional width, got ${bar.widthPct}%`)
 })
 
 test('zero-duration boundary turns, horizontal waterfall bars, error beacons, and hairlines NEVER overlap collapsed idle gaps', () => {
@@ -329,10 +329,15 @@ test('zero-duration boundary turns, horizontal waterfall bars, error beacons, an
   })
   assert.equal(scale.collapsedGaps.length, 2)
 
-  // Every entry bar must remain strictly inside an active segment and disjoint from collapsed gaps.
+  // Every entry bar must remain strictly inside an active segment and disjoint from collapsed gaps,
+  // preserving exact 0% width for instantaneous 0ms entries without artificial inflation.
   for (const entry of collapsedWf.entries) {
     const entryEnd = entry.startPct + entry.widthPct
-    assert.ok(entry.widthPct > 0, `entry ${entry.id} should stay visible`)
+    if (entry.durationMs === 0) {
+      assert.equal(entry.widthPct, 0, `0ms entry ${entry.id} should not inflate widthPct`)
+    } else {
+      assert.ok(entry.widthPct > 0, `timed entry ${entry.id} should keep positive widthPct`)
+    }
     for (const gap of scale.collapsedGaps) {
       const overlaps = entryEnd > gap.displayStartPct + 0.001 && entry.startPct < gap.displayEndPct - 0.001
       assert.equal(
@@ -343,17 +348,21 @@ test('zero-duration boundary turns, horizontal waterfall bars, error beacons, an
     }
   }
 
-  // Horizontal overview waterfall bars, active lane tracks, error beacons, and hairlines must NEVER enter collapsed gaps.
-  const layout = buildOverviewWaterfallLanes(collapsedWf.entries, {
+  // 1:1 overview minimap bars, active segment backdrops, error beacons, and hairlines must NEVER enter collapsed gaps.
+  const layout = buildOverviewMinimap(collapsedWf.entries, {
     canvasWidthPx: 720,
+    canvasHeightPx: 52,
     hasRealTiming: collapsedWf.hasRealTiming,
     collapsedGaps: scale.collapsedGaps,
     segments: scale.segments,
   })
-  const allBars = layout.lanes.flatMap(l => l.bars)
-  assert.ok(allBars.length >= 4)
-  for (const item of [...allBars, ...layout.errorBeacons]) {
+  assert.equal(layout.bars.length, collapsedWf.entries.length)
+  for (let i = 1; i < layout.bars.length; i += 1) {
+    assert.ok(layout.bars[i].y > layout.bars[i - 1].y, 'minimap rows must progress cleanly top-to-bottom')
+  }
+  for (const item of [...layout.bars, ...layout.errorBeacons]) {
     const itemEnd = item.leftPct + item.widthPct
+    assert.ok(item.widthPct > 0, `minimap item ${item.id} should stay visible`)
     for (const gap of scale.collapsedGaps) {
       const overlaps = itemEnd > gap.displayStartPct + 0.001 && item.leftPct < gap.displayEndPct - 0.001
       assert.equal(

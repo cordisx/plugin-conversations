@@ -432,18 +432,18 @@ export function buildTraceWaterfall(
       ) {
         turnOffsetMs = Math.max(0, row.startMs - absStartMs)
         const dur = row.durationMs ?? (row.endMs !== undefined ? Math.max(0, row.endMs - row.startMs) : 0)
-        turnStartPct = Math.min(98, Math.max(0, (turnOffsetMs / spanFromTimestamps) * 100))
+        turnStartPct = Math.min(100, Math.max(0, (turnOffsetMs / spanFromTimestamps) * 100))
         const rawWidth = dur > 0
           ? (dur / spanFromTimestamps) * 100
-          : (turnRows.length === 1 ? 100 : 2)
-        turnWidthPct = Math.min(100 - turnStartPct, Math.max(2, rawWidth))
+          : (turnRows.length === 1 ? 100 : 0)
+        turnWidthPct = Math.min(100 - turnStartPct, Math.max(0, rawWidth))
       } else if (turnRows.length === 1) {
         turnStartPct = 0
         turnWidthPct = 100
       } else {
         turnStartPct = (turnCursorWeight / turnTotalWeight) * 100
         const rawWidth = (row.weight / turnTotalWeight) * 100
-        turnWidthPct = Math.min(100 - turnStartPct, Math.max(2.2, rawWidth))
+        turnWidthPct = Math.min(100 - turnStartPct, Math.max(0, rawWidth))
       }
       turnCursorWeight += row.weight
 
@@ -465,13 +465,13 @@ export function buildTraceWaterfall(
     if (hasRealTiming && minStartMs !== undefined && totalSpanMs !== undefined && row.startMs !== undefined) {
       startOffsetMs = Math.max(0, row.startMs - minStartMs)
       const dur = row.durationMs ?? (row.endMs !== undefined ? Math.max(0, row.endMs - row.startMs) : 0)
-      startPct = Math.min(98, Math.max(0, (startOffsetMs / totalSpanMs) * 100))
-      const rawWidth = dur > 0 ? (dur / totalSpanMs) * 100 : 2
-      widthPct = Math.min(100 - startPct, Math.max(2, rawWidth))
+      startPct = Math.min(100, Math.max(0, (startOffsetMs / totalSpanMs) * 100))
+      const rawWidth = dur > 0 ? (dur / totalSpanMs) * 100 : 0
+      widthPct = Math.min(100 - startPct, Math.max(0, rawWidth))
     } else {
       startPct = (cursorWeight / totalWeight) * 100
       const rawWidth = (row.weight / totalWeight) * 100
-      widthPct = Math.min(100 - startPct, Math.max(2.2, rawWidth))
+      widthPct = Math.min(100 - startPct, Math.max(0, rawWidth))
     }
     cursorWeight += row.weight
 
@@ -569,9 +569,9 @@ export function projectBarToRange(
   const span = Math.max(1, range.endPct - range.startPct)
   const clippedStart = Math.max(range.startPct, entry.startPct)
   const clippedEnd = Math.min(range.endPct, entry.startPct + entry.widthPct)
-  const leftPct = Math.min(98, Math.max(0, ((clippedStart - range.startPct) / span) * 100))
+  const leftPct = Math.min(100, Math.max(0, ((clippedStart - range.startPct) / span) * 100))
   const rawWidth = Math.max(0, ((clippedEnd - clippedStart) / span) * 100)
-  const widthPct = Math.min(100 - leftPct, Math.max(2, rawWidth))
+  const widthPct = Math.min(100 - leftPct, rawWidth)
   return {
     leftPct: Number(leftPct.toFixed(2)),
     widthPct: Number(widthPct.toFixed(2)),

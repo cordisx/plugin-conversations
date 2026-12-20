@@ -11,6 +11,7 @@ const {
   EMPTY_WATERFALL_COLUMN_FILTERS,
   hasActiveColumnFilters,
   isColumnFilterActive,
+  isTurnGroupedSort,
   resetSingleColumnFilter,
   resolveEffectiveCategoryFilter,
 } = await import('../src/trace-waterfall-columns.ts')
@@ -174,6 +175,140 @@ test('applyWaterfallColumnFiltersAndSort sorts and filters all 5 columns accurat
   assert.deepEqual(byMinDur.map(e => e.stepId), ['r-1', 't-1'])
 })
 
+test('trigger column supports turn-desc (grouped #N→#1, intra-turn asc) and node-desc (global reverse)', () => {
+  const t0 = Date.parse('2026-12-10T09:00:00.000Z')
+  const t1 = t0 + 12_000
+  const t2 = t0 + 25_000
+  const multiTurnSession = {
+    contract: 'cordisx.platform-session/v1',
+    schemaVersion: 1,
+    ref: { providerId: 'openai', remoteSessionId: 'sess-trigger-sort' },
+    hostId: 'codex-local',
+    model: { providerId: 'openai', modelId: 'gpt-5.4' },
+    cwd: '/repo',
+    title: 'Trigger Sort Test',
+    state: 'active',
+    turns: [
+      {
+        id: 'turn-1',
+        state: 'completed',
+        items: [
+          {
+            id: 'u-1',
+            kind: 'user-message',
+            text: 'First turn prompt',
+            startedAt: new Date(t0).toISOString(),
+            completedAt: new Date(t0 + 200).toISOString(),
+          },
+          {
+            id: 'r-1',
+            kind: 'reasoning',
+            text: 'First turn plan',
+            startedAt: new Date(t0 + 200).toISOString(),
+            completedAt: new Date(t0 + 1000).toISOString(),
+          },
+          {
+            id: 'a-1',
+            kind: 'assistant-message',
+            text: 'First turn reply',
+            startedAt: new Date(t0 + 1000).toISOString(),
+            completedAt: new Date(t0 + 2000).toISOString(),
+          },
+        ],
+      },
+      {
+        id: 'turn-2',
+        state: 'completed',
+        items: [
+          {
+            id: 'u-2',
+            kind: 'user-message',
+            text: 'Instant turn prompt',
+            startedAt: new Date(t1).toISOString(),
+            completedAt: new Date(t1).toISOString(),
+          },
+          {
+            id: 'a-2',
+            kind: 'assistant-message',
+            text: 'Instant turn reply',
+            startedAt: new Date(t1).toISOString(),
+            completedAt: new Date(t1).toISOString(),
+          },
+        ],
+      },
+      {
+        id: 'turn-3',
+        state: 'completed',
+        items: [
+          {
+            id: 'u-3',
+            kind: 'user-message',
+            text: 'Latest turn prompt',
+            startedAt: new Date(t2).toISOString(),
+            completedAt: new Date(t2 + 500).toISOString(),
+          },
+          {
+            id: 't-3',
+            kind: 'tool',
+            text: 'rg src/',
+            startedAt: new Date(t2 + 500).toISOString(),
+            completedAt: new Date(t2 + 1500).toISOString(),
+            activity: {
+              contract: HISTORY_ACTIVITY_CONTRACT_V1,
+              schemaVersion: 1,
+              kind: 'tool',
+              state: 'completed',
+              name: 'search / rg',
+              exitCode: 0,
+            },
+          },
+          {
+            id: 'a-3',
+            kind: 'assistant-message',
+            text: 'Latest turn reply',
+            startedAt: new Date(t2 + 1500).toISOString(),
+            completedAt: new Date(t2 + 2500).toISOString(),
+          },
+        ],
+      },
+    ],
+  }
+
+  const wf = buildTraceWaterfall(multiTurnSession)
+  assert.deepEqual(wf.entries.map(e => e.stepId), ['u-1', 'r-1', 'a-1', 'u-2', 'a-2', 'u-3', 't-3', 'a-3'])
+
+  // 1. Default ascending keeps #1 -> #2 -> #3 and preserves turn grouping
+  assert.equal(isTurnGroupedSort(null), true)
+  const def = applyWaterfallColumnFiltersAndSort(wf.entries, {
+    columnFilters: EMPTY_WATERFALL_COLUMN_FILTERS,
+    sort: null,
+  })
+  assert.deepEqual(def.map(e => e.stepId), ['u-1', 'r-1', 'a-1', 'u-2', 'a-2', 'u-3', 't-3', 'a-3'])
+
+  // 2. Turn descending: #3 -> #2 -> #1, with steps inside each turn still chronological ascending
+  const turnDescSort = { column: 'trigger', direction: 'turn-desc' }
+  assert.equal(isTurnGroupedSort(turnDescSort), true)
+  const byTurnDesc = applyWaterfallColumnFiltersAndSort(wf.entries, {
+    columnFilters: EMPTY_WATERFALL_COLUMN_FILTERS,
+    sort: turnDescSort,
+  })
+  assert.deepEqual(byTurnDesc.map(e => e.stepId), ['u-3', 't-3', 'a-3', 'u-2', 'a-2', 'u-1', 'r-1', 'a-1'])
+
+  // 3. Node descending: every single step globally reversed (including 0ms equal-timestamp steps in turn 2)
+  const nodeDescSort = { column: 'trigger', direction: 'node-desc' }
+  assert.equal(isTurnGroupedSort(nodeDescSort), false)
+  const byNodeDesc = applyWaterfallColumnFiltersAndSort(wf.entries, {
+    columnFilters: EMPTY_WATERFALL_COLUMN_FILTERS,
+    sort: nodeDescSort,
+  })
+  assert.deepEqual(byNodeDesc.map(e => e.stepId), ['a-3', 't-3', 'u-3', 'a-2', 'u-2', 'a-1', 'r-1', 'u-1'])
+
+  // Trigger column is sort-only: filter helpers never leak time/other filter state onto it
+  const dirty = { ...EMPTY_WATERFALL_COLUMN_FILTERS, minDurationMs: 1000, statuses: ['failed'] }
+  assert.equal(isColumnFilterActive(dirty, 'trigger'), false)
+  assert.deepEqual(resetSingleColumnFilter(dirty, 'trigger'), dirty)
+})
+
 test('collectColumnFacetCounts, active-state helpers, and CSS/source contracts stay valid', async () => {
   const wf = buildTraceWaterfall(makeSampleSession())
   const facets = collectColumnFacetCounts(wf.entries)
@@ -210,4 +345,6 @@ test('collectColumnFacetCounts, active-state helpers, and CSS/source contracts s
   assert.match(menuCss, /prefers-reduced-motion:\s*reduce/u)
   assert.match(wfSrc, /<TraceWaterfallColumnMenu\b/u)
   assert.match(wfSrc, /<ColumnHeaderControl\b/u)
+  assert.match(wfSrc, /<ColumnMenuTriggerButton\b/u)
+  assert.match(wfSrc, /column='trigger'/u)
 })

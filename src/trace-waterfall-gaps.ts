@@ -553,41 +553,31 @@ export function buildTraceTimelineScale(
     if (!resolved) {
       const seg = findActiveSegmentForPct(entry.startPct)
       if (!seg) return entry
-      const segSpan = Math.max(0, seg.endPct - seg.startPct)
       const clampedStart = Math.min(seg.endPct, Math.max(seg.startPct, entry.startPct))
-      const width = Math.min(seg.endPct - clampedStart, Math.max(Math.min(segSpan, 0.8), entry.widthPct))
-      const shiftedStart = clampedStart + width > seg.endPct ? Math.max(seg.startPct, seg.endPct - width) : clampedStart
+      const width = Math.min(seg.endPct - clampedStart, Math.max(0, entry.widthPct))
       return {
         ...entry,
-        startPct: Number(shiftedStart.toFixed(2)),
-        widthPct: Number(Math.max(0, Math.min(seg.endPct - shiftedStart, width)).toFixed(2)),
+        startPct: Number(clampedStart.toFixed(2)),
+        widthPct: Number(width.toFixed(2)),
       }
     }
 
     const { startMs, endMs } = resolved
     const seg = findActiveSegmentForMs(startMs, endMs)
     if (!seg) {
-      const startPct = Math.min(99.2, Math.max(0, msToPct(startMs)))
+      const startPct = Math.min(100, Math.max(0, msToPct(startMs)))
       const rawEndPct = Math.min(100, Math.max(startPct, msToPct(endMs)))
       return {
         ...entry,
         startPct: Number(startPct.toFixed(2)),
-        widthPct: Number(Math.max(0.25, rawEndPct - startPct).toFixed(2)),
+        widthPct: Number(Math.max(0, rawEndPct - startPct).toFixed(2)),
       }
     }
 
-    const segSpan = Math.max(0, seg.endPct - seg.startPct)
     const rawStart = msToPct(startMs)
     const rawEnd = msToPct(endMs)
-    const minVisual = Math.min(segSpan, 1.2)
-    let clampedStart = Math.min(seg.endPct, Math.max(seg.startPct, rawStart))
-    let clampedEnd = Math.min(seg.endPct, Math.max(clampedStart, rawEnd))
-    if (clampedEnd - clampedStart < minVisual) {
-      clampedEnd = Math.min(seg.endPct, clampedStart + minVisual)
-      if (clampedEnd - clampedStart < minVisual) {
-        clampedStart = Math.max(seg.startPct, clampedEnd - minVisual)
-      }
-    }
+    const clampedStart = Math.min(seg.endPct, Math.max(seg.startPct, rawStart))
+    const clampedEnd = Math.min(seg.endPct, Math.max(clampedStart, rawEnd))
     const startPct = Number(clampedStart.toFixed(2))
     const maxAllowedWidth = Math.max(0, Number((seg.endPct - startPct).toFixed(2)))
     const widthPct = Number(Math.min(maxAllowedWidth, Math.max(0, clampedEnd - startPct)).toFixed(2))
