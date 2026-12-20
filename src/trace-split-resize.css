@@ -1,0 +1,58 @@
+/* Shared vertical splitter handle for resizable Trace right-side detail drawers. */
+
+.cx-trace-split-resizer {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  width: 7px;
+  margin-inline: -3px -4px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 6;
+  outline: none;
+}
+
+.cx-trace-split-resizer-line {
+  display: block;
+  width: 2px;
+  height: 100%;
+  background: transparent;
+  transition: background-color 110ms ease;
+}
+
+.cx-trace-split-resizer:hover .cx-trace-split-resizer-line,
+.cx-trace-split-resizer:focus-visible .cx-trace-split-resizer-line,
+.cx-trace-split-resizer[data-dragging="true"] .cx-trace-split-resizer-line {
+  background: color-mix(in srgb, var(--cx-primary, #3b82f6) 82%, transparent);
+}
+
+.cx-trace-split-resizer:focus-visible {
+  outline: 2px solid var(--cx-focus, var(--cx-primary, #3b82f6));
+  outline-offset: -2px;
+}
+
+/* Hide splitters in stacked narrow/mobile layouts. */
+.cx-wf-shell[data-narrow="true"] .cx-trace-split-resizer,
+.cx-ctx-shell[data-narrow="true"] .cx-trace-split-resizer {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  .cx-wf-split > .cx-trace-split-resizer {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .cx-ctx-split > .cx-trace-split-resizer {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-trace-split-resizer-line {
+    transition: none;
+  }
+}

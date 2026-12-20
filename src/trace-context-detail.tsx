@@ -12,6 +12,7 @@ import type {
 } from './trace-context-model.js'
 import { formatOneDecimal } from './trace-overview-dashboard-data.js'
 import { formatWallClockMs } from './trace-waterfall-gaps.js'
+import { TabCodeBracesIcon, TabFileTextIcon, TabGridIcon, TabLayersIcon } from './trace-tab-icons.js'
 import { formatByteSize } from './trace-waterfall-model.js'
 import './trace-context-detail.css'
 
@@ -48,6 +49,13 @@ const ATTRIBUTION_LABEL_KEY: Readonly<Record<ContextTokenAttribution, Parameters
   mixed: 'trace.context.detail.source.mixed',
   measured: 'trace.context.detail.source.measured',
   estimated: 'trace.context.detail.source.estimated',
+}
+
+function DetailTabIcon({ tabId }: { readonly tabId: ContextDetailTabId }) {
+  if (tabId === 'overview') return <TabGridIcon size={13} />
+  if (tabId === 'breakdown') return <TabLayersIcon size={13} />
+  if (tabId === 'content') return <TabFileTextIcon size={13} />
+  return <TabCodeBracesIcon size={13} />
 }
 
 const TAB_LABEL_KEY: Readonly<Record<ContextDetailTabId, Parameters<Copy>[0]>> = {
@@ -437,7 +445,8 @@ export function TraceContextDetail({
               onClick={() => selectTab(tabId)}
               onKeyDown={event => handleTabKeyDown(event, index)}
             >
-              {t(TAB_LABEL_KEY[tabId])}
+              <DetailTabIcon tabId={tabId} />
+              <span>{t(TAB_LABEL_KEY[tabId])}</span>
             </button>
           )
         })}

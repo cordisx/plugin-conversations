@@ -1,5 +1,13 @@
 import type { CordisXSessionProjection } from 'cordisx/contracts'
-import { type DOMAttributes, useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
+import {
+  type CSSProperties,
+  type DOMAttributes,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'cordisx/react'
 import type { Copy } from './locales.js'
 import { formatCompactNumber, type SessionTraceAnalytics } from './trace-analytics.js'
 import { TraceContextDetail } from './trace-context-detail.js'
@@ -13,7 +21,10 @@ import {
   findContextPointForTurn,
 } from './trace-context-model.js'
 import { formatOneDecimal, formatPercentRatio } from './trace-overview-dashboard-data.js'
+import { TraceSplitResizer } from './trace-split-resizer.js'
+import { TabBarChartDescIcon, TabListOrderedIcon, TabRecentIcon } from './trace-tab-icons.js'
 import { formatByteSize } from './trace-waterfall-model.js'
+import { useTraceSplitResize } from './use-trace-split-resize.js'
 import './trace-context-inspector.css'
 
 type DivPointerEvent = Parameters<NonNullable<DOMAttributes<HTMLDivElement>['onPointerDown']>>[0]
@@ -49,6 +60,12 @@ const SORT_OPTIONS: readonly { readonly id: ContextSortMode; readonly labelKey: 
   { id: 'order-asc', labelKey: 'trace.context.sort.order' },
   { id: 'order-desc', labelKey: 'trace.context.sort.recent' },
 ]
+
+function SortTabIcon({ sortId }: { readonly sortId: ContextSortMode }) {
+  if (sortId === 'tokens-desc') return <TabBarChartDescIcon size={12} />
+  if (sortId === 'order-asc') return <TabListOrderedIcon size={12} />
+  return <TabRecentIcon size={12} />
+}
 
 const TOOLTIP_WIDTH_PX = 268
 const TOOLTIP_MARGIN_PX = 12
@@ -145,8 +162,10 @@ export function TraceContextInspector({
   const [hoverTip, setHoverTip] = useState<HoverTooltipState | null>(null)
 
   const chartRef = useRef<HTMLDivElement>(null)
+  const splitRef = useRef<HTMLDivElement>(null)
   const dragPointerIdRef = useRef<number | null>(null)
   const appliedFocusSeqRef = useRef<number | undefined>(undefined)
+  const { detailWidthPx, splitterProps } = useTraceSplitResize({ containerRef: splitRef, disabled: narrow })
 
   useEffect(() => {
     setSelectedIndex(current => Math.min(maxIndex, Math.max(0, current)))
@@ -597,7 +616,12 @@ export function TraceContextInspector({
       )}
 
       {/* 2. Split Workspace: Left Context Composition + Item List, Right Detail Panel */}
-      <div className='cx-ctx-split' data-ctx-split='true'>
+      <div
+        ref={splitRef}
+        className='cx-ctx-split'
+        data-ctx-split='true'
+        style={!narrow ? ({ '--cx-trace-detail-width': `${detailWidthPx}px` } as CSSProperties) : undefined}
+      >
         <div className='cx-ctx-main-pane'>
           <section className='cx-ctx-summary-strip' data-ctx-summary='true'>
             <div className='cx-ctx-summary-row'>
@@ -731,7 +755,8 @@ export function TraceContextInspector({
                         data-active={active ? 'true' : undefined}
                         onClick={() => setSortBy(opt.id)}
                       >
-                        {t(opt.labelKey)}
+                        <SortTabIcon sortId={opt.id} />
+                        <span>{t(opt.labelKey)}</span>
                       </button>
                     )
                   })}
@@ -791,6 +816,14 @@ export function TraceContextInspector({
               )}
           </section>
         </div>
+
+        {selectedItem && !narrow && (
+          <TraceSplitResizer
+            ariaLabel={t('trace.detail.resize')}
+            splitterProps={splitterProps}
+            dataAttr='ctx'
+          />
+        )}
 
         {selectedItem && (
           <TraceContextDetail

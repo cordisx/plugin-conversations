@@ -570,6 +570,59 @@ test(
       assert.deepEqual(detailCheck.subIds, ['src-base', 'src-agents', 'src-tools', 'src-skills', 'src-env'])
       assert.ok(detailCheck.toolChips >= 10, 'tool chips should render in breakdown')
       assert.equal(detailCheck.inlinePayloads, 0)
+
+      // 4b. Verify leading SVG icons on ALL role="tab" buttons (sort tabs + detail tabs) & splitter drag/keyboard resize
+      const ctxTabsCheck = await cdp.evaluate(`Array.from(document.querySelectorAll('[role="tab"]')).map(el => ({
+        text: el.textContent.trim(),
+        hasLeadingSvg: el.firstElementChild?.tagName?.toLowerCase() === 'svg',
+      }))`)
+      assert.ok(ctxTabsCheck.length >= 7, 'expected sort tabs + detail tabs')
+      for (const tab of ctxTabsCheck) {
+        assert.equal(tab.hasLeadingSvg, true, `context tab "${tab.text}" must render leading <svg> icon`)
+      }
+      const initialCtxWidth = await cdp.evaluate(
+        `Math.round(document.querySelector('[data-ctx-detail-panel="true"]').getBoundingClientRect().width)`,
+      )
+      await cdp.evaluate(`document.querySelector('[data-ctx-resizer="true"]').focus()`)
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowLeft', code: 'ArrowLeft' })
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowLeft', code: 'ArrowLeft' })
+      const afterKeyCtxWidth = await cdp.evaluate(
+        `Math.round(document.querySelector('[data-ctx-detail-panel="true"]').getBoundingClientRect().width)`,
+      )
+      assert.ok(
+        afterKeyCtxWidth > initialCtxWidth,
+        `ArrowLeft must widen context detail panel (${initialCtxWidth} -> ${afterKeyCtxWidth})`,
+      )
+      const ctxResizerRect = await cdp.evaluate(`(() => {
+        const r = document.querySelector('[data-ctx-resizer="true"]').getBoundingClientRect()
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      })()`)
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mousePressed',
+        button: 'left',
+        x: ctxResizerRect.x,
+        y: ctxResizerRect.y,
+        clickCount: 1,
+      })
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        button: 'left',
+        x: ctxResizerRect.x + 50,
+        y: ctxResizerRect.y,
+      })
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        button: 'left',
+        x: ctxResizerRect.x + 50,
+        y: ctxResizerRect.y,
+      })
+      const afterDragCtxWidth = await cdp.evaluate(
+        `Math.round(document.querySelector('[data-ctx-detail-panel="true"]').getBoundingClientRect().width)`,
+      )
+      assert.ok(
+        afterDragCtxWidth <= afterKeyCtxWidth - 30,
+        `dragging splitter right must narrow context panel (${afterKeyCtxWidth} -> ${afterDragCtxWidth})`,
+      )
       await cdp.saveScreenshot('02-ctx-split-detail-breakdown-light.png')
 
       // Expand AGENTS.md sub-source and copy its content

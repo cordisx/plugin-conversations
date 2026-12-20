@@ -51,8 +51,8 @@
 }
 
 .cx-wf-gap-toggle-pill:focus-visible,
-.cx-wf-gap-band:focus-visible,
-.cx-wf-gap-expanded-btn:focus-visible {
+.cx-wf-gap-arrow-btn:focus-visible,
+.cx-wf-gap-band:focus-visible {
   outline: 2px solid var(--cx-focus, var(--cx-primary, #3b82f6));
   outline-offset: 1px;
 }
@@ -77,7 +77,87 @@
   opacity: 0.88;
 }
 
-/* Layer holding collapsed and expanded idle-gap markers on the overview canvas. */
+/* Dedicated seam rail between ruler ticks and canvas (never clipped by canvas overflow). */
+.cx-wf-overview-gap-rail {
+  position: relative;
+  height: 16px;
+  margin: 0 var(--cx-column-inset, 12px) -3px;
+  border-inline: 1px solid transparent;
+  box-sizing: border-box;
+  overflow: visible;
+  flex-shrink: 0;
+  z-index: 6;
+}
+
+.cx-wf-gap-arrow-btn {
+  position: absolute;
+  bottom: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 18px;
+  height: 14px;
+  padding: 0 3px;
+  transform: translateX(-50%);
+  border: 1px solid
+    color-mix(
+      in srgb,
+      var(--cx-primary, #3b82f6) 52%,
+      var(--cx-border, currentColor)
+    );
+  border-bottom: 0;
+  border-radius: 5px 5px 0 0;
+  background: var(--cx-surface-raised, var(--cx-surface, Canvas));
+  color: var(--cx-primary, #3b82f6);
+  font: inherit;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition:
+    background-color 110ms ease,
+    border-color 110ms ease,
+    color 110ms ease;
+}
+
+.cx-wf-gap-arrow-btn:hover {
+  border-color: var(--cx-primary, #3b82f6);
+  background: color-mix(
+    in srgb,
+    var(--cx-primary, #3b82f6) 16%,
+    var(--cx-surface-raised, var(--cx-surface, Canvas))
+  );
+}
+
+.cx-wf-gap-arrow-collapse {
+  border-color: var(
+    --cx-border,
+    color-mix(in srgb, currentColor 22%, transparent)
+  );
+  color: var(--cx-muted, inherit);
+}
+
+.cx-wf-gap-arrow-collapse:hover {
+  border-color: var(--cx-primary, #3b82f6);
+  color: var(--cx-text, inherit);
+}
+
+.cx-wf-gap-arrow-svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.cx-wf-gap-arrow-cluster-count {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Layer holding collapsed cut seams and expanded idle-gap hints on the overview canvas. */
 .cx-wf-overview-gaps {
   position: absolute;
   inset: 0;
@@ -85,186 +165,81 @@
   z-index: 4;
 }
 
-.cx-wf-overview-strip[data-dragging] .cx-wf-overview-gaps {
+.cx-wf-overview-strip[data-dragging] .cx-wf-overview-gaps,
+.cx-wf-overview-strip[data-dragging] .cx-wf-gap-band {
   pointer-events: none;
 }
 
-.cx-wf-overview-strip[data-dragging] .cx-wf-gap-band,
-.cx-wf-overview-strip[data-dragging] .cx-wf-gap-expanded-btn {
-  pointer-events: none;
-}
-
-/* Collapsed idle gap break band with diagonal cut stripes and compact time pill. */
+/* Zero-width collapsed gap seam: crisp 1px dashed line + thin transparent hit target. */
 .cx-wf-gap-band {
   position: absolute;
   inset-block: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  width: 0;
   min-width: 0;
-  padding: 0 2px;
+  padding: 0;
   border: 0;
-  border-inline-start: 1px dashed
-    color-mix(
-      in srgb,
-      var(--cx-primary, #3b82f6) 46%,
-      var(--cx-border, currentColor)
-    );
-  border-inline-end: 1px dashed
-    color-mix(
-      in srgb,
-      var(--cx-primary, #3b82f6) 46%,
-      var(--cx-border, currentColor)
-    );
-  background-color: var(--cx-surface, Canvas);
-  background-image: repeating-linear-gradient(
-    -45deg,
-    color-mix(in srgb, var(--cx-primary, #3b82f6) 13%, transparent) 0 4px,
-    color-mix(in srgb, var(--cx-surface, Canvas) 92%, transparent) 4px 8px
-  );
-  color: var(--cx-text, inherit);
+  background: transparent;
+  color: var(--cx-primary, #3b82f6);
   font: inherit;
   cursor: pointer;
   pointer-events: auto;
-  overflow: hidden;
+  overflow: visible;
   box-sizing: border-box;
-  transition: background-color 110ms ease, border-color 110ms ease;
 }
 
-.cx-wf-gap-band:hover {
-  border-inline-color: var(--cx-primary, #3b82f6);
-  background-color: var(--cx-surface, Canvas);
-  background-image: repeating-linear-gradient(
-    -45deg,
-    color-mix(in srgb, var(--cx-primary, #3b82f6) 22%, transparent) 0 4px,
-    color-mix(in srgb, var(--cx-surface, Canvas) 86%, transparent) 4px 8px
-  );
-}
-
-.cx-wf-gap-pill {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 1px;
-  max-width: 100%;
-  padding: 2px 5px;
-  border: 1px solid
+.cx-wf-gap-band::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 0;
+  border-inline-start: 1px dashed
     color-mix(
       in srgb,
-      var(--cx-primary, #3b82f6) 36%,
+      var(--cx-primary, #3b82f6) 68%,
       var(--cx-border, currentColor)
     );
-  border-radius: 5px;
-  background: color-mix(
-    in srgb,
-    var(--cx-surface-raised, var(--cx-surface, Canvas)) 94%,
-    transparent
-  );
-  box-shadow: 0 1px 4px color-mix(in srgb, #000 18%, transparent);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  line-height: 1.1;
-  font-variant-numeric: tabular-nums;
-  overflow: hidden;
+  transform: translateX(-0.5px);
+  pointer-events: none;
+  transition: border-color 110ms ease;
 }
 
-.cx-wf-gap-pill-range {
-  font-size: 8.5px;
-  font-weight: 500;
-  color: var(--cx-muted, inherit);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
+.cx-wf-gap-band::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 8px;
+  transform: translateX(-50%);
+  background: transparent;
+  pointer-events: auto;
 }
 
-.cx-wf-gap-pill-dur {
-  font-size: 9.5px;
-  font-weight: 700;
-  color: var(--cx-primary, #3b82f6);
-  white-space: nowrap;
+.cx-wf-gap-band:hover::before {
+  border-inline-start-color: var(--cx-primary, #3b82f6);
 }
 
-.cx-wf-gap-pill-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 10px;
-  font-weight: 700;
-  color: var(--cx-primary, #3b82f6);
-}
-
-/* Subtle overlay on an expanded empty region allowing single-click re-collapse. */
+/* Subtle non-blocking overlay on an expanded proportional idle interval. */
 .cx-wf-gap-expanded {
   position: absolute;
   inset-block: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   border-inline-start: 1px dotted
-    color-mix(in srgb, currentColor 16%, transparent);
+    color-mix(in srgb, currentColor 18%, transparent);
   border-inline-end: 1px dotted
-    color-mix(in srgb, currentColor 16%, transparent);
-  background: color-mix(in srgb, currentColor 2.5%, transparent);
+    color-mix(in srgb, currentColor 18%, transparent);
+  background: color-mix(in srgb, currentColor 2.2%, transparent);
   pointer-events: none;
   box-sizing: border-box;
 }
 
-.cx-wf-gap-expanded-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 20px;
-  padding: 0 7px;
-  border: 1px dashed
-    color-mix(
-      in srgb,
-      var(--cx-primary, #3b82f6) 40%,
-      var(--cx-border, currentColor)
-    );
-  border-radius: 999px;
-  background: color-mix(
-    in srgb,
-    var(--cx-surface-raised, var(--cx-surface, Canvas)) 92%,
-    transparent
-  );
-  color: var(--cx-muted, inherit);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 9.5px;
-  font-weight: 600;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  pointer-events: auto;
-  transition:
-    background-color 110ms ease,
-    color 110ms ease,
-    border-color 110ms ease;
-}
-
-.cx-wf-gap-expanded-btn:hover {
-  border-color: var(--cx-primary, #3b82f6);
-  background: color-mix(
-    in srgb,
-    var(--cx-primary, #3b82f6) 14%,
-    var(--cx-surface, Canvas)
-  );
-  color: var(--cx-text, inherit);
-}
-
-/* Vertical cut-band guide projected into detailed waterfall table rows. */
+/* Zero-width vertical dashed cut-seam guide projected into detailed waterfall table rows. */
 .cx-wf-row-gap-band {
   position: absolute;
   inset-block: 0;
+  width: 0;
   border-inline-start: 1px dashed
-    color-mix(in srgb, var(--cx-primary, #3b82f6) 24%, transparent);
-  border-inline-end: 1px dashed
-    color-mix(in srgb, var(--cx-primary, #3b82f6) 24%, transparent);
-  background: repeating-linear-gradient(
-    -45deg,
-    color-mix(in srgb, var(--cx-primary, #3b82f6) 7%, transparent) 0 3px,
-    transparent 3px 6px
-  );
+    color-mix(in srgb, var(--cx-primary, #3b82f6) 36%, transparent);
+  transform: translateX(-0.5px);
   pointer-events: none;
   z-index: 1;
   box-sizing: border-box;
@@ -482,16 +457,12 @@
   .cx-wf-gap-toggle-range {
     display: none;
   }
-
-  .cx-wf-gap-pill-range {
-    display: none;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .cx-wf-gap-toggle-pill,
-  .cx-wf-gap-band,
-  .cx-wf-gap-expanded-btn {
+  .cx-wf-gap-arrow-btn,
+  .cx-wf-gap-band::before {
     transition: none;
   }
 }

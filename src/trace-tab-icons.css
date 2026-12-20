@@ -1,0 +1,11 @@
+/* Shared inline SVG icon alignment for Trace panel tabs, sort pills, and card tabs. */
+
+.cx-trace-inline-tab-icon {
+  display: block;
+  flex-shrink: 0;
+  opacity: 0.82;
+}
+
+[role="tab"][data-active="true"] .cx-trace-inline-tab-icon {
+  opacity: 1;
+}

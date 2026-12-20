@@ -14,6 +14,7 @@ const {
 const {
   buildRangeExportJson,
   buildTraceTimelineScale,
+  computeGapArrowClusters,
   computeScaledRulerTicks,
   detectTraceIdleGaps,
   findGapAtPct,
@@ -24,6 +25,7 @@ const {
   projectGapToRange,
   remapRangeAcrossScales,
 } = await import('../src/trace-waterfall-gaps.ts')
+const { clampTraceDetailWidth, resolveTraceDetailMaxWidth } = await import('../src/use-trace-split-resize.ts')
 const {
   buildTraceWaterfall,
   filterWaterfallEntries,
@@ -202,7 +204,7 @@ test('buildTraceTimelineScale compresses gaps by default, supports per-gap toggl
   ])
   const rawWf = buildTraceWaterfall(session)
 
-  // Default: both gaps collapsed!
+  // Default: both gaps collapsed as zero-width cut seams!
   const { waterfall: collapsedWf, scale: collapsedScale } = buildTraceTimelineScale(rawWf, {
     collapseIdleGaps: true,
     useUtc: true,
@@ -210,34 +212,41 @@ test('buildTraceTimelineScale compresses gaps by default, supports per-gap toggl
   assert.equal(collapsedScale.gaps.length, 2)
   assert.equal(collapsedScale.collapsedGaps.length, 2)
   for (const gap of collapsedScale.collapsedGaps) {
-    assert.ok(gap.displayWidthPct > 0 && gap.displayWidthPct <= 7, `expected compact band, got ${gap.displayWidthPct}`)
+    assert.equal(gap.displayWidthPct, 0, `expected zero-width seam, got ${gap.displayWidthPct}`)
+    assert.equal(gap.displayStartPct, gap.displayEndPct, 'collapsed seam start and end must match')
   }
 
-  // Active turns should now occupy substantial width (~29% each instead of < 0.1%).
+  // Active intervals should now receive 100% of the timeline width (~33.3% each).
+  const totalActiveWidth = collapsedScale.segments
+    .filter(s => s.kind === 'active')
+    .reduce((sum, s) => sum + (s.endPct - s.startPct), 0)
+  assert.ok(Math.abs(totalActiveWidth - 100) <= 0.05, `expected ~100% active width, got ${totalActiveWidth}`)
   const collapsedTurns = buildOverviewTurnSummaries(collapsedWf.entries, collapsedWf.hasRealTiming)
   assert.equal(collapsedTurns.length, 3)
-  assert.ok(collapsedTurns[0].endPct - collapsedTurns[0].startPct > 20)
-  assert.ok(collapsedTurns[1].endPct - collapsedTurns[1].startPct > 20)
-  assert.ok(collapsedTurns[2].endPct - collapsedTurns[2].startPct > 20)
+  assert.ok(collapsedTurns[0].endPct - collapsedTurns[0].startPct > 28)
+  assert.ok(collapsedTurns[1].endPct - collapsedTurns[1].startPct > 28)
+  assert.ok(collapsedTurns[2].endPct - collapsedTurns[2].startPct > 28)
 
-  // No entry bar should spill into a collapsed gap band.
+  // No entry bar should spill past a collapsed cut seam.
   for (const entry of collapsedWf.entries) {
     for (const gap of collapsedScale.collapsedGaps) {
       const entryEnd = entry.startPct + entry.widthPct
-      const overlaps = entryEnd > gap.displayStartPct + 0.05 && entry.startPct < gap.displayEndPct - 0.05
-      assert.equal(overlaps, false, `entry ${entry.id} must not overlap collapsed gap ${gap.id}`)
+      const crossesSeam = entry.startPct < gap.displayStartPct - 0.02 && entryEnd > gap.displayStartPct + 0.02
+      assert.equal(crossesSeam, false, `entry ${entry.id} must not cross collapsed seam ${gap.id}`)
     }
   }
 
-  // Round-trip msToPct <-> pctToMs monotonicity.
+  // Round-trip msToPct <-> pctToMs monotonicity (exact on active interiors, seam-aligned at gap boundaries).
   let prevPct = -1
-  for (const probeMs of [t1, t1 + 10_000, t1 + 20_000, t2, t2 + 10_000, t3, t3 + 20_000]) {
+  for (const probeMs of [t1, t1 + 10_000, t1 + 20_000, t2 + 10_000, t3 + 10_000, t3 + 20_000]) {
     const pct = collapsedScale.msToPct(probeMs)
     assert.ok(pct >= prevPct, `msToPct must be monotonic (${pct} < ${prevPct})`)
     prevPct = pct
     const backMs = collapsedScale.pctToMs(pct)
     assert.ok(Math.abs(backMs - probeMs) <= 2, `round-trip drift too large: ${Math.abs(backMs - probeMs)}ms`)
   }
+  assert.equal(collapsedScale.msToPct(t2), collapsedScale.msToPct(t1 + 20_000), 'gap boundaries share one cut seam')
+  assert.equal(collapsedScale.msToPct(t3), collapsedScale.msToPct(t2 + 20_000), 'gap boundaries share one cut seam')
 
   // Individual gap expand: expand gap:0, keep gap:1 collapsed.
   const { scale: partialScale } = buildTraceTimelineScale(rawWf, {
@@ -281,19 +290,42 @@ test('buildTraceTimelineScale compresses gaps by default, supports per-gap toggl
   for (const bucket of buckets) {
     if (bucket.totalCount === 0) continue
     for (const gap of collapsedScale.collapsedGaps) {
+      if (gap.displayWidthPct <= 0) continue
       const overlaps = bucket.endPct > gap.displayStartPct + 0.01 && bucket.startPct < gap.displayEndPct - 0.01
       assert.equal(overlaps, false, `bucket #${bucket.index} must not overlap collapsed gap ${gap.id}`)
     }
   }
   const firstGap = collapsedScale.collapsedGaps[0]
-  assert.equal(findGapAtPct(collapsedScale.gaps, (firstGap.displayStartPct + firstGap.displayEndPct) / 2)?.id, 'gap:0')
+  assert.equal(findGapAtPct(collapsedScale.gaps, firstGap.displayStartPct + 0.3)?.id, 'gap:0')
+  assert.equal(findGapAtPct(collapsedScale.gaps, firstGap.displayStartPct + 5), undefined)
   const projFull = projectGapToRange(firstGap, FULL_WATERFALL_RANGE)
   assert.equal(projFull.visible, true)
+  assert.equal(projFull.widthPct, 0)
   assert.ok(Math.abs(projFull.leftPct - firstGap.displayStartPct) <= 0.1)
   const projOutside = projectGapToRange(firstGap, { startPct: 80, endPct: 100 })
   assert.equal(projOutside.visible, false)
   const bar = projectBarToRange(collapsedWf.entries[0], FULL_WATERFALL_RANGE)
   assert.ok(bar.widthPct > 0 && bar.widthPct < 3, `expected true proportional width, got ${bar.widthPct}%`)
+
+  // Dense gap arrow clustering coalesces seams < 12px apart and separates distant seams.
+  const denseClusters = computeGapArrowClusters([
+    { ...firstGap, id: 'gap:a', index: 0, displayStartPct: 20, displayEndPct: 20 },
+    { ...firstGap, id: 'gap:b', index: 1, displayStartPct: 20.8, displayEndPct: 20.8 },
+    { ...firstGap, id: 'gap:c', index: 2, displayStartPct: 60, displayEndPct: 60 },
+  ], 720)
+  assert.equal(denseClusters.length, 2)
+  assert.equal(denseClusters[0].isMulti, true)
+  assert.equal(denseClusters[0].gaps.length, 2)
+  assert.equal(denseClusters[1].isMulti, false)
+
+  // Split resize bounds clamping respects 280px min, 760px cap, 68% ratio, and 320px left list floor.
+  assert.equal(clampTraceDetailWidth(120, 1200), 280)
+  assert.equal(clampTraceDetailWidth(900, 1200), 760)
+  assert.equal(resolveTraceDetailMaxWidth(800), 480) // 800 - 320 = 480 < 800 * 0.68 = 544
+  assert.equal(clampTraceDetailWidth(700, 800), 480)
+  assert.equal(resolveTraceDetailMaxWidth(1000), 680) // 1000 * 0.68 = 680 === 1000 - 320
+  assert.equal(clampTraceDetailWidth(750, 1000), 680)
+  assert.equal(resolveTraceDetailMaxWidth(1400), 760)
 })
 
 test('zero-duration boundary turns, horizontal waterfall bars, error beacons, and hairlines NEVER overlap collapsed idle gaps', () => {
@@ -485,7 +517,9 @@ test('UI & CSS contracts: context menu actions, idle-gap CSS, zero !important, a
   assert.match(overviewSrc, /onContextMenu=\{handleOverviewContextMenu\}/u)
   assert.match(overviewSrc, /<TraceOverviewContextMenu\b/u)
   assert.match(overviewSrc, /<TraceOverviewGapsLayer\b/u)
+  assert.match(overviewSrc, /<TraceOverviewGapRail\b/u)
   assert.match(gapsUiSrc, /data-wf-gap-collapsed='true'/u)
+  assert.match(gapsUiSrc, /data-wf-gap-arrow='true'/u)
 
   // CSS governance: zero !important, reduced motion, trace-waterfall.css untouched/<= 1000L.
   assert.doesNotMatch(gapsCss, /!important/u)
