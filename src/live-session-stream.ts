@@ -34,6 +34,7 @@ export {
   type CordisXTaskStreamEvent,
   type CordisXTaskStreamItemStatus,
   type CordisXTaskStreamItemType,
+  type CordisXTaskStreamMessageRole,
   type CordisXTaskStreamResyncReason,
   type CordisXTaskStreamSessionStatus,
   type CordisXTaskStreamSubscribeFn,
