@@ -741,12 +741,46 @@
   max-height: none;
 }
 
+.cx-ctx-pre-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.cx-ctx-expand-seam-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 26px;
+  padding: 4px 10px;
+  border: 1px dashed
+    var(--cx-border, color-mix(in srgb, currentColor 18%, transparent));
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 3%, transparent);
+  color: var(--cx-primary, #3b82f6);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+.cx-ctx-expand-seam-btn:hover {
+  border-color: var(--cx-primary, #3b82f6);
+  background: color-mix(in srgb, var(--cx-primary, #3b82f6) 10%, transparent);
+}
+
 .cx-ctx-action-btn:focus-visible,
 .cx-ctx-detail-close:focus-visible,
 .cx-ctx-detail-tab:focus-visible,
 .cx-ctx-link-btn:focus-visible,
 .cx-ctx-sub-head:focus-visible,
-.cx-ctx-sub-chip-more:focus-visible {
+.cx-ctx-sub-chip-more:focus-visible,
+.cx-ctx-expand-seam-btn:focus-visible {
   outline: 2px solid var(--cx-focus, var(--cx-primary, #3b82f6));
   outline-offset: 1px;
 }
@@ -775,7 +809,8 @@
   .cx-ctx-action-btn,
   .cx-ctx-detail-close,
   .cx-ctx-detail-tab,
-  .cx-ctx-sub-stack-seg {
+  .cx-ctx-sub-stack-seg,
+  .cx-ctx-expand-seam-btn {
     transition: none;
   }
 }

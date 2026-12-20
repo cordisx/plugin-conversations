@@ -16,7 +16,12 @@ const { renderToStaticMarkup } = await import('react-dom/server')
 const { HISTORY_ACTIVITY_CONTRACT_V1 } = await import('../src/history-activity.ts')
 const { messages } = await import('../src/locales.ts')
 const { analyzeSessionTrace } = await import('../src/trace-analytics.ts')
-const { TraceContextDetail } = await import('../src/trace-context-detail.tsx')
+const {
+  INITIAL_CONTENT_PREVIEW_CHARS,
+  INITIAL_SUBSOURCE_PREVIEW_CHARS,
+  resolveExpandableTextView,
+  TraceContextDetail,
+} = await import('../src/trace-context-detail.tsx')
 const { TraceContextInspector } = await import('../src/trace-context-inspector.tsx')
 const {
   buildTraceContextTimeline,
@@ -840,6 +845,36 @@ test('contextSources parsing separates real system instructions/rules/tools from
   assert.match(inspectorCss, /\.cx-ctx-item-list\s*\{[^}]*overflow-y:\s*auto/u)
   assert.doesNotMatch(detailCss, /\.cx-ctx-unloaded-callout/u)
   assert.match(detailCss, /\.cx-ctx-sub-card\[data-highlighted="true"\]/u)
+
+  // 7. Full untruncated content expand/collapse helper (Item 9)
+  assert.equal(INITIAL_SUBSOURCE_PREVIEW_CHARS, 8_000)
+  assert.equal(INITIAL_CONTENT_PREVIEW_CHARS, 24_000)
+  const shortView = resolveExpandableTextView('hello world', 8_000, false)
+  assert.equal(shortView.isLong, false)
+  assert.equal(shortView.displayText, 'hello world')
+  assert.equal(shortView.hiddenChars, 0)
+
+  const longAgentsMd = 'A'.repeat(28_500) + 'END_MARKER'
+  const collapsedView = resolveExpandableTextView(longAgentsMd, INITIAL_SUBSOURCE_PREVIEW_CHARS, false)
+  assert.equal(collapsedView.isLong, true)
+  assert.equal(collapsedView.displayText.length, 8_000)
+  assert.equal(collapsedView.hiddenChars, longAgentsMd.length - 8_000)
+  assert.equal(collapsedView.displayText.includes('END_MARKER'), false)
+
+  const expandedView = resolveExpandableTextView(longAgentsMd, INITIAL_SUBSOURCE_PREVIEW_CHARS, true)
+  assert.equal(expandedView.isLong, true)
+  assert.equal(expandedView.displayText, longAgentsMd)
+  assert.equal(expandedView.hiddenChars, 0)
+  assert.equal(expandedView.displayText.includes('END_MARKER'), true)
+
+  const detailSrc = await readFile(new URL('../src/trace-context-detail.tsx', import.meta.url), 'utf8')
+  assert.match(detailSrc, /data-ctx-expand-subsource=\{sub\.id\}/u)
+  assert.match(detailSrc, /data-ctx-expand-subsource-bottom=\{sub\.id\}/u)
+  assert.match(detailSrc, /data-ctx-expand-content='true'/u)
+  assert.match(detailSrc, /data-ctx-expand-content-bottom='true'/u)
+  assert.match(detailSrc, /onClick=\{\(\) => onCopyText\(sub\.content!\)\}/u)
+  assert.match(detailSrc, /onClick=\{\(\) => onCopyText\(item\.fullText\)\}/u)
+  assert.match(detailCss, /\.cx-ctx-expand-seam-btn/u)
 })
 
 test('readTaskPaginated, pickPreservedContextSources, and session-cache preserve contextSources', async () => {

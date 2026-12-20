@@ -66,8 +66,8 @@ const TAB_LABEL_KEY: Readonly<Record<ContextDetailTabId, Parameters<Copy>[0]>> =
 }
 
 const MAX_INLINE_CHIPS = 10
-const MAX_CONTENT_PREVIEW_CHARS = 48_000
-const MAX_SUBSOURCE_PREVIEW_CHARS = 24_000
+export const INITIAL_CONTENT_PREVIEW_CHARS = 24_000
+export const INITIAL_SUBSOURCE_PREVIEW_CHARS = 8_000
 
 export type TraceContextDetailProps = {
   readonly t: Copy
@@ -98,9 +98,23 @@ function countLines(text: string): number {
   return text.split(/\r?\n/u).length
 }
 
-function formatBoundedPreview(text: string, maxChars: number): string {
-  if (text.length <= maxChars) return text
-  return `${text.slice(0, maxChars)}\n… (${formatCompactNumber(text.length)} chars)`
+/** Compute whether a text block exceeds the initial preview limit and return the displayed text slice. */
+export function resolveExpandableTextView(
+  text: string,
+  previewLimit: number,
+  expanded: boolean,
+): { readonly isLong: boolean; readonly displayText: string; readonly hiddenChars: number } {
+  if (text.length <= previewLimit) {
+    return { isLong: false, displayText: text, hiddenChars: 0 }
+  }
+  if (expanded) {
+    return { isLong: true, displayText: text, hiddenChars: 0 }
+  }
+  return {
+    isLong: true,
+    displayText: text.slice(0, previewLimit),
+    hiddenChars: text.length - previewLimit,
+  }
 }
 
 function buildRawJsonPayload(item: ContextChunkItem, snapshot: ContextSnapshot): string {
@@ -182,6 +196,8 @@ export function TraceContextDetail({
   const [activeTab, setActiveTab] = useState<ContextDetailTabId>(() => defaultTabForItem(item))
   const [expandedSubIds, setExpandedSubIds] = useState<ReadonlySet<string>>(() => new Set())
   const [expandedChipIds, setExpandedChipIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [fullSubContentIds, setFullSubContentIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [fullBodyExpanded, setFullBodyExpanded] = useState(false)
   const [highlightedSubId, setHighlightedSubId] = useState<string | undefined>(undefined)
   const [pendingSubJumpId, setPendingSubJumpId] = useState<string | undefined>(undefined)
   const tabButtonRefs = useRef<Partial<Record<ContextDetailTabId, HTMLButtonElement | null>>>({})
@@ -195,6 +211,8 @@ export function TraceContextDetail({
   useEffect(() => {
     setExpandedSubIds(new Set())
     setExpandedChipIds(new Set())
+    setFullSubContentIds(new Set())
+    setFullBodyExpanded(false)
     setHighlightedSubId(undefined)
     setPendingSubJumpId(undefined)
     if (manualTab && tabs.includes(manualTab)) {
@@ -247,10 +265,19 @@ export function TraceContextDetail({
     ? `${item.toolName} · ${item.originDetail}`
     : item.originDetail ?? item.toolName
 
+  const toggleFullSubContent = (subId: string) => {
+    setFullSubContentIds(curr => {
+      const next = new Set(curr)
+      if (next.has(subId)) next.delete(subId)
+      else next.add(subId)
+      return next
+    })
+  }
+
   const contentLineCount = useMemo(() => countLines(item.fullText), [item.fullText])
-  const bodyPreview = useMemo(
-    () => formatBoundedPreview(item.fullText, MAX_CONTENT_PREVIEW_CHARS),
-    [item.fullText],
+  const bodyView = useMemo(
+    () => resolveExpandableTextView(item.fullText, INITIAL_CONTENT_PREVIEW_CHARS, fullBodyExpanded),
+    [item.fullText, fullBodyExpanded],
   )
   const rawJsonText = useMemo(() => buildRawJsonPayload(item, snapshot), [item, snapshot])
 
@@ -314,7 +341,10 @@ export function TraceContextDetail({
     const canExpand = Boolean(sub.content || sub.detail || allNames.length > 0)
     const kindBadgeText = t(SUBSOURCE_KIND_LABEL_KEY[sub.kind])
     const showDistinctKindBadge = sub.label.trim().toLowerCase() !== kindBadgeText.trim().toLowerCase()
-    const subContentPreview = sub.content ? formatBoundedPreview(sub.content, MAX_SUBSOURCE_PREVIEW_CHARS) : undefined
+    const isSubFull = fullSubContentIds.has(sub.id)
+    const subView = sub.content
+      ? resolveExpandableTextView(sub.content, INITIAL_SUBSOURCE_PREVIEW_CHARS, isSubFull)
+      : undefined
     const subLines = sub.content ? countLines(sub.content) : 0
 
     return (
@@ -393,7 +423,7 @@ export function TraceContextDetail({
 
         {isExpanded && (
           <div className='cx-ctx-sub-expanded' data-ctx-subsource-body={sub.id}>
-            {subContentPreview
+            {subView
               ? (
                 <>
                   <div className='cx-ctx-sub-pre-head'>
@@ -402,19 +432,52 @@ export function TraceContextDetail({
                       {formatCompactNumber(sub.content!.length)} {t('trace.context.detail.stats.chars')}
                       {sub.truncated ? ` · ${t('trace.context.detail.breakdown.truncated')}` : ''}
                     </span>
-                    {onCopyText && (
-                      <button
-                        type='button'
-                        className='cx-ctx-action-btn'
-                        data-ctx-copy-subsource={sub.id}
-                        onClick={() => onCopyText(sub.content!)}
-                      >
-                        <CopyIcon className='cx-ctx-btn-icon' />
-                        <span>{t('message.copy')}</span>
-                      </button>
-                    )}
+                    <div className='cx-ctx-pre-actions'>
+                      {subView.isLong && (
+                        <button
+                          type='button'
+                          className='cx-ctx-action-btn'
+                          data-ctx-expand-subsource={sub.id}
+                          data-expanded={isSubFull ? 'true' : undefined}
+                          onClick={() => toggleFullSubContent(sub.id)}
+                        >
+                          <span>
+                            {isSubFull
+                              ? t('trace.context.detail.content.collapse')
+                              : `${t('trace.context.detail.content.expand')} (${
+                                formatCompactNumber(sub.content!.length)
+                              })`}
+                          </span>
+                        </button>
+                      )}
+                      {onCopyText && (
+                        <button
+                          type='button'
+                          className='cx-ctx-action-btn'
+                          data-ctx-copy-subsource={sub.id}
+                          onClick={() => onCopyText(sub.content!)}
+                        >
+                          <CopyIcon className='cx-ctx-btn-icon' />
+                          <span>{t('message.copy')}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <pre className='cx-ctx-sub-pre'>{subContentPreview}</pre>
+                  <pre className='cx-ctx-sub-pre' data-ctx-subsource-pre={sub.id}>{subView.displayText}</pre>
+                  {subView.isLong && (
+                    <button
+                      type='button'
+                      className='cx-ctx-expand-seam-btn'
+                      data-ctx-expand-subsource-bottom={sub.id}
+                      onClick={() => toggleFullSubContent(sub.id)}
+                    >
+                      {isSubFull
+                        ? t('trace.context.detail.content.collapse')
+                        : `${t('trace.context.detail.content.expand')} · ${formatCompactNumber(subLines)} ${
+                          t('trace.context.detail.stats.lines')
+                        } / ${formatCompactNumber(sub.content!.length)} ${t('trace.context.detail.stats.chars')}`}
+                    </button>
+                  )}
                 </>
               )
               : <p className='cx-ctx-sub-empty'>{t('trace.context.detail.breakdown.no-text')}</p>}
@@ -819,19 +882,54 @@ export function TraceContextDetail({
                 {formatCompactNumber(item.fullText.length)} {t('trace.context.detail.stats.chars')} ·{' '}
                 {formatByteSize(item.byteSize)}
               </span>
-              {onCopyText && (
-                <button
-                  type='button'
-                  className='cx-ctx-action-btn'
-                  data-ctx-copy-content='true'
-                  onClick={() => onCopyText(item.fullText)}
-                >
-                  <CopyIcon className='cx-ctx-btn-icon' />
-                  <span>{t('message.copy')}</span>
-                </button>
-              )}
+              <div className='cx-ctx-pre-actions'>
+                {bodyView.isLong && (
+                  <button
+                    type='button'
+                    className='cx-ctx-action-btn'
+                    data-ctx-expand-content='true'
+                    data-expanded={fullBodyExpanded ? 'true' : undefined}
+                    onClick={() =>
+                      setFullBodyExpanded(curr => !curr)}
+                  >
+                    <span>
+                      {fullBodyExpanded
+                        ? t('trace.context.detail.content.collapse')
+                        : `${t('trace.context.detail.content.expand')} (${formatCompactNumber(item.fullText.length)})`}
+                    </span>
+                  </button>
+                )}
+                {onCopyText && (
+                  <button
+                    type='button'
+                    className='cx-ctx-action-btn'
+                    data-ctx-copy-content='true'
+                    onClick={() => onCopyText(item.fullText)}
+                  >
+                    <CopyIcon className='cx-ctx-btn-icon' />
+                    <span>{t('message.copy')}</span>
+                  </button>
+                )}
+              </div>
             </div>
-            <pre className='cx-ctx-detail-pre cx-ctx-detail-pre-full'>{bodyPreview}</pre>
+            <pre className='cx-ctx-detail-pre cx-ctx-detail-pre-full' data-ctx-content-pre='true'>
+              {bodyView.displayText}
+            </pre>
+            {bodyView.isLong && (
+              <button
+                type='button'
+                className='cx-ctx-expand-seam-btn'
+                data-ctx-expand-content-bottom='true'
+                onClick={() =>
+                  setFullBodyExpanded(curr => !curr)}
+              >
+                {fullBodyExpanded
+                  ? t('trace.context.detail.content.collapse')
+                  : `${t('trace.context.detail.content.expand')} · ${formatCompactNumber(contentLineCount)} ${
+                    t('trace.context.detail.stats.lines')
+                  } / ${formatCompactNumber(item.fullText.length)} ${t('trace.context.detail.stats.chars')}`}
+              </button>
+            )}
           </div>
         )}
 

@@ -408,4 +408,6 @@ export const traceStrings = {
   'trace.context.detail.raw.title': ['结构化原始数据 (JSON)', 'Structured raw JSON'],
   'trace.context.detail.items.unit': ['项', 'items'],
   'trace.context.detail.more.items': ['展开全部', 'Show all'],
+  'trace.context.detail.content.expand': ['展开全部', 'Show all'],
+  'trace.context.detail.content.collapse': ['收起', 'Collapse'],
 } as const
