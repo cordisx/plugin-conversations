@@ -18,6 +18,9 @@ export function useTracePanel(input: {
   readonly sessionKey: string
   readonly chat: CordisXSessionProjection | undefined
   readonly customTitle?: string
+  readonly hasOlderTurns?: boolean
+  readonly loadingOlderTurns?: boolean
+  readonly onLoadOlderTurns?: () => Promise<void> | void
   readonly logRef: RefObject<HTMLDivElement | null>
   readonly stickBottom: { current: boolean }
   readonly jumpToTurn: (turnId: string) => void
@@ -25,7 +28,21 @@ export function useTracePanel(input: {
   readonly onFeedback: (message: string) => void
   readonly onError: (message: string) => void
 }) {
-  const { t, sessionKey, chat, customTitle, logRef, stickBottom, jumpToTurn, live, onFeedback, onError } = input
+  const {
+    t,
+    sessionKey,
+    chat,
+    customTitle,
+    hasOlderTurns,
+    loadingOlderTurns,
+    onLoadOlderTurns,
+    logRef,
+    stickBottom,
+    jumpToTurn,
+    live,
+    onFeedback,
+    onError,
+  } = input
   const [open, setOpen] = useState(false)
   const openRef = useRef(open)
   openRef.current = open
@@ -210,6 +227,9 @@ export function useTracePanel(input: {
             analytics={analytics}
             narrow={narrow}
             activeTab={activeTab}
+            hasOlderTurns={hasOlderTurns}
+            loadingOlderTurns={loadingOlderTurns}
+            onLoadOlderTurns={onLoadOlderTurns}
             selectedTurnId={selectedTurnId}
             selectedStepId={selectedStepId}
             turnFocusRequest={turnFocusRequest}

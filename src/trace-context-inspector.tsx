@@ -27,8 +27,14 @@ import { formatOneDecimal, formatPercentRatio } from './trace-overview-dashboard
 import { TraceSplitResizer } from './trace-split-resizer.js'
 import { TabBarChartDescIcon, TabListOrderedIcon, TabRecentIcon } from './trace-tab-icons.js'
 import { formatByteSize } from './trace-waterfall-model.js'
+import {
+  resolveContextBackfillSessionKey,
+  useStableContextPlayhead,
+  useTraceContextBackfill,
+} from './use-trace-context-backfill.js'
 import { useTraceSplitResize } from './use-trace-split-resize.js'
 import './trace-context-inspector.css'
+import './trace-context-backfill.css'
 
 type DivPointerEvent = Parameters<NonNullable<DOMAttributes<HTMLDivElement>['onPointerDown']>>[0]
 type DivKeyboardEvent = Parameters<NonNullable<DOMAttributes<HTMLDivElement>['onKeyDown']>>[0]
@@ -44,6 +50,9 @@ export type TraceContextInspectorProps = {
   readonly analytics: SessionTraceAnalytics
   readonly narrow: boolean
   readonly focusRequest?: TraceContextFocusRequest
+  readonly hasOlderTurns?: boolean
+  readonly loadingOlderTurns?: boolean
+  readonly onLoadOlderTurns?: () => Promise<void> | void
   readonly onInspectStepInTimeline?: (turnId: string, stepId: string) => void
   readonly onLocateStepInChat?: (turnId: string, stepId: string) => void
   readonly onCopyText?: (text: string) => void
@@ -116,6 +125,9 @@ export function TraceContextInspector({
   analytics,
   narrow,
   focusRequest,
+  hasOlderTurns,
+  loadingOlderTurns,
+  onLoadOlderTurns,
   onInspectStepInTimeline,
   onLocateStepInChat,
   onCopyText,
@@ -156,10 +168,20 @@ export function TraceContextInspector({
 
   const pointCount = timeline.points.length
   const maxIndex = Math.max(0, pointCount - 1)
+  const sessionKey = resolveContextBackfillSessionKey(session, analytics.sessionId)
+  const { isBackfilling } = useTraceContextBackfill({
+    enabled: true,
+    session,
+    sessionKey,
+    hasOlderTurns,
+    loadingOlderTurns,
+    onLoadOlderTurns,
+  })
 
-  const [selectedIndex, setSelectedIndex] = useState<number>(() =>
-    focusRequest ? findContextPointForTurn(timeline, focusRequest.turnId) : maxIndex
-  )
+  const { selectedIndex, setSelectedIndex, jumpToAnchoredIndex } = useStableContextPlayhead({
+    points: timeline.points,
+    initialIndex: focusRequest ? findContextPointForTurn(timeline, focusRequest.turnId) : maxIndex,
+  })
   const [categoryFilter, setCategoryFilter] = useState<'all' | ContextChunkCategory>('all')
   const [sortBy, setSortBy] = useState<ContextSortMode>('tokens-desc')
   const [query, setQuery] = useState('')
@@ -183,17 +205,13 @@ export function TraceContextInspector({
   }, [])
 
   useEffect(() => {
-    setSelectedIndex(current => Math.min(maxIndex, Math.max(0, current)))
-  }, [maxIndex])
-
-  useEffect(() => {
     if (!focusRequest) return
     if (appliedFocusSeqRef.current === focusRequest.seq) return
     appliedFocusSeqRef.current = focusRequest.seq
-    setSelectedIndex(findContextPointForTurn(timeline, focusRequest.turnId))
+    jumpToAnchoredIndex(findContextPointForTurn(timeline, focusRequest.turnId))
     setCategoryFilter('all')
     setQuery('')
-  }, [focusRequest, timeline])
+  }, [focusRequest, timeline, jumpToAnchoredIndex])
 
   const clampedIndex = Math.min(maxIndex, Math.max(0, selectedIndex))
   const snapshot = useMemo(
@@ -481,6 +499,17 @@ export function TraceContextInspector({
             <span className='cx-ctx-strip-meta'>
               {clampedIndex + 1}/{pointCount}
             </span>
+            {isBackfilling && (
+              <span
+                className='cx-ctx-backfill-indicator'
+                role='status'
+                aria-live='polite'
+                data-ctx-backfill-status='true'
+              >
+                <span className='cx-ctx-backfill-dot' aria-hidden='true' />
+                <span>{t('trace.context.backfill.loading')}</span>
+              </span>
+            )}
           </div>
 
           <div className='cx-ctx-strip-actions'>

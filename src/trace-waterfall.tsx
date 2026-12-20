@@ -2,7 +2,7 @@ import type { CordisXSessionProjection } from 'cordisx/contracts'
 import { type CSSProperties, Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import type { Copy } from './locales.js'
 import { CloseSmallIcon, CopyIcon } from './message-action-icons.js'
-import { formatCompactNumber, formatDurationMs } from './trace-analytics.js'
+import { formatCompactNumber } from './trace-analytics.js'
 import type { OverviewTurnSummary } from './trace-overview-model.js'
 import { TraceOverview } from './trace-overview.js'
 import { TraceSplitResizer } from './trace-split-resizer.js'
@@ -28,10 +28,20 @@ import {
 import {
   buildTraceTimelineScale,
   computeScaledRulerTicks,
-  formatWallClockMs,
   projectGapToRange,
   remapRangeAcrossScales,
 } from './trace-waterfall-gaps.js'
+import {
+  categoryLabel,
+  categoryTone,
+  entryOffsetText,
+  entryTimeText,
+  groupWaterfallEntriesByTurn,
+  LocateIcon,
+  statusLabel,
+  TurnsCollapseIcon,
+  WaterfallTurnBand,
+} from './trace-waterfall-turn-band.js'
 import {
   computeTurnAxisRulerTicks,
   filterWaterfallEntries,
@@ -43,8 +53,6 @@ import {
   type TraceWaterfallData,
   type WaterfallAxisMode,
   type WaterfallEntry,
-  type WaterfallEntryCategory,
-  type WaterfallEntryStatus,
   type WaterfallFilterKind,
   type WaterfallRange,
   type WaterfallTurnSpan,
@@ -71,63 +79,6 @@ type Props = {
   readonly onLocateStepInChat: (turnId: string, stepId: string) => void
   readonly onCopyText: (text: string) => void
   readonly onExportJson?: (filename: string, jsonText: string) => void
-}
-
-function LocateIcon() {
-  return (
-    <svg className='cx-wf-btn-icon' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-      <circle cx='8' cy='8' r='4.25' stroke='currentColor' strokeWidth='1.4' />
-      <path
-        d='M8 1.75V3.5M8 12.5V14.25M1.75 8H3.5M12.5 8H14.25'
-        stroke='currentColor'
-        strokeWidth='1.4'
-        strokeLinecap='round'
-      />
-    </svg>
-  )
-}
-
-function categoryTone(entry: WaterfallEntry): WaterfallEntryCategory {
-  if (entry.isError) return 'error'
-  return entry.category
-}
-
-function categoryLabel(category: WaterfallEntryCategory, t: Copy): string {
-  if (category === 'reasoning') return t('trace.waterfall.type.reasoning')
-  if (category === 'notable-tool') return t('trace.waterfall.type.notable')
-  if (category === 'message') return t('trace.waterfall.type.message')
-  if (category === 'error') return t('trace.waterfall.type.error')
-  return t('trace.waterfall.type.tool')
-}
-
-function statusLabel(status: WaterfallEntryStatus, exitCode: number | undefined, t: Copy): string {
-  if (status === 'failed') {
-    return exitCode !== undefined && exitCode !== 0
-      ? `exit ${exitCode}`
-      : t('trace.waterfall.status.failed')
-  }
-  if (status === 'declined') return t('trace.waterfall.status.declined')
-  if (status === 'retry') return t('trace.waterfall.status.retry')
-  if (status === 'in-progress') return t('trace.waterfall.status.in-progress')
-  return t('trace.waterfall.status.completed')
-}
-
-function entryTimeText(entry: WaterfallEntry): string {
-  if (entry.durationMs !== undefined) return formatDurationMs(entry.durationMs) ?? '0ms'
-  return `~${Math.max(1, Math.round(entry.widthPct))}%`
-}
-
-function entryOffsetText(entry: WaterfallEntry, axisMode: WaterfallAxisMode): string {
-  if (axisMode === 'turn') {
-    if (entry.turnOffsetMs !== undefined) {
-      const base = `+${formatDurationMs(entry.turnOffsetMs) ?? '0ms'}`
-      const dur = formatDurationMs(entry.turnDurationMs)
-      return dur ? `${base} / ${dur}` : base
-    }
-    return `${Math.round(entry.turnStartPct)}%`
-  }
-  if (entry.startOffsetMs !== undefined) return `+${formatDurationMs(entry.startOffsetMs) ?? '0ms'}`
-  return `${Math.round(entry.startPct)}%`
 }
 
 const FILTER_KINDS: readonly { readonly id: WaterfallFilterKind; readonly labelKey: Parameters<Copy>[0] }[] = [
@@ -169,6 +120,7 @@ export function TraceWaterfall({
 }: Props) {
   const [typeFilter, setTypeFilter] = useState<WaterfallFilterKind>('all')
   const [axisMode, setAxisMode] = useState<WaterfallAxisMode>('turn')
+  const [collapsedTurnIds, setCollapsedTurnIds] = useState<ReadonlySet<string>>(() => new Set())
   const [query, setQuery] = useState('')
   const [columnSort, setColumnSort] = useState<WaterfallColumnSort | null>(null)
   const [columnFilters, setColumnFilters] = useState<WaterfallColumnFilters>(EMPTY_WATERFALL_COLUMN_FILTERS)
@@ -206,6 +158,7 @@ export function TraceWaterfall({
     setColumnSort(null)
     setColumnFilters(EMPTY_WATERFALL_COLUMN_FILTERS)
     setOpenColMenu(null)
+    setCollapsedTurnIds(new Set())
   }, [sessionId])
 
   const { waterfall: activeWaterfall, scale } = useMemo(
@@ -268,6 +221,12 @@ export function TraceWaterfall({
     if (!selectedStepId) return
     const match = activeWaterfall.entries.find(e => e.stepId === selectedStepId)
     if (!match) return
+    setCollapsedTurnIds(current => {
+      if (!current.has(match.turnId)) return current
+      const next = new Set(current)
+      next.delete(match.turnId)
+      return next
+    })
     setSelectedId(match.id)
     setInspectorTab('payload')
     requestAnimationFrame(() => {
@@ -295,6 +254,15 @@ export function TraceWaterfall({
     setQuery('')
     setColumnFilters(EMPTY_WATERFALL_COLUMN_FILTERS)
     setColumnSort(null)
+    const targetEntry = activeWaterfall.entries.find(e => e.id === plan.targetEntryId)
+    if (targetEntry) {
+      setCollapsedTurnIds(current => {
+        if (!current.has(targetEntry.turnId)) return current
+        const next = new Set(current)
+        next.delete(targetEntry.turnId)
+        return next
+      })
+    }
     setRange(plan.framedRange ?? FULL_WATERFALL_RANGE)
     setSelectedId(plan.targetEntryId)
     setInspectorTab('payload')
@@ -399,6 +367,15 @@ export function TraceWaterfall({
       ? filteredEntries.find(e => e.turnNumber === turn.turnNumber)
       : undefined
     const targetId = matchInFiltered?.id ?? turn.firstEntryId
+    const targetTurnEntry = matchInFiltered ?? activeWaterfall.entries.find(e => e.id === targetId)
+    if (targetTurnEntry) {
+      setCollapsedTurnIds(current => {
+        if (!current.has(targetTurnEntry.turnId)) return current
+        const next = new Set(current)
+        next.delete(targetTurnEntry.turnId)
+        return next
+      })
+    }
     if (!matchInFiltered && !outsideRange) {
       setTypeFilter('all')
       setQuery('')
@@ -432,12 +409,39 @@ export function TraceWaterfall({
     [selectedId, activeWaterfall.entries],
   )
 
+  const isGrouped = isTurnGroupedSort(columnSort)
+  const turnGroups = useMemo(
+    () => (isGrouped ? groupWaterfallEntriesByTurn(filteredEntries) : []),
+    [isGrouped, filteredEntries],
+  )
+  const allVisibleTurnsCollapsed = turnGroups.length > 0 && turnGroups.every(g => collapsedTurnIds.has(g.turnId))
+
+  const handleToggleTurn = useCallback((turnId: string) => {
+    setCollapsedTurnIds(current => {
+      const next = new Set(current)
+      if (next.has(turnId)) next.delete(turnId)
+      else next.add(turnId)
+      return next
+    })
+  }, [])
+
+  const handleToggleAllTurns = useCallback(() => {
+    if (turnGroups.length === 0) return
+    setCollapsedTurnIds(current => {
+      const allCollapsed = turnGroups.every(g => current.has(g.turnId))
+      const next = new Set(current)
+      if (allCollapsed) {
+        for (const group of turnGroups) next.delete(group.turnId)
+      } else {
+        for (const group of turnGroups) next.add(group.turnId)
+      }
+      return next
+    })
+  }, [turnGroups])
+
   const summaryText = formatWaterfallSummary(
-    filteredEntries.length,
-    activeWaterfall.entries.length,
     activeWaterfall.totalTokens,
     activeWaterfall.totalSpanMs ?? totalSpanMs,
-    t('trace.waterfall.summary.items'),
   )
 
   const showHoverTip = (entry: WaterfallEntry, el: HTMLElement) => {
@@ -452,6 +456,87 @@ export function TraceWaterfall({
   const handleLocateSelected = (entry: WaterfallEntry) => {
     if (entry.isActivityStep) onLocateStepInChat(entry.turnId, entry.stepId)
     else onSelectTurn(entry.turnId)
+  }
+
+  const renderWaterfallRow = (entry: WaterfallEntry) => {
+    const tone = categoryTone(entry)
+    const isSelected = selectedEntry?.id === entry.id
+    const sizeLabel = `~${formatCompactNumber(entry.estTokens)} tok`
+    const byteLabel = formatByteSize(entry.byteSize)
+    const timeLabel = entryTimeText(entry)
+    const barPos = resolveWaterfallBarPosition(entry, range, axisMode)
+    return (
+      <button
+        key={entry.id}
+        type='button'
+        role='listitem'
+        className='cx-wf-row'
+        data-wf-id={entry.id}
+        data-wf-step-id={entry.stepId}
+        data-wf-turn-id={entry.turnId}
+        data-wf-turn-number={entry.turnNumber}
+        data-wf-category={entry.category}
+        data-selected={isSelected ? 'true' : undefined}
+        data-jump-highlight={jumpHighlightId === entry.id ? 'true' : undefined}
+        data-error={entry.isError ? 'true' : undefined}
+        aria-pressed={isSelected}
+        onClick={() => setSelectedId(current => (current === entry.id ? undefined : entry.id))}
+      >
+        <span className='cx-wf-col cx-wf-col-name'>
+          <span className='cx-wf-type-dot' data-tone={tone} aria-hidden='true' />
+          <span className='cx-wf-name-stack'>
+            <span className='cx-wf-name-line'>
+              <span className='cx-wf-name-text'>{entry.name}</span>
+              <span className='cx-wf-turn-tag'>#{entry.turnNumber}</span>
+            </span>
+            {entry.sublabel && <span className='cx-wf-sublabel'>{entry.sublabel}</span>}
+          </span>
+        </span>
+        <span className='cx-wf-col cx-wf-col-status'>
+          <span className='cx-wf-status-pill' data-status={entry.status}>
+            {statusLabel(entry.status, entry.exitCode, t)}
+          </span>
+        </span>
+        <span className='cx-wf-col cx-wf-col-type'>
+          <span className='cx-wf-type-label' data-tone={tone}>
+            {categoryLabel(entry.category, t)}
+          </span>
+        </span>
+        <span className='cx-wf-col cx-wf-col-size'>
+          <span className='cx-wf-size-primary'>{sizeLabel}</span>
+          <span className='cx-wf-size-secondary'>{byteLabel}</span>
+        </span>
+        <span className='cx-wf-col cx-wf-col-time'>{timeLabel}</span>
+        <span
+          className='cx-wf-col cx-wf-col-bar'
+          onMouseEnter={event => showHoverTip(entry, event.currentTarget)}
+          onMouseLeave={() => setHoverTip(null)}
+        >
+          <span className='cx-wf-bar-grid' aria-hidden='true'>
+            <span className='cx-wf-gridline' style={{ left: '25%' }} />
+            <span className='cx-wf-gridline' style={{ left: '50%' }} />
+            <span className='cx-wf-gridline' style={{ left: '75%' }} />
+            {projectedRowGaps.map(({ gap, proj }) => (
+              <span
+                key={gap.id}
+                className='cx-wf-row-gap-band'
+                data-wf-row-gap-id={gap.id}
+                style={{ left: `${proj.leftPct}%` }}
+              />
+            ))}
+          </span>
+          <span
+            className='cx-wf-bar'
+            data-tone={tone}
+            data-instant={barPos.widthPct === 0 ? 'true' : undefined}
+            style={{
+              left: `min(calc(100% - 4px), ${barPos.leftPct}%)`,
+              width: `${barPos.widthPct}%`,
+            }}
+          />
+        </span>
+      </button>
+    )
   }
 
   return (
@@ -532,6 +617,23 @@ export function TraceWaterfall({
               {t('trace.waterfall.axis.session')}
             </button>
           </div>
+          {turnGroups.length > 0 && (
+            <button
+              type='button'
+              className='cx-wf-turns-toggle-btn'
+              data-wf-toggle-all-turns='true'
+              data-collapsed={allVisibleTurnsCollapsed ? 'true' : undefined}
+              aria-pressed={allVisibleTurnsCollapsed}
+              onClick={handleToggleAllTurns}
+            >
+              <TurnsCollapseIcon collapsed={allVisibleTurnsCollapsed} />
+              <span>
+                {allVisibleTurnsCollapsed
+                  ? t('trace.waterfall.turns.expand-all')
+                  : t('trace.waterfall.turns.collapse-all')}
+              </span>
+            </button>
+          )}
           <div className='cx-wf-search-wrap'>
             <input
               type='search'
@@ -619,134 +721,30 @@ export function TraceWaterfall({
           <div ref={rowsRef} className='cx-wf-rows' role='list' data-wf-axis={axisMode}>
             {filteredEntries.length === 0
               ? <p className='cx-wf-empty'>{t('trace.waterfall.empty.filter')}</p>
-              : filteredEntries.map((entry, idx) => {
-                const prevEntry = idx > 0 ? filteredEntries[idx - 1] : undefined
-                const showTurnBand = axisMode === 'turn'
-                  && isTurnGroupedSort(columnSort)
-                  && (!prevEntry || prevEntry.turnId !== entry.turnId)
-                const turnSpan = showTurnBand ? turnSpanById.get(entry.turnId) : undefined
-                const turnClock = turnSpan?.absStartMs !== undefined
-                  ? formatWallClockMs(turnSpan.absStartMs)
-                  : undefined
-                const turnDur = formatDurationMs(turnSpan?.durationMs)
-                const turnMidDur = turnSpan?.durationMs !== undefined && turnSpan.durationMs > 0
-                  ? formatDurationMs(Math.round(turnSpan.durationMs / 2))
-                  : undefined
-                const tone = categoryTone(entry)
-                const isSelected = selectedEntry?.id === entry.id
-                const sizeLabel = `~${formatCompactNumber(entry.estTokens)} tok`
-                const byteLabel = formatByteSize(entry.byteSize)
-                const timeLabel = entryTimeText(entry)
-                const barPos = resolveWaterfallBarPosition(entry, range, axisMode)
+              : isGrouped
+              ? turnGroups.map(group => {
+                const isCollapsed = collapsedTurnIds.has(group.turnId)
                 return (
-                  <Fragment key={entry.id}>
-                    {showTurnBand && (
-                      <div
-                        className='cx-wf-turn-band'
-                        role='presentation'
-                        data-wf-turn-band={entry.turnNumber}
-                      >
-                        <div className='cx-wf-turn-band-meta'>
-                          <span className='cx-wf-turn-band-num'>#{entry.turnNumber}</span>
-                          {turnClock && <span className='cx-wf-turn-band-clock'>{turnClock}</span>}
-                          {turnClock && turnDur && <span className='cx-wf-turn-band-sep' aria-hidden='true'>·</span>}
-                          {turnDur && <span className='cx-wf-turn-band-dur'>{turnDur}</span>}
-                          {turnSpan && (
-                            <>
-                              <span className='cx-wf-turn-band-sep' aria-hidden='true'>·</span>
-                              <span className='cx-wf-turn-band-count'>
-                                {turnSpan.entryCount} {t('trace.overview.steps.unit')}
-                                {turnSpan.toolCount > 0
-                                  ? ` / ${turnSpan.toolCount} ${t('trace.overview.tools.unit')}`
-                                  : ''}
-                              </span>
-                            </>
-                          )}
-                        </div>
-                        <div className='cx-wf-turn-band-ruler' aria-hidden='true'>
-                          <span>{turnDur ? '0ms' : '0%'}</span>
-                          {turnMidDur ? <span>{turnMidDur}</span> : <span>50%</span>}
-                          <span>{turnDur ?? '100%'}</span>
-                        </div>
-                      </div>
-                    )}
-                    <button
-                      type='button'
-                      role='listitem'
-                      className='cx-wf-row'
-                      data-wf-id={entry.id}
-                      data-wf-step-id={entry.stepId}
-                      data-wf-turn-id={entry.turnId}
-                      data-wf-turn-number={entry.turnNumber}
-                      data-wf-category={entry.category}
-                      data-selected={isSelected ? 'true' : undefined}
-                      data-jump-highlight={jumpHighlightId === entry.id ? 'true' : undefined}
-                      data-error={entry.isError ? 'true' : undefined}
-                      aria-pressed={isSelected}
-                      onClick={() => setSelectedId(current => (current === entry.id ? undefined : entry.id))}
-                    >
-                      <span className='cx-wf-col cx-wf-col-name'>
-                        <span className='cx-wf-type-dot' data-tone={tone} aria-hidden='true' />
-                        <span className='cx-wf-name-stack'>
-                          <span className='cx-wf-name-line'>
-                            <span className='cx-wf-name-text'>{entry.name}</span>
-                            <span className='cx-wf-turn-tag'>#{entry.turnNumber}</span>
-                          </span>
-                          {entry.sublabel && <span className='cx-wf-sublabel'>{entry.sublabel}</span>}
-                        </span>
-                      </span>
-
-                      <span className='cx-wf-col cx-wf-col-status'>
-                        <span className='cx-wf-status-pill' data-status={entry.status}>
-                          {statusLabel(entry.status, entry.exitCode, t)}
-                        </span>
-                      </span>
-
-                      <span className='cx-wf-col cx-wf-col-type'>
-                        <span className='cx-wf-type-label' data-tone={tone}>
-                          {categoryLabel(entry.category, t)}
-                        </span>
-                      </span>
-
-                      <span className='cx-wf-col cx-wf-col-size'>
-                        <span className='cx-wf-size-primary'>{sizeLabel}</span>
-                        <span className='cx-wf-size-secondary'>{byteLabel}</span>
-                      </span>
-
-                      <span className='cx-wf-col cx-wf-col-time'>{timeLabel}</span>
-
-                      <span
-                        className='cx-wf-col cx-wf-col-bar'
-                        onMouseEnter={event => showHoverTip(entry, event.currentTarget)}
-                        onMouseLeave={() => setHoverTip(null)}
-                      >
-                        <span className='cx-wf-bar-grid' aria-hidden='true'>
-                          <span className='cx-wf-gridline' style={{ left: '25%' }} />
-                          <span className='cx-wf-gridline' style={{ left: '50%' }} />
-                          <span className='cx-wf-gridline' style={{ left: '75%' }} />
-                          {projectedRowGaps.map(({ gap, proj }) => (
-                            <span
-                              key={gap.id}
-                              className='cx-wf-row-gap-band'
-                              data-wf-row-gap-id={gap.id}
-                              style={{ left: `${proj.leftPct}%` }}
-                            />
-                          ))}
-                        </span>
-                        <span
-                          className='cx-wf-bar'
-                          data-tone={tone}
-                          data-instant={barPos.widthPct === 0 ? 'true' : undefined}
-                          style={{
-                            left: `min(calc(100% - 4px), ${barPos.leftPct}%)`,
-                            width: `${barPos.widthPct}%`,
-                          }}
-                        />
-                      </span>
-                    </button>
+                  <Fragment key={group.turnId}>
+                    <WaterfallTurnBand
+                      t={t}
+                      group={group}
+                      turnSpan={turnSpanById.get(group.turnId)}
+                      axisMode={axisMode}
+                      range={range}
+                      isCollapsed={isCollapsed}
+                      selectedEntryId={selectedEntry?.id}
+                      projectedRowGaps={projectedRowGaps}
+                      onToggleTurn={handleToggleTurn}
+                      onSelectEntry={entryId => setSelectedId(entryId)}
+                      onHoverEntry={showHoverTip}
+                      onHoverLeave={() => setHoverTip(null)}
+                    />
+                    {!isCollapsed && group.entries.map(renderWaterfallRow)}
                   </Fragment>
                 )
-              })}
+              })
+              : filteredEntries.map(renderWaterfallRow)}
           </div>
         </div>
 

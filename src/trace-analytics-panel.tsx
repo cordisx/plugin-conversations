@@ -26,6 +26,9 @@ type Props = {
   readonly waterfall?: TraceWaterfallData
   readonly narrow: boolean
   readonly activeTab: TracePanelTab
+  readonly hasOlderTurns?: boolean
+  readonly loadingOlderTurns?: boolean
+  readonly onLoadOlderTurns?: () => Promise<void> | void
   readonly selectedTurnId?: string
   readonly selectedStepId?: string
   readonly turnFocusRequest?: TraceTurnFocusRequest
@@ -137,6 +140,9 @@ export function TraceAnalyticsPanel({
   waterfall,
   narrow,
   activeTab,
+  hasOlderTurns,
+  loadingOlderTurns,
+  onLoadOlderTurns,
   selectedTurnId,
   selectedStepId,
   turnFocusRequest,
@@ -353,6 +359,9 @@ export function TraceAnalyticsPanel({
             analytics={analytics}
             narrow={narrow}
             focusRequest={contextFocusRequest}
+            hasOlderTurns={hasOlderTurns}
+            loadingOlderTurns={loadingOlderTurns}
+            onLoadOlderTurns={onLoadOlderTurns}
             onInspectStepInTimeline={handleInspectStepInTimeline}
             onLocateStepInChat={onLocateStepInChat}
             onCopyText={text => onCopyText(text, 'message.copied')}
