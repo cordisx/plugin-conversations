@@ -435,7 +435,33 @@ test('Headless Chrome 2x E2E: composite tab iconStack (4-layer + 3-layer incogni
     })
     await cdp('Page.navigate', { url: `http://127.0.0.1:${port}/` })
     await waitForSelector('.cx-right-dock-tab[data-pane-id="pane-gh"] [data-icon-stack="true"]')
-    await new Promise(resolve => setTimeout(resolve, 150))
+    // Wait for initial dock layout/fonts to settle across consecutive frames before measuring collapsed geometry.
+    await evalJson(`new Promise(resolve => {
+      let prev = null
+      let stable = 0
+      const start = performance.now()
+      const step = () => {
+        const ghTab = document.querySelector('.cx-right-dock-tab[data-pane-id="pane-gh"]')
+        const mdnTab = document.querySelector('.cx-right-dock-tab[data-pane-id="pane-mdn"]')
+        const dock = document.querySelector('.cx-right-dock-inner')
+        const sig = ghTab && mdnTab && dock
+          ? [
+            Math.round(dock.getBoundingClientRect().left),
+            Math.round(ghTab.getBoundingClientRect().width),
+            Math.round(mdnTab.getBoundingClientRect().left),
+          ].join(':')
+          : ''
+        if (sig && sig === prev) stable += 1
+        else stable = 0
+        prev = sig
+        if (stable >= 4 || performance.now() - start >= 1500) {
+          resolve()
+          return
+        }
+        requestAnimationFrame(step)
+      }
+      requestAnimationFrame(step)
+    })`)
 
     // 1. Verify collapsed 4-layer stack (favicon -> account -> browser -> device) & 3-layer incognito stack (no account)
     const collapsed = await evalJson(`(() => {
