@@ -6,7 +6,6 @@ import { extractMessageCopyBody } from './message-interactions.js'
 import type { SessionTimelineIndex } from './timeline-index.js'
 import {
   cleanSingleLinePreview,
-  computeToolByteSplit,
   estimateTextTokens,
   formatDurationMs,
   type SessionTraceAnalytics,
@@ -34,12 +33,21 @@ import {
   type ContextToolIoSplit,
   type CordisXContextSourceCategory,
   type CordisXContextSourceItem,
+  extractToolOriginDetail,
   inferSystemOverheadInfo,
   isPureUnloadedHistoryChunk,
   readSessionContextSources,
   readSessionPaginationSignals,
 } from './trace-context-sources.js'
-import { readNormalizedUsage, readTimestampMs, resolveUsageTotal, utf8ByteLength } from './trace-telemetry.js'
+import { enrichCompactionChunk } from './trace-context-compaction.js'
+import {
+  readNormalizedUsage,
+  readStepUsageFields,
+  readTimestampMs,
+  resolveUsageTotal,
+  type StepUsageFields,
+  utf8ByteLength,
+} from './trace-telemetry.js'
 import { formatWallClockMs } from './trace-waterfall-gaps.js'
 
 export {
@@ -113,6 +121,9 @@ export type ContextTimelinePoint = {
   readonly timeLabel?: string
   readonly activeTokens: number
   readonly cumulativeTurnTokens?: number
+  readonly measuredStepInputTokens?: number
+  readonly measuredStepCachedTokens?: number
+  readonly measuredStepOutputTokens?: number
   readonly contextWindow?: number
   readonly utilizationRatio?: number
   readonly activeItemCount: number
@@ -187,10 +198,6 @@ export const CONTEXT_CATEGORIES: readonly ContextChunkCategory[] = [
   'compaction',
 ]
 
-const FILE_PATH_MARKER_RE =
-  /(?:^\*\*\*\s+(?:Update|Add|Delete)\s+File:\s*|(?:file_path|filepath|path)\s*[:=]\s*["']?)([^\s"'`\n]+)/imu
-const LEADING_PATH_RE = /^([./~]?[A-Za-z0-9_@.-]+(?:\/[A-Za-z0-9_@.-]+)+(?::\d+(?:-\d+)?)?)/u
-
 function emptyCategoryTotals(): Record<ContextChunkCategory, number> {
   return {
     system: 0,
@@ -200,20 +207,6 @@ function emptyCategoryTotals(): Record<ContextChunkCategory, number> {
     reasoning: 0,
     compaction: 0,
   }
-}
-
-function extractToolOriginDetail(toolName: string, rawText: string): string | undefined {
-  const trimmed = rawText.trim()
-  if (!trimmed) return undefined
-  const markerMatch = FILE_PATH_MARKER_RE.exec(trimmed)
-  if (markerMatch?.[1]) return markerMatch[1]
-  const split = computeToolByteSplit(trimmed)
-  const firstLine = split.commandPreview || cleanSingleLinePreview(trimmed, 96)
-  const pathMatch = LEADING_PATH_RE.exec(firstLine)
-  if (pathMatch?.[1] && /read|write|edit|patch|file|view|open|stat/iu.test(toolName)) {
-    return pathMatch[1]
-  }
-  return firstLine || undefined
 }
 
 function extractUserOriginDetail(
@@ -301,9 +294,10 @@ export function buildTraceContextTimeline(
 
   const contextWindow = analytics.tokens.contextWindow
   const sessionSources = readSessionContextSources(session)
+  const sessionCompactedSources = sessionSources.filter(s => s.category === 'compacted-history')
   const paginationSignals = readSessionPaginationSignals(session)
   const hasPriorHistorySignals = paginationSignals.hasUnloadedHistory
-    || sessionSources.some(s => s.category === 'compacted-history')
+    || sessionCompactedSources.length > 0
   const overheadInfo = inferSystemOverheadInfo(session, contextWindow, hasPriorHistorySignals)
   const baseline = buildBaselineContextChunks({
     session,
@@ -349,6 +343,7 @@ export function buildTraceContextTimeline(
     readonly category: ContextChunkCategory
     readonly timestampMs?: number
     readonly cumulativeTurnTokens?: number
+    readonly stepUsage?: StepUsageFields
     readonly isCompaction: boolean
     readonly compactionSource?: 'explicit' | 'usage-drop'
     readonly compactionIndex?: number
@@ -390,6 +385,15 @@ export function buildTraceContextTimeline(
       activeTokens,
       ...(input.cumulativeTurnTokens !== undefined && input.cumulativeTurnTokens > activeTokens
         ? { cumulativeTurnTokens: input.cumulativeTurnTokens }
+        : {}),
+      ...(input.stepUsage?.measuredStepInputTokens !== undefined
+        ? { measuredStepInputTokens: input.stepUsage.measuredStepInputTokens }
+        : {}),
+      ...(input.stepUsage?.measuredStepCachedTokens !== undefined
+        ? { measuredStepCachedTokens: input.stepUsage.measuredStepCachedTokens }
+        : {}),
+      ...(input.stepUsage?.measuredStepOutputTokens !== undefined
+        ? { measuredStepOutputTokens: input.stepUsage.measuredStepOutputTokens }
         : {}),
       ...(contextWindow !== undefined ? { contextWindow } : {}),
       ...(utilizationRatio !== undefined ? { utilizationRatio } : {}),
@@ -477,20 +481,31 @@ export function buildTraceContextTimeline(
       turnId: string,
       compTurnNumber: number,
       stepId: string | undefined,
-      summaryTokens: number,
-      byteSize: number,
-      previewText: string,
-      fullText: string,
+      fallbackSummaryTokens: number,
+      rawCompactionText: string,
       itemTs: number | undefined,
       source: 'explicit' | 'usage-drop',
       isTurnEnd: boolean,
+      stepUsage?: StepUsageFields,
     ) => {
       const preCompactionTokens = activeChunks.reduce((sum, c) => sum + c.tokens, 0)
+      const chunkId = `ctx:${turnId}:${evictId}`
       // Compaction evicts prior conversation history while retaining system prompt/tools.
       activeChunks = activeChunks.filter(chunk => chunk.category === 'system')
       // When a paginated tail started mid-session with inflated pre-window overhead, tighten
       // retained system overhead to the measured post-compaction input when smaller.
       const postSingleCall = tIndex !== undefined ? compactionAnalysis.singleCallInputByTurn.get(tIndex) : undefined
+      const enriched = enrichCompactionChunk({
+        chunkId,
+        rawText: rawCompactionText,
+        sessionCompactedSources,
+        preCompactionTokens,
+        ...(postSingleCall !== undefined ? { postCompactionTokens: postSingleCall } : {}),
+        fallbackTokens: fallbackSummaryTokens,
+        fallbackLabel: compactionLabel,
+        ...(labels ? { labels } : {}),
+      })
+      const summaryTokens = enriched.tokens
       if (postSingleCall !== undefined && postSingleCall > 0) {
         const sysIdx = activeChunks.findIndex(c => c.isMeasuredOverhead && c.tokenAttribution !== 'parsed')
         if (sysIdx >= 0 && activeChunks[sysIdx]!.tokens > postSingleCall) {
@@ -524,22 +539,26 @@ export function buildTraceContextTimeline(
       }
       compactionCount += 1
       lastCompactionTurnNumber = compTurnNumber
+      const originDetail = enriched.originDetail
+        ?? (source === 'usage-drop'
+          ? `${preCompactionTokens} → ${postSingleCall ?? summaryTokens} tok`
+          : undefined)
       activeChunks.push({
-        id: `ctx:${turnId}:${evictId}`,
+        id: chunkId,
         orderIndex: orderCounter,
         ...(stepId ? { stepId } : {}),
         turnId,
         turnNumber: compTurnNumber,
         category: 'compaction',
         sourceLabel: `#${compTurnNumber} · ${compactionLabel}`,
-        ...(source === 'usage-drop'
-          ? { originDetail: `${preCompactionTokens} → ${postSingleCall ?? summaryTokens} tok` }
-          : {}),
+        ...(originDetail ? { originDetail } : {}),
         tokens: summaryTokens,
-        byteSize,
+        byteSize: enriched.byteSize,
         ...(itemTs !== undefined ? { timestampMs: itemTs } : {}),
-        preview: previewText,
-        fullText,
+        preview: enriched.preview,
+        fullText: enriched.fullText,
+        tokenAttribution: enriched.tokenAttribution,
+        ...(enriched.subSources.length > 0 ? { subSources: enriched.subSources } : {}),
       })
       orderCounter += 1
 
@@ -552,6 +571,7 @@ export function buildTraceContextTimeline(
         category: 'compaction',
         ...(itemTs !== undefined ? { timestampMs: itemTs } : {}),
         ...(cumulativeTurnTokens !== undefined ? { cumulativeTurnTokens } : {}),
+        ...(stepUsage ? { stepUsage } : {}),
         isCompaction: true,
         compactionSource: source,
         compactionIndex: compactionCount,
@@ -572,8 +592,6 @@ export function buildTraceContextTimeline(
         turnNumber,
         undefined,
         estSummary,
-        Math.round(estSummary * 3.8),
-        note,
         note,
         turnStartMs,
         'usage-drop',
@@ -583,6 +601,7 @@ export function buildTraceContextTimeline(
 
     for (let itemIndex = 0; itemIndex < turn.items.length; itemIndex += 1) {
       const item = turn.items[itemIndex]!
+      const stepUsage = readStepUsageFields(item)
       const isLastItem = itemIndex === turn.items.length - 1
       const itemTs = readTimestampMs(item, ['completedAt', 'finishedAt', 'startedAt', 'createdAt', 'timestamp'])
         ?? (isLastItem ? turnEndMs : turnStartMs)
@@ -626,6 +645,7 @@ export function buildTraceContextTimeline(
           category,
           ...(itemTs !== undefined ? { timestampMs: itemTs } : {}),
           ...(cumulativeTurnTokens !== undefined ? { cumulativeTurnTokens } : {}),
+          stepUsage,
           isCompaction: false,
           isTurnEnd: isLastItem,
         })
@@ -650,12 +670,11 @@ export function buildTraceContextTimeline(
           turnNumber,
           item.id,
           summaryTokens,
-          byteSize,
-          preview || compactionLabel,
-          rawText || compactionLabel,
+          rawText,
           itemTs,
           'explicit',
           isLastItem,
+          stepUsage,
         )
         continue
       }
@@ -686,6 +705,7 @@ export function buildTraceContextTimeline(
           category: 'reasoning',
           ...(itemTs !== undefined ? { timestampMs: itemTs } : {}),
           ...(cumulativeTurnTokens !== undefined ? { cumulativeTurnTokens } : {}),
+          stepUsage,
           isCompaction: false,
           isTurnEnd: isLastItem,
         })
@@ -724,6 +744,7 @@ export function buildTraceContextTimeline(
         category: 'tool',
         ...(itemTs !== undefined ? { timestampMs: itemTs } : {}),
         ...(cumulativeTurnTokens !== undefined ? { cumulativeTurnTokens } : {}),
+        stepUsage,
         isCompaction: false,
         isTurnEnd: isLastItem,
       })

@@ -1,6 +1,11 @@
 import type { CordisXSessionProjection } from 'cordisx/contracts'
 import { extractMessageCopyBody } from './message-interactions.js'
-import { cleanSingleLinePreview, estimateTextTokens, formatCompactNumber } from './trace-analytics.js'
+import {
+  cleanSingleLinePreview,
+  computeToolByteSplit,
+  estimateTextTokens,
+  formatCompactNumber,
+} from './trace-analytics.js'
 import { readNormalizedUsage, resolveUsageTotal, utf8ByteLength } from './trace-telemetry.js'
 
 export type CordisXContextSourceCategory =
@@ -32,6 +37,12 @@ export type ContextSubSourceKind =
   | 'unobserved-overhead'
   | 'tool-input'
   | 'tool-output'
+  | 'compaction-encrypted'
+  | 'compaction-summary'
+  | 'compaction-retained-system'
+  | 'compaction-retained-user'
+  | 'compaction-retained-assistant'
+  | 'compaction-retained-tool'
 
 export type ContextSourceBreakdownItem = {
   readonly id: string
@@ -84,6 +95,21 @@ export type ContextSourceLabels = {
   readonly systemWithUnloadedDetail?: string
   readonly toolInput?: string
   readonly toolOutput?: string
+  readonly compactionEncrypted?: string
+  readonly compactionSummary?: string
+  readonly compactionRetainedSystem?: string
+  readonly compactionRetainedUser?: string
+  readonly compactionRetainedAssistant?: string
+  readonly compactionRetainedTool?: string
+  readonly compactionEncryptedNotice?: string
+  readonly compactionWindowPrefix?: string
+  readonly compactionRetainedPrefix?: string
+  readonly compactionRetainedUnit?: string
+  readonly compactionEncryptedBytes?: string
+  readonly compactionUsageLatest?: string
+  readonly compactionReplacementHistory?: string
+  readonly compactionDeliveries?: string
+  readonly compactionDropLabel?: string
 }
 
 const VALID_SOURCE_CATEGORIES: ReadonlySet<string> = new Set<CordisXContextSourceCategory>([
@@ -108,6 +134,24 @@ const SYSTEM_SOURCE_CATEGORIES: ReadonlySet<CordisXContextSourceCategory> = new 
 ])
 
 const OUTPUT_MARKER_RE = /\n(?:output|stdout|result|response)\s*:\s*\n?/iu
+const FILE_PATH_MARKER_RE =
+  /(?:^\*\*\*\s+(?:Update|Add|Delete)\s+File:\s*|(?:file_path|filepath|path)\s*[:=]\s*["']?)([^\s"'`\n]+)/imu
+const LEADING_PATH_RE = /^([./~]?[A-Za-z0-9_@.-]+(?:\/[A-Za-z0-9_@.-]+)+(?::\d+(?:-\d+)?)?)/u
+
+/** Extract a concise target file path or first command line as the tool chunk's origin detail. */
+export function extractToolOriginDetail(toolName: string, rawText: string): string | undefined {
+  const trimmed = rawText.trim()
+  if (!trimmed) return undefined
+  const markerMatch = FILE_PATH_MARKER_RE.exec(trimmed)
+  if (markerMatch?.[1]) return markerMatch[1]
+  const split = computeToolByteSplit(trimmed)
+  const firstLine = split.commandPreview || cleanSingleLinePreview(trimmed, 96)
+  const pathMatch = LEADING_PATH_RE.exec(firstLine)
+  if (pathMatch?.[1] && /read|write|edit|patch|file|view|open|stat/iu.test(toolName)) {
+    return pathMatch[1]
+  }
+  return firstLine || undefined
+}
 
 function nonEmptyText(value: unknown, maxLen?: number): string | undefined {
   if (typeof value !== 'string') return undefined
@@ -282,6 +326,18 @@ export function defaultLabelForSubSourceKind(
       return labels?.toolInput ?? 'Input & arguments'
     case 'tool-output':
       return labels?.toolOutput ?? 'Output & result'
+    case 'compaction-encrypted':
+      return labels?.compactionEncrypted ?? 'Encrypted summary'
+    case 'compaction-summary':
+      return labels?.compactionSummary ?? 'Plaintext summary'
+    case 'compaction-retained-system':
+      return labels?.compactionRetainedSystem ?? 'Retained system instructions'
+    case 'compaction-retained-user':
+      return labels?.compactionRetainedUser ?? 'Retained user messages'
+    case 'compaction-retained-assistant':
+      return labels?.compactionRetainedAssistant ?? 'Retained assistant & deliveries'
+    case 'compaction-retained-tool':
+      return labels?.compactionRetainedTool ?? 'Retained tool outputs'
   }
 }
 

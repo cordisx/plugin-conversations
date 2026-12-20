@@ -1,0 +1,222 @@
+/* Compact interactive Intra-Turn Call Timeline & current-call item highlight. */
+
+.cx-ctx-intraturn {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 5px var(--cx-column-inset, 12px) 6px;
+  border-bottom: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 10%, transparent));
+  background: color-mix(
+    in srgb,
+    var(--cx-surface, Canvas) 97%,
+    var(--cx-primary, #3b82f6) 2.5%
+  );
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.cx-ctx-intraturn-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  min-height: 18px;
+}
+
+.cx-ctx-intraturn-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.cx-ctx-intraturn-title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 620;
+  line-height: 1;
+  color: var(--cx-muted, inherit);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.cx-ctx-intraturn-step-label {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--cx-text, inherit);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-ctx-intraturn-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--cx-muted, inherit);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cx-ctx-intraturn-meta strong {
+  color: var(--cx-text, inherit);
+  font-weight: 640;
+}
+
+.cx-ctx-intraturn-track {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 28px;
+  padding: 5px 4px 2px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 11%, transparent));
+  border-radius: 6px;
+  background: color-mix(
+    in srgb,
+    var(--cx-surface, Canvas) 94%,
+    currentColor 2.5%
+  );
+  cursor: pointer;
+  touch-action: none;
+  box-sizing: border-box;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.cx-ctx-intraturn-track:focus-visible {
+  outline: 2px solid var(--cx-focus, var(--cx-primary, #3b82f6));
+  outline-offset: 1px;
+}
+
+.cx-ctx-intraturn-step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 1 1 0;
+  min-width: 10px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.cx-ctx-intraturn-step-bar {
+  display: block;
+  width: 100%;
+  min-height: 3px;
+  border-radius: 2px 2px 0 0;
+  background: color-mix(
+    in srgb,
+    var(--cx-cat-color, var(--cx-primary, #3b82f6)) 46%,
+    transparent
+  );
+  transition: background-color 90ms ease, transform 90ms ease;
+}
+
+.cx-ctx-intraturn-step:hover .cx-ctx-intraturn-step-bar {
+  background: color-mix(
+    in srgb,
+    var(--cx-cat-color, var(--cx-primary, #3b82f6)) 78%,
+    transparent
+  );
+}
+
+.cx-ctx-intraturn-step[data-active="true"] .cx-ctx-intraturn-step-bar {
+  background: var(--cx-cat-color, var(--cx-primary, #3b82f6));
+  box-shadow: 0 0 0 1px
+    color-mix(
+      in srgb,
+      var(--cx-cat-color, var(--cx-primary, #3b82f6)) 55%,
+      var(--cx-surface, Canvas)
+    );
+}
+
+.cx-ctx-intraturn-step[data-compaction="true"]::before {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  border-radius: 1px;
+  background: #f59e0b;
+  transform: translateX(-50%) rotate(45deg);
+  pointer-events: none;
+}
+
+.cx-ctx-intraturn-step:focus-visible {
+  outline: 1.5px solid var(--cx-focus, var(--cx-primary, #3b82f6));
+  outline-offset: -1px;
+  border-radius: 2px;
+}
+
+.cx-ctx-intraturn-tooltip {
+  position: fixed;
+  z-index: 2147483616;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 248px;
+  padding: 7px 9px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 18%, transparent));
+  border-radius: 8px;
+  background: var(--cx-surface-raised, var(--cx-surface, Canvas));
+  color: var(--cx-text, inherit);
+  box-shadow: 0 8px 24px
+    var(--cx-shadow, color-mix(in srgb, #000 24%, transparent));
+  font-size: 11px;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.cx-ctx-item-row[data-current-step="true"] {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-cat-color, var(--cx-primary, #3b82f6)) 46%,
+    transparent
+  );
+  background: color-mix(
+    in srgb,
+    var(--cx-cat-color, var(--cx-primary, #3b82f6)) 7%,
+    var(--cx-surface, Canvas)
+  );
+}
+
+.cx-ctx-current-step-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(
+    in srgb,
+    var(--cx-primary, #3b82f6) 16%,
+    transparent
+  );
+  color: var(--cx-primary, #3b82f6);
+  font-size: 9.5px;
+  font-weight: 650;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-ctx-intraturn-step-bar {
+    transition: none;
+  }
+}
