@@ -10,7 +10,6 @@ import type { OrganizationState } from './organization.js'
 import type { ModelPreferencesState } from './model-preferences.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import { key, type Ref } from './session.js'
-import { compactContextSourcesForStorage } from './trace-context-sources.js'
 import { reconcileHostTurns } from './turn-reconciliation.js'
 
 export const CATALOG_PAGE_LIMIT = 30
@@ -317,6 +316,23 @@ function ensureHostChatMap(scope: string): Map<string, PersistedChatRecord> {
   return map
 }
 
+const MAX_PERSISTED_CONTEXT_SOURCE_CHARS = 4_000
+
+function compactContextSourcesForPersistence(
+  sources: PaginatedSessionProjection['contextSources'],
+): PaginatedSessionProjection['contextSources'] {
+  if (!Array.isArray(sources) || sources.length === 0) return undefined
+  return sources.map(item =>
+    typeof item.content === 'string' && item.content.length > MAX_PERSISTED_CONTEXT_SOURCE_CHARS
+      ? {
+        ...item,
+        content: `${item.content.slice(0, MAX_PERSISTED_CONTEXT_SOURCE_CHARS)}…`,
+        truncated: true,
+      }
+      : item
+  )
+}
+
 function compactProjectionForStorage(projection: PaginatedSessionProjection): PaginatedSessionProjection {
   const recentTurns = projection.turns.slice(-MAX_PERSISTED_CHAT_TURNS).map((turn): CordisXTurnProjection => ({
     ...turn,
@@ -335,7 +351,7 @@ function compactProjectionForStorage(projection: PaginatedSessionProjection): Pa
         : projection.timelineIndex.turns,
     }
     : undefined
-  const persistedContextSources = compactContextSourcesForStorage(projection)
+  const persistedContextSources = compactContextSourcesForPersistence(projection.contextSources)
   return {
     ...projection,
     turns: recentTurns,
