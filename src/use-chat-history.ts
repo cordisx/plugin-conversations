@@ -25,6 +25,7 @@ import {
   resolveLoadedTurnIndexRange,
   type SessionTimelineIndex,
 } from './timeline-index.js'
+import { pickPreservedContextSources } from './trace-context-sources.js'
 
 const MAX_FALLBACK_JUMP_PAGES = 8
 
@@ -207,6 +208,10 @@ export function useChatHistory({
       incoming.turns,
     )
     const resolvedTotal = mergedIndex?.totalTurns ?? record.totalTurnCount
+    const preservedContextSources = pickPreservedContextSources(
+      incoming,
+      chatRef.current ?? latestWindowRef.current,
+    )
     return {
       ...incoming,
       turns: mergedTurns,
@@ -215,6 +220,7 @@ export function useChatHistory({
       ...(resolvedTotal !== undefined ? { totalTurnCount: resolvedTotal } : {}),
       ...(record.historySource ? { historySource: record.historySource } : {}),
       ...(mergedIndex ? { timelineIndex: mergedIndex } : {}),
+      ...(preservedContextSources ? { contextSources: preservedContextSources } : {}),
     }
   }
 
@@ -232,6 +238,10 @@ export function useChatHistory({
         timelineIndexRef.current = mergedIndex
         setTimelineIndex(mergedIndex)
       }
+      const preservedLatestContextSources = pickPreservedContextSources(
+        accepted,
+        latestWindowRef.current ?? chatRef.current,
+      )
       const latestProjection: PaginatedSessionProjection = {
         ...accepted,
         hasOlderTurns: record.hasOlderTurns === true || Boolean(record.nextBeforeCursor),
@@ -243,6 +253,7 @@ export function useChatHistory({
           : {}),
         ...(record.historySource ? { historySource: record.historySource } : {}),
         ...(mergedIndex ? { timelineIndex: mergedIndex } : {}),
+        ...(preservedLatestContextSources ? { contextSources: preservedLatestContextSources } : {}),
       }
       latestWindowRef.current = latestProjection
       writeCachedSessionProjection(hostId, latestProjection)
@@ -354,6 +365,7 @@ export function useChatHistory({
       }
 
       const activeTimelineIndex = timelineIndexRef.current
+      const preservedOlderContextSources = pickPreservedContextSources(prevBase, r.value)
       const updated: PaginatedSessionProjection = {
         ...(prevBase ?? r.value),
         turns: mergedTurns,
@@ -364,6 +376,7 @@ export function useChatHistory({
           : r.value.totalTurnCount !== undefined
           ? { totalTurnCount: r.value.totalTurnCount }
           : {}),
+        ...(preservedOlderContextSources ? { contextSources: preservedOlderContextSources } : {}),
       }
       chatRef.current = updated
       setHasOlderTurns(nextHasOlder)
@@ -458,6 +471,7 @@ export function useChatHistory({
           ? mergedTurns.slice(0, -CHAT_TURNS_PAGE_LIMIT)
           : []
       }
+      const preservedNewerContextSources = pickPreservedContextSources(base, r.value)
       const updated: PaginatedSessionProjection = {
         ...base,
         turns: mergedTurns,
@@ -465,6 +479,7 @@ export function useChatHistory({
         ...(beforeCursorRef.current ? { nextBeforeCursor: beforeCursorRef.current } : {}),
         timelineIndex: index,
         totalTurnCount: index.totalTurns,
+        ...(preservedNewerContextSources ? { contextSources: preservedNewerContextSources } : {}),
       }
       chatRef.current = updated
       setHasNewerTurns(!nowAtTail)
@@ -569,12 +584,14 @@ export function useChatHistory({
           ? finalTurns.slice(0, -CHAT_TURNS_PAGE_LIMIT)
           : []
 
+        const preservedJumpContextSources = pickPreservedContextSources(latest, res.value)
         const updated: PaginatedSessionProjection = {
           ...(latest ?? res.value),
           turns: finalTurns,
           hasOlderTurns: hasOlderRef.current,
           ...(beforeCursorRef.current ? { nextBeforeCursor: beforeCursorRef.current } : {}),
           ...(activeIndex ? { timelineIndex: activeIndex, totalTurnCount: activeIndex.totalTurns } : {}),
+          ...(preservedJumpContextSources ? { contextSources: preservedJumpContextSources } : {}),
         }
         chatRef.current = updated
         setHasOlderTurns(hasOlderRef.current)

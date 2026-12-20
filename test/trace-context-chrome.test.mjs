@@ -68,6 +68,70 @@ const SESSION = {
   cwd: '/workspace/cordisx',
   title: 'Context Inspector Chrome Test',
   state: 'active',
+  hasOlderTurns: true,
+  totalTurnCount: 45,
+  contextSources: [
+    {
+      id: 'src-base',
+      category: 'base-instructions',
+      label: '基础系统提示',
+      detail: 'Codex built-in prompt',
+      byteSize: 21_600,
+      estTokens: 5_700,
+      content: 'You are a pragmatic software engineer working inside CordisX.',
+    },
+    {
+      id: 'src-agents',
+      category: 'agents-md',
+      label: 'AGENTS.md 规则',
+      detail: '/workspace/cordisx/AGENTS.md',
+      byteSize: 15_200,
+      estTokens: 4_000,
+      content: '# Repository Guide\\nRead .agents/rules/css.md before changing styles.',
+    },
+    {
+      id: 'src-tools',
+      category: 'tools',
+      label: '工具定义',
+      detail: '12 registered tools',
+      count: 12,
+      itemNames: [
+        'read_file', 'edit_file', 'write_file', 'exec_command', 'grep_search', 'list_dir',
+        'find_by_name', 'search_web', 'run_tests', 'git_status', 'git_diff', 'open_url',
+      ],
+      byteSize: 34_200,
+      estTokens: 9_000,
+      content: '{"tools":["read_file","edit_file","exec_command"]}',
+    },
+    {
+      id: 'src-skills',
+      category: 'skills',
+      label: '技能说明',
+      count: 2,
+      itemNames: ['cordisx', 'cordisx-docs'],
+      byteSize: 9_500,
+      estTokens: 2_500,
+      content: 'Skill index for CordisX documentation and plugin workflows.',
+    },
+    {
+      id: 'src-env',
+      category: 'environment',
+      label: '环境信息',
+      detail: 'macOS · zsh · /workspace/cordisx',
+      byteSize: 1_900,
+      estTokens: 500,
+      content: 'cwd=/workspace/cordisx\\nshell=zsh',
+    },
+    {
+      id: 'src-compact',
+      category: 'compacted-history',
+      label: '早期压缩摘要',
+      detail: 'Earlier session turns summary',
+      byteSize: 22_800,
+      estTokens: 6_000,
+      content: 'Summary of turns 1-42 covering initial trace inspector architecture.',
+    },
+  ],
   turns: [
     {
       id: 'turn-1',
@@ -473,45 +537,123 @@ test(
       })()`)
       assert.ok(stickyAfterScroll.stripTop >= 40 && stickyAfterScroll.stripTop <= 60)
 
-      // 4. Click system overhead item -> opens right-side detail panel with derivation breakdown, then close with ×
+      // 4. Click system overhead item -> opens right-side tabbed detail panel on Breakdown tab
       await cdp.evaluate(`document.querySelector('[data-ctx-item-id="ctx:system-overhead"]').click()`)
       await cdp.waitFor(`!!document.querySelector('[data-ctx-detail-panel="true"]')`)
 
       const detailCheck = await cdp.evaluate(`(() => {
         const mainBox = document.querySelector('.cx-ctx-main-pane').getBoundingClientRect()
-        const panelBox = document.querySelector('[data-ctx-detail-panel="true"]').getBoundingClientRect()
-        const deriv = document.querySelector('[data-ctx-derivation="true"]')
+        const panel = document.querySelector('[data-ctx-detail-panel="true"]')
+        const panelBox = panel.getBoundingClientRect()
+        const tabs = Array.from(panel.querySelectorAll('[role="tab"]')).map(el => ({
+          id: el.getAttribute('data-ctx-detail-tab'),
+          selected: el.getAttribute('aria-selected'),
+          text: el.textContent.trim(),
+        }))
+        const subIds = Array.from(panel.querySelectorAll('[data-ctx-subsource-id]')).map(el => el.getAttribute('data-ctx-subsource-id'))
+        const toolChips = panel.querySelectorAll('[data-ctx-subsource-chips="src-tools"] .cx-ctx-sub-chip').length
         return {
           isToRight: panelBox.left >= mainBox.right - 2,
           panelWidth: Math.round(panelBox.width),
-          hasDerivation: !!deriv,
-          hasCopyBtn: !!document.querySelector('[data-ctx-copy-content="true"]'),
+          activeTab: panel.getAttribute('data-active-tab'),
+          tabs,
+          subIds,
+          toolChips,
           inlinePayloads: document.querySelectorAll('.cx-ctx-item-payload').length,
         }
       })()`)
       assert.equal(detailCheck.isToRight, true)
       assert.ok(detailCheck.panelWidth >= 280)
-      assert.equal(detailCheck.hasDerivation, true)
-      assert.equal(detailCheck.hasCopyBtn, true)
+      assert.equal(detailCheck.activeTab, 'breakdown')
+      assert.deepEqual(detailCheck.tabs.map(t => t.id), ['overview', 'breakdown', 'content', 'raw'])
+      assert.equal(detailCheck.tabs.find(t => t.id === 'breakdown')?.selected, 'true')
+      assert.deepEqual(detailCheck.subIds, ['src-base', 'src-agents', 'src-tools', 'src-skills', 'src-env'])
+      assert.ok(detailCheck.toolChips >= 10, 'tool chips should render in breakdown')
       assert.equal(detailCheck.inlinePayloads, 0)
-      await cdp.saveScreenshot('02-ctx-split-detail-light.png')
+      await cdp.saveScreenshot('02-ctx-split-detail-breakdown-light.png')
 
-      // Click copy + close
+      // Expand AGENTS.md sub-source and copy its content
+      await cdp.evaluate(`document.querySelector('[data-ctx-subsource-id="src-agents"] .cx-ctx-sub-head').click()`)
+      await cdp.waitFor(`!!document.querySelector('[data-ctx-subsource-body="src-agents"]')`)
+      const subText = await cdp.evaluate(
+        `document.querySelector('[data-ctx-subsource-body="src-agents"] pre').textContent`,
+      )
+      assert.match(subText, /Repository Guide/u)
+      await cdp.evaluate(`document.querySelector('[data-ctx-copy-subsource="src-agents"]').click()`)
+
+      // Switch to Overview tab -> verifies metadata, unloaded-history callout, stacked summary & derivation card
+      await cdp.evaluate(`document.querySelector('[data-ctx-detail-tab="overview"]').click()`)
+      await cdp.waitFor(`!!document.querySelector('[data-ctx-derivation="true"]')`)
+      const overviewCheck = await cdp.evaluate(`({
+        hasDerivation: !!document.querySelector('[data-ctx-derivation="true"]'),
+        hasUnloadedWarn: !!document.querySelector('[data-ctx-unloaded-warn="true"]'),
+        hasOverviewBreakdown: !!document.querySelector('[data-ctx-overview-breakdown="true"]'),
+      })`)
+      assert.equal(overviewCheck.hasDerivation, true)
+      assert.equal(overviewCheck.hasUnloadedWarn, true)
+      assert.equal(overviewCheck.hasOverviewBreakdown, true)
+
+      // Keyboard ArrowRight from Overview -> Breakdown -> Content -> Raw
+      await cdp.evaluate(`document.querySelector('[data-ctx-detail-tab="overview"]').focus()`)
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowRight', code: 'ArrowRight' })
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowRight', code: 'ArrowRight' })
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowRight', code: 'ArrowRight' })
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowRight', code: 'ArrowRight' })
+      await cdp.waitFor(`!!document.querySelector('[data-ctx-content-pane="true"]')`)
       await cdp.evaluate(`document.querySelector('[data-ctx-copy-content="true"]').click()`)
+
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowRight', code: 'ArrowRight' })
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowRight', code: 'ArrowRight' })
+      await cdp.waitFor(`!!document.querySelector('[data-ctx-raw-json="true"]')`)
+      const rawJsonParsed = await cdp.evaluate(
+        `JSON.parse(document.querySelector('[data-ctx-raw-json="true"]').textContent)`,
+      )
+      assert.equal(rawJsonParsed.id, 'ctx:system-overhead')
+      assert.equal(rawJsonParsed.subSources.length, 5)
+      await cdp.evaluate(`document.querySelector('[data-ctx-copy-raw="true"]').click()`)
+
+      // Close detail panel with ×
       await cdp.evaluate(`document.querySelector('[data-ctx-detail-close="true"]').click()`)
       await cdp.waitFor(`!document.querySelector('[data-ctx-detail-panel="true"]')`)
 
-      // Click tool item -> opens right detail panel & triggers Locate in Chat
+      // Verify separated prior/compacted history item exists before compaction
+      const hasPriorHistory = await cdp.evaluate(`!!document.querySelector('[data-ctx-item-id="ctx:prior-history"]')`)
+      assert.equal(hasPriorHistory, true, 'prior/compacted history item must be separated from system prompt')
+
+      // Click tool item -> opens on Overview with Tool I/O split, has Breakdown tab, & triggers Locate in Chat
       await cdp.evaluate(`document.querySelector('[data-ctx-item-id^="ctx:turn-1:t-1"]').click()`)
       await cdp.waitFor(`!!document.querySelector('[data-ctx-locate-chat="true"]')`)
+      const toolDetailCheck = await cdp.evaluate(`({
+        activeTab: document.querySelector('[data-ctx-detail-panel="true"]').getAttribute('data-active-tab'),
+        hasToolIo: !!document.querySelector('[data-ctx-tool-io="true"]'),
+        hasBreakdownTab: !!document.querySelector('[data-ctx-detail-tab="breakdown"]'),
+      })`)
+      assert.equal(toolDetailCheck.activeTab, 'overview')
+      assert.equal(toolDetailCheck.hasToolIo, true)
+      assert.equal(toolDetailCheck.hasBreakdownTab, true)
       await cdp.evaluate(`document.querySelector('[data-ctx-locate-chat="true"]').click()`)
       const actions = await cdp.evaluate(`window.__TEST_API__.getActions()`)
       assert.equal(actions.located, 'turn-1:t-1')
       assert.ok(actions.copied.length > 0)
 
-      // 5. Dark theme check
+      // Click user message -> 3 tabs only (overview, content, raw) without empty breakdown tab
+      await cdp.evaluate(`document.querySelector('[data-ctx-item-id="ctx:turn-1:u-1"]').click()`)
+      const userTabs = await cdp.evaluate(
+        `Array.from(document.querySelectorAll('[data-ctx-detail-panel="true"] [role="tab"]')).map(el => el.getAttribute('data-ctx-detail-tab'))`,
+      )
+      assert.deepEqual(userTabs, ['overview', 'content', 'raw'])
+
+      // 5. Dark theme check (switch back to system item Breakdown tab for crisp dark visual check)
+      await cdp.evaluate(`document.querySelector('[data-ctx-item-id="ctx:system-overhead"]').click()`)
+      await cdp.evaluate(`document.querySelector('[data-ctx-detail-tab="breakdown"]').click()`)
       await cdp.evaluate(`window.__TEST_API__.setTheme('dark')`)
       await new Promise(r => setTimeout(r, 80))
+      const darkCheck = await cdp.evaluate(`({
+        activeTab: document.querySelector('[data-ctx-detail-panel="true"]').getAttribute('data-active-tab'),
+        bg: getComputedStyle(document.querySelector('[data-ctx-detail-panel="true"]')).backgroundColor,
+      })`)
+      assert.equal(darkCheck.activeTab, 'breakdown')
+      assert.notEqual(darkCheck.bg, 'rgb(255, 255, 255)', 'dark mode detail panel must not stay white')
       await cdp.saveScreenshot('03-ctx-split-detail-dark.png')
 
       assert.equal(cdp.exceptions.length, 0, `Unexpected page exceptions: ${JSON.stringify(cdp.exceptions)}`)

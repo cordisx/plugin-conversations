@@ -15,6 +15,7 @@ import {
 } from './channel-task.js'
 import { canonicalRuntimeId, defaultRuntimeLabel } from './runtime-targets.js'
 import { parseSessionTimelineIndex, type SessionTimelineIndex } from './timeline-index.js'
+import { type CordisXContextSourceItem, readSessionContextSources } from './trace-context-sources.js'
 
 export {
   canonicalRuntimeId,
@@ -71,6 +72,7 @@ export type PaginatedSessionProjection = CordisXSessionProjection & {
   readonly totalTurnCount?: number
   readonly historySource?: 'live' | 'raw-transcript'
   readonly timelineIndex?: SessionTimelineIndex
+  readonly contextSources?: readonly CordisXContextSourceItem[]
 }
 
 export type ExtendedTasksListInput = CordisXTasksListInput & {
@@ -239,6 +241,7 @@ export async function readTaskPaginated(
     ? record.historySource
     : undefined
   const timelineIndex = parseSessionTimelineIndex(record.timelineIndex)
+  const contextSources = readSessionContextSources(record)
   return {
     ok: true,
     value: {
@@ -248,6 +251,7 @@ export async function readTaskPaginated(
       ...(totalTurnCount !== undefined ? { totalTurnCount } : {}),
       ...(historySource ? { historySource } : {}),
       ...(timelineIndex ? { timelineIndex } : {}),
+      ...(contextSources.length > 0 ? { contextSources } : {}),
     },
   }
 }

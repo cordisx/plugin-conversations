@@ -9,8 +9,36 @@ import {
   formatDurationMs,
   type SessionTraceAnalytics,
 } from './trace-analytics.js'
+import {
+  buildBaselineContextChunks,
+  buildToolIoBreakdown,
+  type ContextOverheadBreakdown,
+  type ContextSourceBreakdownItem,
+  type ContextSourceLabels,
+  type ContextSubSourceKind,
+  type ContextTokenAttribution,
+  type ContextToolIoSplit,
+  type CordisXContextSourceCategory,
+  type CordisXContextSourceItem,
+  estimateTurnSingleCallInput,
+  inferSystemOverheadInfo,
+  readSessionContextSources,
+  readSessionPaginationSignals,
+} from './trace-context-sources.js'
 import { readNormalizedUsage, readTimestampMs, resolveUsageTotal, utf8ByteLength } from './trace-telemetry.js'
 import { formatWallClockMs } from './trace-waterfall-gaps.js'
+
+export {
+  type ContextOverheadBreakdown,
+  type ContextSourceBreakdownItem,
+  type ContextSourceLabels,
+  type ContextSubSourceKind,
+  type ContextTokenAttribution,
+  type ContextToolIoSplit,
+  type CordisXContextSourceCategory,
+  type CordisXContextSourceItem,
+  readSessionContextSources,
+}
 
 export type ContextChunkCategory =
   | 'system'
@@ -21,13 +49,6 @@ export type ContextChunkCategory =
   | 'compaction'
 
 export type ContextSortMode = 'tokens-desc' | 'order-asc' | 'order-desc'
-
-export type ContextOverheadBreakdown = {
-  readonly measuredInputTokens: number
-  readonly visibleInputTokens: number
-  readonly derivedOverheadTokens: number
-  readonly callCountEstimate: number
-}
 
 export type ContextChunkItem = {
   readonly id: string
@@ -46,7 +67,10 @@ export type ContextChunkItem = {
   readonly preview: string
   readonly fullText: string
   readonly isMeasuredOverhead?: boolean
+  readonly tokenAttribution?: ContextTokenAttribution
   readonly overheadBreakdown?: ContextOverheadBreakdown
+  readonly subSources?: readonly ContextSourceBreakdownItem[]
+  readonly toolIoSplit?: ContextToolIoSplit
 }
 
 export type ContextCategorySummary = {
@@ -109,7 +133,7 @@ export type TraceContextTimelineData = {
   readonly snapshotAt: (pointIndex: number) => ContextSnapshot
 }
 
-export type ContextTimelineLabels = {
+export type ContextTimelineLabels = ContextSourceLabels & {
   readonly systemOverhead?: string
   readonly systemOverheadDetail?: string
   readonly userMessage?: string
@@ -189,62 +213,6 @@ type TimelineEventRecord = {
   readonly activeChunks: readonly StoredChunk[]
   readonly compactionCountUpToPoint: number
   readonly lastCompactionTurnNumber?: number
-}
-
-type SystemOverheadInfo = {
-  readonly tokens: number
-  readonly breakdown?: ContextOverheadBreakdown
-}
-
-function estimateTurnSingleCallInput(
-  turn: CordisXSessionProjection['turns'][number],
-  contextWindow: number | undefined,
-): { readonly singleCallInput: number; readonly rawInput: number; readonly callCountEstimate: number } | undefined {
-  const usage = readNormalizedUsage(turn)
-  if (!usage || usage.input === undefined || usage.input <= 0) return undefined
-  let toolCount = 0
-  for (const item of turn.items) {
-    if (item.kind === 'tool') toolCount += 1
-  }
-  const totalUsage = resolveUsageTotal(usage)
-  const isMultiCallCumulative =
-    (contextWindow !== undefined && (usage.input > contextWindow || totalUsage > contextWindow))
-    || (toolCount > 0 && contextWindow !== undefined && usage.input > contextWindow * 0.75)
-  const callCountEstimate = isMultiCallCumulative ? Math.max(1, toolCount + 1) : 1
-  const singleCallInput = Math.round(usage.input / callCountEstimate)
-  return { singleCallInput, rawInput: usage.input, callCountEstimate }
-}
-
-function inferSystemOverheadInfo(
-  session: CordisXSessionProjection | undefined,
-  contextWindow: number | undefined,
-): SystemOverheadInfo {
-  if (!session || session.turns.length === 0) return { tokens: 0 }
-  const firstTurn = session.turns[0]!
-  const estimate = estimateTurnSingleCallInput(firstTurn, contextWindow)
-  if (!estimate) return { tokens: 0 }
-
-  let firstTurnVisibleInputTokens = 0
-  for (const item of firstTurn.items) {
-    if (item.kind === 'user-message') {
-      const { body } = extractMessageCopyBody(item.text)
-      firstTurnVisibleInputTokens += estimateTextTokens(body)
-    }
-  }
-
-  const maxAllowedOverhead = contextWindow !== undefined ? Math.round(contextWindow * 0.5) : 120_000
-  const delta = estimate.singleCallInput - firstTurnVisibleInputTokens
-  if (delta < 200) return { tokens: 0 }
-  const derivedOverheadTokens = Math.min(maxAllowedOverhead, Math.round(delta))
-  return {
-    tokens: derivedOverheadTokens,
-    breakdown: {
-      measuredInputTokens: estimate.singleCallInput,
-      visibleInputTokens: firstTurnVisibleInputTokens,
-      derivedOverheadTokens,
-      callCountEstimate: estimate.callCountEstimate,
-    },
-  }
 }
 
 type TurnCompactionAnalysis = {
@@ -365,28 +333,29 @@ export function buildTraceContextTimeline(
   const attachmentsLabel = labels?.attachments ?? 'Attachments'
 
   const contextWindow = analytics.tokens.contextWindow
-  const overheadInfo = inferSystemOverheadInfo(session, contextWindow)
-  const systemOverheadTokens = overheadInfo.tokens
+  const sessionSources = readSessionContextSources(session)
+  const paginationSignals = readSessionPaginationSignals(session)
+  const hasPriorHistorySignals = paginationSignals.hasUnloadedHistory
+    || sessionSources.some(s => s.category === 'compacted-history')
+  const overheadInfo = inferSystemOverheadInfo(session, contextWindow, hasPriorHistorySignals)
+  const baseline = buildBaselineContextChunks({
+    session,
+    measuredOverheadTokens: overheadInfo.tokens,
+    ...(overheadInfo.breakdown ? { baseBreakdown: overheadInfo.breakdown } : {}),
+    systemLabel,
+    systemDetail,
+    ...(labels ? { labels } : {}),
+  })
   const compactionAnalysis = analyzeTurnCompactions(session, contextWindow)
   const tokenSource = analytics.tokens.source
 
   let activeChunks: StoredChunk[] = []
   let orderCounter = 0
 
-  if (systemOverheadTokens > 0) {
+  for (const draft of baseline.chunks) {
     activeChunks.push({
-      id: 'ctx:system-overhead',
+      ...draft,
       orderIndex: orderCounter,
-      turnNumber: 0,
-      category: 'system',
-      sourceLabel: systemLabel,
-      originDetail: systemDetail,
-      tokens: systemOverheadTokens,
-      byteSize: Math.round(systemOverheadTokens * 3.8),
-      preview: systemDetail,
-      fullText: `${systemLabel}\n${systemDetail}\n~${systemOverheadTokens} tokens`,
-      isMeasuredOverhead: true,
-      ...(overheadInfo.breakdown ? { overheadBreakdown: overheadInfo.breakdown } : {}),
     })
     orderCounter += 1
   }
@@ -395,7 +364,7 @@ export function buildTraceContextTimeline(
   const compactionPointIndices: number[] = []
   let compactionCount = 0
   let lastCompactionTurnNumber: number | undefined
-  let prevActiveTokens = systemOverheadTokens
+  let prevActiveTokens = baseline.baselineTokens
   let firstTimestampMs: number | undefined
 
   const pushEvent = (input: {
@@ -502,14 +471,24 @@ export function buildTraceContextTimeline(
         // retained system overhead to the measured post-compaction input when smaller.
         const postSingleCall = compactionAnalysis.singleCallInputByTurn.get(tIndex)
         if (postSingleCall !== undefined && postSingleCall > 0) {
-          const sysIdx = activeChunks.findIndex(c => c.isMeasuredOverhead)
+          const sysIdx = activeChunks.findIndex(c => c.isMeasuredOverhead && c.tokenAttribution !== 'parsed')
           if (sysIdx >= 0 && activeChunks[sysIdx]!.tokens > postSingleCall) {
             const tightened = Math.max(0, postSingleCall - summaryTokens)
             const prevSys = activeChunks[sysIdx]!
+            const tightenedSubs = prevSys.subSources && prevSys.subSources.length === 1
+                && prevSys.subSources[0]!.source === 'inferred'
+              ? [{
+                ...prevSys.subSources[0]!,
+                tokens: tightened,
+                byteSize: Math.round(tightened * 3.8),
+                sharePct: 100,
+              }]
+              : prevSys.subSources
             activeChunks[sysIdx] = {
               ...prevSys,
               tokens: tightened,
               byteSize: Math.round(tightened * 3.8),
+              ...(tightenedSubs ? { subSources: tightenedSubs } : {}),
               ...(prevSys.overheadBreakdown
                 ? {
                   overheadBreakdown: {
@@ -694,8 +673,10 @@ export function buildTraceContextTimeline(
 
         const toolName = projection.name ?? projection.kind
         const originDetail = extractToolOriginDetail(toolName, rawText)
+        const toolChunkId = `ctx:${turn.id}:${item.id}`
+        const toolIo = buildToolIoBreakdown(toolChunkId, toolName, rawText, labels)
         activeChunks.push({
-          id: `ctx:${turn.id}:${item.id}`,
+          id: toolChunkId,
           orderIndex: orderCounter,
           stepId: item.id,
           turnId: turn.id,
@@ -709,6 +690,7 @@ export function buildTraceContextTimeline(
           ...(itemTs !== undefined ? { timestampMs: itemTs } : {}),
           preview: preview || originDetail || toolName,
           fullText: rawText || toolName,
+          ...(toolIo.subSources.length > 0 ? { subSources: toolIo.subSources, toolIoSplit: toolIo.split } : {}),
         })
         orderCounter += 1
 
@@ -931,12 +913,16 @@ export function filterAndSortContextItems(
   const filtered = items.filter(item => {
     if (options.category !== 'all' && item.category !== options.category) return false
     if (!needle) return true
+    const subText = item.subSources
+      ? item.subSources.map(s => `${s.label} ${s.detail ?? ''} ${(s.itemNames ?? []).join(' ')}`).join(' ')
+      : ''
     const haystack = [
       item.sourceLabel,
       item.originDetail ?? '',
       item.toolName ?? '',
       item.preview,
       item.fullText,
+      subText,
       `#${item.turnNumber}`,
     ].join(' ').toLowerCase()
     return haystack.includes(needle)

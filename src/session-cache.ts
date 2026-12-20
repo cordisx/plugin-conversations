@@ -10,6 +10,7 @@ import type { OrganizationState } from './organization.js'
 import type { ModelPreferencesState } from './model-preferences.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import { key, type Ref } from './session.js'
+import { compactContextSourcesForStorage } from './trace-context-sources.js'
 import { reconcileHostTurns } from './turn-reconciliation.js'
 
 export const CATALOG_PAGE_LIMIT = 30
@@ -334,11 +335,13 @@ function compactProjectionForStorage(projection: PaginatedSessionProjection): Pa
         : projection.timelineIndex.turns,
     }
     : undefined
+  const persistedContextSources = compactContextSourcesForStorage(projection)
   return {
     ...projection,
     turns: recentTurns,
     hasOlderTurns: projection.hasOlderTurns || trimmedOlder,
     ...(persistedTimelineIndex ? { timelineIndex: persistedTimelineIndex } : {}),
+    ...(persistedContextSources ? { contextSources: persistedContextSources } : {}),
   }
 }
 

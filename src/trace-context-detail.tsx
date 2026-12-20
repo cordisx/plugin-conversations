@@ -1,11 +1,23 @@
+import { type DOMAttributes, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import type { Copy } from './locales.js'
 import { CopyIcon } from './message-action-icons.js'
 import { formatCompactNumber } from './trace-analytics.js'
-import type { ContextChunkCategory, ContextChunkItem, ContextSnapshot } from './trace-context-model.js'
+import type {
+  ContextChunkCategory,
+  ContextChunkItem,
+  ContextSnapshot,
+  ContextSourceBreakdownItem,
+  ContextSubSourceKind,
+  ContextTokenAttribution,
+} from './trace-context-model.js'
 import { formatOneDecimal } from './trace-overview-dashboard-data.js'
 import { formatWallClockMs } from './trace-waterfall-gaps.js'
 import { formatByteSize } from './trace-waterfall-model.js'
 import './trace-context-detail.css'
+
+type ButtonKeyEvent = Parameters<NonNullable<DOMAttributes<HTMLButtonElement>['onKeyDown']>>[0]
+
+export type ContextDetailTabId = 'overview' | 'breakdown' | 'content' | 'raw'
 
 const DETAIL_CATEGORY_LABEL_KEY: Readonly<Record<ContextChunkCategory, Parameters<Copy>[0]>> = {
   system: 'trace.context.cat.system',
@@ -15,6 +27,39 @@ const DETAIL_CATEGORY_LABEL_KEY: Readonly<Record<ContextChunkCategory, Parameter
   reasoning: 'trace.context.cat.reasoning',
   compaction: 'trace.context.cat.compaction',
 }
+
+const SUBSOURCE_KIND_LABEL_KEY: Readonly<Record<ContextSubSourceKind, Parameters<Copy>[0]>> = {
+  'base-instructions': 'trace.context.sub.base-instructions',
+  'agents-md': 'trace.context.sub.agents-md',
+  'developer-instructions': 'trace.context.sub.developer-instructions',
+  skills: 'trace.context.sub.skills',
+  tools: 'trace.context.sub.tools',
+  environment: 'trace.context.sub.environment',
+  'runtime-context': 'trace.context.sub.runtime-context',
+  'compacted-history': 'trace.context.sub.compacted-history',
+  'unloaded-history': 'trace.context.sub.unloaded-history',
+  'unobserved-overhead': 'trace.context.sub.unobserved-overhead',
+  'tool-input': 'trace.context.sub.tool-input',
+  'tool-output': 'trace.context.sub.tool-output',
+}
+
+const ATTRIBUTION_LABEL_KEY: Readonly<Record<ContextTokenAttribution, Parameters<Copy>[0]>> = {
+  parsed: 'trace.context.detail.source.parsed',
+  mixed: 'trace.context.detail.source.mixed',
+  measured: 'trace.context.detail.source.measured',
+  estimated: 'trace.context.detail.source.estimated',
+}
+
+const TAB_LABEL_KEY: Readonly<Record<ContextDetailTabId, Parameters<Copy>[0]>> = {
+  overview: 'trace.context.detail.tab.overview',
+  breakdown: 'trace.context.detail.tab.breakdown',
+  content: 'trace.context.detail.tab.content',
+  raw: 'trace.context.detail.tab.raw',
+}
+
+const MAX_INLINE_CHIPS = 10
+const MAX_CONTENT_PREVIEW_CHARS = 48_000
+const MAX_SUBSOURCE_PREVIEW_CHARS = 24_000
 
 export type TraceContextDetailProps = {
   readonly t: Copy
@@ -26,7 +71,90 @@ export type TraceContextDetailProps = {
   readonly onCopyText?: (text: string) => void
 }
 
-/** Right-side split detail inspector for a selected loaded context item. */
+function resolveAttribution(item: ContextChunkItem): ContextTokenAttribution {
+  if (item.tokenAttribution) return item.tokenAttribution
+  return item.isMeasuredOverhead ? 'measured' : 'estimated'
+}
+
+function hasParsedSystemBreakdown(item: ContextChunkItem): boolean {
+  return (item.category === 'system' || item.id === 'ctx:prior-history')
+    && Boolean(item.subSources?.some(sub => sub.source === 'parsed'))
+}
+
+function defaultTabForItem(item: ContextChunkItem): ContextDetailTabId {
+  return hasParsedSystemBreakdown(item) ? 'breakdown' : 'overview'
+}
+
+function countLines(text: string): number {
+  if (!text) return 0
+  return text.split(/\r?\n/u).length
+}
+
+function formatBoundedPreview(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text
+  return `${text.slice(0, maxChars)}\n… (${formatCompactNumber(text.length)} chars)`
+}
+
+function buildRawJsonPayload(item: ContextChunkItem, snapshot: ContextSnapshot): string {
+  const payload = {
+    id: item.id,
+    category: item.category,
+    sourceLabel: item.sourceLabel,
+    ...(item.originDetail ? { originDetail: item.originDetail } : {}),
+    ...(item.toolName ? { toolName: item.toolName } : {}),
+    turnNumber: item.turnNumber,
+    ...(item.turnId ? { turnId: item.turnId } : {}),
+    ...(item.stepId ? { stepId: item.stepId } : {}),
+    ...(item.timestampMs !== undefined ? { timestampMs: item.timestampMs } : {}),
+    tokens: item.tokens,
+    byteSize: item.byteSize,
+    sharePct: item.sharePct,
+    tokenAttribution: resolveAttribution(item),
+    snapshot: {
+      pointIndex: snapshot.point.index,
+      turnNumber: snapshot.point.turnNumber,
+      activeTokens: snapshot.activeTokens,
+      visibleContentTokens: snapshot.visibleContentTokens,
+      systemOverheadTokens: snapshot.systemOverheadTokens,
+      ...(snapshot.contextWindow !== undefined ? { contextWindow: snapshot.contextWindow } : {}),
+      ...(snapshot.utilizationRatio !== undefined
+        ? { utilizationPct: Number((snapshot.utilizationRatio * 100).toFixed(1)) }
+        : {}),
+    },
+    ...(item.overheadBreakdown ? { overheadBreakdown: item.overheadBreakdown } : {}),
+    ...(item.toolIoSplit
+      ? {
+        toolIoSplit: {
+          inputBytes: item.toolIoSplit.inputBytes,
+          outputBytes: item.toolIoSplit.outputBytes,
+          inputTokens: item.toolIoSplit.inputTokens,
+          outputTokens: item.toolIoSplit.outputTokens,
+        },
+      }
+      : {}),
+    ...(item.subSources && item.subSources.length > 0
+      ? {
+        subSources: item.subSources.map(sub => ({
+          id: sub.id,
+          kind: sub.kind,
+          label: sub.label,
+          ...(sub.detail ? { detail: sub.detail } : {}),
+          source: sub.source,
+          tokens: sub.tokens,
+          byteSize: sub.byteSize,
+          sharePct: sub.sharePct,
+          ...(sub.count !== undefined ? { count: sub.count } : {}),
+          ...(sub.itemNames && sub.itemNames.length > 0 ? { itemNames: sub.itemNames } : {}),
+          ...(sub.content !== undefined ? { contentChars: sub.content.length } : {}),
+          ...(sub.truncated ? { truncated: true } : {}),
+        })),
+      }
+      : {}),
+  }
+  return JSON.stringify(payload, null, 2)
+}
+
+/** Right-side tabbed split detail inspector for a selected loaded context item. */
 export function TraceContextDetail({
   t,
   item,
@@ -36,19 +164,211 @@ export function TraceContextDetail({
   onLocateStepInChat,
   onCopyText,
 }: TraceContextDetailProps) {
+  const hasBreakdown = Boolean(item.subSources && item.subSources.length > 0)
+  const tabs = useMemo<readonly ContextDetailTabId[]>(
+    () => (hasBreakdown ? ['overview', 'breakdown', 'content', 'raw'] : ['overview', 'content', 'raw']),
+    [hasBreakdown],
+  )
+
+  const [manualTab, setManualTab] = useState<ContextDetailTabId | undefined>(undefined)
+  const [activeTab, setActiveTab] = useState<ContextDetailTabId>(() => defaultTabForItem(item))
+  const [expandedSubIds, setExpandedSubIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [expandedChipIds, setExpandedChipIds] = useState<ReadonlySet<string>>(() => new Set())
+  const tabButtonRefs = useRef<Partial<Record<ContextDetailTabId, HTMLButtonElement | null>>>({})
+
+  useEffect(() => {
+    setExpandedSubIds(new Set())
+    setExpandedChipIds(new Set())
+    if (manualTab && tabs.includes(manualTab)) {
+      setActiveTab(manualTab)
+    } else {
+      setActiveTab(defaultTabForItem(item))
+    }
+  }, [item.id, tabs])
+
+  const effectiveTab: ContextDetailTabId = tabs.includes(activeTab) ? activeTab : defaultTabForItem(item)
+
+  const selectTab = (next: ContextDetailTabId) => {
+    setManualTab(next)
+    setActiveTab(next)
+  }
+
+  const handleTabKeyDown = (event: ButtonKeyEvent, index: number) => {
+    let nextIndex: number | undefined
+    if (event.key === 'ArrowRight') nextIndex = (index + 1) % tabs.length
+    else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + tabs.length) % tabs.length
+    else if (event.key === 'Home') nextIndex = 0
+    else if (event.key === 'End') nextIndex = tabs.length - 1
+    if (nextIndex === undefined) return
+    event.preventDefault()
+    const targetTab = tabs[nextIndex]!
+    selectTab(targetTab)
+    tabButtonRefs.current[targetTab]?.focus()
+  }
+
+  const toggleSubExpanded = (subId: string) => {
+    setExpandedSubIds(curr => {
+      const next = new Set(curr)
+      if (next.has(subId)) next.delete(subId)
+      else next.add(subId)
+      return next
+    })
+  }
+
+  const expandChips = (subId: string) => {
+    setExpandedChipIds(curr => {
+      const next = new Set(curr)
+      next.add(subId)
+      return next
+    })
+  }
+
+  const attribution = resolveAttribution(item)
   const timeLabel = item.timestampMs !== undefined ? formatWallClockMs(item.timestampMs) : undefined
   const originText = item.originDetail && item.toolName && !item.originDetail.includes(item.toolName)
     ? `${item.toolName} · ${item.originDetail}`
     : item.originDetail ?? item.toolName
-  const bodyPreview = item.fullText.length > 32_000
-    ? `${item.fullText.slice(0, 32_000)}\n… (${formatCompactNumber(item.fullText.length)} chars)`
-    : item.fullText
+
+  const contentLineCount = useMemo(() => countLines(item.fullText), [item.fullText])
+  const bodyPreview = useMemo(
+    () => formatBoundedPreview(item.fullText, MAX_CONTENT_PREVIEW_CHARS),
+    [item.fullText],
+  )
+  const rawJsonText = useMemo(() => buildRawJsonPayload(item, snapshot), [item, snapshot])
+
+  const subSources = item.subSources ?? []
+  const hasParsedSubs = hasParsedSystemBreakdown(item)
+  const showSystemSummaryStack = (item.category === 'system' || item.id === 'ctx:prior-history')
+    && subSources.length > 0
+  const toolSplit = item.toolIoSplit
+  const toolTotalBytes = toolSplit ? Math.max(1, toolSplit.inputBytes + toolSplit.outputBytes) : 1
+  const toolInputPct = toolSplit ? Number(((toolSplit.inputBytes / toolTotalBytes) * 100).toFixed(1)) : 0
+  const toolOutputPct = toolSplit ? Number((100 - toolInputPct).toFixed(1)) : 0
+
+  const renderSubSourceCard = (sub: ContextSourceBreakdownItem) => {
+    const isExpanded = expandedSubIds.has(sub.id)
+    const chipsExpanded = expandedChipIds.has(sub.id)
+    const allNames = sub.itemNames ?? []
+    const visibleNames = chipsExpanded ? allNames : allNames.slice(0, MAX_INLINE_CHIPS)
+    const hiddenNamesCount = Math.max(0, allNames.length - visibleNames.length)
+    const canExpand = Boolean(sub.content || sub.detail || allNames.length > 0)
+    const kindBadgeText = t(SUBSOURCE_KIND_LABEL_KEY[sub.kind])
+    const showDistinctKindBadge = sub.label.trim().toLowerCase() !== kindBadgeText.trim().toLowerCase()
+    const subContentPreview = sub.content ? formatBoundedPreview(sub.content, MAX_SUBSOURCE_PREVIEW_CHARS) : undefined
+    const subLines = sub.content ? countLines(sub.content) : 0
+
+    return (
+      <div
+        key={sub.id}
+        className='cx-ctx-sub-card'
+        data-ctx-subsource-id={sub.id}
+        data-subkind={sub.kind}
+        data-expanded={isExpanded ? 'true' : undefined}
+      >
+        <button
+          type='button'
+          className='cx-ctx-sub-head'
+          aria-expanded={canExpand ? isExpanded : undefined}
+          disabled={!canExpand}
+          onClick={() => canExpand && toggleSubExpanded(sub.id)}
+        >
+          <span className='cx-ctx-sub-head-left'>
+            <span className='cx-ctx-sub-dot' data-subkind={sub.kind} aria-hidden='true' />
+            {showDistinctKindBadge && (
+              <span className='cx-ctx-sub-badge' data-subkind={sub.kind}>
+                {kindBadgeText}
+              </span>
+            )}
+            <span className='cx-ctx-sub-label'>{sub.label}</span>
+            {sub.count !== undefined && sub.count > 0 && (
+              <span className='cx-ctx-sub-count'>
+                ×{sub.count}
+              </span>
+            )}
+          </span>
+          <span className='cx-ctx-sub-metrics'>
+            {sub.byteSize > 0 && <span className='cx-ctx-sub-bytes'>{formatByteSize(sub.byteSize)}</span>}
+            <span className='cx-ctx-sub-tokens'>
+              {sub.source === 'parsed' ? '~' : ''}
+              {formatCompactNumber(sub.tokens)} tok
+            </span>
+            <span className='cx-ctx-sub-share'>{formatOneDecimal(sub.sharePct)}%</span>
+            {canExpand && (
+              <span className='cx-ctx-sub-caret' aria-hidden='true'>
+                {isExpanded ? '▾' : '▸'}
+              </span>
+            )}
+          </span>
+        </button>
+
+        <div className='cx-ctx-sub-bar-track' aria-hidden='true'>
+          <span
+            className='cx-ctx-sub-bar-fill'
+            data-subkind={sub.kind}
+            style={{ width: `${Math.max(2, Math.min(100, sub.sharePct))}%` }}
+          />
+        </div>
+
+        {sub.detail && <p className='cx-ctx-sub-detail'>{sub.detail}</p>}
+
+        {visibleNames.length > 0 && (
+          <div className='cx-ctx-sub-chips' data-ctx-subsource-chips={sub.id}>
+            {visibleNames.map(name => (
+              <span key={name} className='cx-ctx-sub-chip'>
+                {name}
+              </span>
+            ))}
+            {hiddenNamesCount > 0 && (
+              <button
+                type='button'
+                className='cx-ctx-sub-chip cx-ctx-sub-chip-more'
+                onClick={() => expandChips(sub.id)}
+              >
+                +{hiddenNamesCount} {t('trace.context.detail.more.items')}
+              </button>
+            )}
+          </div>
+        )}
+
+        {isExpanded && (
+          <div className='cx-ctx-sub-expanded' data-ctx-subsource-body={sub.id}>
+            {subContentPreview
+              ? (
+                <>
+                  <div className='cx-ctx-sub-pre-head'>
+                    <span className='cx-ctx-content-stats'>
+                      {formatCompactNumber(subLines)} {t('trace.context.detail.stats.lines')} ·{' '}
+                      {formatCompactNumber(sub.content!.length)} {t('trace.context.detail.stats.chars')}
+                      {sub.truncated ? ` · ${t('trace.context.detail.breakdown.truncated')}` : ''}
+                    </span>
+                    {onCopyText && (
+                      <button
+                        type='button'
+                        className='cx-ctx-action-btn'
+                        data-ctx-copy-subsource={sub.id}
+                        onClick={() => onCopyText(sub.content!)}
+                      >
+                        <CopyIcon className='cx-ctx-btn-icon' />
+                        <span>{t('message.copy')}</span>
+                      </button>
+                    )}
+                  </div>
+                  <pre className='cx-ctx-sub-pre'>{subContentPreview}</pre>
+                </>
+              )
+              : <p className='cx-ctx-sub-empty'>{t('trace.context.detail.breakdown.no-text')}</p>}
+          </div>
+        )}
+      </div>
+    )
+  }
 
   return (
     <aside
       className='cx-ctx-detail-panel'
       data-ctx-detail-panel='true'
       data-category={item.category}
+      data-active-tab={effectiveTab}
       aria-label={t('trace.context.detail.title')}
     >
       <div className='cx-ctx-detail-head'>
@@ -92,103 +412,350 @@ export function TraceContextDetail({
         </div>
       </div>
 
-      <div className='cx-ctx-detail-body'>
-        <dl className='cx-ctx-detail-meta'>
-          <div className='cx-ctx-detail-meta-row'>
-            <dt>{t('trace.context.detail.category')}</dt>
-            <dd>{t(DETAIL_CATEGORY_LABEL_KEY[item.category])}</dd>
-          </div>
-          <div className='cx-ctx-detail-meta-row'>
-            <dt>{t('trace.context.col.source')}</dt>
-            <dd>{item.sourceLabel}</dd>
-          </div>
-          {originText && (
-            <div className='cx-ctx-detail-meta-row'>
-              <dt>{t('trace.context.detail.origin')}</dt>
-              <dd>{originText}</dd>
-            </div>
-          )}
-          <div className='cx-ctx-detail-meta-row'>
-            <dt>{t('trace.context.detail.turn')}</dt>
-            <dd>{item.turnNumber > 0 ? `#${item.turnNumber}` : t('trace.context.detail.session.scope')}</dd>
-          </div>
-          {timeLabel && (
-            <div className='cx-ctx-detail-meta-row'>
-              <dt>{t('trace.context.detail.time')}</dt>
-              <dd>{timeLabel}</dd>
-            </div>
-          )}
-          <div className='cx-ctx-detail-meta-row'>
-            <dt>{t('trace.context.detail.size')}</dt>
-            <dd>{formatByteSize(item.byteSize)}</dd>
-          </div>
-          <div className='cx-ctx-detail-meta-row'>
-            <dt>{t('trace.context.detail.tokens')}</dt>
-            <dd className='cx-ctx-detail-token-cell'>
-              <span>
-                {item.isMeasuredOverhead ? '' : '~'}
-                {formatCompactNumber(item.tokens)} tok
-              </span>
-              <span
-                className='cx-ctx-source-badge'
-                data-source={item.isMeasuredOverhead ? 'measured' : 'estimated'}
-              >
-                {item.isMeasuredOverhead
-                  ? t('trace.context.detail.source.measured')
-                  : t('trace.context.detail.source.estimated')}
-              </span>
-            </dd>
-          </div>
-          <div className='cx-ctx-detail-meta-row'>
-            <dt>{t('trace.context.detail.share')}</dt>
-            <dd>
-              {formatOneDecimal(item.sharePct)}% / ~{formatCompactNumber(snapshot.activeTokens)} tok
-            </dd>
-          </div>
-        </dl>
+      <div
+        className='cx-ctx-detail-tabs'
+        role='tablist'
+        aria-label={t('trace.context.detail.tabs')}
+      >
+        {tabs.map((tabId, index) => {
+          const isSelected = effectiveTab === tabId
+          return (
+            <button
+              key={tabId}
+              ref={el => {
+                tabButtonRefs.current[tabId] = el
+              }}
+              id={`cx-ctx-tab-${tabId}`}
+              type='button'
+              role='tab'
+              className='cx-ctx-detail-tab'
+              aria-selected={isSelected}
+              aria-controls={`cx-ctx-tabpanel-${tabId}`}
+              tabIndex={isSelected ? 0 : -1}
+              data-ctx-detail-tab={tabId}
+              data-active={isSelected ? 'true' : undefined}
+              onClick={() => selectTab(tabId)}
+              onKeyDown={event => handleTabKeyDown(event, index)}
+            >
+              {t(TAB_LABEL_KEY[tabId])}
+            </button>
+          )
+        })}
+      </div>
 
-        {item.isMeasuredOverhead && item.overheadBreakdown && (
-          <section className='cx-ctx-derivation-card' data-ctx-derivation='true'>
-            <h5 className='cx-ctx-derivation-title'>{t('trace.context.detail.derivation')}</h5>
-            <div className='cx-ctx-derivation-rows'>
-              <div className='cx-ctx-derivation-row'>
-                <span>{t('trace.context.detail.derivation.measured')}</span>
-                <span>{formatCompactNumber(item.overheadBreakdown.measuredInputTokens)} tok</span>
+      <div
+        id={`cx-ctx-tabpanel-${effectiveTab}`}
+        role='tabpanel'
+        aria-labelledby={`cx-ctx-tab-${effectiveTab}`}
+        className='cx-ctx-detail-body'
+        data-ctx-tabpanel={effectiveTab}
+      >
+        {effectiveTab === 'overview' && (
+          <>
+            <dl className='cx-ctx-detail-meta'>
+              <div className='cx-ctx-detail-meta-row'>
+                <dt>{t('trace.context.detail.category')}</dt>
+                <dd>{t(DETAIL_CATEGORY_LABEL_KEY[item.category])}</dd>
               </div>
-              <div className='cx-ctx-derivation-row'>
-                <span>{t('trace.context.detail.derivation.visible')}</span>
-                <span>-{formatCompactNumber(item.overheadBreakdown.visibleInputTokens)} tok</span>
+              <div className='cx-ctx-detail-meta-row'>
+                <dt>{t('trace.context.col.source')}</dt>
+                <dd>{item.sourceLabel}</dd>
               </div>
-              <div className='cx-ctx-derivation-row cx-ctx-derivation-total'>
-                <span>{t('trace.context.detail.derivation.overhead')}</span>
-                <span>{formatCompactNumber(item.tokens)} tok</span>
+              {originText && (
+                <div className='cx-ctx-detail-meta-row'>
+                  <dt>{t('trace.context.detail.origin')}</dt>
+                  <dd>{originText}</dd>
+                </div>
+              )}
+              <div className='cx-ctx-detail-meta-row'>
+                <dt>{t('trace.context.detail.turn')}</dt>
+                <dd>{item.turnNumber > 0 ? `#${item.turnNumber}` : t('trace.context.detail.session.scope')}</dd>
               </div>
-            </div>
-            <p className='cx-ctx-derivation-note'>
-              ~{formatCompactNumber(snapshot.activeTokens)} − ~
-              {formatCompactNumber(snapshot.visibleContentTokens)} ={' '}
-              {formatCompactNumber(snapshot.systemOverheadTokens)} tok
-            </p>
-          </section>
+              {timeLabel && (
+                <div className='cx-ctx-detail-meta-row'>
+                  <dt>{t('trace.context.detail.time')}</dt>
+                  <dd>{timeLabel}</dd>
+                </div>
+              )}
+              <div className='cx-ctx-detail-meta-row'>
+                <dt>{t('trace.context.detail.size')}</dt>
+                <dd>{formatByteSize(item.byteSize)}</dd>
+              </div>
+              <div className='cx-ctx-detail-meta-row'>
+                <dt>{t('trace.context.detail.tokens')}</dt>
+                <dd className='cx-ctx-detail-token-cell'>
+                  <span>
+                    {attribution === 'measured' ? '' : '~'}
+                    {formatCompactNumber(item.tokens)} tok
+                  </span>
+                  <span className='cx-ctx-source-badge' data-source={attribution}>
+                    {t(ATTRIBUTION_LABEL_KEY[attribution])}
+                  </span>
+                </dd>
+              </div>
+              <div className='cx-ctx-detail-meta-row'>
+                <dt>{t('trace.context.detail.share')}</dt>
+                <dd className='cx-ctx-detail-share-cell'>
+                  <span>
+                    {formatOneDecimal(item.sharePct)}% / ~{formatCompactNumber(snapshot.activeTokens)} tok
+                  </span>
+                  <span className='cx-ctx-overview-share-track' aria-hidden='true'>
+                    <span
+                      className='cx-ctx-overview-share-fill'
+                      data-category={item.category}
+                      style={{ width: `${Math.max(2, Math.min(100, item.sharePct))}%` }}
+                    />
+                  </span>
+                </dd>
+              </div>
+            </dl>
+
+            {item.overheadBreakdown?.hasUnloadedHistory && (
+              <div className='cx-ctx-unloaded-callout' data-ctx-unloaded-warn='true'>
+                <span>{t('trace.context.detail.unloaded.warn')}</span>
+                {item.overheadBreakdown.unloadedOlderTurnCount !== undefined
+                  && item.overheadBreakdown.unloadedOlderTurnCount > 0
+                  && item.overheadBreakdown.totalTurnCount !== undefined && (
+                  <span className='cx-ctx-unloaded-counts'>
+                    ({item.overheadBreakdown.loadedTurnCount ?? 0}/{item.overheadBreakdown.totalTurnCount})
+                  </span>
+                )}
+              </div>
+            )}
+
+            {showSystemSummaryStack && (
+              <section className='cx-ctx-overview-card' data-ctx-overview-breakdown='true'>
+                <div className='cx-ctx-overview-card-head'>
+                  <h5 className='cx-ctx-overview-card-title'>{t('trace.context.detail.breakdown.summary')}</h5>
+                  <button
+                    type='button'
+                    className='cx-ctx-link-btn'
+                    data-ctx-jump-breakdown='true'
+                    onClick={() => selectTab('breakdown')}
+                  >
+                    {t('trace.context.detail.breakdown.open')} →
+                  </button>
+                </div>
+                <div className='cx-ctx-sub-stack-bar' aria-hidden='true'>
+                  {subSources.map(sub => (
+                    <span
+                      key={sub.id}
+                      className='cx-ctx-sub-stack-seg'
+                      data-subkind={sub.kind}
+                      style={{ flexGrow: Math.max(0.5, sub.sharePct) }}
+                    />
+                  ))}
+                </div>
+                <div className='cx-ctx-overview-sub-list'>
+                  {subSources.slice(0, 6).map(sub => (
+                    <div key={sub.id} className='cx-ctx-overview-sub-row'>
+                      <span className='cx-ctx-overview-sub-name'>
+                        <span className='cx-ctx-sub-dot' data-subkind={sub.kind} aria-hidden='true' />
+                        <span>{sub.label}</span>
+                      </span>
+                      <span className='cx-ctx-overview-sub-val'>
+                        {formatCompactNumber(sub.tokens)} tok ({formatOneDecimal(sub.sharePct)}%)
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {toolSplit && (
+              <section className='cx-ctx-overview-card' data-ctx-tool-io='true'>
+                <div className='cx-ctx-overview-card-head'>
+                  <h5 className='cx-ctx-overview-card-title'>{t('trace.context.detail.tool.io')}</h5>
+                  {hasBreakdown && (
+                    <button
+                      type='button'
+                      className='cx-ctx-link-btn'
+                      onClick={() => selectTab('breakdown')}
+                    >
+                      {t('trace.context.detail.breakdown.open')} →
+                    </button>
+                  )}
+                </div>
+                <div className='cx-ctx-sub-stack-bar' aria-hidden='true'>
+                  {toolSplit.inputBytes > 0 && (
+                    <span
+                      className='cx-ctx-sub-stack-seg'
+                      data-subkind='tool-input'
+                      style={{ flexGrow: Math.max(1, toolInputPct) }}
+                    />
+                  )}
+                  {toolSplit.outputBytes > 0 && (
+                    <span
+                      className='cx-ctx-sub-stack-seg'
+                      data-subkind='tool-output'
+                      style={{ flexGrow: Math.max(1, toolOutputPct) }}
+                    />
+                  )}
+                </div>
+                <div className='cx-ctx-overview-sub-list'>
+                  <div className='cx-ctx-overview-sub-row'>
+                    <span className='cx-ctx-overview-sub-name'>
+                      <span className='cx-ctx-sub-dot' data-subkind='tool-input' aria-hidden='true' />
+                      <span>{t('trace.context.sub.tool-input')}</span>
+                    </span>
+                    <span className='cx-ctx-overview-sub-val'>
+                      {formatByteSize(toolSplit.inputBytes)} · ~{formatCompactNumber(toolSplit.inputTokens)} tok (
+                      {formatOneDecimal(toolInputPct)}%)
+                    </span>
+                  </div>
+                  <div className='cx-ctx-overview-sub-row'>
+                    <span className='cx-ctx-overview-sub-name'>
+                      <span className='cx-ctx-sub-dot' data-subkind='tool-output' aria-hidden='true' />
+                      <span>{t('trace.context.sub.tool-output')}</span>
+                    </span>
+                    <span className='cx-ctx-overview-sub-val'>
+                      {formatByteSize(toolSplit.outputBytes)} · ~{formatCompactNumber(toolSplit.outputTokens)} tok (
+                      {formatOneDecimal(toolOutputPct)}%)
+                    </span>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {item.overheadBreakdown && (
+              <section className='cx-ctx-derivation-card' data-ctx-derivation='true'>
+                <h5 className='cx-ctx-derivation-title'>{t('trace.context.detail.derivation')}</h5>
+                <div className='cx-ctx-derivation-rows'>
+                  <div className='cx-ctx-derivation-row'>
+                    <span>{t('trace.context.detail.derivation.measured')}</span>
+                    <span>{formatCompactNumber(item.overheadBreakdown.measuredInputTokens)} tok</span>
+                  </div>
+                  <div className='cx-ctx-derivation-row'>
+                    <span>{t('trace.context.detail.derivation.visible')}</span>
+                    <span>-{formatCompactNumber(item.overheadBreakdown.visibleInputTokens)} tok</span>
+                  </div>
+                  <div className='cx-ctx-derivation-row cx-ctx-derivation-total'>
+                    <span>{t('trace.context.detail.derivation.overhead')}</span>
+                    <span>{formatCompactNumber(item.overheadBreakdown.derivedOverheadTokens)} tok</span>
+                  </div>
+                  {item.overheadBreakdown.parsedSystemTokens !== undefined
+                    && item.overheadBreakdown.parsedSystemTokens > 0 && (
+                    <div className='cx-ctx-derivation-row'>
+                      <span>{t('trace.context.detail.derivation.parsed')}</span>
+                      <span>~{formatCompactNumber(item.overheadBreakdown.parsedSystemTokens)} tok</span>
+                    </div>
+                  )}
+                  {item.overheadBreakdown.priorHistoryTokens !== undefined
+                    && item.overheadBreakdown.priorHistoryTokens > 0 && (
+                    <div className='cx-ctx-derivation-row'>
+                      <span>{t('trace.context.detail.derivation.prior')}</span>
+                      <span>~{formatCompactNumber(item.overheadBreakdown.priorHistoryTokens)} tok</span>
+                    </div>
+                  )}
+                  {item.overheadBreakdown.unobservedOverheadTokens !== undefined
+                    && item.overheadBreakdown.unobservedOverheadTokens > 0 && (
+                    <div className='cx-ctx-derivation-row'>
+                      <span>{t('trace.context.detail.derivation.unobserved')}</span>
+                      <span>~{formatCompactNumber(item.overheadBreakdown.unobservedOverheadTokens)} tok</span>
+                    </div>
+                  )}
+                </div>
+                <p className='cx-ctx-derivation-note'>
+                  ~{formatCompactNumber(snapshot.activeTokens)} − ~
+                  {formatCompactNumber(snapshot.visibleContentTokens)} ={' '}
+                  {formatCompactNumber(snapshot.systemOverheadTokens)} tok
+                </p>
+              </section>
+            )}
+
+            {item.category === 'system' && !hasParsedSubs && snapshot.categoryBreakdown.length > 0 && (
+              <section className='cx-ctx-overview-card' data-ctx-snapshot-shares='true'>
+                <h5 className='cx-ctx-overview-card-title'>{t('trace.context.detail.snapshot.shares')}</h5>
+                <div className='cx-ctx-overview-sub-list'>
+                  {snapshot.categoryBreakdown.map(seg => (
+                    <div key={seg.category} className='cx-ctx-overview-sub-row'>
+                      <span className='cx-ctx-overview-sub-name'>
+                        <span className='cx-ctx-dot' data-category={seg.category} aria-hidden='true' />
+                        <span>{t(DETAIL_CATEGORY_LABEL_KEY[seg.category])}</span>
+                      </span>
+                      <span className='cx-ctx-overview-sub-val'>
+                        {formatCompactNumber(seg.tokens)} tok ({formatOneDecimal(seg.sharePct)}%)
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+          </>
         )}
 
-        <div className='cx-ctx-detail-content'>
-          <div className='cx-ctx-detail-content-head'>
-            <span>{t('trace.context.detail.content')}</span>
-            {onCopyText && (
-              <button
-                type='button'
-                className='cx-ctx-action-btn'
-                data-ctx-copy-content='true'
-                onClick={() => onCopyText(item.fullText)}
-              >
-                <CopyIcon className='cx-ctx-btn-icon' />
-                <span>{t('message.copy')}</span>
-              </button>
+        {effectiveTab === 'breakdown' && (
+          <div className='cx-ctx-breakdown-pane' data-ctx-breakdown-pane='true'>
+            {item.overheadBreakdown?.hasUnloadedHistory && (
+              <div className='cx-ctx-unloaded-callout' data-ctx-unloaded-warn='true'>
+                <span>{t('trace.context.detail.unloaded.warn')}</span>
+              </div>
             )}
+
+            {subSources.length > 0 && (
+              <div className='cx-ctx-sub-stack-bar' data-ctx-breakdown-stack='true' aria-hidden='true'>
+                {subSources.map(sub => (
+                  <span
+                    key={sub.id}
+                    className='cx-ctx-sub-stack-seg'
+                    data-subkind={sub.kind}
+                    style={{ flexGrow: Math.max(0.5, sub.sharePct) }}
+                  />
+                ))}
+              </div>
+            )}
+
+            <div className='cx-ctx-breakdown-list' data-ctx-breakdown-list='true'>
+              {subSources.map(renderSubSourceCard)}
+            </div>
           </div>
-          <pre className='cx-ctx-detail-pre'>{bodyPreview}</pre>
-        </div>
+        )}
+
+        {effectiveTab === 'content' && (
+          <div className='cx-ctx-detail-content cx-ctx-detail-content-fill' data-ctx-content-pane='true'>
+            <div className='cx-ctx-detail-content-head'>
+              <span className='cx-ctx-content-stats'>
+                {formatCompactNumber(contentLineCount)} {t('trace.context.detail.stats.lines')} ·{' '}
+                {formatCompactNumber(item.fullText.length)} {t('trace.context.detail.stats.chars')} ·{' '}
+                {formatByteSize(item.byteSize)}
+              </span>
+              {onCopyText && (
+                <button
+                  type='button'
+                  className='cx-ctx-action-btn'
+                  data-ctx-copy-content='true'
+                  onClick={() => onCopyText(item.fullText)}
+                >
+                  <CopyIcon className='cx-ctx-btn-icon' />
+                  <span>{t('message.copy')}</span>
+                </button>
+              )}
+            </div>
+            <pre className='cx-ctx-detail-pre cx-ctx-detail-pre-full'>{bodyPreview}</pre>
+          </div>
+        )}
+
+        {effectiveTab === 'raw' && (
+          <div className='cx-ctx-detail-content cx-ctx-detail-content-fill' data-ctx-raw-pane='true'>
+            <div className='cx-ctx-detail-content-head'>
+              <span>{t('trace.context.detail.raw.title')}</span>
+              {onCopyText && (
+                <button
+                  type='button'
+                  className='cx-ctx-action-btn'
+                  data-ctx-copy-raw='true'
+                  onClick={() => onCopyText(rawJsonText)}
+                >
+                  <CopyIcon className='cx-ctx-btn-icon' />
+                  <span>{t('message.copy')}</span>
+                </button>
+              )}
+            </div>
+            <pre className='cx-ctx-detail-pre cx-ctx-detail-pre-full' data-ctx-raw-json='true'>
+              {rawJsonText}
+            </pre>
+          </div>
+        )}
       </div>
     </aside>
   )
