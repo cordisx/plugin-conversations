@@ -392,17 +392,119 @@ test('context timeline scrubber tracks loaded items, origin attribution, compact
     }),
   )
   assert.match(html, /data-ctx-inspector="true"/u)
-  assert.match(html, /data-ctx-slider="true"/u)
+  assert.match(html, /data-ctx-sticky-timeline="true"/u)
+  assert.match(html, /data-ctx-scrubber="true"/u)
+  assert.match(html, /role="slider"/u)
   assert.match(html, /data-ctx-jump-peak="true"/u)
-  assert.match(html, /type="range"/u)
+  assert.match(html, /data-ctx-jump-compaction="true"/u)
+  assert.match(html, /data-ctx-compaction-marker="true"/u)
+  assert.match(html, /data-ctx-items-toolbar="true"/u)
+  assert.doesNotMatch(html, /type="range"/u, 'ugly native <input type="range"> must be removed')
+  assert.doesNotMatch(html, /cx-ctx-point-readout/u, 'static readout subcard must be removed')
+  assert.doesNotMatch(html, /cx-ctx-item-payload/u, 'inline payload expansion must be replaced by right detail panel')
   assert.match(html, /git status/u)
 })
 
+test('usage-drop compaction fallback detects Codex compactions when backend strips explicit markers, with zero parallel-tool false positives', () => {
+  // 1. Real Codex tail pattern: Turn 1 (240k) -> Turn 2 (244.9k) -> Turn 3 compacts to 55.6k -> Turn 4 (55.9k)
+  const compactedTailSession = makeSession([
+    {
+      id: 'turn-115',
+      state: 'completed',
+      usage: { inputTokens: 240_000, outputTokens: 200, totalTokens: 240_200, contextWindow: 258_400 },
+      items: [
+        { id: 'u-115', kind: 'user-message', text: 'Continue auditing the build pipeline.' },
+        { id: 'a-115', kind: 'assistant-message', text: 'Checked stage 1.' },
+      ],
+    },
+    {
+      id: 'turn-116',
+      state: 'completed',
+      usage: { inputTokens: 244_896, outputTokens: 93, totalTokens: 244_989, contextWindow: 258_400 },
+      items: [
+        { id: 'u-116', kind: 'user-message', text: 'Inspect stage 2 logs.' },
+        { id: 'a-116', kind: 'assistant-message', text: 'Stage 2 looks clean.' },
+      ],
+    },
+    {
+      id: 'turn-117',
+      state: 'completed',
+      usage: { inputTokens: 55_627, outputTokens: 68, totalTokens: 55_695, contextWindow: 258_400 },
+      items: [
+        makeTool('t-117', 'exec_command', 'git status\nOutput:\nclean'),
+        { id: 'a-117', kind: 'assistant-message', text: 'Compacted and resumed.' },
+      ],
+    },
+    {
+      id: 'turn-118',
+      state: 'completed',
+      usage: { inputTokens: 55_865, outputTokens: 110, totalTokens: 55_975, contextWindow: 258_400 },
+      items: [
+        { id: 'u-118', kind: 'user-message', text: 'Proceed.' },
+        { id: 'a-118', kind: 'assistant-message', text: 'Done.' },
+      ],
+    },
+  ])
+
+  const analytics = analyzeSessionTrace(compactedTailSession)
+  const timeline = buildTraceContextTimeline(compactedTailSession, analytics)
+  assert.equal(timeline.compactionPointIndices.length, 1, 'should detect the sharp compaction drop at turn 117')
+  const compactPt = timeline.points[timeline.compactionPointIndices[0]]
+  assert.equal(compactPt?.turnNumber, 3)
+  assert.equal(compactPt?.compactionSource, 'usage-drop')
+  assert.ok((compactPt?.deltaTokens ?? 0) < -50_000, 'compaction delta must reflect sharp token drop')
+  assert.ok((compactPt?.preCompactionTokens ?? 0) > compactPt.activeTokens)
+
+  const systemChunk = timeline.snapshotAt(0).items.find(i => i.isMeasuredOverhead)
+  assert.ok(systemChunk?.overheadBreakdown, 'system overhead item should carry derivation breakdown')
+  assert.ok(systemChunk.overheadBreakdown.measuredInputTokens > 100_000)
+
+  // 2. Parallel tool calls (10 tools in 2 LLM calls = 220k total, followed by 1-call 115k turn) -> 0 false positives!
+  const parallelToolsSession = makeSession([
+    {
+      id: 'p-1',
+      state: 'completed',
+      usage: { inputTokens: 100_000, outputTokens: 400, totalTokens: 100_400, contextWindow: 258_400 },
+      items: [
+        { id: 'pu-1', kind: 'user-message', text: 'Start.' },
+        { id: 'pa-1', kind: 'assistant-message', text: 'Ready.' },
+      ],
+    },
+    {
+      id: 'p-2',
+      state: 'completed',
+      usage: { inputTokens: 220_000, outputTokens: 800, totalTokens: 220_800, contextWindow: 258_400 },
+      items: [
+        { id: 'pu-2', kind: 'user-message', text: 'Read 10 files in parallel.' },
+        ...Array.from({ length: 10 }, (_, i) => makeTool(`pt-${i}`, 'read_file', `src/f-${i}.ts`)),
+        { id: 'pa-2', kind: 'assistant-message', text: 'Read all 10.' },
+      ],
+    },
+    {
+      id: 'p-3',
+      state: 'completed',
+      usage: { inputTokens: 115_000, outputTokens: 500, totalTokens: 115_500, contextWindow: 258_400 },
+      items: [
+        { id: 'pu-3', kind: 'user-message', text: 'Summarize.' },
+        { id: 'pa-3', kind: 'assistant-message', text: 'Summary complete.' },
+      ],
+    },
+  ])
+
+  const parallelTimeline = buildTraceContextTimeline(parallelToolsSession, analyzeSessionTrace(parallelToolsSession))
+  assert.deepEqual(
+    parallelTimeline.compactionPointIndices,
+    [],
+    'must not falsely infer compaction after parallel tool call batching',
+  )
+})
+
 test('CSS and UI wiring contracts for Context tab and per-turn waterfall axis', async () => {
-  const [panelSrc, wfSrc, ctxCss, axisCss] = await Promise.all([
+  const [panelSrc, wfSrc, ctxCss, detailCss, axisCss] = await Promise.all([
     readFile(new URL('../src/trace-analytics-panel.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/trace-waterfall.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/trace-context-inspector.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/trace-context-detail.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/trace-waterfall-turn-axis.css', import.meta.url), 'utf8'),
   ])
 
@@ -412,8 +514,17 @@ test('CSS and UI wiring contracts for Context tab and per-turn waterfall axis', 
   assert.match(wfSrc, /useState<WaterfallAxisMode>\('turn'\)/u)
   assert.match(wfSrc, /data-wf-axis-mode='turn'/u)
   assert.match(wfSrc, /data-wf-axis-mode='session'/u)
+  assert.match(ctxCss, /\.cx-ctx-timeline-strip\s*\{[^}]*position:\s*sticky;\s*top:\s*0;/su)
+  assert.match(ctxCss, /\.cx-ctx-items-toolbar\s*\{[^}]*flex-wrap:\s*nowrap;/su)
+  assert.match(ctxCss, /\.cx-ctx-search-wrap\s*\{[^}]*flex:\s*1 1 140px;\s*min-width:\s*110px;\s*max-width:\s*220px;/su)
 
-  for (const [name, css] of [['trace-context-inspector.css', ctxCss], ['trace-waterfall-turn-axis.css', axisCss]]) {
+  for (
+    const [name, css] of [
+      ['trace-context-inspector.css', ctxCss],
+      ['trace-context-detail.css', detailCss],
+      ['trace-waterfall-turn-axis.css', axisCss],
+    ]
+  ) {
     assert.doesNotMatch(css, /!important/u, `${name} must not use !important`)
     assert.match(css, /:focus-visible/u, `${name} must style focus-visible`)
     assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/u, `${name} must support reduced motion`)

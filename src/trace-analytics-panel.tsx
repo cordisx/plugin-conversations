@@ -345,6 +345,19 @@ export function TraceAnalyticsPanel({
             onExportJson={onExportJson}
           />
         )
+        : analytics.turnCount > 0 && activeTab === 'context'
+        ? (
+          <TraceContextInspector
+            t={t}
+            session={session}
+            analytics={analytics}
+            narrow={narrow}
+            focusRequest={contextFocusRequest}
+            onInspectStepInTimeline={handleInspectStepInTimeline}
+            onLocateStepInChat={onLocateStepInChat}
+            onCopyText={text => onCopyText(text, 'message.copied')}
+          />
+        )
         : (
           <div ref={bodyRef} className='cx-trace-body'>
             <div className='cx-trace-body-inner'>
@@ -367,19 +380,6 @@ export function TraceAnalyticsPanel({
                     onInspectStepInTimeline={handleInspectStepInTimeline}
                     onInspectTurnInTimeline={handleInspectTurnInTimeline}
                     onInspectContextAtTurn={handleInspectContextAtTurn}
-                  />
-                )
-                : activeTab === 'context'
-                ? (
-                  <TraceContextInspector
-                    t={t}
-                    session={session}
-                    analytics={analytics}
-                    narrow={narrow}
-                    focusRequest={contextFocusRequest}
-                    onInspectStepInTimeline={handleInspectStepInTimeline}
-                    onLocateStepInChat={onLocateStepInChat}
-                    onCopyText={text => onCopyText(text, 'message.copied')}
                   />
                 )
                 : (

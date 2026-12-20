@@ -22,6 +22,13 @@ export type ContextChunkCategory =
 
 export type ContextSortMode = 'tokens-desc' | 'order-asc' | 'order-desc'
 
+export type ContextOverheadBreakdown = {
+  readonly measuredInputTokens: number
+  readonly visibleInputTokens: number
+  readonly derivedOverheadTokens: number
+  readonly callCountEstimate: number
+}
+
 export type ContextChunkItem = {
   readonly id: string
   readonly orderIndex: number
@@ -39,6 +46,7 @@ export type ContextChunkItem = {
   readonly preview: string
   readonly fullText: string
   readonly isMeasuredOverhead?: boolean
+  readonly overheadBreakdown?: ContextOverheadBreakdown
 }
 
 export type ContextCategorySummary = {
@@ -66,6 +74,9 @@ export type ContextTimelinePoint = {
   readonly activeItemCount: number
   readonly deltaTokens: number
   readonly isCompaction: boolean
+  readonly compactionSource?: 'explicit' | 'usage-drop'
+  readonly compactionIndex?: number
+  readonly preCompactionTokens?: number
   readonly isTurnEnd: boolean
   readonly isPeak: boolean
   readonly categoryTotals: Readonly<Record<ContextChunkCategory, number>>
@@ -180,40 +191,130 @@ type TimelineEventRecord = {
   readonly lastCompactionTurnNumber?: number
 }
 
-function inferSystemOverheadTokens(
+type SystemOverheadInfo = {
+  readonly tokens: number
+  readonly breakdown?: ContextOverheadBreakdown
+}
+
+function estimateTurnSingleCallInput(
+  turn: CordisXSessionProjection['turns'][number],
+  contextWindow: number | undefined,
+): { readonly singleCallInput: number; readonly rawInput: number; readonly callCountEstimate: number } | undefined {
+  const usage = readNormalizedUsage(turn)
+  if (!usage || usage.input === undefined || usage.input <= 0) return undefined
+  let toolCount = 0
+  for (const item of turn.items) {
+    if (item.kind === 'tool') toolCount += 1
+  }
+  const totalUsage = resolveUsageTotal(usage)
+  const isMultiCallCumulative =
+    (contextWindow !== undefined && (usage.input > contextWindow || totalUsage > contextWindow))
+    || (toolCount > 0 && contextWindow !== undefined && usage.input > contextWindow * 0.75)
+  const callCountEstimate = isMultiCallCumulative ? Math.max(1, toolCount + 1) : 1
+  const singleCallInput = Math.round(usage.input / callCountEstimate)
+  return { singleCallInput, rawInput: usage.input, callCountEstimate }
+}
+
+function inferSystemOverheadInfo(
   session: CordisXSessionProjection | undefined,
   contextWindow: number | undefined,
-): number {
-  if (!session || session.turns.length === 0) return 0
+): SystemOverheadInfo {
+  if (!session || session.turns.length === 0) return { tokens: 0 }
   const firstTurn = session.turns[0]!
-  const usage = readNormalizedUsage(firstTurn)
-  if (!usage) return 0
-  const measuredInput = usage.input
-  if (measuredInput === undefined || measuredInput <= 0) return 0
+  const estimate = estimateTurnSingleCallInput(firstTurn, contextWindow)
+  if (!estimate) return { tokens: 0 }
 
-  let firstTurnToolCount = 0
   let firstTurnVisibleInputTokens = 0
   for (const item of firstTurn.items) {
     if (item.kind === 'user-message') {
       const { body } = extractMessageCopyBody(item.text)
       firstTurnVisibleInputTokens += estimateTextTokens(body)
-    } else if (item.kind === 'tool') {
-      firstTurnToolCount += 1
     }
   }
 
-  const totalUsage = resolveUsageTotal(usage)
-  const isMultiCallCumulative = contextWindow !== undefined && totalUsage > contextWindow
-  const singleCallInput = isMultiCallCumulative
-    ? Math.round(measuredInput / Math.max(1, firstTurnToolCount + 1))
-    : (firstTurnToolCount > 0 && contextWindow !== undefined && measuredInput > contextWindow * 0.75)
-    ? Math.round(measuredInput / Math.max(1, firstTurnToolCount + 1))
-    : measuredInput
-
   const maxAllowedOverhead = contextWindow !== undefined ? Math.round(contextWindow * 0.5) : 120_000
-  const delta = singleCallInput - firstTurnVisibleInputTokens
-  if (delta < 200) return 0
-  return Math.min(maxAllowedOverhead, Math.round(delta))
+  const delta = estimate.singleCallInput - firstTurnVisibleInputTokens
+  if (delta < 200) return { tokens: 0 }
+  const derivedOverheadTokens = Math.min(maxAllowedOverhead, Math.round(delta))
+  return {
+    tokens: derivedOverheadTokens,
+    breakdown: {
+      measuredInputTokens: estimate.singleCallInput,
+      visibleInputTokens: firstTurnVisibleInputTokens,
+      derivedOverheadTokens,
+      callCountEstimate: estimate.callCountEstimate,
+    },
+  }
+}
+
+type TurnCompactionAnalysis = {
+  readonly inferredIndices: ReadonlySet<number>
+  readonly singleCallInputByTurn: ReadonlyMap<number, number>
+}
+
+/**
+ * Detect genuine context compactions from sharp per-call measured input drops when a backend
+ * (such as raw-transcript tail readers) omits explicit `contextCompaction` items.
+ */
+function analyzeTurnCompactions(
+  session: CordisXSessionProjection | undefined,
+  contextWindow: number | undefined,
+): TurnCompactionAnalysis {
+  const inferredIndices = new Set<number>()
+  const singleCallInputByTurn = new Map<number, number>()
+  if (!session || session.turns.length < 2) {
+    return { inferredIndices, singleCallInputByTurn }
+  }
+
+  const explicitByTurn = new Set<number>()
+  const rawInputByTurn = new Map<number, number>()
+  const measuredTurns: Array<{ readonly index: number; readonly singleCallInput: number }> = []
+
+  for (let i = 0; i < session.turns.length; i += 1) {
+    const turn = session.turns[i]!
+    const hasExplicit = turn.items.some(
+      item => resolveActivityProjection(item, turn.state, false).kind === 'compaction',
+    )
+    if (hasExplicit) explicitByTurn.add(i)
+    const est = estimateTurnSingleCallInput(turn, contextWindow)
+    if (est) {
+      singleCallInputByTurn.set(i, est.singleCallInput)
+      rawInputByTurn.set(i, est.rawInput)
+      measuredTurns.push({ index: i, singleCallInput: est.singleCallInput })
+    }
+  }
+
+  const minPrevInput = contextWindow !== undefined ? Math.max(50_000, Math.round(contextWindow * 0.35)) : 60_000
+  let prevSingleCallInput: number | undefined
+  let lastCompactionTurn = -2
+
+  for (let m = 0; m < measuredTurns.length; m += 1) {
+    const curr = measuredTurns[m]!
+    if (explicitByTurn.has(curr.index)) {
+      lastCompactionTurn = curr.index
+      prevSingleCallInput = curr.singleCallInput
+      continue
+    }
+
+    if (
+      prevSingleCallInput !== undefined && prevSingleCallInput >= minPrevInput && curr.index - lastCompactionTurn > 1
+    ) {
+      const rawInput = rawInputByTurn.get(curr.index) ?? curr.singleCallInput
+      const directDrop = rawInput < prevSingleCallInput * 0.6 && (prevSingleCallInput - rawInput) >= 30_000
+      const nextMeasured = measuredTurns[m + 1]?.singleCallInput
+      const multiCallDrop = curr.singleCallInput <= prevSingleCallInput * 0.55
+        && (prevSingleCallInput - curr.singleCallInput) >= 30_000
+        && (nextMeasured === undefined || nextMeasured <= prevSingleCallInput * 0.65)
+
+      if (directDrop || multiCallDrop) {
+        inferredIndices.add(curr.index)
+        lastCompactionTurn = curr.index
+      }
+    }
+    prevSingleCallInput = curr.singleCallInput
+  }
+
+  return { inferredIndices, singleCallInputByTurn }
 }
 
 function buildCategoryBreakdown(
@@ -264,7 +365,9 @@ export function buildTraceContextTimeline(
   const attachmentsLabel = labels?.attachments ?? 'Attachments'
 
   const contextWindow = analytics.tokens.contextWindow
-  const systemOverheadTokens = inferSystemOverheadTokens(session, contextWindow)
+  const overheadInfo = inferSystemOverheadInfo(session, contextWindow)
+  const systemOverheadTokens = overheadInfo.tokens
+  const compactionAnalysis = analyzeTurnCompactions(session, contextWindow)
   const tokenSource = analytics.tokens.source
 
   let activeChunks: StoredChunk[] = []
@@ -283,6 +386,7 @@ export function buildTraceContextTimeline(
       preview: systemDetail,
       fullText: `${systemLabel}\n${systemDetail}\n~${systemOverheadTokens} tokens`,
       isMeasuredOverhead: true,
+      ...(overheadInfo.breakdown ? { overheadBreakdown: overheadInfo.breakdown } : {}),
     })
     orderCounter += 1
   }
@@ -304,6 +408,9 @@ export function buildTraceContextTimeline(
     readonly timestampMs?: number
     readonly cumulativeTurnTokens?: number
     readonly isCompaction: boolean
+    readonly compactionSource?: 'explicit' | 'usage-drop'
+    readonly compactionIndex?: number
+    readonly preCompactionTokens?: number
     readonly isTurnEnd: boolean
   }) => {
     if (input.timestampMs !== undefined && firstTimestampMs === undefined) {
@@ -347,6 +454,9 @@ export function buildTraceContextTimeline(
       activeItemCount: activeChunks.length,
       deltaTokens,
       isCompaction: input.isCompaction,
+      ...(input.compactionSource ? { compactionSource: input.compactionSource } : {}),
+      ...(input.compactionIndex !== undefined ? { compactionIndex: input.compactionIndex } : {}),
+      ...(input.preCompactionTokens !== undefined ? { preCompactionTokens: input.preCompactionTokens } : {}),
       isTurnEnd: input.isTurnEnd,
       isPeak: false,
       categoryTotals: totals,
@@ -371,6 +481,105 @@ export function buildTraceContextTimeline(
       const lastActivityIndex = turn.items.findLastIndex(
         i => i.kind !== 'user-message' && i.kind !== 'assistant-message',
       )
+
+      const applyCompactionReset = (
+        evictId: string,
+        turnId: string,
+        turnNumber: number,
+        stepId: string | undefined,
+        summaryTokens: number,
+        byteSize: number,
+        previewText: string,
+        fullText: string,
+        itemTs: number | undefined,
+        source: 'explicit' | 'usage-drop',
+        isTurnEnd: boolean,
+      ) => {
+        const preCompactionTokens = activeChunks.reduce((sum, c) => sum + c.tokens, 0)
+        // Compaction evicts prior conversation history while retaining system prompt/tools.
+        activeChunks = activeChunks.filter(chunk => chunk.category === 'system')
+        // When a paginated tail started mid-session with inflated pre-window overhead, tighten
+        // retained system overhead to the measured post-compaction input when smaller.
+        const postSingleCall = compactionAnalysis.singleCallInputByTurn.get(tIndex)
+        if (postSingleCall !== undefined && postSingleCall > 0) {
+          const sysIdx = activeChunks.findIndex(c => c.isMeasuredOverhead)
+          if (sysIdx >= 0 && activeChunks[sysIdx]!.tokens > postSingleCall) {
+            const tightened = Math.max(0, postSingleCall - summaryTokens)
+            const prevSys = activeChunks[sysIdx]!
+            activeChunks[sysIdx] = {
+              ...prevSys,
+              tokens: tightened,
+              byteSize: Math.round(tightened * 3.8),
+              ...(prevSys.overheadBreakdown
+                ? {
+                  overheadBreakdown: {
+                    ...prevSys.overheadBreakdown,
+                    measuredInputTokens: postSingleCall,
+                    derivedOverheadTokens: tightened,
+                  },
+                }
+                : {}),
+            }
+          }
+        }
+        compactionCount += 1
+        lastCompactionTurnNumber = turnNumber
+        activeChunks.push({
+          id: `ctx:${turnId}:${evictId}`,
+          orderIndex: orderCounter,
+          ...(stepId ? { stepId } : {}),
+          turnId,
+          turnNumber,
+          category: 'compaction',
+          sourceLabel: `#${turnNumber} · ${compactionLabel}`,
+          ...(source === 'usage-drop'
+            ? { originDetail: `${preCompactionTokens} → ${postSingleCall ?? summaryTokens} tok` }
+            : {}),
+          tokens: summaryTokens,
+          byteSize,
+          ...(itemTs !== undefined ? { timestampMs: itemTs } : {}),
+          preview: previewText,
+          fullText,
+        })
+        orderCounter += 1
+
+        pushEvent({
+          id: `pt:${turnId}:${evictId}`,
+          turnId,
+          turnNumber,
+          ...(stepId ? { stepId } : {}),
+          label: `#${turnNumber} · ${compactionLabel}`,
+          category: 'compaction',
+          ...(itemTs !== undefined ? { timestampMs: itemTs } : {}),
+          ...(cumulativeTurnTokens !== undefined ? { cumulativeTurnTokens } : {}),
+          isCompaction: true,
+          compactionSource: source,
+          compactionIndex: compactionCount,
+          preCompactionTokens,
+          isTurnEnd,
+        })
+      }
+
+      if (compactionAnalysis.inferredIndices.has(tIndex)) {
+        const postSingleCall = compactionAnalysis.singleCallInputByTurn.get(tIndex)
+        const estSummary = postSingleCall !== undefined
+          ? Math.min(4_096, Math.max(512, Math.round(postSingleCall * 0.08)))
+          : 512
+        const note = `${compactionLabel} (#${turnNumber})`
+        applyCompactionReset(
+          'inferred-compaction',
+          turn.id,
+          turnNumber,
+          undefined,
+          estSummary,
+          Math.round(estSummary * 3.8),
+          note,
+          note,
+          turnStartMs,
+          'usage-drop',
+          turn.items.length === 0,
+        )
+      }
 
       for (let itemIndex = 0; itemIndex < turn.items.length; itemIndex += 1) {
         const item = turn.items[itemIndex]!
@@ -434,39 +643,20 @@ export function buildTraceContextTimeline(
         const preview = cleanSingleLinePreview(rawText, 110)
 
         if (projection.kind === 'compaction') {
-          // Compaction evicts prior conversation history while retaining system prompt/tools.
-          activeChunks = activeChunks.filter(chunk => chunk.category === 'system')
-          compactionCount += 1
-          lastCompactionTurnNumber = turnNumber
           const summaryTokens = tokens > 0 ? tokens : 512
-          activeChunks.push({
-            id: `ctx:${turn.id}:${item.id}`,
-            orderIndex: orderCounter,
-            stepId: item.id,
-            turnId: turn.id,
+          applyCompactionReset(
+            item.id,
+            turn.id,
             turnNumber,
-            category: 'compaction',
-            sourceLabel: `#${turnNumber} · ${compactionLabel}`,
-            tokens: summaryTokens,
+            item.id,
+            summaryTokens,
             byteSize,
-            ...(itemTs !== undefined ? { timestampMs: itemTs } : {}),
-            preview: preview || compactionLabel,
-            fullText: rawText || compactionLabel,
-          })
-          orderCounter += 1
-
-          pushEvent({
-            id: `pt:${turn.id}:${item.id}`,
-            turnId: turn.id,
-            turnNumber,
-            stepId: item.id,
-            label: `#${turnNumber} · ${compactionLabel}`,
-            category: 'compaction',
-            ...(itemTs !== undefined ? { timestampMs: itemTs } : {}),
-            ...(cumulativeTurnTokens !== undefined ? { cumulativeTurnTokens } : {}),
-            isCompaction: true,
-            isTurnEnd: isLastItem,
-          })
+            preview || compactionLabel,
+            rawText || compactionLabel,
+            itemTs,
+            'explicit',
+            isLastItem,
+          )
           continue
         }
 
@@ -539,7 +729,9 @@ export function buildTraceContextTimeline(
   } else {
     // Graceful fallback when only `SessionTraceAnalytics` is provided without raw session items.
     for (const turn of analytics.turns) {
+      let preCompactTok: number | undefined
       if (turn.compactionCount > 0) {
+        preCompactTok = activeChunks.reduce((sum, c) => sum + c.tokens, 0)
         activeChunks = activeChunks.filter(c => c.category === 'system')
         compactionCount += turn.compactionCount
         lastCompactionTurnNumber = turn.turnNumber
@@ -604,6 +796,10 @@ export function buildTraceContextTimeline(
         category: turn.compactionCount > 0 ? 'compaction' : 'assistant',
         cumulativeTurnTokens: turn.turnTokens,
         isCompaction: turn.compactionCount > 0,
+        ...(turn.compactionCount > 0
+          ? { compactionSource: 'explicit' as const, compactionIndex: compactionCount }
+          : {}),
+        ...(preCompactTok !== undefined ? { preCompactionTokens: preCompactTok } : {}),
         isTurnEnd: true,
       })
     }

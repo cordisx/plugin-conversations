@@ -1,14 +1,14 @@
 import type { CordisXSessionProjection } from 'cordisx/contracts'
 import { type DOMAttributes, useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import type { Copy } from './locales.js'
-import { CopyIcon } from './message-action-icons.js'
 import { formatCompactNumber, type SessionTraceAnalytics } from './trace-analytics.js'
+import { TraceContextDetail } from './trace-context-detail.js'
 import {
   buildTraceContextTimeline,
   CONTEXT_CATEGORIES,
   type ContextChunkCategory,
-  type ContextChunkItem,
   type ContextSortMode,
+  type ContextTimelinePoint,
   filterAndSortContextItems,
   findContextPointForTurn,
 } from './trace-context-model.js'
@@ -17,6 +17,7 @@ import { formatByteSize } from './trace-waterfall-model.js'
 import './trace-context-inspector.css'
 
 type DivPointerEvent = Parameters<NonNullable<DOMAttributes<HTMLDivElement>['onPointerDown']>>[0]
+type DivKeyboardEvent = Parameters<NonNullable<DOMAttributes<HTMLDivElement>['onKeyDown']>>[0]
 
 export type TraceContextFocusRequest = {
   readonly seq: number
@@ -49,6 +50,9 @@ const SORT_OPTIONS: readonly { readonly id: ContextSortMode; readonly labelKey: 
   { id: 'order-desc', labelKey: 'trace.context.sort.recent' },
 ]
 
+const TOOLTIP_WIDTH_PX = 268
+const TOOLTIP_MARGIN_PX = 12
+
 function utilTone(ratio: number | undefined): 'ok' | 'warn' | 'danger' {
   if (ratio === undefined) return 'ok'
   if (ratio >= 0.85) return 'danger'
@@ -62,6 +66,29 @@ function formatDeltaTokens(delta: number): string {
   return `${sign}${formatCompactNumber(Math.abs(delta))}`
 }
 
+type HoverTooltipState = {
+  readonly pointIndex: number
+  readonly pct: number
+  readonly left: number
+  readonly top: number
+}
+
+function computeTooltipCoords(clientX: number, rect: DOMRect): { readonly left: number; readonly top: number } {
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 800
+  const left = Math.min(
+    Math.max(TOOLTIP_MARGIN_PX, clientX - TOOLTIP_WIDTH_PX / 2),
+    Math.max(TOOLTIP_MARGIN_PX, vw - TOOLTIP_WIDTH_PX - TOOLTIP_MARGIN_PX),
+  )
+  const preferBelow = rect.bottom + 8
+  const top = preferBelow + 128 <= vh ? preferBelow : Math.max(TOOLTIP_MARGIN_PX, rect.top - 126)
+  return { left, top }
+}
+
+/**
+ * Sticky, compact Context Inspector with direct-scrub occupancy timeline, prominent compaction
+ * markers, single-row filter/search/sort toolbar, and a split right-side detail panel.
+ */
 export function TraceContextInspector({
   t,
   session,
@@ -96,8 +123,9 @@ export function TraceContextInspector({
   const [categoryFilter, setCategoryFilter] = useState<'all' | ContextChunkCategory>('all')
   const [sortBy, setSortBy] = useState<ContextSortMode>('tokens-desc')
   const [query, setQuery] = useState('')
-  const [expandedId, setExpandedId] = useState<string | undefined>(undefined)
+  const [selectedItemId, setSelectedItemId] = useState<string | undefined>(undefined)
   const [isScrubbing, setIsScrubbing] = useState(false)
+  const [hoverTip, setHoverTip] = useState<HoverTooltipState | null>(null)
 
   const chartRef = useRef<HTMLDivElement>(null)
   const dragPointerIdRef = useRef<number | null>(null)
@@ -132,6 +160,20 @@ export function TraceContextInspector({
     [snapshot.items, categoryFilter, query, sortBy],
   )
 
+  const selectedItem = useMemo(
+    () => (selectedItemId ? snapshot.items.find(item => item.id === selectedItemId) : undefined),
+    [selectedItemId, snapshot.items],
+  )
+
+  useEffect(() => {
+    if (!selectedItemId) return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSelectedItemId(undefined)
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [selectedItemId])
+
   const maxItemTokens = useMemo(
     () => Math.max(1, ...visibleItems.map(item => item.tokens)),
     [visibleItems],
@@ -139,7 +181,6 @@ export function TraceContextInspector({
 
   const scrubberPct = maxIndex > 0 ? (clampedIndex / maxIndex) * 100 : 100
 
-  // Compute readable vertical scale for the mini occupancy chart.
   const chartScaleMax = useMemo(() => {
     const peak = Math.max(1, timeline.peakActiveTokens)
     const win = timeline.contextWindow
@@ -156,17 +197,15 @@ export function TraceContextInspector({
     ? Math.min(100, Math.round((timeline.contextWindow / chartScaleMax) * 100))
     : undefined
 
-  // Downsample visual chart bars smoothly when a session has > 96 events.
   const chartBars = useMemo(() => {
     if (pointCount === 0) return []
-    const maxBars = narrow ? 56 : 96
+    const maxBars = narrow ? 56 : 104
     if (pointCount <= maxBars) {
       return timeline.points.map(pt => ({
         key: pt.id,
         startIdx: pt.index,
         endIdx: pt.index,
-        activeTokens: pt.activeTokens,
-        heightPct: Math.max(6, Math.min(100, Math.round((pt.activeTokens / chartScaleMax) * 100))),
+        heightPct: Math.max(5, Math.min(100, Math.round((pt.activeTokens / chartScaleMax) * 100))),
         isCompaction: pt.isCompaction,
         isPeak: pt.isPeak,
         isSelected: pt.index === clampedIndex,
@@ -178,7 +217,6 @@ export function TraceContextInspector({
       readonly key: string
       readonly startIdx: number
       readonly endIdx: number
-      readonly activeTokens: number
       readonly heightPct: number
       readonly isCompaction: boolean
       readonly isPeak: boolean
@@ -201,8 +239,7 @@ export function TraceContextInspector({
         key: `bar:${startIdx}:${endIdx}`,
         startIdx,
         endIdx,
-        activeTokens: peakTok,
-        heightPct: Math.max(6, Math.min(100, Math.round((peakTok / chartScaleMax) * 100))),
+        heightPct: Math.max(5, Math.min(100, Math.round((peakTok / chartScaleMax) * 100))),
         isCompaction,
         isPeak,
         isSelected: clampedIndex >= startIdx && clampedIndex <= endIdx,
@@ -212,46 +249,57 @@ export function TraceContextInspector({
     return bars
   }, [pointCount, narrow, timeline.points, chartScaleMax, clampedIndex])
 
-  // Sparse axis labels under the scrubber (`#1`, ..., `#N`).
-  const axisTicks = useMemo(() => {
-    if (pointCount === 0) return []
-    const slots = pointCount === 1 ? 1 : (narrow ? 3 : 5)
-    const result: Array<{ readonly key: string; readonly pct: number; readonly label: string }> = []
-    for (let i = 0; i < slots; i += 1) {
-      const ratio = slots <= 1 ? 0 : i / (slots - 1)
-      const idx = Math.round(ratio * maxIndex)
-      const pt = timeline.points[idx]
-      if (!pt) continue
-      const label = pt.timeLabel ? `#${pt.turnNumber} · ${pt.timeLabel}` : `#${pt.turnNumber}`
-      result.push({
-        key: `tick:${i}:${idx}`,
-        pct: ratio * 100,
-        label,
-      })
-    }
-    return result
-  }, [pointCount, maxIndex, narrow, timeline.points])
+  const compactionMarkers = useMemo(
+    () =>
+      timeline.compactionPointIndices.map((pointIdx, order) => {
+        const pt = timeline.points[pointIdx]
+        const pct = maxIndex > 0 ? (pointIdx / maxIndex) * 100 : 50
+        return {
+          key: `cmp:${pointIdx}`,
+          pointIdx,
+          order: order + 1,
+          pct,
+          turnNumber: pt?.turnNumber ?? 0,
+        }
+      }),
+    [timeline.compactionPointIndices, timeline.points, maxIndex],
+  )
 
-  const updateFromClientX = useCallback((clientX: number) => {
+  const resolveHoverAtClientX = useCallback((clientX: number) => {
     const el = chartRef.current
-    if (!el || maxIndex <= 0) return
+    if (!el || pointCount === 0) return null
     const rect = el.getBoundingClientRect()
-    if (rect.width <= 0) return
-    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width))
-    setSelectedIndex(Math.round(ratio * maxIndex))
-  }, [maxIndex])
+    if (rect.width <= 0) return null
+    const ratio = maxIndex > 0 ? Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)) : 0
+    const pointIndex = Math.round(ratio * maxIndex)
+    const { left, top } = computeTooltipCoords(clientX, rect)
+    return {
+      pointIndex,
+      pct: maxIndex > 0 ? (pointIndex / maxIndex) * 100 : 100,
+      left,
+      top,
+    }
+  }, [maxIndex, pointCount])
 
   const handleTrackPointerDown = (event: DivPointerEvent) => {
     if (event.button !== 0 || pointCount === 0) return
     dragPointerIdRef.current = event.pointerId
     setIsScrubbing(true)
     chartRef.current?.setPointerCapture?.(event.pointerId)
-    updateFromClientX(event.clientX)
+    const info = resolveHoverAtClientX(event.clientX)
+    if (info) {
+      setSelectedIndex(info.pointIndex)
+      setHoverTip(info)
+    }
   }
 
   const handleTrackPointerMove = (event: DivPointerEvent) => {
-    if (dragPointerIdRef.current !== event.pointerId) return
-    updateFromClientX(event.clientX)
+    const info = resolveHoverAtClientX(event.clientX)
+    if (!info) return
+    setHoverTip(info)
+    if (dragPointerIdRef.current === event.pointerId) {
+      setSelectedIndex(info.pointIndex)
+    }
   }
 
   const handleTrackPointerUp = (event: DivPointerEvent) => {
@@ -263,6 +311,30 @@ export function TraceContextInspector({
     }
   }
 
+  const handleTrackKeyDown = (event: DivKeyboardEvent) => {
+    const step = event.shiftKey ? 10 : 1
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+      event.preventDefault()
+      setSelectedIndex(i => Math.max(0, i - step))
+    } else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      setSelectedIndex(i => Math.min(maxIndex, i + step))
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      setSelectedIndex(0)
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      setSelectedIndex(maxIndex)
+    }
+  }
+
+  const jumpToNextCompaction = () => {
+    const indices = timeline.compactionPointIndices
+    if (indices.length === 0) return
+    const next = indices.find(idx => idx > clampedIndex) ?? indices[0]!
+    setSelectedIndex(next)
+  }
+
   if (pointCount === 0) {
     return <p className='cx-trace-empty'>{t('trace.context.empty.session')}</p>
   }
@@ -272,64 +344,40 @@ export function TraceContextInspector({
   const tone = utilTone(snapshot.utilizationRatio)
   const isAtPeak = clampedIndex === timeline.peakPointIndex
   const isAtLatest = clampedIndex === maxIndex
-
-  const renderItemActions = (item: ContextChunkItem) => (
-    <div className='cx-ctx-payload-actions'>
-      {onCopyText && (
-        <button
-          type='button'
-          className='cx-ctx-action-btn'
-          onClick={event => {
-            event.stopPropagation()
-            onCopyText(item.fullText)
-          }}
-        >
-          <CopyIcon className='cx-ctx-btn-icon' />
-          <span>{t('message.copy')}</span>
-        </button>
-      )}
-      {item.turnId && item.stepId && onInspectStepInTimeline && (
-        <button
-          type='button'
-          className='cx-ctx-action-btn'
-          onClick={event => {
-            event.stopPropagation()
-            onInspectStepInTimeline(item.turnId!, item.stepId!)
-          }}
-        >
-          <span>{t('trace.context.inspect.timeline')}</span>
-        </button>
-      )}
-      {item.turnId && item.stepId && onLocateStepInChat && (
-        <button
-          type='button'
-          className='cx-ctx-action-btn'
-          onClick={event => {
-            event.stopPropagation()
-            onLocateStepInChat(item.turnId!, item.stepId!)
-          }}
-        >
-          <span>{t('trace.context.inspect.chat')}</span>
-        </button>
-      )}
-    </div>
-  )
+  const tooltipPoint: ContextTimelinePoint | undefined = hoverTip ? timeline.points[hoverTip.pointIndex] : undefined
+  const firstPoint = timeline.points[0]
+  const lastPoint = timeline.points[maxIndex]
 
   return (
     <div
-      className='cx-ctx-root'
+      className='cx-ctx-shell'
       data-ctx-inspector='true'
       data-narrow={narrow ? 'true' : undefined}
+      data-inspector-open={selectedItem ? 'true' : undefined}
       data-scrubbing={isScrubbing ? 'true' : undefined}
     >
-      {/* 1. Top Draggable Context Timeline Scrubber */}
-      <section className='cx-ctx-card cx-ctx-scrubber-card' data-ctx-scrubber='true'>
-        <div className='cx-ctx-card-head'>
-          <div className='cx-ctx-title-group'>
-            <h4 className='cx-ctx-card-title'>{t('trace.context.title')}</h4>
-            <span className='cx-ctx-card-hint'>{t('trace.context.hint')}</span>
+      {/* 1. Sticky Compact Top Timeline Strip (direct scrub + hover tooltip, zero <input type="range">) */}
+      <header className='cx-ctx-timeline-strip' data-ctx-sticky-timeline='true'>
+        <div className='cx-ctx-strip-controls'>
+          <div className='cx-ctx-strip-left'>
+            <h4 className='cx-ctx-strip-title'>{t('trace.tab.context')}</h4>
+            <span className='cx-ctx-turn-chip'>#{activePoint.turnNumber}</span>
+            <span className='cx-ctx-strip-readout' data-ctx-active-tokens={snapshot.activeTokens}>
+              ~{formatCompactNumber(snapshot.activeTokens)}
+              {snapshot.contextWindow ? ` / ${formatCompactNumber(snapshot.contextWindow)}` : ''}
+            </span>
+            {utilPctText && (
+              <span className='cx-ctx-util-badge' data-tone={tone}>
+                {utilPctText}
+              </span>
+            )}
+            {activePoint.timeLabel && <span className='cx-ctx-strip-meta'>{activePoint.timeLabel}</span>}
+            <span className='cx-ctx-strip-meta'>
+              {clampedIndex + 1}/{pointCount}
+            </span>
           </div>
-          <div className='cx-ctx-nav-actions'>
+
+          <div className='cx-ctx-strip-actions'>
             <button
               type='button'
               className='cx-ctx-nav-btn'
@@ -350,6 +398,20 @@ export function TraceContextInspector({
             >
               ›
             </button>
+            {compactionMarkers.length > 0 && (
+              <button
+                type='button'
+                className='cx-ctx-jump-btn cx-ctx-jump-compaction'
+                data-ctx-jump-compaction='true'
+                data-active={activePoint.isCompaction ? 'true' : undefined}
+                onClick={jumpToNextCompaction}
+              >
+                <span className='cx-ctx-compact-diamond' aria-hidden='true' />
+                <span>
+                  {t('trace.context.jump.compaction')} ({compactionMarkers.length})
+                </span>
+              </button>
+            )}
             <button
               type='button'
               className='cx-ctx-jump-btn'
@@ -362,6 +424,7 @@ export function TraceContextInspector({
             <button
               type='button'
               className='cx-ctx-jump-btn'
+              data-ctx-jump-latest='true'
               data-active={isAtLatest ? 'true' : undefined}
               onClick={() => setSelectedIndex(maxIndex)}
             >
@@ -370,35 +433,34 @@ export function TraceContextInspector({
           </div>
         </div>
 
-        {/* Active scrubbed point readout */}
-        <div className='cx-ctx-point-readout' data-ctx-readout='true'>
-          <span className='cx-ctx-turn-chip'>#{activePoint.turnNumber}</span>
-          <span className='cx-ctx-point-label'>{activePoint.label}</span>
-          {activePoint.timeLabel && <span className='cx-ctx-point-time'>{activePoint.timeLabel}</span>}
-          <span
-            className='cx-ctx-delta-badge'
-            data-delta={activePoint.isCompaction ? 'compaction' : activePoint.deltaTokens < 0 ? 'down' : 'up'}
-          >
-            {activePoint.isCompaction
-              ? `${t('trace.context.compaction.marker')} ${formatDeltaTokens(activePoint.deltaTokens)}`
-              : `${formatDeltaTokens(activePoint.deltaTokens)} tok`}
-          </span>
-          {activePoint.isPeak && <span className='cx-ctx-peak-pill'>{t('trace.context.peak.badge')}</span>}
-          <span className='cx-ctx-point-pos'>
-            {clampedIndex + 1} / {pointCount}
-          </span>
-        </div>
-
-        {/* Mini occupancy area/bar chart with interactive drag scrubber */}
         <div
           ref={chartRef}
           className='cx-ctx-chart-track'
           data-ctx-chart='true'
+          data-ctx-scrubber='true'
+          role='slider'
+          tabIndex={0}
+          aria-label={t('trace.context.scrubber.label')}
+          aria-valuemin={0}
+          aria-valuemax={maxIndex}
+          aria-valuenow={clampedIndex}
+          aria-valuetext={`${activePoint.label} · ${formatCompactNumber(snapshot.activeTokens)} tokens`}
           onPointerDown={handleTrackPointerDown}
           onPointerMove={handleTrackPointerMove}
           onPointerUp={handleTrackPointerUp}
           onPointerCancel={handleTrackPointerUp}
+          onPointerLeave={() => {
+            if (!dragPointerIdRef.current) setHoverTip(null)
+          }}
+          onKeyDown={handleTrackKeyDown}
         >
+          <span className='cx-ctx-chart-grid' aria-hidden='true'>
+            <span className='cx-ctx-chart-midline' />
+            <span className='cx-ctx-chart-gridline' style={{ left: '25%' }} />
+            <span className='cx-ctx-chart-gridline' style={{ left: '50%' }} />
+            <span className='cx-ctx-chart-gridline' style={{ left: '75%' }} />
+          </span>
+
           {windowLineBottomPct !== undefined && (
             <span
               className='cx-ctx-window-line'
@@ -410,6 +472,7 @@ export function TraceContextInspector({
               </span>
             </span>
           )}
+
           <div className='cx-ctx-chart-bars' aria-hidden='true'>
             {chartBars.map(bar => (
               <span
@@ -420,11 +483,39 @@ export function TraceContextInspector({
                 data-peak={bar.isPeak ? 'true' : undefined}
                 data-compaction={bar.isCompaction ? 'true' : undefined}
               >
-                {bar.isCompaction && <span className='cx-ctx-compaction-dot' />}
                 <span className='cx-ctx-chart-bar' style={{ height: `${bar.heightPct}%` }} />
               </span>
             ))}
           </div>
+
+          {compactionMarkers.map(marker => (
+            <button
+              key={marker.key}
+              type='button'
+              className='cx-ctx-compaction-marker'
+              data-ctx-compaction-marker='true'
+              data-active={clampedIndex === marker.pointIdx ? 'true' : undefined}
+              style={{ left: `${marker.pct}%` }}
+              title={`#${marker.turnNumber} · ${t('trace.context.compaction.marker')}`}
+              aria-label={`#${marker.turnNumber} · ${t('trace.context.compaction.marker')}`}
+              onPointerDown={event => event.stopPropagation()}
+              onClick={event => {
+                event.stopPropagation()
+                setSelectedIndex(marker.pointIdx)
+              }}
+            >
+              <span className='cx-ctx-compaction-tag'>{t('trace.compaction.badge')}</span>
+            </button>
+          ))}
+
+          {hoverTip && !isScrubbing && (
+            <span
+              className='cx-ctx-hover-crosshair'
+              style={{ left: `${hoverTip.pct}%` }}
+              aria-hidden='true'
+            />
+          )}
+
           <span
             className='cx-ctx-playhead'
             style={{ left: `${scrubberPct}%` }}
@@ -432,268 +523,270 @@ export function TraceContextInspector({
           >
             <span className='cx-ctx-playhead-knob' />
           </span>
+
+          {firstPoint && lastPoint && pointCount > 1 && (
+            <span className='cx-ctx-edge-labels' aria-hidden='true'>
+              <span>#{firstPoint.turnNumber}</span>
+              <span>#{lastPoint.turnNumber}</span>
+            </span>
+          )}
         </div>
+      </header>
 
-        {/* Native accessible range slider synchronized with chart scrubber */}
-        <div className='cx-ctx-slider-row'>
-          <input
-            type='range'
-            className='cx-ctx-range-input'
-            data-ctx-slider='true'
-            min={0}
-            max={maxIndex}
-            step={1}
-            value={clampedIndex}
-            aria-label={t('trace.context.scrubber.label')}
-            aria-valuetext={`${activePoint.label} · ${formatCompactNumber(snapshot.activeTokens)} tokens`}
-            onChange={event => setSelectedIndex(Number(event.currentTarget.value))}
-          />
-          <div className='cx-ctx-axis-ticks' aria-hidden='true'>
-            {axisTicks.map(tick => (
-              <span key={tick.key} className='cx-ctx-axis-tick'>
-                {tick.label}
-              </span>
-            ))}
+      {/* Floating hover / scrub tooltip (anchored dynamically on pointer hover or drag) */}
+      {hoverTip && tooltipPoint && (
+        <div
+          className='cx-ctx-hover-tooltip'
+          data-ctx-tooltip='true'
+          role='tooltip'
+          style={{ left: `${hoverTip.left}px`, top: `${hoverTip.top}px` }}
+        >
+          <div className='cx-ctx-tooltip-head'>
+            <span className='cx-ctx-turn-chip'>#{tooltipPoint.turnNumber}</span>
+            <span className='cx-ctx-tooltip-title'>{tooltipPoint.label}</span>
+            {tooltipPoint.timeLabel && <span className='cx-ctx-tooltip-time'>{tooltipPoint.timeLabel}</span>}
           </div>
-        </div>
-      </section>
-
-      {/* 2. Loaded Context Composition Summary */}
-      <section className='cx-ctx-card cx-ctx-summary-card' data-ctx-summary='true'>
-        <div className='cx-ctx-summary-top'>
-          <div className='cx-ctx-summary-metric'>
-            <span className='cx-ctx-summary-label'>{t('trace.context.active.tokens')}</span>
-            <div className='cx-ctx-summary-value-row'>
-              <strong className='cx-ctx-summary-value' data-ctx-active-tokens={snapshot.activeTokens}>
-                ~{formatCompactNumber(snapshot.activeTokens)}
-              </strong>
-              {snapshot.contextWindow && (
-                <span className='cx-ctx-summary-limit'>/ {formatCompactNumber(snapshot.contextWindow)}</span>
-              )}
-              {utilPctText && (
-                <span className='cx-ctx-util-badge' data-tone={tone}>
-                  {utilPctText}
-                </span>
-              )}
-              <span className='cx-ctx-summary-count'>
-                {snapshot.items.length} {t('trace.context.loaded.items')}
-              </span>
-            </div>
-          </div>
-
-          <div className='cx-ctx-summary-badges'>
-            {snapshot.lastCompactionTurnNumber !== undefined && (
-              <span className='cx-ctx-info-badge' data-tone='warn'>
-                #{snapshot.lastCompactionTurnNumber} · {t('trace.context.compaction.reset')}
-              </span>
+          <div className='cx-ctx-tooltip-metrics'>
+            <strong>
+              ~{formatCompactNumber(tooltipPoint.activeTokens)}
+              {tooltipPoint.contextWindow ? ` / ${formatCompactNumber(tooltipPoint.contextWindow)}` : ''}
+            </strong>
+            {tooltipPoint.utilizationRatio !== undefined && (
+              <span>({formatPercentRatio(tooltipPoint.utilizationRatio)})</span>
             )}
-            {activePoint.cumulativeTurnTokens !== undefined && (
-              <span className='cx-ctx-info-badge' data-tone='subtle'>
-                {t('trace.context.cumulative.note')} {formatCompactNumber(activePoint.cumulativeTurnTokens)}
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Context window occupancy progress bar (when model limit is known) */}
-        {snapshot.utilizationRatio !== undefined && (
-          <div className='cx-ctx-progress-track' aria-hidden='true'>
             <span
-              className='cx-ctx-progress-fill'
-              data-tone={tone}
-              style={{ width: `${Math.max(2, Math.round(snapshot.utilizationRatio * 100))}%` }}
-            />
-          </div>
-        )}
-
-        {/* Category stacked breakdown bar + clickable legend */}
-        {snapshot.categoryBreakdown.length > 0 && (
-          <>
-            <div className='cx-ctx-stack-bar' aria-hidden='true'>
-              {snapshot.categoryBreakdown.map(seg => (
-                <span
-                  key={seg.category}
-                  className='cx-ctx-stack-seg'
-                  data-category={seg.category}
-                  style={{ flexGrow: Math.max(0.5, seg.sharePct) }}
-                />
-              ))}
-            </div>
-            <div className='cx-ctx-legend' role='group' aria-label={t('trace.context.col.source')}>
-              {snapshot.categoryBreakdown.map(seg => {
-                const active = categoryFilter === seg.category
-                return (
-                  <button
-                    key={seg.category}
-                    type='button'
-                    className='cx-ctx-legend-pill'
-                    data-category={seg.category}
-                    data-active={active ? 'true' : undefined}
-                    aria-pressed={active}
-                    onClick={() => setCategoryFilter(curr => (curr === seg.category ? 'all' : seg.category))}
-                  >
-                    <span className='cx-ctx-dot' data-category={seg.category} aria-hidden='true' />
-                    <span>{t(CATEGORY_LABEL_KEY[seg.category])}</span>
-                    <span className='cx-ctx-legend-val'>
-                      {formatCompactNumber(seg.tokens)} ({formatOneDecimal(seg.sharePct)}%)
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-          </>
-        )}
-      </section>
-
-      {/* 3. Loaded Context Items Table / List */}
-      <section className='cx-ctx-card cx-ctx-items-card' data-ctx-items='true'>
-        <div className='cx-ctx-items-toolbar'>
-          <div className='cx-ctx-cat-pills' role='group' aria-label={t('trace.context.col.source')}>
-            <button
-              type='button'
-              className='cx-ctx-pill'
-              data-active={categoryFilter === 'all' ? 'true' : undefined}
-              aria-pressed={categoryFilter === 'all'}
-              onClick={() => setCategoryFilter('all')}
+              className='cx-ctx-delta-badge'
+              data-delta={tooltipPoint.isCompaction ? 'compaction' : tooltipPoint.deltaTokens < 0 ? 'down' : 'up'}
             >
-              {t('trace.context.cat.all')}
-            </button>
-            {CONTEXT_CATEGORIES.filter(cat => snapshot.categoryBreakdown.some(b => b.category === cat)).map(cat => {
-              const active = categoryFilter === cat
-              return (
-                <button
-                  key={cat}
-                  type='button'
-                  className='cx-ctx-pill'
-                  data-category={cat}
-                  data-active={active ? 'true' : undefined}
-                  aria-pressed={active}
-                  onClick={() => setCategoryFilter(curr => (curr === cat ? 'all' : cat))}
-                >
-                  <span className='cx-ctx-dot' data-category={cat} aria-hidden='true' />
-                  <span>{t(CATEGORY_LABEL_KEY[cat])}</span>
-                </button>
-              )
-            })}
+              {tooltipPoint.isCompaction
+                ? `${t('trace.context.compaction.drop')} ${formatDeltaTokens(tooltipPoint.deltaTokens)}`
+                : `${formatDeltaTokens(tooltipPoint.deltaTokens)} tok`}
+            </span>
           </div>
-
-          <div className='cx-ctx-toolbar-right'>
-            <div className='cx-ctx-search-wrap'>
-              <input
-                type='search'
-                className='cx-ctx-search-input'
-                value={query}
-                placeholder={t('trace.context.search.placeholder')}
-                aria-label={t('trace.context.search.placeholder')}
-                onChange={event => setQuery(event.currentTarget.value)}
-              />
-              {query && (
-                <button
-                  type='button'
-                  className='cx-ctx-search-clear'
-                  aria-label={t('trace.filter.clear')}
-                  onClick={() => setQuery('')}
-                >
-                  ×
-                </button>
-              )}
-            </div>
-            <div className='cx-ctx-sort-pills' role='tablist' aria-label={t('trace.context.col.tokens')}>
-              {SORT_OPTIONS.map(opt => {
-                const active = sortBy === opt.id
-                return (
-                  <button
-                    key={opt.id}
-                    type='button'
-                    role='tab'
-                    className='cx-ctx-pill'
-                    aria-selected={active}
-                    data-active={active ? 'true' : undefined}
-                    onClick={() => setSortBy(opt.id)}
-                  >
-                    {t(opt.labelKey)}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        </div>
-
-        {visibleItems.length === 0
-          ? <p className='cx-ctx-empty'>{t('trace.context.empty')}</p>
-          : (
-            <div className='cx-ctx-item-list' role='list'>
-              {visibleItems.map(item => {
-                const isExpanded = expandedId === item.id
-                const relWidthPct = Math.max(3, Math.round((item.tokens / maxItemTokens) * 100))
-                return (
-                  <div
-                    key={item.id}
-                    role='listitem'
-                    className='cx-ctx-item-row'
-                    data-ctx-item-id={item.id}
-                    data-category={item.category}
-                    data-expanded={isExpanded ? 'true' : undefined}
-                  >
-                    <button
-                      type='button'
-                      className='cx-ctx-item-trigger'
-                      aria-expanded={isExpanded}
-                      title={isExpanded ? t('trace.context.collapse') : t('trace.context.expand')}
-                      onClick={() => setExpandedId(curr => (curr === item.id ? undefined : item.id))}
-                    >
-                      <div className='cx-ctx-item-top'>
-                        <span className='cx-ctx-dot' data-category={item.category} aria-hidden='true' />
-                        <span className='cx-ctx-cat-badge' data-category={item.category}>
-                          {t(CATEGORY_LABEL_KEY[item.category])}
-                        </span>
-                        <span className='cx-ctx-item-source'>{item.sourceLabel}</span>
-                        {item.originDetail && <span className='cx-ctx-item-origin'>{item.originDetail}</span>}
-                        <span className='cx-ctx-item-metrics'>
-                          <span className='cx-ctx-item-bytes'>{formatByteSize(item.byteSize)}</span>
-                          <span className='cx-ctx-item-tokens'>
-                            {item.isMeasuredOverhead ? '' : '~'}
-                            {formatCompactNumber(item.tokens)} tok
-                          </span>
-                          <span className='cx-ctx-item-share'>{formatOneDecimal(item.sharePct)}%</span>
-                        </span>
-                      </div>
-
-                      {item.preview && <span className='cx-ctx-item-preview'>{item.preview}</span>}
-
-                      <div className='cx-ctx-share-track' aria-hidden='true'>
-                        <span
-                          className='cx-ctx-share-fill'
-                          data-category={item.category}
-                          style={{ width: `${relWidthPct}%` }}
-                        />
-                      </div>
-                    </button>
-
-                    {isExpanded && (
-                      <div className='cx-ctx-item-payload'>
-                        <div className='cx-ctx-payload-head'>
-                          <span className='cx-ctx-payload-meta'>
-                            {item.sourceLabel}
-                            {item.originDetail ? ` · ${item.originDetail}` : ''}
-                            {' · '}
-                            {formatByteSize(item.byteSize)}
-                          </span>
-                          {renderItemActions(item)}
-                        </div>
-                        <pre className='cx-ctx-payload-pre'>
-                          {item.fullText.length > 16_000
-                            ? `${item.fullText.slice(0, 16_000)}\n… (${formatCompactNumber(item.fullText.length)} chars)`
-                            : item.fullText}
-                        </pre>
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
+          {tooltipPoint.isCompaction && tooltipPoint.preCompactionTokens !== undefined && (
+            <div className='cx-ctx-tooltip-compaction'>
+              {formatCompactNumber(tooltipPoint.preCompactionTokens)} → {formatCompactNumber(tooltipPoint.activeTokens)}
+              {' '}
+              tok
             </div>
           )}
-      </section>
+          <div className='cx-ctx-tooltip-foot'>
+            <span>{t('trace.context.tooltip.hint')}</span>
+            <span>
+              {tooltipPoint.index + 1} / {pointCount}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* 2. Split Workspace: Left Context Composition + Item List, Right Detail Panel */}
+      <div className='cx-ctx-split' data-ctx-split='true'>
+        <div className='cx-ctx-main-pane'>
+          <section className='cx-ctx-summary-strip' data-ctx-summary='true'>
+            <div className='cx-ctx-summary-row'>
+              <div className='cx-ctx-summary-metrics'>
+                <span className='cx-ctx-summary-label'>{t('trace.context.active.tokens')}</span>
+                <strong className='cx-ctx-summary-value' data-ctx-summary-tokens={snapshot.activeTokens}>
+                  ~{formatCompactNumber(snapshot.activeTokens)}
+                </strong>
+                {snapshot.contextWindow && (
+                  <span className='cx-ctx-summary-limit'>/ {formatCompactNumber(snapshot.contextWindow)}</span>
+                )}
+                <span className='cx-ctx-summary-count'>
+                  {snapshot.items.length} {t('trace.context.loaded.items')}
+                </span>
+              </div>
+
+              <div className='cx-ctx-summary-badges'>
+                {snapshot.lastCompactionTurnNumber !== undefined && (
+                  <span className='cx-ctx-info-badge' data-tone='warn'>
+                    #{snapshot.lastCompactionTurnNumber} · {t('trace.context.compaction.reset')}
+                  </span>
+                )}
+                {activePoint.cumulativeTurnTokens !== undefined && (
+                  <span className='cx-ctx-info-badge' data-tone='subtle'>
+                    {t('trace.context.cumulative.note')} {formatCompactNumber(activePoint.cumulativeTurnTokens)}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {snapshot.categoryBreakdown.length > 0 && (
+              <>
+                <div className='cx-ctx-stack-bar' aria-hidden='true'>
+                  {snapshot.categoryBreakdown.map(seg => (
+                    <span
+                      key={seg.category}
+                      className='cx-ctx-stack-seg'
+                      data-category={seg.category}
+                      style={{ flexGrow: Math.max(0.5, seg.sharePct) }}
+                    />
+                  ))}
+                </div>
+                <div className='cx-ctx-legend' role='group' aria-label={t('trace.context.col.source')}>
+                  {snapshot.categoryBreakdown.map(seg => {
+                    const active = categoryFilter === seg.category
+                    return (
+                      <button
+                        key={seg.category}
+                        type='button'
+                        className='cx-ctx-legend-pill'
+                        data-category={seg.category}
+                        data-active={active ? 'true' : undefined}
+                        aria-pressed={active}
+                        onClick={() => setCategoryFilter(curr => (curr === seg.category ? 'all' : seg.category))}
+                      >
+                        <span className='cx-ctx-dot' data-category={seg.category} aria-hidden='true' />
+                        <span>{t(CATEGORY_LABEL_KEY[seg.category])}</span>
+                        <span className='cx-ctx-legend-val'>
+                          {formatCompactNumber(seg.tokens)} ({formatOneDecimal(seg.sharePct)}%)
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </>
+            )}
+          </section>
+
+          <section className='cx-ctx-items-section' data-ctx-items='true'>
+            <div className='cx-ctx-items-toolbar' data-ctx-items-toolbar='true'>
+              <div className='cx-ctx-cat-pills' role='group' aria-label={t('trace.context.col.source')}>
+                <button
+                  type='button'
+                  className='cx-ctx-pill'
+                  data-active={categoryFilter === 'all' ? 'true' : undefined}
+                  aria-pressed={categoryFilter === 'all'}
+                  onClick={() => setCategoryFilter('all')}
+                >
+                  {t('trace.context.cat.all')}
+                </button>
+                {CONTEXT_CATEGORIES.filter(cat => snapshot.categoryBreakdown.some(b => b.category === cat)).map(cat => {
+                  const active = categoryFilter === cat
+                  return (
+                    <button
+                      key={cat}
+                      type='button'
+                      className='cx-ctx-pill'
+                      data-category={cat}
+                      data-active={active ? 'true' : undefined}
+                      aria-pressed={active}
+                      onClick={() => setCategoryFilter(curr => (curr === cat ? 'all' : cat))}
+                    >
+                      <span className='cx-ctx-dot' data-category={cat} aria-hidden='true' />
+                      <span>{t(CATEGORY_LABEL_KEY[cat])}</span>
+                    </button>
+                  )
+                })}
+              </div>
+
+              <div className='cx-ctx-toolbar-right'>
+                <div className='cx-ctx-search-wrap'>
+                  <input
+                    type='search'
+                    className='cx-ctx-search-input'
+                    value={query}
+                    placeholder={t('trace.context.search.placeholder')}
+                    aria-label={t('trace.context.search.placeholder')}
+                    onChange={event => setQuery(event.currentTarget.value)}
+                  />
+                  {query && (
+                    <button
+                      type='button'
+                      className='cx-ctx-search-clear'
+                      aria-label={t('trace.filter.clear')}
+                      onClick={() => setQuery('')}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+                <div className='cx-ctx-sort-pills' role='tablist' aria-label={t('trace.context.col.tokens')}>
+                  {SORT_OPTIONS.map(opt => {
+                    const active = sortBy === opt.id
+                    return (
+                      <button
+                        key={opt.id}
+                        type='button'
+                        role='tab'
+                        className='cx-ctx-pill'
+                        aria-selected={active}
+                        data-active={active ? 'true' : undefined}
+                        onClick={() => setSortBy(opt.id)}
+                      >
+                        {t(opt.labelKey)}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {visibleItems.length === 0
+              ? <p className='cx-ctx-empty'>{t('trace.context.empty')}</p>
+              : (
+                <div className='cx-ctx-item-list' role='list'>
+                  {visibleItems.map(item => {
+                    const isSelected = selectedItem?.id === item.id
+                    const relWidthPct = Math.max(3, Math.round((item.tokens / maxItemTokens) * 100))
+                    return (
+                      <button
+                        key={item.id}
+                        type='button'
+                        role='listitem'
+                        className='cx-ctx-item-row'
+                        data-ctx-item-id={item.id}
+                        data-category={item.category}
+                        data-selected={isSelected ? 'true' : undefined}
+                        aria-pressed={isSelected}
+                        onClick={() => setSelectedItemId(curr => (curr === item.id ? undefined : item.id))}
+                      >
+                        <div className='cx-ctx-item-top'>
+                          <span className='cx-ctx-dot' data-category={item.category} aria-hidden='true' />
+                          <span className='cx-ctx-cat-badge' data-category={item.category}>
+                            {t(CATEGORY_LABEL_KEY[item.category])}
+                          </span>
+                          <span className='cx-ctx-item-source'>{item.sourceLabel}</span>
+                          {item.originDetail && <span className='cx-ctx-item-origin'>{item.originDetail}</span>}
+                          <span className='cx-ctx-item-metrics'>
+                            <span className='cx-ctx-item-bytes'>{formatByteSize(item.byteSize)}</span>
+                            <span className='cx-ctx-item-tokens'>
+                              {item.isMeasuredOverhead ? '' : '~'}
+                              {formatCompactNumber(item.tokens)} tok
+                            </span>
+                            <span className='cx-ctx-item-share'>{formatOneDecimal(item.sharePct)}%</span>
+                          </span>
+                        </div>
+
+                        {item.preview && <span className='cx-ctx-item-preview'>{item.preview}</span>}
+
+                        <div className='cx-ctx-share-track' aria-hidden='true'>
+                          <span
+                            className='cx-ctx-share-fill'
+                            data-category={item.category}
+                            style={{ width: `${relWidthPct}%` }}
+                          />
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+          </section>
+        </div>
+
+        {selectedItem && (
+          <TraceContextDetail
+            t={t}
+            item={selectedItem}
+            snapshot={snapshot}
+            onClose={() => setSelectedItemId(undefined)}
+            onInspectStepInTimeline={onInspectStepInTimeline}
+            onLocateStepInChat={onLocateStepInChat}
+            onCopyText={onCopyText}
+          />
+        )}
+      </div>
     </div>
   )
 }
