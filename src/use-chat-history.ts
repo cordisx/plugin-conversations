@@ -25,6 +25,12 @@ import {
   resolveLoadedTurnIndexRange,
   type SessionTimelineIndex,
 } from './timeline-index.js'
+import {
+  cacheCompletedTurns,
+  getCachedCompletedTurn,
+  readCachedTimelineIndex,
+  writeCachedTimelineIndex,
+} from './trace-context-cache.js'
 import { pickPreservedContextSources } from './trace-context-sources.js'
 
 const MAX_FALLBACK_JUMP_PAGES = 8
@@ -106,14 +112,18 @@ export function useChatHistory({
 }: Params) {
   const sessionKey = key(target)
   const initialCached = readCachedSessionProjection(hostId, target)
+  const initialTimelineIndex = initialCached?.timelineIndex ?? readCachedTimelineIndex(hostId, sessionKey)
+  if (initialCached?.turns.length) {
+    cacheCompletedTurns(sessionKey, initialCached.turns)
+  }
   const [chat, showChat] = useState<PaginatedSessionProjection | undefined>(() => initialCached)
   const [timelineIndex, setTimelineIndex] = useState<SessionTimelineIndex | undefined>(
-    () => initialCached?.timelineIndex,
+    () => initialTimelineIndex,
   )
   const [hasOlderTurns, setHasOlderTurns] = useState<boolean>(() => initialCached?.hasOlderTurns === true)
   const [hasNewerTurns, setHasNewerTurns] = useState(false)
   const [totalTurnCount, setTotalTurnCount] = useState<number | undefined>(
-    () => initialCached?.timelineIndex?.totalTurns ?? initialCached?.totalTurnCount,
+    () => initialTimelineIndex?.totalTurns ?? initialCached?.totalTurnCount,
   )
   const [loadingOlder, setLoadingOlder] = useState(false)
   const [loadingNewer, setLoadingNewer] = useState(false)
@@ -124,7 +134,7 @@ export function useChatHistory({
   const readGateRef = useRef<ProjectedReadGate>(createProjectedReadGate(() => archiveGuardRef.current))
   const chatRef = useRef<PaginatedSessionProjection | undefined>(initialCached)
   const latestWindowRef = useRef<PaginatedSessionProjection | undefined>(initialCached)
-  const timelineIndexRef = useRef<SessionTimelineIndex | undefined>(initialCached?.timelineIndex)
+  const timelineIndexRef = useRef<SessionTimelineIndex | undefined>(initialTimelineIndex)
   const prependedTurnsRef = useRef<readonly CordisXTurnProjection[]>(
     initialCached && initialCached.turns.length > CHAT_TURNS_PAGE_LIMIT
       ? initialCached.turns.slice(0, -CHAT_TURNS_PAGE_LIMIT)
@@ -230,14 +240,18 @@ export function useChatHistory({
   ): boolean =>
     readGateRef.current.accept(projected, ticket, (accepted, token) => {
       const record = accepted as unknown as Partial<PaginatedSessionProjection>
-      const mergedIndex = mergeTimelineIndexWithTailTurns(
+      const rawMergedIndex = mergeTimelineIndexWithTailTurns(
         record.timelineIndex ?? timelineIndexRef.current,
         accepted.turns,
       )
+      const mergedIndex = rawMergedIndex
+        ? writeCachedTimelineIndex(hostId, sessionKey, rawMergedIndex)
+        : undefined
       if (mergedIndex) {
         timelineIndexRef.current = mergedIndex
         setTimelineIndex(mergedIndex)
       }
+      cacheCompletedTurns(sessionKey, accepted.turns)
       const preservedLatestContextSources = pickPreservedContextSources(
         accepted,
         latestWindowRef.current ?? chatRef.current,
@@ -339,6 +353,7 @@ export function useChatHistory({
       }
 
       failedBeforeCursorRef.current = undefined
+      cacheCompletedTurns(sessionKey, r.value.turns)
       if (!hasNewerRef.current) {
         prependedTurnsRef.current = mergePaginatedTurns(r.value.turns, prependedTurnsRef.current)
       }
@@ -459,6 +474,7 @@ export function useChatHistory({
         ...(boundaryCursor ? { beforeCursor: boundaryCursor } : {}),
       })
       if (!aliveRef.current || !r.ok || !same(target, r.value.ref)) return
+      cacheCompletedTurns(sessionKey, r.value.turns)
 
       const base = chatRef.current ?? r.value
       const mergedTurns = mergePaginatedTurns(base.turns, r.value.turns)
@@ -560,6 +576,7 @@ export function useChatHistory({
         }
 
         const fetchedTurns = res.value.turns
+        cacheCompletedTurns(sessionKey, fetchedTurns)
         const activeIndex = index ?? res.value.timelineIndex
         const latest = latestWindowRef.current
         const latestFirstId = latest?.turns[0]?.id
@@ -634,6 +651,48 @@ export function useChatHistory({
     }
   }, [platform, target, stickBottomRef, t])
 
+  const fetchContextTurn = useCallback(async (turnId: string): Promise<'cached' | 'loaded' | 'not-found' | 'error'> => {
+    if (!turnId) return 'not-found'
+    if (chatRef.current?.turns.some(turn => turn.id === turnId) || getCachedCompletedTurn(sessionKey, turnId)) {
+      return 'cached'
+    }
+    const index = timelineIndexRef.current
+    if (!index || index.turns.length === 0) return 'not-found'
+    const pos = index.turns.findIndex(entry => entry.turnId === turnId || `indexed-turn-${entry.index}` === turnId)
+    if (pos < 0) return 'not-found'
+    const nextEntry = pos + 1 < index.turns.length ? index.turns[pos + 1] : undefined
+    const windowAfterEntry = pos + 4 < index.turns.length ? index.turns[pos + 4] : undefined
+    const beforeCursor = windowAfterEntry?.cursor ?? nextEntry?.cursor
+    const reachesEnd = pos + 1 >= index.turns.length
+    if (!beforeCursor && !reachesEnd) return 'not-found'
+
+    try {
+      let res = await readTaskPaginated(platform, {
+        session: target,
+        limit: 12,
+        ...(beforeCursor ? { beforeCursor } : {}),
+      })
+      if (!aliveRef.current) return 'not-found'
+      if (!res.ok || !same(target, res.value.ref)) return 'error'
+      cacheCompletedTurns(sessionKey, res.value.turns)
+      if (res.value.turns.some(turn => turn.id === turnId)) return 'loaded'
+      if (nextEntry?.cursor && nextEntry.cursor !== beforeCursor) {
+        const directRes = await readTaskPaginated(platform, {
+          session: target,
+          limit: 6,
+          beforeCursor: nextEntry.cursor,
+        })
+        if (!aliveRef.current) return 'not-found'
+        if (!directRes.ok || !same(target, directRes.value.ref)) return 'error'
+        cacheCompletedTurns(sessionKey, directRes.value.turns)
+        return directRes.value.turns.some(turn => turn.id === turnId) ? 'loaded' : 'not-found'
+      }
+      return 'not-found'
+    } catch {
+      return 'error'
+    }
+  }, [platform, target, sessionKey])
+
   return {
     chat,
     timelineIndex,
@@ -650,6 +709,7 @@ export function useChatHistory({
     loadOlderTurns,
     loadNewerTurns,
     jumpToTimelineEntry,
+    fetchContextTurn,
     returnToLatestWindow,
     clearFailedOlderCursor: () => {
       failedBeforeCursorRef.current = undefined

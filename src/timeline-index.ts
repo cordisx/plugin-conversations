@@ -16,6 +16,10 @@ export type TimelineTurnIndexEntry = {
   readonly preview: string
   readonly timestamp?: string
   readonly cursor?: string
+  readonly activeContextTokens?: number
+  readonly contextWindow?: number
+  readonly isCompaction?: boolean
+  readonly compactionCount?: number
 }
 
 export type SessionTimelineIndex = {
@@ -43,6 +47,18 @@ function cleanOptionalString(value: unknown, maxLen: number): string | undefined
   if (typeof value !== 'string') return undefined
   const trimmed = value.trim()
   return trimmed.length > 0 ? trimmed.slice(0, maxLen) : undefined
+}
+
+function finiteNonNegativeInt(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? Math.round(value)
+    : undefined
+}
+
+function finitePositiveInt(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
+  const rounded = Math.floor(value)
+  return rounded >= 1 ? rounded : undefined
 }
 
 function cleanPreviewText(raw: string | undefined): string {
@@ -77,6 +93,10 @@ export function parseSessionTimelineIndex(raw: unknown): SessionTimelineIndex | 
     const preview = typeof rec.preview === 'string' ? cleanPreviewText(rec.preview) : ''
     const timestamp = cleanOptionalString(rec.timestamp, 64)
     const cursor = cleanOptionalString(rec.cursor, 512)
+    const activeContextTokens = finiteNonNegativeInt(rec.activeContextTokens)
+    const contextWindow = finitePositiveInt(rec.contextWindow)
+    const compactionCount = finitePositiveInt(rec.compactionCount)
+    const isCompaction = rec.isCompaction === true || (compactionCount !== undefined && compactionCount > 0)
     turns.push({
       index: rawIdx,
       ...(turnId ? { turnId } : {}),
@@ -84,6 +104,10 @@ export function parseSessionTimelineIndex(raw: unknown): SessionTimelineIndex | 
       preview,
       ...(timestamp ? { timestamp } : {}),
       ...(cursor ? { cursor } : {}),
+      ...(activeContextTokens !== undefined ? { activeContextTokens } : {}),
+      ...(contextWindow !== undefined ? { contextWindow } : {}),
+      ...(isCompaction ? { isCompaction: true } : {}),
+      ...(compactionCount !== undefined ? { compactionCount } : {}),
     })
   }
 

@@ -9,8 +9,11 @@ import {
   useState,
 } from 'cordisx/react'
 import type { Copy } from './locales.js'
+import type { SessionTimelineIndex } from './timeline-index.js'
 import { formatCompactNumber, type SessionTraceAnalytics } from './trace-analytics.js'
+import { getCachedCompletedTurnsMap } from './trace-context-cache.js'
 import { TraceContextDetail } from './trace-context-detail.js'
+import { buildContextChartBars } from './trace-context-full-timeline.js'
 import {
   buildTraceContextTimeline,
   CONTEXT_CATEGORIES,
@@ -32,9 +35,15 @@ import {
   useStableContextPlayhead,
   useTraceContextBackfill,
 } from './use-trace-context-backfill.js'
+import {
+  type ContextTurnFetchOutcome,
+  TraceContextSummaryPanel,
+  useContextTurnFetch,
+} from './trace-context-summary-panel.js'
 import { useTraceSplitResize } from './use-trace-split-resize.js'
 import './trace-context-inspector.css'
 import './trace-context-backfill.css'
+import './trace-context-full-timeline.css'
 
 type DivPointerEvent = Parameters<NonNullable<DOMAttributes<HTMLDivElement>['onPointerDown']>>[0]
 type DivKeyboardEvent = Parameters<NonNullable<DOMAttributes<HTMLDivElement>['onKeyDown']>>[0]
@@ -50,9 +59,11 @@ export type TraceContextInspectorProps = {
   readonly analytics: SessionTraceAnalytics
   readonly narrow: boolean
   readonly focusRequest?: TraceContextFocusRequest
+  readonly timelineIndex?: SessionTimelineIndex
   readonly hasOlderTurns?: boolean
   readonly loadingOlderTurns?: boolean
   readonly onLoadOlderTurns?: () => Promise<void> | void
+  readonly onFetchContextTurn?: (turnId: string) => Promise<ContextTurnFetchOutcome>
   readonly onInspectStepInTimeline?: (turnId: string, stepId: string) => void
   readonly onLocateStepInChat?: (turnId: string, stepId: string) => void
   readonly onCopyText?: (text: string) => void
@@ -125,13 +136,17 @@ export function TraceContextInspector({
   analytics,
   narrow,
   focusRequest,
+  timelineIndex,
   hasOlderTurns,
   loadingOlderTurns,
   onLoadOlderTurns,
+  onFetchContextTurn,
   onInspectStepInTimeline,
   onLocateStepInChat,
   onCopyText,
 }: TraceContextInspectorProps) {
+  const sessionKey = resolveContextBackfillSessionKey(session, analytics.sessionId)
+  const [cacheVersion, setCacheVersion] = useState(0)
   const timeline = useMemo(
     () =>
       buildTraceContextTimeline(session, analytics, {
@@ -162,17 +177,20 @@ export function TraceContextInspector({
         systemWithUnloaded: t('trace.context.system.with-unloaded'),
         toolInput: t('trace.context.sub.tool-input'),
         toolOutput: t('trace.context.sub.tool-output'),
+      }, {
+        ...(timelineIndex ? { timelineIndex } : {}),
+        cachedTurns: getCachedCompletedTurnsMap(sessionKey),
       }),
-    [session, analytics, t],
+    [session, analytics, t, timelineIndex, sessionKey, cacheVersion],
   )
 
   const pointCount = timeline.points.length
   const maxIndex = Math.max(0, pointCount - 1)
-  const sessionKey = resolveContextBackfillSessionKey(session, analytics.sessionId)
   const { isBackfilling } = useTraceContextBackfill({
     enabled: true,
     session,
     sessionKey,
+    ...(timelineIndex ? { timelineIndex } : {}),
     hasOlderTurns,
     loadingOlderTurns,
     onLoadOlderTurns,
@@ -218,6 +236,14 @@ export function TraceContextInspector({
     () => timeline.snapshotAt(clampedIndex),
     [timeline, clampedIndex],
   )
+  const turnFetch = useContextTurnFetch({
+    sessionKey,
+    activeTurnId: snapshot.point.turnId,
+    isSummaryOnly: snapshot.isSummaryOnly === true,
+    isScrubbing,
+    ...(onFetchContextTurn ? { onFetchContextTurn } : {}),
+    onCacheUpdated: useCallback(() => setCacheVersion(v => v + 1), []),
+  })
   const compactionIsUnloadedOnly = useMemo(() => {
     const compItems = snapshot.items.filter(item => item.category === 'compaction')
     return compItems.length > 0 && compItems.every(isPureUnloadedHistoryChunk)
@@ -306,57 +332,16 @@ export function TraceContextInspector({
     ? Math.min(100, Math.round((timeline.contextWindow / chartScaleMax) * 100))
     : undefined
 
-  const chartBars = useMemo(() => {
-    if (pointCount === 0) return []
-    const maxBars = narrow ? 56 : 104
-    if (pointCount <= maxBars) {
-      return timeline.points.map(pt => ({
-        key: pt.id,
-        startIdx: pt.index,
-        endIdx: pt.index,
-        heightPct: Math.max(5, Math.min(100, Math.round((pt.activeTokens / chartScaleMax) * 100))),
-        isCompaction: pt.isCompaction,
-        isPeak: pt.isPeak,
-        isSelected: pt.index === clampedIndex,
-        isPast: pt.index <= clampedIndex,
-      }))
-    }
-    const stride = pointCount / maxBars
-    const bars: Array<{
-      readonly key: string
-      readonly startIdx: number
-      readonly endIdx: number
-      readonly heightPct: number
-      readonly isCompaction: boolean
-      readonly isPeak: boolean
-      readonly isSelected: boolean
-      readonly isPast: boolean
-    }> = []
-    for (let i = 0; i < maxBars; i += 1) {
-      const startIdx = Math.floor(i * stride)
-      const endIdx = Math.min(pointCount - 1, Math.max(startIdx, Math.floor((i + 1) * stride) - 1))
-      let peakTok = 0
-      let isCompaction = false
-      let isPeak = false
-      for (let idx = startIdx; idx <= endIdx; idx += 1) {
-        const pt = timeline.points[idx]!
-        if (pt.activeTokens > peakTok) peakTok = pt.activeTokens
-        if (pt.isCompaction) isCompaction = true
-        if (pt.isPeak) isPeak = true
-      }
-      bars.push({
-        key: `bar:${startIdx}:${endIdx}`,
-        startIdx,
-        endIdx,
-        heightPct: Math.max(5, Math.min(100, Math.round((peakTok / chartScaleMax) * 100))),
-        isCompaction,
-        isPeak,
-        isSelected: clampedIndex >= startIdx && clampedIndex <= endIdx,
-        isPast: endIdx <= clampedIndex,
-      })
-    }
-    return bars
-  }, [pointCount, narrow, timeline.points, chartScaleMax, clampedIndex])
+  const chartBars = useMemo(
+    () =>
+      buildContextChartBars({
+        points: timeline.points,
+        maxBars: narrow ? 56 : 104,
+        chartScaleMax,
+        clampedIndex,
+      }),
+    [narrow, timeline.points, chartScaleMax, clampedIndex],
+  )
 
   const selectedBarIndex = useMemo(
     () => resolveChartBarIndexForPoint(clampedIndex, chartBars),
@@ -487,8 +472,11 @@ export function TraceContextInspector({
             <h4 className='cx-ctx-strip-title'>{t('trace.tab.context')}</h4>
             <span className='cx-ctx-turn-chip'>#{activePoint.turnNumber}</span>
             <span className='cx-ctx-strip-readout' data-ctx-active-tokens={snapshot.activeTokens}>
-              ~{formatCompactNumber(snapshot.activeTokens)}
-              {snapshot.contextWindow ? ` / ${formatCompactNumber(snapshot.contextWindow)}` : ''}
+              {snapshot.hasTokenEstimate === false
+                ? t('trace.context.summary.no-metrics')
+                : `~${formatCompactNumber(snapshot.activeTokens)}${
+                  snapshot.contextWindow ? ` / ${formatCompactNumber(snapshot.contextWindow)}` : ''
+                }`}
             </span>
             {utilPctText && (
               <span className='cx-ctx-util-badge' data-tone={tone}>
@@ -496,8 +484,10 @@ export function TraceContextInspector({
               </span>
             )}
             {activePoint.timeLabel && <span className='cx-ctx-strip-meta'>{activePoint.timeLabel}</span>}
-            <span className='cx-ctx-strip-meta'>
-              {clampedIndex + 1}/{pointCount}
+            <span className='cx-ctx-strip-meta' data-ctx-total-turns={timeline.totalTurns}>
+              {timeline.isFullSession && timeline.totalTurns !== undefined
+                ? `${activePoint.turnNumber}/${timeline.totalTurns}`
+                : `${clampedIndex + 1}/${pointCount}`}
             </span>
             {isBackfilling && (
               <span
@@ -618,6 +608,8 @@ export function TraceContextInspector({
                   data-past={bar.isPast ? 'true' : undefined}
                   data-peak={bar.isPeak ? 'true' : undefined}
                   data-compaction={bar.isCompaction ? 'true' : undefined}
+                  data-summary-only={bar.isSummaryOnly ? 'true' : undefined}
+                  data-has-metrics={bar.hasMetrics ? undefined : 'false'}
                 >
                   <span className='cx-ctx-chart-bar' style={{ height: `${bar.heightPct}%` }} />
                 </span>
@@ -683,26 +675,38 @@ export function TraceContextInspector({
         >
           <div className='cx-ctx-tooltip-head'>
             <span className='cx-ctx-turn-chip'>#{tooltipPoint.turnNumber}</span>
-            <span className='cx-ctx-tooltip-title'>{tooltipPoint.label}</span>
+            <span className='cx-ctx-tooltip-title'>
+              {tooltipPoint.isSummaryOnly ? tooltipPoint.label.replace(/^#\d+\s*·\s*/u, '') : tooltipPoint.label}
+            </span>
+            {tooltipPoint.isSummaryOnly && (
+              <span className='cx-ctx-tooltip-summary-tag'>{t('trace.context.summary.badge')}</span>
+            )}
             {tooltipPoint.timeLabel && <span className='cx-ctx-tooltip-time'>{tooltipPoint.timeLabel}</span>}
           </div>
           <div className='cx-ctx-tooltip-metrics'>
-            <strong>
-              ~{formatCompactNumber(tooltipPoint.activeTokens)}
-              {tooltipPoint.contextWindow ? ` / ${formatCompactNumber(tooltipPoint.contextWindow)}` : ''}
-            </strong>
-            {tooltipPoint.utilizationRatio !== undefined && (
-              <span>({formatPercentRatio(tooltipPoint.utilizationRatio)})</span>
-            )}
-            <span
-              className='cx-ctx-delta-badge'
-              data-delta={tooltipPoint.isCompaction ? 'compaction' : tooltipPoint.deltaTokens < 0 ? 'down' : 'up'}
-            >
-              {tooltipPoint.isCompaction
-                ? `${t('trace.context.compaction.drop')} ${formatDeltaTokens(tooltipPoint.deltaTokens)}`
-                : `${formatDeltaTokens(tooltipPoint.deltaTokens)} tok`}
-            </span>
+            {tooltipPoint.hasTokenEstimate === false
+              ? <span>{t('trace.context.summary.no-metrics')}</span>
+              : (
+                <>
+                  <strong>
+                    ~{formatCompactNumber(tooltipPoint.activeTokens)}
+                    {tooltipPoint.contextWindow ? ` / ${formatCompactNumber(tooltipPoint.contextWindow)}` : ''}
+                  </strong>
+                  {tooltipPoint.utilizationRatio !== undefined && (
+                    <span>({formatPercentRatio(tooltipPoint.utilizationRatio)})</span>
+                  )}
+                  <span
+                    className='cx-ctx-delta-badge'
+                    data-delta={tooltipPoint.isCompaction ? 'compaction' : tooltipPoint.deltaTokens < 0 ? 'down' : 'up'}
+                  >
+                    {tooltipPoint.isCompaction
+                      ? `${t('trace.context.compaction.drop')} ${formatDeltaTokens(tooltipPoint.deltaTokens)}`
+                      : `${formatDeltaTokens(tooltipPoint.deltaTokens)} tok`}
+                  </span>
+                </>
+              )}
           </div>
+          {tooltipPoint.preview && <div className='cx-ctx-tooltip-preview'>{tooltipPoint.preview}</div>}
           {tooltipPoint.isCompaction && tooltipPoint.preCompactionTokens !== undefined && (
             <div className='cx-ctx-tooltip-compaction'>
               {formatCompactNumber(tooltipPoint.preCompactionTokens)} → {formatCompactNumber(tooltipPoint.activeTokens)}
@@ -713,7 +717,9 @@ export function TraceContextInspector({
           <div className='cx-ctx-tooltip-foot'>
             <span>{t('trace.context.tooltip.hint')}</span>
             <span>
-              {tooltipPoint.index + 1} / {pointCount}
+              {timeline.isFullSession && timeline.totalTurns !== undefined
+                ? `${tooltipPoint.turnNumber} / ${timeline.totalTurns}`
+                : `${tooltipPoint.index + 1} / ${pointCount}`}
             </span>
           </div>
         </div>
@@ -727,215 +733,231 @@ export function TraceContextInspector({
         style={!narrow ? ({ '--cx-trace-detail-width': `${detailWidthPx}px` } as CSSProperties) : undefined}
       >
         <div className='cx-ctx-main-pane'>
-          <section className='cx-ctx-summary-strip' data-ctx-summary='true'>
-            <div className='cx-ctx-summary-row'>
-              <div className='cx-ctx-summary-metrics'>
-                <span className='cx-ctx-summary-label'>{t('trace.context.active.tokens')}</span>
-                <strong className='cx-ctx-summary-value' data-ctx-summary-tokens={snapshot.activeTokens}>
-                  ~{formatCompactNumber(snapshot.activeTokens)}
-                </strong>
-                {snapshot.contextWindow && (
-                  <span className='cx-ctx-summary-limit'>/ {formatCompactNumber(snapshot.contextWindow)}</span>
-                )}
-                <span className='cx-ctx-summary-count'>
-                  {snapshot.items.length} {t('trace.context.loaded.items')}
-                </span>
-              </div>
-
-              <div className='cx-ctx-summary-badges'>
-                {snapshot.lastCompactionTurnNumber !== undefined && (
-                  <span className='cx-ctx-info-badge' data-tone='warn'>
-                    #{snapshot.lastCompactionTurnNumber} · {t('trace.context.compaction.reset')}
-                  </span>
-                )}
-                {activePoint.cumulativeTurnTokens !== undefined && (
-                  <span className='cx-ctx-info-badge' data-tone='subtle'>
-                    {t('trace.context.cumulative.note')} {formatCompactNumber(activePoint.cumulativeTurnTokens)}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {snapshot.categoryBreakdown.length > 0 && (
+          {snapshot.isSummaryOnly
+            ? (
+              <TraceContextSummaryPanel
+                t={t}
+                snapshot={snapshot}
+                fetchState={turnFetch.activeFetchState}
+                canFetch={turnFetch.canFetch}
+                onRequestFetch={turnFetch.requestFetch}
+              />
+            )
+            : (
               <>
-                <div
-                  className='cx-ctx-stack-bar'
-                  role='group'
-                  aria-label={t('trace.context.active.tokens')}
-                >
-                  {snapshot.categoryBreakdown.map(seg => {
-                    const segLabel = `${categoryLabel(seg.category)} · ${formatCompactNumber(seg.tokens)} tok (${
-                      formatOneDecimal(seg.sharePct)
-                    }%)`
-                    return (
-                      <button
-                        key={seg.category}
-                        type='button'
-                        className='cx-ctx-stack-seg'
-                        data-category={seg.category}
-                        data-ctx-stack-cat={seg.category}
-                        style={{ flexGrow: Math.max(0.5, seg.sharePct) }}
-                        title={segLabel}
-                        aria-label={segLabel}
-                        onClick={() => handleJumpToCategory(seg.category)}
-                      />
-                    )
-                  })}
-                </div>
-                <div className='cx-ctx-legend' role='group' aria-label={t('trace.context.col.source')}>
-                  {snapshot.categoryBreakdown.map(seg => {
-                    const active = categoryFilter === seg.category
-                    return (
-                      <button
-                        key={seg.category}
-                        type='button'
-                        className='cx-ctx-legend-pill'
-                        data-category={seg.category}
-                        data-active={active ? 'true' : undefined}
-                        aria-pressed={active}
-                        onClick={() => setCategoryFilter(curr => (curr === seg.category ? 'all' : seg.category))}
-                      >
-                        <span className='cx-ctx-dot' data-category={seg.category} aria-hidden='true' />
-                        <span>{categoryLabel(seg.category)}</span>
-                        <span className='cx-ctx-legend-val'>
-                          {formatCompactNumber(seg.tokens)} ({formatOneDecimal(seg.sharePct)}%)
+                <section className='cx-ctx-summary-strip' data-ctx-summary='true'>
+                  <div className='cx-ctx-summary-row'>
+                    <div className='cx-ctx-summary-metrics'>
+                      <span className='cx-ctx-summary-label'>{t('trace.context.active.tokens')}</span>
+                      <strong className='cx-ctx-summary-value' data-ctx-summary-tokens={snapshot.activeTokens}>
+                        ~{formatCompactNumber(snapshot.activeTokens)}
+                      </strong>
+                      {snapshot.contextWindow && (
+                        <span className='cx-ctx-summary-limit'>/ {formatCompactNumber(snapshot.contextWindow)}</span>
+                      )}
+                      <span className='cx-ctx-summary-count'>
+                        {snapshot.items.length} {t('trace.context.loaded.items')}
+                      </span>
+                    </div>
+
+                    <div className='cx-ctx-summary-badges'>
+                      {snapshot.lastCompactionTurnNumber !== undefined && (
+                        <span className='cx-ctx-info-badge' data-tone='warn'>
+                          #{snapshot.lastCompactionTurnNumber} · {t('trace.context.compaction.reset')}
                         </span>
+                      )}
+                      {activePoint.cumulativeTurnTokens !== undefined && (
+                        <span className='cx-ctx-info-badge' data-tone='subtle'>
+                          {t('trace.context.cumulative.note')} {formatCompactNumber(activePoint.cumulativeTurnTokens)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {snapshot.categoryBreakdown.length > 0 && (
+                    <>
+                      <div
+                        className='cx-ctx-stack-bar'
+                        role='group'
+                        aria-label={t('trace.context.active.tokens')}
+                      >
+                        {snapshot.categoryBreakdown.map(seg => {
+                          const segLabel = `${categoryLabel(seg.category)} · ${formatCompactNumber(seg.tokens)} tok (${
+                            formatOneDecimal(seg.sharePct)
+                          }%)`
+                          return (
+                            <button
+                              key={seg.category}
+                              type='button'
+                              className='cx-ctx-stack-seg'
+                              data-category={seg.category}
+                              data-ctx-stack-cat={seg.category}
+                              style={{ flexGrow: Math.max(0.5, seg.sharePct) }}
+                              title={segLabel}
+                              aria-label={segLabel}
+                              onClick={() => handleJumpToCategory(seg.category)}
+                            />
+                          )
+                        })}
+                      </div>
+                      <div className='cx-ctx-legend' role='group' aria-label={t('trace.context.col.source')}>
+                        {snapshot.categoryBreakdown.map(seg => {
+                          const active = categoryFilter === seg.category
+                          return (
+                            <button
+                              key={seg.category}
+                              type='button'
+                              className='cx-ctx-legend-pill'
+                              data-category={seg.category}
+                              data-active={active ? 'true' : undefined}
+                              aria-pressed={active}
+                              onClick={() => setCategoryFilter(curr => (curr === seg.category ? 'all' : seg.category))}
+                            >
+                              <span className='cx-ctx-dot' data-category={seg.category} aria-hidden='true' />
+                              <span>{categoryLabel(seg.category)}</span>
+                              <span className='cx-ctx-legend-val'>
+                                {formatCompactNumber(seg.tokens)} ({formatOneDecimal(seg.sharePct)}%)
+                              </span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </>
+                  )}
+                </section>
+
+                <section className='cx-ctx-items-section' data-ctx-items='true'>
+                  <div className='cx-ctx-items-toolbar' data-ctx-items-toolbar='true'>
+                    <div className='cx-ctx-cat-pills' role='group' aria-label={t('trace.context.col.source')}>
+                      <button
+                        type='button'
+                        className='cx-ctx-pill'
+                        data-active={categoryFilter === 'all' ? 'true' : undefined}
+                        aria-pressed={categoryFilter === 'all'}
+                        onClick={() => setCategoryFilter('all')}
+                      >
+                        {t('trace.context.cat.all')}
                       </button>
-                    )
-                  })}
-                </div>
+                      {CONTEXT_CATEGORIES.filter(cat => snapshot.categoryBreakdown.some(b => b.category === cat)).map(
+                        cat => {
+                          const active = categoryFilter === cat
+                          return (
+                            <button
+                              key={cat}
+                              type='button'
+                              className='cx-ctx-pill'
+                              data-category={cat}
+                              data-active={active ? 'true' : undefined}
+                              aria-pressed={active}
+                              onClick={() => setCategoryFilter(curr => (curr === cat ? 'all' : cat))}
+                            >
+                              <span className='cx-ctx-dot' data-category={cat} aria-hidden='true' />
+                              <span>{categoryLabel(cat)}</span>
+                            </button>
+                          )
+                        },
+                      )}
+                    </div>
+
+                    <div className='cx-ctx-toolbar-right'>
+                      <div className='cx-ctx-search-wrap'>
+                        <input
+                          type='search'
+                          className='cx-ctx-search-input'
+                          value={query}
+                          placeholder={t('trace.context.search.placeholder')}
+                          aria-label={t('trace.context.search.placeholder')}
+                          onChange={event => setQuery(event.currentTarget.value)}
+                        />
+                        {query && (
+                          <button
+                            type='button'
+                            className='cx-ctx-search-clear'
+                            aria-label={t('trace.filter.clear')}
+                            onClick={() => setQuery('')}
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
+                      <div className='cx-ctx-sort-pills' role='tablist' aria-label={t('trace.context.col.tokens')}>
+                        {SORT_OPTIONS.map(opt => {
+                          const active = sortBy === opt.id
+                          return (
+                            <button
+                              key={opt.id}
+                              type='button'
+                              role='tab'
+                              className='cx-ctx-pill'
+                              aria-selected={active}
+                              data-active={active ? 'true' : undefined}
+                              onClick={() => setSortBy(opt.id)}
+                            >
+                              <SortTabIcon sortId={opt.id} />
+                              <span>{t(opt.labelKey)}</span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {visibleItems.length === 0
+                    ? <p className='cx-ctx-empty'>{t('trace.context.empty')}</p>
+                    : (
+                      <div ref={itemListRef} className='cx-ctx-item-list' role='list'>
+                        {visibleItems.map(item => {
+                          const isSelected = selectedItem?.id === item.id
+                          const relWidthPct = Math.max(3, Math.round((item.tokens / maxItemTokens) * 100))
+                          return (
+                            <button
+                              key={item.id}
+                              type='button'
+                              role='listitem'
+                              className='cx-ctx-item-row'
+                              data-ctx-item-id={item.id}
+                              data-category={item.category}
+                              data-selected={isSelected ? 'true' : undefined}
+                              data-highlighted={highlightedCategory === item.category ? 'true' : undefined}
+                              aria-pressed={isSelected}
+                              onClick={() => setSelectedItemId(curr => (curr === item.id ? undefined : item.id))}
+                            >
+                              <div className='cx-ctx-item-top'>
+                                <span className='cx-ctx-dot' data-category={item.category} aria-hidden='true' />
+                                <span className='cx-ctx-cat-badge' data-category={item.category}>
+                                  {isPureUnloadedHistoryChunk(item)
+                                    ? t('trace.context.sub.unloaded-history')
+                                    : t(CATEGORY_LABEL_KEY[item.category])}
+                                </span>
+                                <span className='cx-ctx-item-source'>{item.sourceLabel}</span>
+                                {item.originDetail && <span className='cx-ctx-item-origin'>{item.originDetail}</span>}
+                                <span className='cx-ctx-item-metrics'>
+                                  <span className='cx-ctx-item-bytes'>{formatByteSize(item.byteSize)}</span>
+                                  <span className='cx-ctx-item-tokens'>
+                                    {item.isMeasuredOverhead ? '' : '~'}
+                                    {formatCompactNumber(item.tokens)} tok
+                                  </span>
+                                  <span className='cx-ctx-item-share'>{formatOneDecimal(item.sharePct)}%</span>
+                                </span>
+                              </div>
+
+                              {item.preview && <span className='cx-ctx-item-preview'>{item.preview}</span>}
+
+                              <div className='cx-ctx-share-track' aria-hidden='true'>
+                                <span
+                                  className='cx-ctx-share-fill'
+                                  data-category={item.category}
+                                  style={{ width: `${relWidthPct}%` }}
+                                />
+                              </div>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
+                </section>
               </>
             )}
-          </section>
-
-          <section className='cx-ctx-items-section' data-ctx-items='true'>
-            <div className='cx-ctx-items-toolbar' data-ctx-items-toolbar='true'>
-              <div className='cx-ctx-cat-pills' role='group' aria-label={t('trace.context.col.source')}>
-                <button
-                  type='button'
-                  className='cx-ctx-pill'
-                  data-active={categoryFilter === 'all' ? 'true' : undefined}
-                  aria-pressed={categoryFilter === 'all'}
-                  onClick={() => setCategoryFilter('all')}
-                >
-                  {t('trace.context.cat.all')}
-                </button>
-                {CONTEXT_CATEGORIES.filter(cat => snapshot.categoryBreakdown.some(b => b.category === cat)).map(cat => {
-                  const active = categoryFilter === cat
-                  return (
-                    <button
-                      key={cat}
-                      type='button'
-                      className='cx-ctx-pill'
-                      data-category={cat}
-                      data-active={active ? 'true' : undefined}
-                      aria-pressed={active}
-                      onClick={() => setCategoryFilter(curr => (curr === cat ? 'all' : cat))}
-                    >
-                      <span className='cx-ctx-dot' data-category={cat} aria-hidden='true' />
-                      <span>{categoryLabel(cat)}</span>
-                    </button>
-                  )
-                })}
-              </div>
-
-              <div className='cx-ctx-toolbar-right'>
-                <div className='cx-ctx-search-wrap'>
-                  <input
-                    type='search'
-                    className='cx-ctx-search-input'
-                    value={query}
-                    placeholder={t('trace.context.search.placeholder')}
-                    aria-label={t('trace.context.search.placeholder')}
-                    onChange={event => setQuery(event.currentTarget.value)}
-                  />
-                  {query && (
-                    <button
-                      type='button'
-                      className='cx-ctx-search-clear'
-                      aria-label={t('trace.filter.clear')}
-                      onClick={() => setQuery('')}
-                    >
-                      ×
-                    </button>
-                  )}
-                </div>
-                <div className='cx-ctx-sort-pills' role='tablist' aria-label={t('trace.context.col.tokens')}>
-                  {SORT_OPTIONS.map(opt => {
-                    const active = sortBy === opt.id
-                    return (
-                      <button
-                        key={opt.id}
-                        type='button'
-                        role='tab'
-                        className='cx-ctx-pill'
-                        aria-selected={active}
-                        data-active={active ? 'true' : undefined}
-                        onClick={() => setSortBy(opt.id)}
-                      >
-                        <SortTabIcon sortId={opt.id} />
-                        <span>{t(opt.labelKey)}</span>
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-            </div>
-
-            {visibleItems.length === 0
-              ? <p className='cx-ctx-empty'>{t('trace.context.empty')}</p>
-              : (
-                <div ref={itemListRef} className='cx-ctx-item-list' role='list'>
-                  {visibleItems.map(item => {
-                    const isSelected = selectedItem?.id === item.id
-                    const relWidthPct = Math.max(3, Math.round((item.tokens / maxItemTokens) * 100))
-                    return (
-                      <button
-                        key={item.id}
-                        type='button'
-                        role='listitem'
-                        className='cx-ctx-item-row'
-                        data-ctx-item-id={item.id}
-                        data-category={item.category}
-                        data-selected={isSelected ? 'true' : undefined}
-                        data-highlighted={highlightedCategory === item.category ? 'true' : undefined}
-                        aria-pressed={isSelected}
-                        onClick={() => setSelectedItemId(curr => (curr === item.id ? undefined : item.id))}
-                      >
-                        <div className='cx-ctx-item-top'>
-                          <span className='cx-ctx-dot' data-category={item.category} aria-hidden='true' />
-                          <span className='cx-ctx-cat-badge' data-category={item.category}>
-                            {isPureUnloadedHistoryChunk(item)
-                              ? t('trace.context.sub.unloaded-history')
-                              : t(CATEGORY_LABEL_KEY[item.category])}
-                          </span>
-                          <span className='cx-ctx-item-source'>{item.sourceLabel}</span>
-                          {item.originDetail && <span className='cx-ctx-item-origin'>{item.originDetail}</span>}
-                          <span className='cx-ctx-item-metrics'>
-                            <span className='cx-ctx-item-bytes'>{formatByteSize(item.byteSize)}</span>
-                            <span className='cx-ctx-item-tokens'>
-                              {item.isMeasuredOverhead ? '' : '~'}
-                              {formatCompactNumber(item.tokens)} tok
-                            </span>
-                            <span className='cx-ctx-item-share'>{formatOneDecimal(item.sharePct)}%</span>
-                          </span>
-                        </div>
-
-                        {item.preview && <span className='cx-ctx-item-preview'>{item.preview}</span>}
-
-                        <div className='cx-ctx-share-track' aria-hidden='true'>
-                          <span
-                            className='cx-ctx-share-fill'
-                            data-category={item.category}
-                            style={{ width: `${relWidthPct}%` }}
-                          />
-                        </div>
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
-          </section>
         </div>
 
         {selectedItem && !narrow && (

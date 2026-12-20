@@ -69,7 +69,6 @@ import { useLiveProjectionStatusSync } from './session-status-icon.js'
 import { hasPendingUiReviewScreenshots } from './ui-review-comments.js'
 import type { CordisXSessionProjection } from 'cordisx/contracts'
 import { active, type Draft, key, type Notebook, sameDraft } from './session.js'
-
 export function ChatPane(
   {
     t,
@@ -207,7 +206,6 @@ export function ChatPane(
       if (alive.current) await read()
     })
   }, [externalSyncSeq])
-
   async function work(run: () => Promise<void>) {
     if (!alive.current || actions.current.pending) return
     setBusy(true)
@@ -268,18 +266,19 @@ export function ChatPane(
     onNavigateRef: onOpenLinkedSession,
     onObserveContinuationLinks,
   })
-  const timelineEntries = continuationChain.timelineEntries
+  const timelineEntries = continuationChain.timelineEntries, targetSessionKey = key(target)
   const jumpToEntryRef = useRef<((entryId: string) => void) | undefined>(undefined)
-  const targetSessionKey = key(target)
   const pushUtilityError = (message: string) => void pushToast({ tone: 'error', message })
   const tracePanel = useTracePanel({
     t,
     sessionKey: targetSessionKey,
     chat: displayedChat,
     customTitle: org?.sessions[targetSessionKey]?.customTitle,
+    timelineIndex: history.timelineIndex,
     hasOlderTurns: history.hasOlderTurns,
     loadingOlderTurns: history.loadingOlder,
     onLoadOlderTurns: history.loadOlderTurns,
+    onFetchContextTurn: history.fetchContextTurn,
     logRef,
     stickBottom,
     jumpToTurn: entryId => jumpToEntryRef.current?.(entryId),
