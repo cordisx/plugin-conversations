@@ -356,11 +356,139 @@ test('useOverviewCatalog syncServerFilterQuery fetches, deduplicates, merges, an
     assert.equal(latest.sessions.length, 2)
     assert.ok(latest.sessions.some(s => s.ref.remoteSessionId === 'remote-b-1'))
 
-    // Clearing filter cancels/resets cleanly so re-selecting re-fetches
+    // Clearing filter cancels/resets cleanly, drops remote-only overlay sessions, and re-selecting re-fetches
     latest.syncServerFilterQuery({})
+    render()
+    assert.equal(latest.loadingServerFilter, false)
+    assert.equal(latest.sessions.length, 1)
+    assert.ok(!latest.sessions.some(s => s.ref.remoteSessionId === 'remote-b-1'))
     latest.syncServerFilterQuery({ providerIds: ['mesh:node-b:openai'] })
     render()
     assert.equal(calls.length, 3)
+  } finally {
+    runtime.unmount()
+    cleanup()
+  }
+})
+
+test('useOverviewCatalog preserves active server filter overlay across unfiltered refresh before or after', async () => {
+  const { useOverviewCatalog, runtime, cleanup } = await loadUseOverviewCatalogHook()
+  const deferreds = []
+  const platform = {
+    tasks: {
+      list(input) {
+        const d = createDeferred()
+        deferreds.push({ input, d })
+        return d.promise
+      },
+    },
+    models: { list: async () => ({ ok: true, value: { models: [] } }) },
+  }
+  const liveRef = { current: true }
+  const orgStoreRef = { current: undefined }
+  const archiveGuardRef = { current: new ArchivedMutationTracker() }
+
+  let latest
+  const render = () => {
+    latest = runtime.render(() =>
+      useOverviewCatalog({
+        t: tZh,
+        platform,
+        hostId: 'host-v21-overlay',
+        caps: ['tasks.catalog.read'],
+        liveRef,
+        orgStoreRef,
+        archiveGuardRef,
+        getChosenModel: () => '',
+        chooseModel: () => {},
+        setProviderFilter: () => {},
+        mutateOrg: () => {},
+        setError: () => {},
+      })
+    )
+  }
+  runtime.setOnStateChange(render)
+  try {
+    render()
+    latest.setSessions([makeSession('openai', 's-local-init', 'Initial Open Session')])
+    render()
+
+    // Kick off unfiltered refresh AND server filter fetch concurrently
+    const refreshAfterPromise = latest.refresh(false)
+    latest.syncServerFilterQuery({ providerIds: ['mesh:node-gear:openai'] })
+    render()
+    assert.equal(deferreds.length, 2)
+    assert.equal(latest.loadingServerFilter, true)
+
+    // Case 1: Server filter resolves FIRST with 30 remote sessions
+    const gearSessions = Array.from(
+      { length: 30 },
+      (_, i) =>
+        makeSession('mesh:node-gear:openai', `gear-${i}`, `Gear ${i}`, {
+          hostId: 'node-gear',
+        }),
+    )
+    deferreds[1].d.resolve({
+      ok: true,
+      value: { sessions: gearSessions, snapshotId: 'snap-gear', query: {} },
+    })
+    await flushMicrotasks()
+    assert.equal(latest.loadingServerFilter, false)
+    assert.equal(latest.sessions.filter(s => s.ref.providerId === 'mesh:node-gear:openai').length, 30)
+
+    // Unfiltered applyCatalogPage(append=false) finishes AFTER syncServerFilterQuery -> MUST NOT wipe overlay
+    const localSessions = Array.from({ length: 41 }, (_, i) => makeSession('openai', `local-${i}`, `Local ${i}`))
+    deferreds[0].d.resolve({
+      ok: true,
+      value: { sessions: localSessions, snapshotId: 'snap-local-1', query: {} },
+    })
+    await refreshAfterPromise
+    await flushMicrotasks()
+    assert.equal(latest.sessions.filter(s => s.ref.providerId === 'mesh:node-gear:openai').length, 30)
+    assert.equal(latest.sessions.filter(s => s.ref.providerId === 'openai').length, 41)
+
+    // Functional setSessions updater (e.g. delete/archive) also removes remote session from overlay
+    latest.setSessions(old => old.filter(s => s.ref.remoteSessionId !== 'gear-0'))
+    render()
+    assert.equal(latest.sessions.filter(s => s.ref.providerId === 'mesh:node-gear:openai').length, 29)
+    assert.ok(!latest.sessions.some(s => s.ref.remoteSessionId === 'gear-0'))
+
+    // Case 2: Switch filter to node-lab, unfiltered refresh completes BEFORE syncServerFilterQuery resolves
+    latest.syncServerFilterQuery({ providerIds: ['mesh:node-lab:openai'] })
+    const refreshBeforePromise = latest.refresh(false)
+    render()
+    // Switching filters immediately drops stale node-gear overlay
+    assert.equal(latest.sessions.filter(s => s.ref.providerId === 'mesh:node-gear:openai').length, 0)
+    assert.equal(latest.loadingServerFilter, true)
+
+    deferreds[3].d.resolve({
+      ok: true,
+      value: { sessions: localSessions.slice(0, 10), snapshotId: 'snap-local-2', query: {} },
+    })
+    await refreshBeforePromise
+    await flushMicrotasks()
+    assert.equal(latest.loadingServerFilter, true)
+    assert.equal(latest.sessions.length, 10)
+
+    deferreds[2].d.resolve({
+      ok: true,
+      value: {
+        sessions: [makeSession('mesh:node-lab:openai', 'lab-1', 'Lab 1', { hostId: 'node-lab' })],
+        snapshotId: 'snap-lab',
+        query: {},
+      },
+    })
+    await flushMicrotasks()
+    assert.equal(latest.loadingServerFilter, false)
+    assert.equal(latest.sessions.length, 11)
+    assert.ok(latest.sessions.some(s => s.ref.remoteSessionId === 'lab-1'))
+
+    // Clearing the filter drops overlay and resets loadingServerFilter
+    latest.syncServerFilterQuery({})
+    render()
+    assert.equal(latest.loadingServerFilter, false)
+    assert.equal(latest.sessions.length, 10)
+    assert.ok(!latest.sessions.some(s => s.ref.remoteSessionId === 'lab-1'))
   } finally {
     runtime.unmount()
     cleanup()

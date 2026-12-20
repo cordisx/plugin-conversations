@@ -70,6 +70,11 @@ export type RefreshRuntimeCatalogOptions = {
   readonly force?: boolean
 }
 
+type ServerFilterOverlay = {
+  readonly sig: string
+  readonly sessions: readonly CordisXSessionSummary[]
+}
+
 export function useOverviewCatalog({
   t,
   platform,
@@ -91,7 +96,10 @@ export function useOverviewCatalog({
     () => initialCache?.runtimeTargets ?? [],
   )
   const [runtimeDefaultPolicies, setRuntimeDefaultPolicies] = useState<RuntimeDefaultPolicyMap>({})
-  const [sessions, setSessions] = useState<readonly CordisXSessionSummary[]>(() => initialCache?.sessions ?? [])
+  const [baseSessions, setBaseSessions] = useState<readonly CordisXSessionSummary[]>(
+    () => initialCache?.sessions ?? [],
+  )
+  const [serverFilterOverlay, setServerFilterOverlay] = useState<ServerFilterOverlay | undefined>(undefined)
   const [archivedCatalogSessions, setArchivedCatalogSessions] = useState<readonly CordisXSessionSummary[]>(
     () => initialCache?.archivedCatalogSessions ?? [],
   )
@@ -114,8 +122,18 @@ export function useOverviewCatalog({
   const legacyModelsRef = useRef<readonly CordisXModelDescriptor[]>(initialCache?.models ?? [])
   const runtimeTargetsRef = useRef<readonly RuntimeTarget[]>(initialCache?.runtimeTargets ?? [])
   runtimeTargetsRef.current = runtimeTargets
-  const sessionsRef = useRef<readonly CordisXSessionSummary[]>(sessions)
-  sessionsRef.current = sessions
+  const sessionsRef = useRef<readonly CordisXSessionSummary[]>(baseSessions)
+  sessionsRef.current = baseSessions
+  const serverFilterOverlayRef = useRef<ServerFilterOverlay | undefined>(serverFilterOverlay)
+  serverFilterOverlayRef.current = serverFilterOverlay
+  const mergedSessionsCacheRef = useRef<
+    | {
+      readonly base: readonly CordisXSessionSummary[]
+      readonly overlay: readonly CordisXSessionSummary[]
+      readonly merged: readonly CordisXSessionSummary[]
+    }
+    | undefined
+  >(undefined)
   const cursorRef = useRef<string | undefined>(cursor)
   cursorRef.current = cursor
   const loadingMoreRef = useRef(false)
@@ -159,6 +177,8 @@ export function useOverviewCatalog({
     hostIdRef.current = hostId
     serverFilterSeqRef.current += 1
     lastServerFilterSigRef.current = ''
+    serverFilterOverlayRef.current = undefined
+    setServerFilterOverlay(undefined)
     setLoadingServerFilter(false)
     runtimeCatalogSeqRef.current += 1
     runtimeCatalogInFlightRef.current = undefined
@@ -182,7 +202,7 @@ export function useOverviewCatalog({
   const liveStatusStream = useLiveSidebarStatusStream({
     platform,
     liveRef,
-    setSessions,
+    setSessions: setBaseSessions,
     sessionsRef,
     onCatalogChange: signal => scheduleSilentRefreshRef.current(signal),
   })
@@ -259,7 +279,7 @@ export function useOverviewCatalog({
 
     const nextMergedSessions = computeMergedSessions(sessionsRef.current)
     sessionsRef.current = nextMergedSessions
-    setSessions(old => {
+    setBaseSessions(old => {
       const next = computeMergedSessions(old)
       return areSessionListsEquivalent(old, next) ? old : next
     })
@@ -693,6 +713,38 @@ export function useOverviewCatalog({
     }
   }
 
+  const setSessions: Dispatch<SetStateAction<readonly CordisXSessionSummary[]>> = update => {
+    setBaseSessions(old => {
+      const next = typeof update === 'function' ? update(old) : update
+      sessionsRef.current = next
+      return next
+    })
+    if (typeof update === 'function' && serverFilterOverlayRef.current) {
+      setServerFilterOverlay(current => {
+        if (!current) return current
+        const next = update(current.sessions)
+        if (areSessionListsEquivalent(current.sessions, next)) return current
+        const updated: ServerFilterOverlay = { sig: current.sig, sessions: next }
+        serverFilterOverlayRef.current = updated
+        return updated
+      })
+    }
+  }
+
+  const sessions = (() => {
+    if (!serverFilterOverlay || serverFilterOverlay.sessions.length === 0) {
+      mergedSessionsCacheRef.current = undefined
+      return baseSessions
+    }
+    const cached = mergedSessionsCacheRef.current
+    if (cached && cached.base === baseSessions && cached.overlay === serverFilterOverlay.sessions) {
+      return cached.merged
+    }
+    const merged = mergeSessionLists(baseSessions, serverFilterOverlay.sessions)
+    mergedSessionsCacheRef.current = { base: baseSessions, overlay: serverFilterOverlay.sessions, merged }
+    return merged
+  })()
+
   const canCatalogRead = caps.includes('tasks.catalog.read')
   const syncServerFilterQuery = (query: Partial<ExtendedTasksListInput>) => {
     const providerIds = Array.isArray(query.providerIds)
@@ -704,11 +756,15 @@ export function useOverviewCatalog({
     if (!sig) {
       serverFilterSeqRef.current += 1
       lastServerFilterSigRef.current = ''
+      serverFilterOverlayRef.current = undefined
+      setServerFilterOverlay(undefined)
       setLoadingServerFilter(false)
       return
     }
     if (!canCatalogRead) return
     lastServerFilterSigRef.current = sig
+    serverFilterOverlayRef.current = undefined
+    setServerFilterOverlay(undefined)
     const seq = ++serverFilterSeqRef.current
     const startHostId = hostIdRef.current
     setLoadingServerFilter(true)
@@ -728,16 +784,11 @@ export function useOverviewCatalog({
           })
           : activeCatalog
         if (freshCatalog.length === 0) return
-        const computeMerged = (old: readonly CordisXSessionSummary[]): readonly CordisXSessionSummary[] => {
-          const merged = [...new Map([...old, ...freshCatalog].map(s => [key(s.ref), s])).values()]
-          return mergeSessionLists([], merged)
-        }
-        const nextSessions = computeMerged(sessionsRef.current)
-        sessionsRef.current = nextSessions
-        setSessions(old => {
-          const next = computeMerged(old)
-          return areSessionListsEquivalent(old, next) ? old : next
-        })
+        const nextOverlay: ServerFilterOverlay = { sig, sessions: freshCatalog }
+        serverFilterOverlayRef.current = nextOverlay
+        setServerFilterOverlay(prev =>
+          prev && prev.sig === sig && areSessionListsEquivalent(prev.sessions, freshCatalog) ? prev : nextOverlay
+        )
       })
       .catch(() => {
         /* Fail silently and keep current client-filtered view intact. */
