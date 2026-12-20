@@ -16,8 +16,65 @@ export const IDLE_GAP_ABSOLUTE_THRESHOLD_MS = 60_000
 export const IDLE_GAP_RELATIVE_MIN_MS = 30_000
 export const IDLE_GAP_RELATIVE_MIN_RATIO = 0.08
 
-/** Maximum combined width percentage reserved for collapsed break bands so active turns retain >= 72%. */
-const MAX_TOTAL_COLLAPSED_BAND_PCT = 28
+/** Zero-width cut seams reserve 0% layout width so active intervals receive 100% of the timeline. */
+function resolveCollapsedBandPct(_collapsedCount: number): number {
+  return 0
+}
+
+/** Minimum horizontal separation (px) between top-rail gap expand arrows before coalescing. */
+export const GAP_ARROW_CLUSTER_MIN_PX = 12
+
+export type GapArrowCluster = {
+  readonly id: string
+  readonly gaps: readonly ProjectedIdleGap[]
+  readonly primaryGap: ProjectedIdleGap
+  readonly cutPct: number
+  readonly isMulti: boolean
+}
+
+/**
+ * Group collapsed gap seams whose rendered pixel positions fall within `minDistancePx`
+ * so top-rail expand arrows never collide on dense multi-gap timelines.
+ */
+export function computeGapArrowClusters(
+  collapsedGaps: readonly ProjectedIdleGap[],
+  canvasWidthPx: number,
+  minDistancePx = GAP_ARROW_CLUSTER_MIN_PX,
+): readonly GapArrowCluster[] {
+  if (collapsedGaps.length === 0) return []
+  const widthPx = Number.isFinite(canvasWidthPx) && canvasWidthPx > 0 ? canvasWidthPx : 720
+  const sorted = [...collapsedGaps].sort((a, b) => a.displayStartPct - b.displayStartPct || a.index - b.index)
+  const clusters: GapArrowCluster[] = []
+  let group: ProjectedIdleGap[] = [sorted[0]!]
+  let anchorPx = (sorted[0]!.displayStartPct / 100) * widthPx
+
+  const flush = () => {
+    const first = group[0]!
+    const sumPct = group.reduce((acc, item) => acc + item.displayStartPct, 0)
+    const avgPct = Number((sumPct / group.length).toFixed(2))
+    clusters.push({
+      id: group.length === 1 ? first.id : `cluster:${first.id}:${group.length}`,
+      gaps: group,
+      primaryGap: first,
+      cutPct: avgPct,
+      isMulti: group.length > 1,
+    })
+  }
+
+  for (let i = 1; i < sorted.length; i += 1) {
+    const next = sorted[i]!
+    const nextPx = (next.displayStartPct / 100) * widthPx
+    if (nextPx - anchorPx < minDistancePx) {
+      group.push(next)
+    } else {
+      flush()
+      group = [next]
+      anchorPx = nextPx
+    }
+  }
+  flush()
+  return clusters
+}
 
 export type TraceIdleGap = {
   readonly id: string
@@ -265,12 +322,6 @@ export function detectTraceIdleGaps(
   return gaps
 }
 
-function resolveCollapsedBandPct(collapsedCount: number): number {
-  if (collapsedCount <= 0) return 0
-  const preferred = collapsedCount === 1 ? 10 : collapsedCount === 2 ? 6.5 : 4
-  return Number(Math.min(preferred, MAX_TOTAL_COLLAPSED_BAND_PCT / collapsedCount).toFixed(2))
-}
-
 function buildIdentityScale(
   waterfall: TraceWaterfallData,
   gaps: readonly TraceIdleGap[],
@@ -454,7 +505,11 @@ export function buildTraceTimelineScale(
       widthPct = floor + proportional
     }
     rawCursorPct += widthPct
-    const nextPct = isLast ? 100 : Math.min(100, Math.max(cursorPct, Number(rawCursorPct.toFixed(2))))
+    const nextPct = isLast
+      ? 100
+      : interval.kind === 'gap'
+      ? cursorPct
+      : Math.min(100, Math.max(cursorPct, Number(rawCursorPct.toFixed(2))))
     segments.push({
       kind: interval.kind,
       ...(interval.gapId ? { gapId: interval.gapId } : {}),
@@ -637,6 +692,18 @@ export function projectGapToRange(
   range: WaterfallRange,
 ): { readonly leftPct: number; readonly widthPct: number; readonly visible: boolean } {
   const span = Math.max(1, range.endPct - range.startPct)
+  if (gap.collapsed || gap.displayWidthPct === 0) {
+    const cutPct = gap.displayStartPct
+    if (cutPct <= range.startPct || cutPct >= range.endPct) {
+      return { leftPct: 0, widthPct: 0, visible: false }
+    }
+    const leftPct = Math.min(100, Math.max(0, ((cutPct - range.startPct) / span) * 100))
+    return {
+      leftPct: Number(leftPct.toFixed(2)),
+      widthPct: 0,
+      visible: true,
+    }
+  }
   if (gap.displayEndPct <= range.startPct || gap.displayStartPct >= range.endPct) {
     return { leftPct: 0, widthPct: 0, visible: false }
   }
@@ -667,12 +734,25 @@ export function remapRangeAcrossScales(
   return normalizeWaterfallRange(toScale.msToPct(startMs), toScale.msToPct(endMs))
 }
 
-/** Find a detected gap containing a given overview percentage (`0..100`). */
+/** Find a detected gap containing a given overview percentage (`0..100`), with tolerance for zero-width seams. */
 export function findGapAtPct(
   gaps: readonly ProjectedIdleGap[],
   pct: number,
+  tolerancePct = 0.8,
 ): ProjectedIdleGap | undefined {
-  return gaps.find(gap => pct >= gap.displayStartPct && pct <= gap.displayEndPct)
+  let bestCollapsed: ProjectedIdleGap | undefined
+  let bestDist = Number.POSITIVE_INFINITY
+  for (const gap of gaps) {
+    if (gap.collapsed || gap.displayWidthPct === 0) {
+      const dist = Math.abs(pct - gap.displayStartPct)
+      if (dist <= tolerancePct && dist < bestDist) {
+        bestDist = dist
+        bestCollapsed = gap
+      }
+    }
+  }
+  if (bestCollapsed) return bestCollapsed
+  return gaps.find(gap => gap.displayWidthPct > 0 && pct >= gap.displayStartPct && pct <= gap.displayEndPct)
 }
 
 /** Compute a comfortable zoom range framing a single turn without crossing into adjacent collapsed gaps. */

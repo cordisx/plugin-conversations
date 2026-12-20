@@ -1,11 +1,13 @@
 import type { CordisXSessionProjection } from 'cordisx/contracts'
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
+import { type CSSProperties, Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import type { Copy } from './locales.js'
 import { CloseSmallIcon, CopyIcon } from './message-action-icons.js'
 import { formatCompactNumber, formatDurationMs } from './trace-analytics.js'
 import type { OverviewTurnSummary } from './trace-overview-model.js'
 import { TraceOverview } from './trace-overview.js'
+import { TraceSplitResizer } from './trace-split-resizer.js'
 import { TraceTimingBreakdown } from './trace-timing-breakdown-ui.js'
+import { useTraceSplitResize } from './use-trace-split-resize.js'
 import { resolveTraceTurnFocusPlan, type TraceTurnFocusRequest } from './trace-turn-focus.js'
 import {
   ColumnHeaderControl,
@@ -47,10 +49,11 @@ import {
   type WaterfallRange,
   type WaterfallTurnSpan,
 } from './trace-waterfall-model.js'
+import { type TraceWaterfallInspectorTab, TraceWaterfallInspectorTabs } from './trace-waterfall-inspector-tabs.js'
 import './trace-waterfall.css'
 import './trace-waterfall-turn-axis.css'
 
-type InspectorTab = 'payload' | 'timing' | 'response' | 'raw'
+type InspectorTab = TraceWaterfallInspectorTab
 
 type Props = {
   readonly t: Copy
@@ -184,8 +187,10 @@ export function TraceWaterfall({
     } | null
   >(null)
   const rowsRef = useRef<HTMLDivElement>(null)
+  const splitRef = useRef<HTMLDivElement>(null)
   const jumpTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const appliedTurnFocusSeqRef = useRef<number | undefined>(undefined)
+  const { detailWidthPx, splitterProps } = useTraceSplitResize({ containerRef: splitRef, disabled: narrow })
 
   useEffect(() => () => {
     if (jumpTimerRef.current !== undefined) clearTimeout(jumpTimerRef.current)
@@ -212,6 +217,25 @@ export function TraceWaterfall({
     const target = scale.gaps.find(g => g.id === gapId)
     if (!target) return
     const nextOverrides = { ...gapOverrides, [gapId]: !target.collapsed }
+    const nextScale = buildTraceTimelineScale(waterfall, {
+      collapseIdleGaps,
+      gapOverrides: nextOverrides,
+    }).scale
+    setGapOverrides(nextOverrides)
+    setRange(current => remapRangeAcrossScales(current, scale, nextScale))
+  }, [collapseIdleGaps, gapOverrides, scale, waterfall])
+
+  const handleToggleGaps = useCallback((gapIds: readonly string[]) => {
+    if (gapIds.length === 0) return
+    const nextOverrides = { ...gapOverrides }
+    let changed = false
+    for (const gapId of gapIds) {
+      const target = scale.gaps.find(g => g.id === gapId)
+      if (!target) continue
+      nextOverrides[gapId] = false
+      changed = true
+    }
+    if (!changed) return
     const nextScale = buildTraceTimelineScale(waterfall, {
       collapseIdleGaps,
       gapOverrides: nextOverrides,
@@ -544,12 +568,17 @@ export function TraceWaterfall({
         onRangeChange={setRange}
         onJumpToTurn={handleJumpToTurn}
         onToggleGap={handleToggleGap}
+        onToggleGaps={handleToggleGaps}
         onToggleAllGaps={handleToggleAllGaps}
         onCopyActiveRange={onCopyText}
         onExportActiveRangeJson={handleExportRangeJson}
       />
 
-      <div className='cx-wf-split'>
+      <div
+        ref={splitRef}
+        className='cx-wf-split'
+        style={!narrow ? ({ '--cx-trace-detail-width': `${detailWidthPx}px` } as CSSProperties) : undefined}
+      >
         <div className='cx-wf-table-pane'>
           <div className='cx-wf-grid-head' role='row'>
             {HEADER_COLUMNS.map(col => (
@@ -699,7 +728,8 @@ export function TraceWaterfall({
                             <span
                               key={gap.id}
                               className='cx-wf-row-gap-band'
-                              style={{ left: `${proj.leftPct}%`, width: `${proj.widthPct}%` }}
+                              data-wf-row-gap-id={gap.id}
+                              style={{ left: `${proj.leftPct}%` }}
                             />
                           ))}
                         </span>
@@ -719,6 +749,14 @@ export function TraceWaterfall({
               })}
           </div>
         </div>
+
+        {selectedEntry && !narrow && (
+          <TraceSplitResizer
+            ariaLabel={t('trace.detail.resize')}
+            splitterProps={splitterProps}
+            dataAttr='wf'
+          />
+        )}
 
         {selectedEntry && (
           <aside
@@ -758,48 +796,11 @@ export function TraceWaterfall({
               </div>
             </div>
 
-            <div className='cx-wf-inspector-tabs' role='tablist'>
-              <button
-                type='button'
-                role='tab'
-                className='cx-wf-inspector-tab'
-                aria-selected={inspectorTab === 'payload'}
-                data-active={inspectorTab === 'payload' ? 'true' : undefined}
-                onClick={() => setInspectorTab('payload')}
-              >
-                {t('trace.waterfall.inspector.payload')}
-              </button>
-              <button
-                type='button'
-                role='tab'
-                className='cx-wf-inspector-tab'
-                aria-selected={inspectorTab === 'timing'}
-                data-active={inspectorTab === 'timing' ? 'true' : undefined}
-                onClick={() => setInspectorTab('timing')}
-              >
-                {t('trace.timing.tab')}
-              </button>
-              <button
-                type='button'
-                role='tab'
-                className='cx-wf-inspector-tab'
-                aria-selected={inspectorTab === 'response'}
-                data-active={inspectorTab === 'response' ? 'true' : undefined}
-                onClick={() => setInspectorTab('response')}
-              >
-                {t('trace.waterfall.inspector.response')}
-              </button>
-              <button
-                type='button'
-                role='tab'
-                className='cx-wf-inspector-tab'
-                aria-selected={inspectorTab === 'raw'}
-                data-active={inspectorTab === 'raw' ? 'true' : undefined}
-                onClick={() => setInspectorTab('raw')}
-              >
-                {t('trace.waterfall.inspector.raw')}
-              </button>
-            </div>
+            <TraceWaterfallInspectorTabs
+              t={t}
+              activeTab={inspectorTab}
+              onSelectTab={setInspectorTab}
+            />
 
             <div className='cx-wf-inspector-body'>
               {inspectorTab === 'payload'

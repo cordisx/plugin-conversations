@@ -16,6 +16,16 @@ import {
   type TopTurnsTabKey,
   type TrendMetricKey,
 } from './trace-overview-dashboard-data.js'
+import {
+  TabAlertIcon,
+  TabAvgTimerIcon,
+  TabBytesIcon,
+  TabClockIcon,
+  TabHashIcon,
+  TabLayersIcon,
+  TabTokensIcon,
+  TabWrenchIcon,
+} from './trace-tab-icons.js'
 import type { TraceWaterfallData } from './trace-waterfall-model.js'
 import './trace-overview-dashboard.css'
 
@@ -51,6 +61,25 @@ const TOP_TURNS_TABS: readonly { readonly id: TopTurnsTabKey; readonly labelKey:
   { id: 'tokens', labelKey: 'trace.dash.rank.turns.tokens' },
   { id: 'duration', labelKey: 'trace.dash.rank.turns.duration' },
 ]
+
+function TrendMetricIcon({ metric }: { readonly metric: TrendMetricKey }) {
+  if (metric === 'duration') return <TabClockIcon size={12} />
+  if (metric === 'tools') return <TabWrenchIcon size={12} />
+  return <TabTokensIcon size={12} />
+}
+
+function ToolSortIcon({ sortKey }: { readonly sortKey: ToolSortKey }) {
+  if (sortKey === 'total-ms') return <TabClockIcon size={12} />
+  if (sortKey === 'avg-ms') return <TabAvgTimerIcon size={12} />
+  if (sortKey === 'bytes') return <TabBytesIcon size={12} />
+  return <TabHashIcon size={12} />
+}
+
+function TopTurnsIcon({ tabId }: { readonly tabId: TopTurnsTabKey }) {
+  if (tabId === 'duration') return <TabClockIcon size={12} />
+  if (tabId === 'tokens') return <TabTokensIcon size={12} />
+  return <TabLayersIcon size={12} />
+}
 
 function toolMetricValue(row: DashboardToolRankRow, sortBy: ToolSortKey): number {
   if (sortBy === 'total-ms') return row.totalDurationMs ?? 0
@@ -471,7 +500,8 @@ export function TraceOverviewDashboard({
                   data-tod-trend-metric={opt.id}
                   onClick={() => setTrendMetric(opt.id)}
                 >
-                  {t(opt.labelKey)}
+                  <TrendMetricIcon metric={opt.id} />
+                  <span>{t(opt.labelKey)}</span>
                 </button>
               )
             })}
@@ -583,7 +613,8 @@ export function TraceOverviewDashboard({
                     data-tod-tool-sort={opt.id}
                     onClick={() => setToolSort(opt.id)}
                   >
-                    {t(opt.labelKey)}
+                    <ToolSortIcon sortKey={opt.id} />
+                    <span>{t(opt.labelKey)}</span>
                   </button>
                 )
               })}
@@ -670,7 +701,8 @@ export function TraceOverviewDashboard({
                 data-tod-calls-tab='slowest'
                 onClick={() => setCallsTab('slowest')}
               >
-                {t('trace.dash.rank.calls.slowest')}
+                <TabClockIcon size={12} />
+                <span>{t('trace.dash.rank.calls.slowest')}</span>
               </button>
               <button
                 type='button'
@@ -681,7 +713,8 @@ export function TraceOverviewDashboard({
                 data-tod-calls-tab='heaviest'
                 onClick={() => setCallsTab('heaviest')}
               >
-                {t('trace.dash.rank.calls.heaviest')}
+                <TabBytesIcon size={12} />
+                <span>{t('trace.dash.rank.calls.heaviest')}</span>
               </button>
               {model.errorHotspots.length > 0 && (
                 <button
@@ -694,6 +727,7 @@ export function TraceOverviewDashboard({
                   data-tod-calls-tab='errors'
                   onClick={() => setCallsTab('errors')}
                 >
+                  <TabAlertIcon size={12} />
                   <span>{t('trace.dash.rank.calls.errors')}</span>
                   <span className='cx-tod-pill-count'>{model.errorHotspots.length}</span>
                 </button>
@@ -833,7 +867,8 @@ export function TraceOverviewDashboard({
                     data-tod-turns-tab={tab.id}
                     onClick={() => setTurnsTab(tab.id)}
                   >
-                    {t(tab.labelKey)}
+                    <TopTurnsIcon tabId={tab.id} />
+                    <span>{t(tab.labelKey)}</span>
                   </button>
                 )
               })}

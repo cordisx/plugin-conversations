@@ -225,6 +225,8 @@ export const traceStrings = {
   'trace.gap.badge.summary': ['处空闲已折叠', 'idle collapsed'],
   'trace.gap.badge.expanded': ['空闲已展开', 'Idle gaps expanded'],
   'trace.gap.collapse.short': ['折叠', 'Collapse'],
+  'trace.gap.cluster.title': ['处密集折叠空闲', 'collapsed idle gaps'],
+  'trace.detail.resize': ['拖拽调整详情面板宽度', 'Drag to resize detail panel'],
   'trace.menu.label': ['总览时间轴操作菜单', 'Overview timeline actions menu'],
   'trace.menu.reset.range': ['取消选中区域 / 重置缩放', 'Clear selection / Reset zoom'],
   'trace.menu.expand.all.gaps': ['展开全部空闲间隙', 'Expand all idle gaps'],
@@ -406,4 +408,6 @@ export const traceStrings = {
   'trace.context.detail.raw.title': ['结构化原始数据 (JSON)', 'Structured raw JSON'],
   'trace.context.detail.items.unit': ['项', 'items'],
   'trace.context.detail.more.items': ['展开全部', 'Show all'],
+  'trace.context.detail.content.expand': ['展开全部', 'Show all'],
+  'trace.context.detail.content.collapse': ['收起', 'Collapse'],
 } as const

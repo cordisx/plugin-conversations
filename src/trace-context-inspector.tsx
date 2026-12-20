@@ -1,5 +1,13 @@
 import type { CordisXSessionProjection } from 'cordisx/contracts'
-import { type DOMAttributes, useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
+import {
+  type CSSProperties,
+  type DOMAttributes,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'cordisx/react'
 import type { Copy } from './locales.js'
 import { formatCompactNumber, type SessionTraceAnalytics } from './trace-analytics.js'
 import { TraceContextDetail } from './trace-context-detail.js'
@@ -11,9 +19,14 @@ import {
   type ContextTimelinePoint,
   filterAndSortContextItems,
   findContextPointForTurn,
+  resolveChartBarIndexForPoint,
+  resolvePointBarCenterPct,
 } from './trace-context-model.js'
 import { formatOneDecimal, formatPercentRatio } from './trace-overview-dashboard-data.js'
+import { TraceSplitResizer } from './trace-split-resizer.js'
+import { TabBarChartDescIcon, TabListOrderedIcon, TabRecentIcon } from './trace-tab-icons.js'
 import { formatByteSize } from './trace-waterfall-model.js'
+import { useTraceSplitResize } from './use-trace-split-resize.js'
 import './trace-context-inspector.css'
 
 type DivPointerEvent = Parameters<NonNullable<DOMAttributes<HTMLDivElement>['onPointerDown']>>[0]
@@ -50,6 +63,12 @@ const SORT_OPTIONS: readonly { readonly id: ContextSortMode; readonly labelKey: 
   { id: 'order-desc', labelKey: 'trace.context.sort.recent' },
 ]
 
+function SortTabIcon({ sortId }: { readonly sortId: ContextSortMode }) {
+  if (sortId === 'tokens-desc') return <TabBarChartDescIcon size={12} />
+  if (sortId === 'order-asc') return <TabListOrderedIcon size={12} />
+  return <TabRecentIcon size={12} />
+}
+
 const TOOLTIP_WIDTH_PX = 268
 const TOOLTIP_MARGIN_PX = 12
 
@@ -68,6 +87,7 @@ function formatDeltaTokens(delta: number): string {
 
 type HoverTooltipState = {
   readonly pointIndex: number
+  readonly barIndex: number
   readonly pct: number
   readonly left: number
   readonly top: number
@@ -141,12 +161,23 @@ export function TraceContextInspector({
   const [sortBy, setSortBy] = useState<ContextSortMode>('tokens-desc')
   const [query, setQuery] = useState('')
   const [selectedItemId, setSelectedItemId] = useState<string | undefined>(undefined)
+  const [highlightedCategory, setHighlightedCategory] = useState<ContextChunkCategory | undefined>(undefined)
+  const [pendingCategoryJump, setPendingCategoryJump] = useState<ContextChunkCategory | undefined>(undefined)
   const [isScrubbing, setIsScrubbing] = useState(false)
   const [hoverTip, setHoverTip] = useState<HoverTooltipState | null>(null)
 
   const chartRef = useRef<HTMLDivElement>(null)
+  const plotRef = useRef<HTMLDivElement>(null)
+  const itemListRef = useRef<HTMLDivElement>(null)
+  const splitRef = useRef<HTMLDivElement>(null)
   const dragPointerIdRef = useRef<number | null>(null)
   const appliedFocusSeqRef = useRef<number | undefined>(undefined)
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const { detailWidthPx, splitterProps } = useTraceSplitResize({ containerRef: splitRef, disabled: narrow })
+
+  useEffect(() => () => {
+    if (highlightTimerRef.current !== undefined) clearTimeout(highlightTimerRef.current)
+  }, [])
 
   useEffect(() => {
     setSelectedIndex(current => Math.min(maxIndex, Math.max(0, current)))
@@ -196,7 +227,39 @@ export function TraceContextInspector({
     [visibleItems],
   )
 
-  const scrubberPct = maxIndex > 0 ? (clampedIndex / maxIndex) * 100 : 100
+  const handleJumpToCategory = (category: ContextChunkCategory) => {
+    if (categoryFilter !== 'all' && categoryFilter !== category) {
+      setCategoryFilter('all')
+    }
+    if (query.trim().length > 0) {
+      const hasVisibleInCategory = filterAndSortContextItems(snapshot.items, {
+        category,
+        query,
+        sortBy,
+      }).length > 0
+      if (!hasVisibleInCategory) setQuery('')
+    }
+    setPendingCategoryJump(category)
+  }
+
+  useEffect(() => {
+    if (!pendingCategoryJump) return
+    const category = pendingCategoryJump
+    setPendingCategoryJump(undefined)
+    setHighlightedCategory(category)
+    if (highlightTimerRef.current !== undefined) clearTimeout(highlightTimerRef.current)
+    highlightTimerRef.current = setTimeout(() => setHighlightedCategory(undefined), 1400)
+    const raf = requestAnimationFrame(() => {
+      const container = itemListRef.current
+      if (!container) return
+      const targetRow = Array.from(container.querySelectorAll<HTMLElement>('[data-category]'))
+        .find(node => node.dataset.category === category)
+      const reduceMotion = typeof window !== 'undefined'
+        && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      targetRow?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'nearest' })
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [pendingCategoryJump, visibleItems])
 
   const chartScaleMax = useMemo(() => {
     const peak = Math.max(1, timeline.peakActiveTokens)
@@ -266,11 +329,21 @@ export function TraceContextInspector({
     return bars
   }, [pointCount, narrow, timeline.points, chartScaleMax, clampedIndex])
 
+  const selectedBarIndex = useMemo(
+    () => resolveChartBarIndexForPoint(clampedIndex, chartBars),
+    [clampedIndex, chartBars],
+  )
+
+  const scrubberPct = useMemo(
+    () => resolvePointBarCenterPct(clampedIndex, chartBars),
+    [clampedIndex, chartBars],
+  )
+
   const compactionMarkers = useMemo(
     () =>
       timeline.compactionPointIndices.map((pointIdx, order) => {
         const pt = timeline.points[pointIdx]
-        const pct = maxIndex > 0 ? (pointIdx / maxIndex) * 100 : 50
+        const pct = resolvePointBarCenterPct(pointIdx, chartBars)
         return {
           key: `cmp:${pointIdx}`,
           pointIdx,
@@ -279,24 +352,29 @@ export function TraceContextInspector({
           turnNumber: pt?.turnNumber ?? 0,
         }
       }),
-    [timeline.compactionPointIndices, timeline.points, maxIndex],
+    [timeline.compactionPointIndices, timeline.points, chartBars],
   )
 
   const resolveHoverAtClientX = useCallback((clientX: number) => {
-    const el = chartRef.current
-    if (!el || pointCount === 0) return null
-    const rect = el.getBoundingClientRect()
+    const plotEl = plotRef.current ?? chartRef.current
+    if (!plotEl || pointCount === 0 || chartBars.length === 0) return null
+    const rect = plotEl.getBoundingClientRect()
     if (rect.width <= 0) return null
-    const ratio = maxIndex > 0 ? Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)) : 0
-    const pointIndex = Math.round(ratio * maxIndex)
+    const ratio = Math.min(0.999999, Math.max(0, (clientX - rect.left) / rect.width))
+    const barIndex = Math.min(chartBars.length - 1, Math.max(0, Math.floor(ratio * chartBars.length)))
+    const bar = chartBars[barIndex]!
+    const pointIndex = bar.startIdx === bar.endIdx
+      ? bar.startIdx
+      : Math.min(bar.endIdx, Math.max(bar.startIdx, Math.round((bar.startIdx + bar.endIdx) / 2)))
     const { left, top } = computeTooltipCoords(clientX, rect)
     return {
       pointIndex,
-      pct: maxIndex > 0 ? (pointIndex / maxIndex) * 100 : 100,
+      barIndex,
+      pct: resolvePointBarCenterPct(pointIndex, chartBars),
       left,
       top,
     }
-  }, [maxIndex, pointCount])
+  }, [chartBars, pointCount])
 
   const handleTrackPointerDown = (event: DivPointerEvent) => {
     if (event.button !== 0 || pointCount === 0) return
@@ -490,56 +568,61 @@ export function TraceContextInspector({
             </span>
           )}
 
-          <div className='cx-ctx-chart-bars' aria-hidden='true'>
-            {chartBars.map(bar => (
-              <span
-                key={bar.key}
-                className='cx-ctx-chart-col'
-                data-selected={bar.isSelected ? 'true' : undefined}
-                data-past={bar.isPast ? 'true' : undefined}
-                data-peak={bar.isPeak ? 'true' : undefined}
-                data-compaction={bar.isCompaction ? 'true' : undefined}
+          <div ref={plotRef} className='cx-ctx-chart-plot'>
+            <div className='cx-ctx-chart-bars' aria-hidden='true'>
+              {chartBars.map(bar => (
+                <span
+                  key={bar.key}
+                  className='cx-ctx-chart-col'
+                  data-selected={bar.isSelected ? 'true' : undefined}
+                  data-past={bar.isPast ? 'true' : undefined}
+                  data-peak={bar.isPeak ? 'true' : undefined}
+                  data-compaction={bar.isCompaction ? 'true' : undefined}
+                >
+                  <span className='cx-ctx-chart-bar' style={{ height: `${bar.heightPct}%` }} />
+                </span>
+              ))}
+            </div>
+
+            {compactionMarkers.map(marker => (
+              <button
+                key={marker.key}
+                type='button'
+                className='cx-ctx-compaction-marker'
+                data-ctx-compaction-marker='true'
+                data-active={clampedIndex === marker.pointIdx ? 'true' : undefined}
+                style={{ left: `${marker.pct}%` }}
+                title={`#${marker.turnNumber} · ${t('trace.context.compaction.marker')}`}
+                aria-label={`#${marker.turnNumber} · ${t('trace.context.compaction.marker')}`}
+                onPointerDown={event => event.stopPropagation()}
+                onClick={event => {
+                  event.stopPropagation()
+                  setSelectedIndex(marker.pointIdx)
+                }}
               >
-                <span className='cx-ctx-chart-bar' style={{ height: `${bar.heightPct}%` }} />
-              </span>
+                <span className='cx-ctx-compaction-tag'>{t('trace.compaction.badge')}</span>
+              </button>
             ))}
-          </div>
 
-          {compactionMarkers.map(marker => (
-            <button
-              key={marker.key}
-              type='button'
-              className='cx-ctx-compaction-marker'
-              data-ctx-compaction-marker='true'
-              data-active={clampedIndex === marker.pointIdx ? 'true' : undefined}
-              style={{ left: `${marker.pct}%` }}
-              title={`#${marker.turnNumber} · ${t('trace.context.compaction.marker')}`}
-              aria-label={`#${marker.turnNumber} · ${t('trace.context.compaction.marker')}`}
-              onPointerDown={event => event.stopPropagation()}
-              onClick={event => {
-                event.stopPropagation()
-                setSelectedIndex(marker.pointIdx)
-              }}
-            >
-              <span className='cx-ctx-compaction-tag'>{t('trace.compaction.badge')}</span>
-            </button>
-          ))}
+            {hoverTip && !isScrubbing && hoverTip.barIndex !== selectedBarIndex
+              && hoverTip.pointIndex !== clampedIndex && (
+              <span
+                className='cx-ctx-hover-crosshair'
+                data-ctx-hover-crosshair='true'
+                style={{ left: `${hoverTip.pct}%` }}
+                aria-hidden='true'
+              />
+            )}
 
-          {hoverTip && !isScrubbing && (
             <span
-              className='cx-ctx-hover-crosshair'
-              style={{ left: `${hoverTip.pct}%` }}
+              className='cx-ctx-playhead'
+              data-ctx-playhead='true'
+              style={{ left: `${scrubberPct}%` }}
               aria-hidden='true'
-            />
-          )}
-
-          <span
-            className='cx-ctx-playhead'
-            style={{ left: `${scrubberPct}%` }}
-            aria-hidden='true'
-          >
-            <span className='cx-ctx-playhead-knob' />
-          </span>
+            >
+              <span className='cx-ctx-playhead-knob' />
+            </span>
+          </div>
 
           {firstPoint && lastPoint && pointCount > 1 && (
             <span className='cx-ctx-edge-labels' aria-hidden='true'>
@@ -597,7 +680,12 @@ export function TraceContextInspector({
       )}
 
       {/* 2. Split Workspace: Left Context Composition + Item List, Right Detail Panel */}
-      <div className='cx-ctx-split' data-ctx-split='true'>
+      <div
+        ref={splitRef}
+        className='cx-ctx-split'
+        data-ctx-split='true'
+        style={!narrow ? ({ '--cx-trace-detail-width': `${detailWidthPx}px` } as CSSProperties) : undefined}
+      >
         <div className='cx-ctx-main-pane'>
           <section className='cx-ctx-summary-strip' data-ctx-summary='true'>
             <div className='cx-ctx-summary-row'>
@@ -630,15 +718,29 @@ export function TraceContextInspector({
 
             {snapshot.categoryBreakdown.length > 0 && (
               <>
-                <div className='cx-ctx-stack-bar' aria-hidden='true'>
-                  {snapshot.categoryBreakdown.map(seg => (
-                    <span
-                      key={seg.category}
-                      className='cx-ctx-stack-seg'
-                      data-category={seg.category}
-                      style={{ flexGrow: Math.max(0.5, seg.sharePct) }}
-                    />
-                  ))}
+                <div
+                  className='cx-ctx-stack-bar'
+                  role='group'
+                  aria-label={t('trace.context.active.tokens')}
+                >
+                  {snapshot.categoryBreakdown.map(seg => {
+                    const segLabel = `${t(CATEGORY_LABEL_KEY[seg.category])} · ${
+                      formatCompactNumber(seg.tokens)
+                    } tok (${formatOneDecimal(seg.sharePct)}%)`
+                    return (
+                      <button
+                        key={seg.category}
+                        type='button'
+                        className='cx-ctx-stack-seg'
+                        data-category={seg.category}
+                        data-ctx-stack-cat={seg.category}
+                        style={{ flexGrow: Math.max(0.5, seg.sharePct) }}
+                        title={segLabel}
+                        aria-label={segLabel}
+                        onClick={() => handleJumpToCategory(seg.category)}
+                      />
+                    )
+                  })}
                 </div>
                 <div className='cx-ctx-legend' role='group' aria-label={t('trace.context.col.source')}>
                   {snapshot.categoryBreakdown.map(seg => {
@@ -731,7 +833,8 @@ export function TraceContextInspector({
                         data-active={active ? 'true' : undefined}
                         onClick={() => setSortBy(opt.id)}
                       >
-                        {t(opt.labelKey)}
+                        <SortTabIcon sortId={opt.id} />
+                        <span>{t(opt.labelKey)}</span>
                       </button>
                     )
                   })}
@@ -742,7 +845,7 @@ export function TraceContextInspector({
             {visibleItems.length === 0
               ? <p className='cx-ctx-empty'>{t('trace.context.empty')}</p>
               : (
-                <div className='cx-ctx-item-list' role='list'>
+                <div ref={itemListRef} className='cx-ctx-item-list' role='list'>
                   {visibleItems.map(item => {
                     const isSelected = selectedItem?.id === item.id
                     const relWidthPct = Math.max(3, Math.round((item.tokens / maxItemTokens) * 100))
@@ -755,6 +858,7 @@ export function TraceContextInspector({
                         data-ctx-item-id={item.id}
                         data-category={item.category}
                         data-selected={isSelected ? 'true' : undefined}
+                        data-highlighted={highlightedCategory === item.category ? 'true' : undefined}
                         aria-pressed={isSelected}
                         onClick={() => setSelectedItemId(curr => (curr === item.id ? undefined : item.id))}
                       >
@@ -791,6 +895,14 @@ export function TraceContextInspector({
               )}
           </section>
         </div>
+
+        {selectedItem && !narrow && (
+          <TraceSplitResizer
+            ariaLabel={t('trace.detail.resize')}
+            splitterProps={splitterProps}
+            dataAttr='ctx'
+          />
+        )}
 
         {selectedItem && (
           <TraceContextDetail

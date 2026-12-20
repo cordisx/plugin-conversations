@@ -16,13 +16,20 @@ const { renderToStaticMarkup } = await import('react-dom/server')
 const { HISTORY_ACTIVITY_CONTRACT_V1 } = await import('../src/history-activity.ts')
 const { messages } = await import('../src/locales.ts')
 const { analyzeSessionTrace } = await import('../src/trace-analytics.ts')
-const { TraceContextDetail } = await import('../src/trace-context-detail.tsx')
+const {
+  INITIAL_CONTENT_PREVIEW_CHARS,
+  INITIAL_SUBSOURCE_PREVIEW_CHARS,
+  resolveExpandableTextView,
+  TraceContextDetail,
+} = await import('../src/trace-context-detail.tsx')
 const { TraceContextInspector } = await import('../src/trace-context-inspector.tsx')
 const {
   buildTraceContextTimeline,
   filterAndSortContextItems,
   findContextPointForTurn,
   readSessionContextSources,
+  resolveChartBarIndexForPoint,
+  resolvePointBarCenterPct,
 } = await import('../src/trace-context-model.ts')
 const {
   compactContextSourcesForStorage,
@@ -543,7 +550,7 @@ test('CSS and UI wiring contracts for Context tab and per-turn waterfall axis', 
   }
 })
 
-test('contextSources parsing separates real system instructions/rules/tools from unloaded & compacted prior history', () => {
+test('contextSources parsing separates real system instructions/rules/tools from unloaded & compacted prior history', async () => {
   const t0 = Date.parse('2026-12-12T09:00:00.000Z')
   const toolNames = [
     'read_file',
@@ -806,6 +813,68 @@ test('contextSources parsing separates real system instructions/rules/tools from
   assert.match(detailHtml, /data-active-tab="breakdown"/u, 'parsed system item should default to breakdown tab')
   assert.match(detailHtml, /AGENTS\.md/u)
   assert.match(detailHtml, /read_file/u)
+  assert.doesNotMatch(detailHtml, /data-ctx-unloaded-warn/u, 'unloaded-history banner must not render')
+  assert.match(detailHtml, /<button[^>]*class="cx-ctx-sub-stack-seg"/u, 'breakdown segments must be clickable buttons')
+
+  // 5. Pure bar-center alignment math (1:1 bars & aggregated bucketed bars)
+  const oneToOne = [0, 1, 2, 3].map(i => ({ startIdx: i, endIdx: i }))
+  assert.equal(resolveChartBarIndexForPoint(0, oneToOne), 0)
+  assert.equal(resolveChartBarIndexForPoint(2, oneToOne), 2)
+  assert.equal(resolvePointBarCenterPct(0, oneToOne), 12.5)
+  assert.equal(resolvePointBarCenterPct(3, oneToOne), 87.5)
+
+  const bucketed = [
+    { startIdx: 0, endIdx: 2 },
+    { startIdx: 3, endIdx: 5 },
+  ]
+  assert.equal(resolveChartBarIndexForPoint(1, bucketed), 0)
+  assert.equal(resolvePointBarCenterPct(1, bucketed), 25)
+  assert.equal(resolvePointBarCenterPct(4, bucketed), 75)
+  assert.equal(resolvePointBarCenterPct(99, bucketed), 75)
+
+  // 6. Scroll container & interactive proportion bar CSS/source contract checks
+  const [inspectorSrc, inspectorCss, detailCss] = await Promise.all([
+    readFile(new URL('../src/trace-context-inspector.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/trace-context-inspector.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/trace-context-detail.css', import.meta.url), 'utf8'),
+  ])
+  assert.match(inspectorSrc, /className='cx-ctx-chart-plot'/u)
+  assert.match(inspectorSrc, /resolvePointBarCenterPct\(/u)
+  assert.match(inspectorSrc, /data-ctx-stack-cat=\{seg\.category\}/u)
+  assert.match(inspectorCss, /\.cx-ctx-main-pane\s*\{[^}]*overflow:\s*hidden/u)
+  assert.match(inspectorCss, /\.cx-ctx-item-list\s*\{[^}]*overflow-y:\s*auto/u)
+  assert.doesNotMatch(detailCss, /\.cx-ctx-unloaded-callout/u)
+  assert.match(detailCss, /\.cx-ctx-sub-card\[data-highlighted="true"\]/u)
+
+  // 7. Full untruncated content expand/collapse helper (Item 9)
+  assert.equal(INITIAL_SUBSOURCE_PREVIEW_CHARS, 8_000)
+  assert.equal(INITIAL_CONTENT_PREVIEW_CHARS, 24_000)
+  const shortView = resolveExpandableTextView('hello world', 8_000, false)
+  assert.equal(shortView.isLong, false)
+  assert.equal(shortView.displayText, 'hello world')
+  assert.equal(shortView.hiddenChars, 0)
+
+  const longAgentsMd = 'A'.repeat(28_500) + 'END_MARKER'
+  const collapsedView = resolveExpandableTextView(longAgentsMd, INITIAL_SUBSOURCE_PREVIEW_CHARS, false)
+  assert.equal(collapsedView.isLong, true)
+  assert.equal(collapsedView.displayText.length, 8_000)
+  assert.equal(collapsedView.hiddenChars, longAgentsMd.length - 8_000)
+  assert.equal(collapsedView.displayText.includes('END_MARKER'), false)
+
+  const expandedView = resolveExpandableTextView(longAgentsMd, INITIAL_SUBSOURCE_PREVIEW_CHARS, true)
+  assert.equal(expandedView.isLong, true)
+  assert.equal(expandedView.displayText, longAgentsMd)
+  assert.equal(expandedView.hiddenChars, 0)
+  assert.equal(expandedView.displayText.includes('END_MARKER'), true)
+
+  const detailSrc = await readFile(new URL('../src/trace-context-detail.tsx', import.meta.url), 'utf8')
+  assert.match(detailSrc, /data-ctx-expand-subsource=\{sub\.id\}/u)
+  assert.match(detailSrc, /data-ctx-expand-subsource-bottom=\{sub\.id\}/u)
+  assert.match(detailSrc, /data-ctx-expand-content='true'/u)
+  assert.match(detailSrc, /data-ctx-expand-content-bottom='true'/u)
+  assert.match(detailSrc, /onClick=\{\(\) => onCopyText\(sub\.content!\)\}/u)
+  assert.match(detailSrc, /onClick=\{\(\) => onCopyText\(item\.fullText\)\}/u)
+  assert.match(detailCss, /\.cx-ctx-expand-seam-btn/u)
 })
 
 test('readTaskPaginated, pickPreservedContextSources, and session-cache preserve contextSources', async () => {

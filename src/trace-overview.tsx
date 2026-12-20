@@ -29,7 +29,12 @@ import {
   type ProjectedIdleGap,
   type TraceTimelineScale,
 } from './trace-waterfall-gaps.js'
-import { TraceGapTogglePill, TraceGapTooltip, TraceOverviewGapsLayer } from './trace-waterfall-gaps-ui.js'
+import {
+  TraceGapTogglePill,
+  TraceGapTooltip,
+  TraceOverviewGapRail,
+  TraceOverviewGapsLayer,
+} from './trace-waterfall-gaps-ui.js'
 import {
   FULL_WATERFALL_RANGE,
   isWaterfallRangeBrushed,
@@ -77,6 +82,7 @@ type GapTooltipState = {
   readonly gap: ProjectedIdleGap
   readonly left: number
   readonly top: number
+  readonly clusterCount?: number
 }
 
 type ContextMenuState = {
@@ -100,6 +106,7 @@ export type TraceOverviewProps = {
   readonly onRangeChange: (next: WaterfallRange) => void
   readonly onJumpToTurn: (turn: OverviewTurnSummary) => void
   readonly onToggleGap?: (gapId: string) => void
+  readonly onToggleGaps?: (gapIds: readonly string[]) => void
   readonly onToggleAllGaps?: () => void
   readonly onCopyActiveRange?: (summaryText: string) => void
   readonly onExportActiveRangeJson?: (jsonText: string) => void
@@ -122,6 +129,7 @@ export function TraceOverview({
   onRangeChange,
   onJumpToTurn,
   onToggleGap,
+  onToggleGaps,
   onToggleAllGaps,
   onCopyActiveRange,
   onExportActiveRangeJson,
@@ -287,7 +295,8 @@ export function TraceOverview({
       return
     }
     const pct = Math.min(100, Math.max(0, ((clientX - rect.left) / rect.width) * 100))
-    if (scale && findGapAtPct(scale.collapsedGaps, pct)) {
+    const seamTolerancePct = (5 / Math.max(120, rect.width)) * 100
+    if (scale && findGapAtPct(scale.collapsedGaps, pct, seamTolerancePct)) {
       setHoverTip(null)
       return
     }
@@ -318,7 +327,7 @@ export function TraceOverview({
     })
   }
 
-  const showGapTooltip = (gap: ProjectedIdleGap, targetEl: HTMLElement) => {
+  const showGapTooltip = (gap: ProjectedIdleGap, targetEl: HTMLElement, clusterCount?: number) => {
     const rect = targetEl.getBoundingClientRect()
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800
@@ -330,13 +339,19 @@ export function TraceOverview({
     const belowTop = rect.bottom + 8
     const top = belowTop + 104 <= vh ? belowTop : Math.max(TOOLTIP_MARGIN_PX, rect.top - 102)
     setHoverTip(null)
-    setGapHoverTip({ gap, left: Math.round(left), top: Math.round(top) })
+    setGapHoverTip({
+      gap,
+      left: Math.round(left),
+      top: Math.round(top),
+      ...(clusterCount !== undefined ? { clusterCount } : {}),
+    })
   }
 
   const handleOverviewContextMenu = (event: DivMouseEvent) => {
     event.preventDefault()
     const anchorPct = pointerToPct(event.clientX)
-    const targetGap = scale ? findGapAtPct(scale.gaps, anchorPct) : undefined
+    const seamTolerancePct = (6 / Math.max(120, canvasWidth)) * 100
+    const targetGap = scale ? findGapAtPct(scale.gaps, anchorPct, seamTolerancePct) : undefined
     const hover = resolveOverviewHover(anchorPct, turns, [], waterfall.hasRealTiming, waterfall.totalSpanMs)
     const anchorTimeLabel = scale?.hasRealTiming && scale.minStartMs !== undefined
       ? formatWallClockMs(scale.pctToMs(anchorPct))
@@ -625,6 +640,18 @@ export function TraceOverview({
         ))}
       </div>
 
+      {hasGaps && (
+        <TraceOverviewGapRail
+          t={t}
+          gaps={detectedGaps}
+          canvasWidth={canvasWidth}
+          onToggleGap={onToggleGap}
+          onToggleGaps={onToggleGaps}
+          onHoverGap={showGapTooltip}
+          onLeaveGap={() => setGapHoverTip(null)}
+        />
+      )}
+
       <div
         ref={canvasRef}
         className='cx-wf-overview-canvas'
@@ -695,7 +722,6 @@ export function TraceOverview({
           <TraceOverviewGapsLayer
             t={t}
             gaps={detectedGaps}
-            canvasWidth={canvasWidth}
             onToggleGap={onToggleGap}
             onHoverGap={showGapTooltip}
             onLeaveGap={() => setGapHoverTip(null)}
@@ -806,6 +832,7 @@ export function TraceOverview({
           gap={gapHoverTip.gap}
           left={gapHoverTip.left}
           top={gapHoverTip.top}
+          clusterCount={gapHoverTip.clusterCount}
         />
       )}
 

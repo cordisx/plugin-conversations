@@ -938,3 +938,34 @@ export function filterAndSortContextItems(
   }
   return copy
 }
+
+export type ContextChartBarSpan = {
+  readonly startIdx: number
+  readonly endIdx: number
+}
+
+/** Find the visual bar index in `chartBars` that contains `pointIdx`. */
+export function resolveChartBarIndexForPoint(
+  pointIdx: number,
+  chartBars: readonly ContextChartBarSpan[],
+): number {
+  if (chartBars.length === 0) return -1
+  const exact = chartBars.findIndex(bar => pointIdx >= bar.startIdx && pointIdx <= bar.endIdx)
+  if (exact >= 0) return exact
+  if (pointIdx <= chartBars[0]!.startIdx) return 0
+  return chartBars.length - 1
+}
+
+/**
+ * Resolve the exact horizontal visual center (`0..100%`) of the chart bar representing `pointIdx`
+ * so the playhead, compaction markers, and hover crosshair align strictly to the bar center.
+ */
+export function resolvePointBarCenterPct(
+  pointIdx: number,
+  chartBars: readonly ContextChartBarSpan[],
+): number {
+  if (chartBars.length === 0) return 50
+  const barIdx = resolveChartBarIndexForPoint(pointIdx, chartBars)
+  const resolvedIdx = barIdx >= 0 ? barIdx : 0
+  return ((resolvedIdx + 0.5) / chartBars.length) * 100
+}

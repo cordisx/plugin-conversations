@@ -394,7 +394,7 @@ async function launchChromeCdp(chromeBin, userDataDir, url) {
     })
   }
 
-  return { evaluate, waitFor, saveScreenshot, close, exceptions }
+  return { evaluate, waitFor, send, saveScreenshot, close, exceptions }
 }
 
 const CHROME_BIN = findChromeBinary()
@@ -416,11 +416,18 @@ test(
       await cdp.waitFor(`document.querySelectorAll('.cx-wf-row').length === 15`)
       await new Promise(r => setTimeout(r, 80))
 
-      // 1. Verify zero pixel overlap between collapsed gap bands and 1:1 SVG minimap bars/tracks/beacons/hairlines,
-      // plus strictly diagonal Y progression and non-overlapping ruler trigger button.
+      // 1. Verify zero-width collapsed gap seams + top-rail expand arrows (unclipped!) + 1:1 minimap bars
+      // occupying 100% of canvas width, plus strictly diagonal Y progression and non-overlapping ruler trigger button.
       const geometry = await cdp.evaluate(`(() => {
+        const canvas = document.querySelector('[data-wf-overview-canvas="true"]')
+        const canvasRect = canvas.getBoundingClientRect()
         const gaps = Array.from(document.querySelectorAll('.cx-wf-gap-band[data-wf-gap-collapsed="true"]'))
           .map(el => ({ id: el.dataset.wfGapId, rect: el.getBoundingClientRect() }))
+        const arrows = Array.from(document.querySelectorAll('[data-wf-gap-arrow="true"][data-wf-gap-collapsed="true"]'))
+          .map(el => ({ id: el.dataset.wfGapId, rect: el.getBoundingClientRect() }))
+        const segTracks = Array.from(document.querySelectorAll('.cx-wf-overview-seg-track'))
+          .map(el => el.getBoundingClientRect())
+        const activeWidthSum = segTracks.reduce((sum, r) => sum + r.width, 0)
         const activeEls = Array.from(document.querySelectorAll('.cx-wf-overview-minibar, .cx-wf-overview-seg-track, .cx-wf-overview-error-beacon, .cx-wf-overview-hairline'))
           .map(el => ({ cls: typeof el.className === 'string' ? el.className : el.className.baseVal, rect: el.getBoundingClientRect() }))
         const overlaps = []
@@ -454,10 +461,30 @@ test(
           const tr = el.getBoundingClientRect()
           return triggerBtnRect && Math.min(tr.right, triggerBtnRect.right) - Math.max(tr.left, triggerBtnRect.left) > 0.5
         }).length
-        return { gapCount: gaps.length, overlaps, minibars, triggers, tickOverlaps }
+        return {
+          gapCount: gaps.length,
+          gapWidths: gaps.map(g => Number(g.rect.width.toFixed(2))),
+          arrowCount: arrows.length,
+          arrowsAboveCanvas: arrows.every(a => a.rect.bottom <= canvasRect.top + 2 && a.rect.height >= 12),
+          activeWidthPct: Number(((activeWidthSum / Math.max(1, canvasRect.width)) * 100).toFixed(1)),
+          overlaps,
+          minibars,
+          triggers,
+          tickOverlaps,
+        }
       })()`)
 
       assert.equal(geometry.gapCount, 2)
+      assert.deepEqual(geometry.gapWidths, [0, 0], 'collapsed gap seams must reserve 0px layout width')
+      assert.ok(
+        geometry.arrowCount >= 1 && geometry.arrowCount <= 2,
+        `top seam rail must render non-overlapping expand arrows (coalescing <12px seams), got ${geometry.arrowCount}`,
+      )
+      assert.equal(geometry.arrowsAboveCanvas, true, 'top expand arrows must sit unclipped above the canvas')
+      assert.ok(
+        geometry.activeWidthPct >= 99,
+        `active intervals should fill ~100% of canvas width, got ${geometry.activeWidthPct}%`,
+      )
       assert.deepEqual(
         geometry.overlaps,
         [],
@@ -577,6 +604,92 @@ test(
       await cdp.waitFor(`!!document.querySelector('[data-wf-col-dropdown="trigger"][data-positioned="true"]')`)
       await cdp.saveScreenshot('04-waterfall-trigger-menu-dark.png')
 
+      // 5. Expand via top rail arrow (coalesced cluster expands both dense <12px seams into proportional time), then re-collapse all.
+      await cdp.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+      await cdp.waitFor(`!document.querySelector('[data-wf-col-dropdown]')`)
+      const isCluster = await cdp.evaluate(
+        `document.querySelector('[data-wf-gap-arrow="true"][data-wf-gap-collapsed="true"]')?.dataset.wfGapCluster === 'true'`,
+      )
+      if (isCluster) {
+        await cdp.evaluate(`document.querySelector('[data-wf-gap-arrow="true"][data-wf-gap-cluster="true"]').click()`)
+        await cdp.waitFor(
+          `document.querySelectorAll('[data-wf-gap-arrow="true"][data-wf-gap-collapsed="false"]').length === 2`,
+        )
+        await cdp.evaluate(`document.querySelector('[data-wf-gap-arrow="true"][data-wf-gap-id="gap:0"]').click()`)
+        await cdp.waitFor(
+          `!!document.querySelector('[data-wf-gap-arrow="true"][data-wf-gap-id="gap:0"][data-wf-gap-collapsed="true"]')`,
+        )
+      } else {
+        await cdp.evaluate(`document.querySelector('[data-wf-gap-arrow="true"][data-wf-gap-id="gap:0"]').click()`)
+        await cdp.waitFor(
+          `!!document.querySelector('[data-wf-gap-arrow="true"][data-wf-gap-id="gap:0"][data-wf-gap-collapsed="false"]')`,
+        )
+        await cdp.evaluate(`document.querySelector('[data-wf-gap-arrow="true"][data-wf-gap-id="gap:0"]').click()`)
+        await cdp.waitFor(
+          `!!document.querySelector('[data-wf-gap-arrow="true"][data-wf-gap-id="gap:0"][data-wf-gap-collapsed="true"]')`,
+        )
+      }
+
+      // 6. Open call detail inspector -> verify leading SVG icons on all role="tab" buttons & splitter resize (keyboard + pointer drag).
+      await cdp.evaluate(`document.querySelector('.cx-wf-row').click()`)
+      await cdp.waitFor(
+        `!!document.querySelector('[data-wf-inspector="true"]') && !!document.querySelector('[data-wf-resizer="true"]')`,
+      )
+      const wfTabIcons = await cdp.evaluate(`Array.from(document.querySelectorAll('[role="tab"]')).map(el => ({
+        text: el.textContent.trim(),
+        hasLeadingSvg: el.firstElementChild?.tagName?.toLowerCase() === 'svg',
+      }))`)
+      assert.equal(wfTabIcons.length, 4)
+      for (const tab of wfTabIcons) {
+        assert.equal(tab.hasLeadingSvg, true, `waterfall tab "${tab.text}" must render leading <svg> icon`)
+      }
+
+      const initialWfWidth = await cdp.evaluate(
+        `Math.round(document.querySelector('[data-wf-inspector="true"]').getBoundingClientRect().width)`,
+      )
+      await cdp.evaluate(`document.querySelector('[data-wf-resizer="true"]').focus()`)
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowLeft', code: 'ArrowLeft' })
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowLeft', code: 'ArrowLeft' })
+      const afterKeyWfWidth = await cdp.evaluate(
+        `Math.round(document.querySelector('[data-wf-inspector="true"]').getBoundingClientRect().width)`,
+      )
+      assert.ok(
+        afterKeyWfWidth > initialWfWidth,
+        `ArrowLeft must widen waterfall detail panel (${initialWfWidth} -> ${afterKeyWfWidth})`,
+      )
+
+      const resizerRect = await cdp.evaluate(`(() => {
+        const r = document.querySelector('[data-wf-resizer="true"]').getBoundingClientRect()
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      })()`)
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mousePressed',
+        button: 'left',
+        x: resizerRect.x,
+        y: resizerRect.y,
+        clickCount: 1,
+      })
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        button: 'left',
+        x: resizerRect.x - 60,
+        y: resizerRect.y,
+      })
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        button: 'left',
+        x: resizerRect.x - 60,
+        y: resizerRect.y,
+      })
+      const afterDragWfWidth = await cdp.evaluate(
+        `Math.round(document.querySelector('[data-wf-inspector="true"]').getBoundingClientRect().width)`,
+      )
+      assert.ok(
+        afterDragWfWidth >= afterKeyWfWidth + 40,
+        `dragging splitter left must widen panel (${afterKeyWfWidth} -> ${afterDragWfWidth})`,
+      )
+
+      await cdp.saveScreenshot('05-waterfall-resized-dark.png')
       assert.equal(cdp.exceptions.length, 0, `Unexpected page exceptions: ${JSON.stringify(cdp.exceptions)}`)
     } finally {
       if (cdp) await cdp.close()
