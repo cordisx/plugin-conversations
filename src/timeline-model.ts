@@ -13,10 +13,10 @@ export type TimelineEntryPreview = {
   readonly accessibleName: string
 }
 
-/** Resolve visual tick density so up to ~100 loaded turns fit cleanly inside the viewport without overflowing. */
+/** Resolve visual tick density so long sessions stay breathable inside the scrollable timeline rail. */
 export function resolveTimelineDensity(entryCount: number): TimelineDensity {
   if (entryCount > 64) return 'dense'
-  if (entryCount > 32) return 'compact'
+  if (entryCount > 28) return 'compact'
   return 'comfortable'
 }
 

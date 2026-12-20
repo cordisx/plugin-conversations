@@ -74,6 +74,32 @@ function groupFilterOptions(options: readonly SidebarFilterOption[]): GroupedOpt
   return groups
 }
 
+function FilterRowClearButton({
+  label,
+  filterId,
+  onClick,
+}: {
+  readonly label: string
+  readonly filterId: string
+  readonly onClick: () => void
+}) {
+  return (
+    <button
+      type='button'
+      className='cx-sft-row-clear'
+      data-sidebar-filter-clear={filterId}
+      aria-label={label}
+      title={label}
+      onClick={event => {
+        event.stopPropagation()
+        onClick()
+      }}
+    >
+      <Icon name='host:close' className='cx-sft-row-clear-icon' aria-hidden='true' />
+    </button>
+  )
+}
+
 function SelectFilterControl({
   t,
   item,
@@ -109,8 +135,10 @@ function SelectFilterControl({
     requestAnimationFrame(() => triggerRef.current?.focus())
   }
 
+  const clearLabel = t('sidebar.filter.clear.one', { label: item.summary ?? item.label })
+
   return (
-    <div className='cx-sft-select-wrap'>
+    <div className='cx-sft-select-wrap' data-active={item.active ? 'true' : undefined}>
       <ComposerPopover
         open={open}
         onOpenChange={setOpen}
@@ -200,6 +228,17 @@ function SelectFilterControl({
           </div>
         }
       />
+      {item.active && (
+        <FilterRowClearButton
+          label={clearLabel}
+          filterId={item.contribution.id}
+          onClick={() => {
+            setOpen(false)
+            onReset()
+            requestAnimationFrame(() => triggerRef.current?.focus())
+          }}
+        />
+      )}
     </div>
   )
 }
@@ -248,10 +287,11 @@ function MultiSelectFilterControl({
   }
 
   const grouped = groupFilterOptions(item.options)
+  const clearLabel = t('sidebar.filter.clear.one', { label: item.summary ?? item.label })
 
   return (
     <div className='cx-sft-multiselect-wrap'>
-      <div className='cx-sft-select-wrap'>
+      <div className='cx-sft-select-wrap' data-active={item.active ? 'true' : undefined}>
         <ComposerPopover
           open={open}
           onOpenChange={setOpen}
@@ -345,6 +385,17 @@ function MultiSelectFilterControl({
             </div>
           }
         />
+        {item.active && (
+          <FilterRowClearButton
+            label={clearLabel}
+            filterId={item.contribution.id}
+            onClick={() => {
+              setOpen(false)
+              onReset()
+              requestAnimationFrame(() => triggerRef.current?.focus())
+            }}
+          />
+        )}
       </div>
       {selectedValues.length > 1 && maxVisibleChips > 0 && (
         <div className='cx-sft-chip-row'>
@@ -492,6 +543,23 @@ export function SidebarFilterTray({
         }
       }}
     >
+      {activeCount >= 2 && (
+        <div className='cx-sft-header' data-sidebar-filter-header='true'>
+          <span className='cx-sft-header-count'>
+            {t('sidebar.filter.active.count', { count: activeCount })}
+          </span>
+          <button
+            type='button'
+            className='cx-sft-reset-btn'
+            data-sidebar-filter-reset='true'
+            onClick={onResetAll}
+          >
+            <Icon name='host:reset' className='cx-sft-reset-icon' aria-hidden='true' />
+            <span>{t('sidebar.filter.reset.all')}</span>
+          </button>
+        </div>
+      )}
+
       <div className='cx-sft-rows'>
         {items.map(item => {
           const { contribution } = item
@@ -575,20 +643,6 @@ export function SidebarFilterTray({
           )
         })}
       </div>
-
-      {activeCount > 0 && (
-        <div className='cx-sft-footer'>
-          <button
-            type='button'
-            className='cx-sft-reset-btn'
-            data-sidebar-filter-reset='true'
-            onClick={onResetAll}
-          >
-            <Icon name='host:reset' className='cx-sft-reset-icon' aria-hidden='true' />
-            <span>{t('sidebar.filter.reset')}</span>
-          </button>
-        </div>
-      )}
     </div>
   )
 }
@@ -598,11 +652,13 @@ export function SidebarActiveFilterChips({
   activeItems,
   onOpenTray,
   onResetFilter,
+  onResetAll,
 }: {
   readonly t: Copy
   readonly activeItems: readonly ResolvedSidebarFilterItem[]
   readonly onOpenTray: () => void
   readonly onResetFilter: (id: string) => void
+  readonly onResetAll?: () => void
 }) {
   if (activeItems.length === 0) return null
 
@@ -637,6 +693,19 @@ export function SidebarActiveFilterChips({
           </span>
         )
       })}
+      {activeItems.length >= 2 && onResetAll && (
+        <button
+          type='button'
+          className='cx-sidebar-active-reset'
+          data-sidebar-filter-reset='true'
+          aria-label={t('sidebar.filter.reset.all')}
+          title={t('sidebar.filter.reset.all')}
+          onClick={onResetAll}
+        >
+          <Icon name='host:reset' className='cx-sft-reset-icon' aria-hidden='true' />
+          <span>{t('sidebar.filter.reset')}</span>
+        </button>
+      )}
     </div>
   )
 }

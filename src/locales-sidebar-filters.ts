@@ -5,6 +5,7 @@ export const sidebarFilterStrings = {
   'sidebar.filter.reset.all': ['重置筛选', 'Reset filters'],
   'sidebar.filter.clear.one': ['清除筛选：{label}', 'Clear filter: {label}'],
   'sidebar.filter.all': ['全部', 'All'],
+  'sidebar.filter.active.count': ['已启用 {count} 项', '{count} active'],
   'sidebar.filter.selected.count': ['已选 {count} 项', '{count} selected'],
   'sidebar.filter.empty.options': ['暂无可选项', 'No options available'],
   'sidebar.filter.empty.results': ['当前筛选条件下暂无会话。', 'No chats match the active filters.'],

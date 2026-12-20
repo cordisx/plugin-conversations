@@ -172,8 +172,8 @@ test('planTurnJumpWindow chooses scroll-only for loaded turns, 1-shot seek with 
 
 test('SessionTimeline renders 120-turn one-shot rail cleanly with unloaded/jumping states and graceful fallback', () => {
   assert.equal(resolveTimelineDensity(1), 'comfortable')
-  assert.equal(resolveTimelineDensity(32), 'comfortable')
-  assert.equal(resolveTimelineDensity(33), 'compact')
+  assert.equal(resolveTimelineDensity(28), 'comfortable')
+  assert.equal(resolveTimelineDensity(29), 'compact')
   assert.equal(resolveTimelineDensity(64), 'compact')
   assert.equal(resolveTimelineDensity(65), 'dense')
   assert.equal(resolveTimelineDensity(120), 'dense')

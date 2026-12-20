@@ -93,7 +93,7 @@
   align-items: center;
   justify-content: flex-start;
   width: var(--cx-tick-hit);
-  height: 10px;
+  height: 14px;
   padding: 0;
   padding-inline-start: var(--cx-tick-inset);
   border: 0;
@@ -107,11 +107,11 @@
 }
 
 .cx-timeline-list[data-density="compact"] .cx-timeline-btn {
-  height: 6px;
+  height: 10px;
 }
 
 .cx-timeline-list[data-density="dense"] .cx-timeline-btn {
-  height: 4px;
+  height: 8px;
 }
 
 .cx-timeline-nav[data-expanded="true"] .cx-timeline-btn {
@@ -133,10 +133,6 @@
     width 150ms ease-out,
     height 150ms ease-out,
     background-color 150ms ease;
-}
-
-.cx-timeline-list[data-density="dense"] .cx-timeline-tick {
-  height: 1.25px;
 }
 
 .cx-timeline-btn[data-loaded="false"] .cx-timeline-tick {
