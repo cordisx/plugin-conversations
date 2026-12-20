@@ -898,6 +898,6 @@ test('Real Headless Chrome 2x Retina: Composer bottom toolbar stays single-row a
   } finally {
     if (cdp) await cdp.close()
     if (server) await new Promise(resolve => server.close(resolve))
-    await rm(workDir, { recursive: true, force: true })
+    await rm(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 }).catch(() => {})
   }
 })

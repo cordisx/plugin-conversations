@@ -1,13 +1,21 @@
 name: Conversations checks
+
 on:
   pull_request:
   push:
     branches: [main]
+
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  check:
+  quality:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:
@@ -15,8 +23,31 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: npm
-      - run: npm ci --include=dev
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
+      - run: npm ci --ignore-scripts --include=dev --allow-git=all
       - run: npm run format:check
-      - run: npm run check
-      - run: npm run dev:dry-run
+      - run: npm run lint:css
+      - run: npm run typecheck
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/3, 2/3, 3/3]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
+      - run: npm ci --include=dev --allow-git=all
+      - run: npm run build
+      - run: node --test --test-shard=${{ matrix.shard }} test/*.mjs
+      - if: matrix.shard == '1/3'
+        run: npm run dev:dry-run
