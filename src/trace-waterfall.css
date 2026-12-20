@@ -179,7 +179,7 @@
 .cx-wf-row {
   display: grid;
   grid-template-columns:
-    minmax(180px, 1.55fr) 72px 58px 88px 66px minmax(190px, 1.55fr);
+    minmax(180px, 1.55fr) 84px 74px 96px 76px minmax(190px, 1.55fr);
   align-items: stretch;
   width: 100%;
   box-sizing: border-box;
@@ -187,7 +187,7 @@
 
 .cx-wf-shell[data-inspector-open="true"] .cx-wf-grid-head,
 .cx-wf-shell[data-inspector-open="true"] .cx-wf-row {
-  grid-template-columns: minmax(150px, 1.4fr) 68px 58px minmax(130px, 1.2fr);
+  grid-template-columns: minmax(150px, 1.4fr) 80px 72px minmax(130px, 1.2fr);
 }
 
 .cx-wf-shell[data-inspector-open="true"] .cx-wf-col-type,
@@ -828,7 +828,7 @@
 
   .cx-wf-grid-head,
   .cx-wf-row {
-    grid-template-columns: minmax(140px, 1.4fr) 68px 56px minmax(110px, 1fr);
+    grid-template-columns: minmax(140px, 1.4fr) 78px 70px minmax(110px, 1fr);
   }
 
   .cx-wf-col-type,

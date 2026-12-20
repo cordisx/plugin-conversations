@@ -1,0 +1,289 @@
+/* Per-column sort/filter header triggers and anchored dropdown menus for Trace Waterfall. */
+
+.cx-wf-col-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-wf-grid-head .cx-wf-col-size .cx-wf-col-label,
+.cx-wf-grid-head .cx-wf-col-time .cx-wf-col-label {
+  margin-inline-start: auto;
+}
+
+.cx-wf-col-menu-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-inline-start: auto;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cx-muted, inherit);
+  cursor: pointer;
+  opacity: 0.72;
+  flex-shrink: 0;
+  transition:
+    opacity 100ms ease,
+    background-color 100ms ease,
+    border-color 100ms ease,
+    color 100ms ease;
+}
+
+.cx-wf-grid-head .cx-wf-col-size .cx-wf-col-menu-btn,
+.cx-wf-grid-head .cx-wf-col-time .cx-wf-col-menu-btn {
+  margin-inline-start: 4px;
+}
+
+.cx-wf-col-menu-btn:hover,
+.cx-wf-col-menu-btn[data-open="true"] {
+  opacity: 1;
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+  color: var(--cx-text, inherit);
+}
+
+.cx-wf-col-menu-btn[data-active="true"] {
+  opacity: 1;
+  border-color: color-mix(in srgb, var(--cx-primary, #3b82f6) 38%, transparent);
+  background: color-mix(in srgb, var(--cx-primary, #3b82f6) 14%, transparent);
+  color: var(--cx-primary, #3b82f6);
+}
+
+.cx-wf-col-menu-btn:focus-visible,
+.cx-wf-col-reset-btn:focus-visible,
+.cx-wf-col-option:focus-visible,
+.cx-wf-col-input:focus-visible {
+  outline: 2px solid var(--cx-focus, var(--cx-primary, #3b82f6));
+  outline-offset: -1px;
+}
+
+.cx-wf-col-trigger-svg {
+  width: 12px;
+  height: 12px;
+  display: block;
+}
+
+.cx-wf-col-filter-dot {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--cx-primary, #3b82f6);
+}
+
+/* Anchored dropdown menu */
+.cx-wf-col-dropdown {
+  position: fixed;
+  z-index: 2147483618;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 226px;
+  max-width: calc(100vw - 16px);
+  max-height: min(380px, calc(100vh - 16px));
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 16%, transparent));
+  border-radius: 10px;
+  background: var(--cx-surface-raised, var(--cx-surface, Canvas));
+  color: var(--cx-text, inherit);
+  box-shadow: 0 12px 32px
+    var(--cx-shadow, color-mix(in srgb, #000 28%, transparent));
+  visibility: hidden;
+  box-sizing: border-box;
+  scrollbar-width: thin;
+}
+
+.cx-wf-col-dropdown[data-positioned="true"] {
+  visibility: visible;
+}
+
+.cx-wf-col-dropdown-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 6px 4px;
+  border-bottom: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 10%, transparent));
+}
+
+.cx-wf-col-dropdown-title {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--cx-text, inherit);
+}
+
+.cx-wf-col-reset-btn {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--cx-primary, #3b82f6) 12%, transparent);
+  color: var(--cx-primary, #3b82f6);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.cx-wf-col-reset-btn:hover {
+  background: color-mix(in srgb, var(--cx-primary, #3b82f6) 20%, transparent);
+}
+
+.cx-wf-col-section-label {
+  padding: 3px 6px 1px;
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--cx-muted, inherit);
+}
+
+.cx-wf-col-sublabel {
+  padding: 2px 6px 0;
+  font-size: 10px;
+  color: var(--cx-muted, inherit);
+  opacity: 0.85;
+}
+
+.cx-wf-col-divider {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(
+    --cx-border,
+    color-mix(in srgb, currentColor 11%, transparent)
+  );
+}
+
+.cx-wf-col-option-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.cx-wf-col-scroll-list {
+  max-height: 148px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.cx-wf-col-option {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 27px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.25;
+  text-align: start;
+  cursor: pointer;
+}
+
+.cx-wf-col-option:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+}
+
+.cx-wf-col-option[data-active="true"] {
+  background: color-mix(in srgb, var(--cx-primary, #3b82f6) 11%, transparent);
+  font-weight: 560;
+}
+
+.cx-wf-col-option-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  color: var(--cx-primary, #3b82f6);
+  flex-shrink: 0;
+}
+
+.cx-wf-col-checkbox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 28%, transparent));
+  border-radius: 3.5px;
+  background: var(--cx-surface, Canvas);
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.cx-wf-col-checkbox[data-checked="true"] {
+  border-color: var(--cx-primary, #3b82f6);
+  background: var(--cx-primary, #3b82f6);
+}
+
+.cx-wf-col-check-svg {
+  width: 10px;
+  height: 10px;
+  display: block;
+}
+
+.cx-wf-col-option-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-wf-col-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+}
+
+.cx-wf-col-option-count {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--cx-muted, inherit);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.cx-wf-col-filter-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cx-wf-col-input-wrap {
+  padding: 2px 4px;
+}
+
+.cx-wf-col-input {
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 16%, transparent));
+  border-radius: 6px;
+  background: var(--cx-surface, Canvas);
+  color: inherit;
+  font: inherit;
+  font-size: 11.5px;
+  box-sizing: border-box;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-wf-col-menu-btn {
+    transition: none;
+  }
+}
