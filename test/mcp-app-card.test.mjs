@@ -753,6 +753,6 @@ test('Real headless Chrome CDP: sandboxed MCP App handshake, tools/call, auto-he
   } finally {
     if (cdp) await cdp.close()
     if (server) server.close()
-    await rm(workDir, { recursive: true, force: true })
+    await rm(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 }).catch(() => {})
   }
 })
