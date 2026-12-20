@@ -8,6 +8,7 @@ const { buildTraceWaterfall, FULL_WATERFALL_RANGE } = await import('../src/trace
 const {
   buildOverviewBuckets,
   buildOverviewTurnSummaries,
+  buildOverviewWaterfallLanes,
   computeOverviewAxisTicks,
   computeOverviewBucketCount,
   computeQuickRange,
@@ -221,7 +222,53 @@ test('5-turn small session, quick-window presets, crosshair hit-test, pan, resiz
   assert.equal(rangesNearlyEqual(recent10, { startPct: recent10.startPct, endPct: 100 }), true)
 })
 
-test('TraceOverview UI contract: no crammed per-turn text labels, includes handles, crosshair, tooltip, and controls', async () => {
+test('TraceOverview horizontal waterfall lanes progress left-to-right and separate message, reasoning, tool, and error tracks', () => {
+  const session = makeSyntheticSession(4, { withRealTiming: true, errorTurns: [2] })
+  const wf = buildTraceWaterfall(session)
+  const layout = buildOverviewWaterfallLanes(wf.entries, {
+    canvasWidthPx: 800,
+    hasRealTiming: wf.hasRealTiming,
+  })
+
+  assert.deepEqual(
+    layout.lanes.map(l => l.id),
+    ['message', 'reasoning', 'tool', 'error'],
+  )
+  assert.ok(layout.errorBeacons.length >= 1)
+
+  const msgLane = layout.lanes.find(l => l.id === 'message')
+  const reasonLane = layout.lanes.find(l => l.id === 'reasoning')
+  const toolLane = layout.lanes.find(l => l.id === 'tool')
+  const errorLane = layout.lanes.find(l => l.id === 'error')
+  assert.ok(msgLane && msgLane.bars.length >= 4)
+  assert.ok(reasonLane && reasonLane.bars.length >= 4)
+  assert.ok(toolLane && toolLane.bars.length >= 4)
+  assert.ok(errorLane && errorLane.bars.length >= 1)
+
+  // Within Turn 1, message -> reasoning -> tool -> reply progress strictly left-to-right.
+  const t1MsgBars = msgLane.bars.filter(b => b.turnNumber === 1)
+  const t1ReasonBar = reasonLane.bars.find(b => b.turnNumber === 1)
+  const t1ToolBar = toolLane.bars.find(b => b.turnNumber === 1)
+  assert.ok(t1MsgBars.length === 2 && t1ReasonBar && t1ToolBar)
+  assert.ok(t1MsgBars[0].leftPct < t1ReasonBar.leftPct)
+  assert.ok(t1ReasonBar.leftPct < t1ToolBar.leftPct)
+  assert.ok(t1ToolBar.leftPct < t1MsgBars[1].leftPct)
+
+  // Without errors, error lane is omitted cleanly.
+  const cleanSession = makeSyntheticSession(3, { withRealTiming: true })
+  const cleanWf = buildTraceWaterfall(cleanSession)
+  const cleanLayout = buildOverviewWaterfallLanes(cleanWf.entries, {
+    canvasWidthPx: 800,
+    hasRealTiming: cleanWf.hasRealTiming,
+  })
+  assert.deepEqual(
+    cleanLayout.lanes.map(l => l.id),
+    ['message', 'reasoning', 'tool'],
+  )
+  assert.equal(cleanLayout.errorBeacons.length, 0)
+})
+
+test('TraceOverview UI contract: no crammed per-turn text labels, horizontal waterfall lanes, handles, crosshair, tooltip, and controls', async () => {
   const [ovSrc, ovCss, wfCss] = await Promise.all([
     readFile(new URL('../src/trace-overview.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/trace-overview.css', import.meta.url), 'utf8'),
@@ -230,7 +277,9 @@ test('TraceOverview UI contract: no crammed per-turn text labels, includes handl
 
   assert.doesNotMatch(ovSrc, /cx-wf-overview-turn-marker/u)
   assert.doesNotMatch(wfCss, /cx-wf-overview-turn-marker/u)
-  assert.match(ovSrc, /data-wf-histogram='true'/u)
+  assert.match(ovSrc, /data-wf-waterfall='true'/u)
+  assert.match(ovSrc, /data-wf-lane=\{lane\.id\}/u)
+  assert.match(ovSrc, /data-wf-overview-bar='true'/u)
   assert.match(ovSrc, /data-wf-error-beacon='true'/u)
   assert.match(ovSrc, /data-wf-handle='left'/u)
   assert.match(ovSrc, /data-wf-handle='right'/u)
@@ -239,6 +288,7 @@ test('TraceOverview UI contract: no crammed per-turn text labels, includes handl
   assert.match(ovSrc, /data-wf-overview-tooltip='true'/u)
   assert.match(ovSrc, /data-quick-window='recent-10'/u)
   assert.match(ovSrc, /data-quick-window='errors'/u)
+  assert.match(ovCss, /\.cx-wf-overview-hbar/u)
   assert.match(ovCss, /\.cx-wf-overview-error-beacon/u)
   assert.match(ovCss, /\.cx-wf-overview-crosshair/u)
   assert.match(ovCss, /\.cx-wf-overview-tooltip/u)

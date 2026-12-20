@@ -101,7 +101,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
+  min-width: 0;
   padding: 0 2px;
   border: 0;
   border-inline-start: 1px dashed
@@ -116,10 +116,11 @@
       var(--cx-primary, #3b82f6) 46%,
       var(--cx-border, currentColor)
     );
-  background: repeating-linear-gradient(
+  background-color: var(--cx-surface, Canvas);
+  background-image: repeating-linear-gradient(
     -45deg,
-    color-mix(in srgb, var(--cx-primary, #3b82f6) 11%, transparent) 0 4px,
-    color-mix(in srgb, var(--cx-surface, Canvas) 90%, transparent) 4px 8px
+    color-mix(in srgb, var(--cx-primary, #3b82f6) 13%, transparent) 0 4px,
+    color-mix(in srgb, var(--cx-surface, Canvas) 92%, transparent) 4px 8px
   );
   color: var(--cx-text, inherit);
   font: inherit;
@@ -132,10 +133,11 @@
 
 .cx-wf-gap-band:hover {
   border-inline-color: var(--cx-primary, #3b82f6);
-  background: repeating-linear-gradient(
+  background-color: var(--cx-surface, Canvas);
+  background-image: repeating-linear-gradient(
     -45deg,
-    color-mix(in srgb, var(--cx-primary, #3b82f6) 20%, transparent) 0 4px,
-    color-mix(in srgb, var(--cx-surface, Canvas) 84%, transparent) 4px 8px
+    color-mix(in srgb, var(--cx-primary, #3b82f6) 22%, transparent) 0 4px,
+    color-mix(in srgb, var(--cx-surface, Canvas) 86%, transparent) 4px 8px
   );
 }
 

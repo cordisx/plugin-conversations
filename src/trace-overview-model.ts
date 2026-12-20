@@ -48,6 +48,51 @@ export type OverviewBucket = {
   readonly primaryTurnNumber?: number
 }
 
+export type OverviewWaterfallTone = 'message' | 'reasoning' | 'tool' | 'notable-tool' | 'error'
+
+export type OverviewWaterfallLaneId = 'message' | 'reasoning' | 'tool' | 'error'
+
+export type OverviewWaterfallBar = {
+  readonly id: string
+  readonly laneId: OverviewWaterfallLaneId
+  readonly tone: OverviewWaterfallTone
+  readonly leftPct: number
+  readonly widthPct: number
+  readonly turnNumber: number
+  readonly entryCount: number
+  readonly hasError: boolean
+  readonly firstEntryId: string
+}
+
+export type OverviewWaterfallLane = {
+  readonly id: OverviewWaterfallLaneId
+  readonly bars: readonly OverviewWaterfallBar[]
+}
+
+export type OverviewWaterfallErrorBeacon = {
+  readonly id: string
+  readonly leftPct: number
+  readonly widthPct: number
+  readonly turnNumber: number
+}
+
+export type OverviewWaterfallLayout = {
+  readonly lanes: readonly OverviewWaterfallLane[]
+  readonly activeSegments: readonly { readonly startPct: number; readonly endPct: number }[]
+  readonly errorBeacons: readonly OverviewWaterfallErrorBeacon[]
+}
+
+export type OverviewPctGap = {
+  readonly displayStartPct: number
+  readonly displayEndPct: number
+}
+
+export type OverviewTimelineSegment = {
+  readonly kind: 'active' | 'gap'
+  readonly startPct: number
+  readonly endPct: number
+}
+
 export type OverviewAxisTick = {
   readonly id: string
   readonly pct: number
@@ -214,30 +259,290 @@ export function buildOverviewTurnSummaries(
 }
 
 /**
+ * Derive disjoint active percentage intervals `[startPct, endPct]` (`0..100%`) that never
+ * intersect any collapsed idle gap band.
+ */
+export function resolveActiveOverviewSegments(
+  collapsedGaps: readonly OverviewPctGap[] = [],
+  scaleSegments?: readonly OverviewTimelineSegment[],
+): readonly { readonly startPct: number; readonly endPct: number }[] {
+  if (scaleSegments && scaleSegments.length > 0) {
+    const active = scaleSegments
+      .filter(seg => seg.kind === 'active' && seg.endPct > seg.startPct)
+      .map(seg => ({ startPct: seg.startPct, endPct: seg.endPct }))
+    if (active.length > 0) return active
+  }
+
+  if (collapsedGaps.length === 0) {
+    return [{ startPct: 0, endPct: 100 }]
+  }
+
+  const sortedGaps = [...collapsedGaps]
+    .filter(g => g.displayEndPct > g.displayStartPct)
+    .sort((a, b) => a.displayStartPct - b.displayStartPct)
+
+  const segments: Array<{ readonly startPct: number; readonly endPct: number }> = []
+  let cursor = 0
+  for (const gap of sortedGaps) {
+    const gapStart = Math.min(100, Math.max(cursor, gap.displayStartPct))
+    const gapEnd = Math.min(100, Math.max(gapStart, gap.displayEndPct))
+    if (gapStart > cursor) {
+      segments.push({ startPct: Number(cursor.toFixed(2)), endPct: Number(gapStart.toFixed(2)) })
+    }
+    cursor = Math.max(cursor, gapEnd)
+  }
+  if (cursor < 100) {
+    segments.push({ startPct: Number(cursor.toFixed(2)), endPct: 100 })
+  }
+  return segments
+}
+
+function resolveIntervalInsideActiveSegments(
+  startPct: number,
+  endPct: number,
+  activeSegments: readonly { readonly startPct: number; readonly endPct: number }[],
+): readonly { readonly segIndex: number; readonly startPct: number; readonly endPct: number }[] {
+  const s = Math.max(0, Math.min(100, startPct))
+  const e = Math.max(s, Math.min(100, endPct))
+  const hits: Array<{ readonly segIndex: number; readonly startPct: number; readonly endPct: number }> = []
+
+  for (let i = 0; i < activeSegments.length; i += 1) {
+    const seg = activeSegments[i]!
+    if (e < seg.startPct - 0.001 || s > seg.endPct + 0.001) continue
+    if (s === e) {
+      if (s >= seg.startPct - 0.001 && s <= seg.endPct + 0.001) {
+        const pt = Math.min(seg.endPct, Math.max(seg.startPct, s))
+        hits.push({ segIndex: i, startPct: pt, endPct: pt })
+        break
+      }
+      continue
+    }
+    const cs = Math.max(seg.startPct, s)
+    const ce = Math.min(seg.endPct, e)
+    if (ce > cs || (s >= seg.startPct && e <= seg.endPct)) {
+      hits.push({ segIndex: i, startPct: cs, endPct: Math.max(cs, ce) })
+    }
+  }
+
+  if (hits.length > 0 || activeSegments.length === 0) return hits
+
+  // Point fallback if an entry landed on a rounded boundary between segments: snap to nearest active edge.
+  let bestIdx = 0
+  let bestDist = Number.POSITIVE_INFINITY
+  for (let i = 0; i < activeSegments.length; i += 1) {
+    const seg = activeSegments[i]!
+    const dist = s < seg.startPct ? seg.startPct - s : s > seg.endPct ? s - seg.endPct : 0
+    if (dist < bestDist) {
+      bestDist = dist
+      bestIdx = i
+    }
+  }
+  const nearest = activeSegments[bestIdx]!
+  const pt = Math.min(nearest.endPct, Math.max(nearest.startPct, s))
+  return [{ segIndex: bestIdx, startPct: pt, endPct: pt }]
+}
+
+/**
+ * Build a true left-to-right horizontal waterfall overview organized into compact swimlanes
+ * (`message`, `reasoning`, `tool`, and `error` when errors exist). Every bar is strictly
+ * clamped to non-collapsed active segments so it can never overlap collapsed idle break bands.
+ */
+export function buildOverviewWaterfallLanes(
+  entries: readonly WaterfallEntry[],
+  options?: {
+    readonly canvasWidthPx?: number
+    readonly hasRealTiming?: boolean
+    readonly collapsedGaps?: readonly OverviewPctGap[]
+    readonly segments?: readonly OverviewTimelineSegment[]
+  },
+): OverviewWaterfallLayout {
+  const hasRealTiming = options?.hasRealTiming ?? false
+  const canvasWidthPx = options?.canvasWidthPx && Number.isFinite(options.canvasWidthPx) && options.canvasWidthPx > 0
+    ? options.canvasWidthPx
+    : 720
+  const activeSegments = resolveActiveOverviewSegments(options?.collapsedGaps, options?.segments)
+
+  const minBarPct = Math.min(1.1, Math.max(0.32, (3.5 / canvasWidthPx) * 100))
+  const mergeGapPct = entries.length > 180 ? 0.35 : 0.1
+
+  type RawLaneBar = OverviewWaterfallBar & { readonly segIndex: number }
+  const laneBuckets: Record<OverviewWaterfallLaneId, RawLaneBar[]> = {
+    message: [],
+    reasoning: [],
+    tool: [],
+    error: [],
+  }
+  const rawBeacons: Array<OverviewWaterfallErrorBeacon & { readonly segIndex: number }> = []
+
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!
+    const span = effectiveEntrySpan(entries, i, hasRealTiming)
+    const clipped = resolveIntervalInsideActiveSegments(span.start, span.end, activeSegments)
+
+    const isErr = entry.isError || entry.isRetry || entry.category === 'error'
+    const laneId: OverviewWaterfallLaneId = isErr
+      ? 'error'
+      : entry.category === 'reasoning'
+      ? 'reasoning'
+      : entry.category === 'tool' || entry.category === 'notable-tool'
+      ? 'tool'
+      : 'message'
+    const tone: OverviewWaterfallTone = isErr
+      ? 'error'
+      : entry.category === 'notable-tool'
+      ? 'notable-tool'
+      : entry.category === 'tool'
+      ? 'tool'
+      : entry.category === 'reasoning'
+      ? 'reasoning'
+      : 'message'
+
+    for (const part of clipped) {
+      const seg = activeSegments[part.segIndex]!
+      const segSpan = Math.max(0, seg.endPct - seg.startPct)
+      if (segSpan <= 0) continue
+
+      const minVis = Math.min(segSpan, minBarPct)
+      let left = part.startPct
+      let right = part.endPct
+      if (right - left < minVis) {
+        right = Math.min(seg.endPct, left + minVis)
+        if (right - left < minVis) {
+          left = Math.max(seg.startPct, right - minVis)
+        }
+      }
+      const leftPct = Number(left.toFixed(2))
+      const widthPct = Number(Math.max(0, Math.min(seg.endPct - leftPct, right - leftPct)).toFixed(2))
+      if (widthPct <= 0) continue
+
+      laneBuckets[laneId].push({
+        id: `${entry.id}:${part.segIndex}`,
+        laneId,
+        tone,
+        leftPct,
+        widthPct,
+        turnNumber: entry.turnNumber,
+        entryCount: 1,
+        hasError: isErr,
+        firstEntryId: entry.id,
+        segIndex: part.segIndex,
+      })
+
+      if (isErr) {
+        rawBeacons.push({
+          id: `err:${entry.id}:${part.segIndex}`,
+          leftPct,
+          widthPct: Math.min(Number((seg.endPct - leftPct).toFixed(2)), Math.max(widthPct, minVis)),
+          turnNumber: entry.turnNumber,
+          segIndex: part.segIndex,
+        })
+      }
+    }
+  }
+
+  const coalesceBars = (items: RawLaneBar[]): readonly OverviewWaterfallBar[] => {
+    if (items.length === 0) return []
+    const sorted = [...items].sort((a, b) => a.segIndex - b.segIndex || a.leftPct - b.leftPct)
+    const merged: RawLaneBar[] = []
+    for (const item of sorted) {
+      const prev = merged[merged.length - 1]
+      const prevEnd = prev ? prev.leftPct + prev.widthPct : -1
+      const itemEnd = item.leftPct + item.widthPct
+      if (
+        prev
+        && prev.segIndex === item.segIndex
+        && prev.tone === item.tone
+        && item.leftPct <= prevEnd + mergeGapPct
+      ) {
+        const nextEnd = Math.max(prevEnd, itemEnd)
+        merged[merged.length - 1] = {
+          ...prev,
+          widthPct: Number((nextEnd - prev.leftPct).toFixed(2)),
+          entryCount: prev.entryCount + item.entryCount,
+          hasError: prev.hasError || item.hasError,
+        }
+      } else {
+        merged.push(item)
+      }
+    }
+    return merged.map(({ segIndex: _segIdx, ...rest }) => rest)
+  }
+
+  const coalesceBeacons = (
+    items: Array<OverviewWaterfallErrorBeacon & { readonly segIndex: number }>,
+  ): readonly OverviewWaterfallErrorBeacon[] => {
+    if (items.length === 0) return []
+    const sorted = [...items].sort((a, b) => a.segIndex - b.segIndex || a.leftPct - b.leftPct)
+    const merged: Array<OverviewWaterfallErrorBeacon & { readonly segIndex: number }> = []
+    for (const item of sorted) {
+      const prev = merged[merged.length - 1]
+      const prevEnd = prev ? prev.leftPct + prev.widthPct : -1
+      const itemEnd = item.leftPct + item.widthPct
+      if (prev && prev.segIndex === item.segIndex && item.leftPct <= prevEnd + 0.35) {
+        const nextEnd = Math.max(prevEnd, itemEnd)
+        merged[merged.length - 1] = {
+          ...prev,
+          widthPct: Number((nextEnd - prev.leftPct).toFixed(2)),
+        }
+      } else {
+        merged.push(item)
+      }
+    }
+    return merged.map(({ segIndex: _segIdx, ...rest }) => rest)
+  }
+
+  const laneOrder: OverviewWaterfallLaneId[] = laneBuckets.error.length > 0
+    ? ['message', 'reasoning', 'tool', 'error']
+    : ['message', 'reasoning', 'tool']
+
+  return {
+    lanes: laneOrder.map(id => ({
+      id,
+      bars: coalesceBars(laneBuckets[id]),
+    })),
+    activeSegments,
+    errorBeacons: coalesceBeacons(rawBeacons),
+  }
+}
+
+/**
  * Bucket the global timeline (`0..100%`) into crisp stacked-category density bars.
  * Uses mild square-root scaling so quiet turns remain visible while tool bursts stand out.
+ * Strictly clips active buckets away from any collapsed idle gap bands when provided.
  */
 export function buildOverviewBuckets(
   entries: readonly WaterfallEntry[],
   bucketCount = 104,
   hasRealTiming = false,
+  collapsedGaps: readonly OverviewPctGap[] = [],
 ): readonly OverviewBucket[] {
   const count = Math.min(160, Math.max(16, Math.round(bucketCount)))
   const bucketWidth = 100 / count
+  const activeSegments = resolveActiveOverviewSegments(collapsedGaps)
 
-  const acc = Array.from({ length: count }, (_, index) => ({
-    index,
-    startPct: index * bucketWidth,
-    endPct: (index + 1) * bucketWidth,
-    totalCount: 0,
-    intensity: 0,
-    messageCount: 0,
-    reasoningCount: 0,
-    toolCount: 0,
-    notableToolCount: 0,
-    errorCount: 0,
-    primaryTurnNumber: undefined as number | undefined,
-  }))
+  const acc = Array.from({ length: count }, (_, index) => {
+    const rawStart = index * bucketWidth
+    const rawEnd = (index + 1) * bucketWidth
+    const activePortion = collapsedGaps.length > 0
+      ? resolveIntervalInsideActiveSegments(rawStart, rawEnd, activeSegments).find(
+        part => part.endPct > part.startPct,
+      )
+      : { segIndex: 0, startPct: rawStart, endPct: rawEnd }
+    return {
+      index,
+      startPct: activePortion ? activePortion.startPct : rawStart,
+      endPct: activePortion ? activePortion.endPct : rawEnd,
+      hasActiveSpace: Boolean(activePortion && activePortion.endPct > activePortion.startPct),
+      totalCount: 0,
+      intensity: 0,
+      messageCount: 0,
+      reasoningCount: 0,
+      toolCount: 0,
+      notableToolCount: 0,
+      errorCount: 0,
+      primaryTurnNumber: undefined as number | undefined,
+    }
+  })
 
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i]!
@@ -259,6 +564,8 @@ export function buildOverviewBuckets(
 
     for (let idx = firstIdx; idx <= lastIdx; idx += 1) {
       const slot = acc[idx]!
+      if (!slot.hasActiveSpace) continue
+      if (collapsedGaps.length > 0 && (clampedEnd <= slot.startPct || clampedStart >= slot.endPct)) continue
       slot.totalCount += 1
       slot.intensity += entryIntensity
       if (isErr) {
@@ -439,11 +746,12 @@ export function computeOverviewAxisTicks(
 
 /**
  * Compute subtle vertical turn boundary positions (`%`), decimated so consecutive hairlines
- * stay at least `6px` apart even in 200+ turn sessions.
+ * stay at least `6px` apart even in 200+ turn sessions and never fall inside collapsed idle gaps.
  */
 export function computeTurnBoundaryHairlines(
   turns: readonly OverviewTurnSummary[],
   canvasWidthPx: number,
+  collapsedGaps: readonly OverviewPctGap[] = [],
 ): readonly { readonly turnNumber: number; readonly pct: number }[] {
   if (turns.length <= 1) return []
   const widthPx = Number.isFinite(canvasWidthPx) && canvasWidthPx > 0 ? canvasWidthPx : 720
@@ -452,6 +760,10 @@ export function computeTurnBoundaryHairlines(
 
   for (let i = 1; i < turns.length; i += 1) {
     const turn = turns[i]!
+    const insideGap = collapsedGaps.some(
+      gap => turn.startPct > gap.displayStartPct + 0.02 && turn.startPct < gap.displayEndPct - 0.02,
+    )
+    if (insideGap) continue
     const px = (turn.startPct / 100) * widthPx
     if (px - lastPx < MIN_HAIRLINE_GAP_PX) continue
     if (widthPx - px < 3) continue

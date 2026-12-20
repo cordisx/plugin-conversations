@@ -3,10 +3,9 @@ import type { Copy } from './locales.js'
 import { formatCompactNumber, formatDurationMs } from './trace-analytics.js'
 import { TraceOverviewContextMenu } from './trace-overview-context-menu.js'
 import {
-  buildOverviewBuckets,
   buildOverviewTurnSummaries,
+  buildOverviewWaterfallLanes,
   computeOverviewAxisTicks,
-  computeOverviewBucketCount,
   computeQuickRange,
   computeTurnBoundaryHairlines,
   describeActiveRange,
@@ -159,14 +158,15 @@ export function TraceOverview({
     [waterfall.entries, waterfall.hasRealTiming],
   )
 
-  const bucketCount = useMemo(
-    () => computeOverviewBucketCount(canvasWidth),
-    [canvasWidth],
-  )
-
-  const buckets = useMemo(
-    () => buildOverviewBuckets(waterfall.entries, bucketCount, waterfall.hasRealTiming),
-    [waterfall.entries, bucketCount, waterfall.hasRealTiming],
+  const waterfallLayout = useMemo(
+    () =>
+      buildOverviewWaterfallLanes(waterfall.entries, {
+        canvasWidthPx: canvasWidth,
+        hasRealTiming: waterfall.hasRealTiming,
+        collapsedGaps: scale?.collapsedGaps,
+        segments: scale?.segments,
+      }),
+    [waterfall.entries, waterfall.hasRealTiming, canvasWidth, scale?.collapsedGaps, scale?.segments],
   )
 
   const axisTicks = useMemo(
@@ -175,8 +175,8 @@ export function TraceOverview({
   )
 
   const hairlines = useMemo(
-    () => computeTurnBoundaryHairlines(turns, canvasWidth),
-    [turns, canvasWidth],
+    () => computeTurnBoundaryHairlines(turns, canvasWidth, scale?.collapsedGaps),
+    [turns, canvasWidth, scale?.collapsedGaps],
   )
 
   const recentRange = useMemo(
@@ -238,7 +238,7 @@ export function TraceOverview({
       setHoverTip(null)
       return
     }
-    const info = resolveOverviewHover(pct, turns, buckets, waterfall.hasRealTiming, waterfall.totalSpanMs)
+    const info = resolveOverviewHover(pct, turns, [], waterfall.hasRealTiming, waterfall.totalSpanMs)
     if (!info) {
       setHoverTip(null)
       return
@@ -284,7 +284,7 @@ export function TraceOverview({
     event.preventDefault()
     const anchorPct = pointerToPct(event.clientX)
     const targetGap = scale ? findGapAtPct(scale.gaps, anchorPct) : undefined
-    const hover = resolveOverviewHover(anchorPct, turns, buckets, waterfall.hasRealTiming, waterfall.totalSpanMs)
+    const hover = resolveOverviewHover(anchorPct, turns, [], waterfall.hasRealTiming, waterfall.totalSpanMs)
     const anchorTimeLabel = scale?.hasRealTiming && scale.minStartMs !== undefined
       ? formatWallClockMs(scale.pctToMs(anchorPct))
       : hover
@@ -399,7 +399,7 @@ export function TraceOverview({
 
     if (!state.moved && (state.mode === 'brush' || state.mode === 'pan')) {
       const clickPct = pointerToPct(event.clientX)
-      const hit = resolveOverviewHover(clickPct, turns, buckets, waterfall.hasRealTiming, waterfall.totalSpanMs)
+      const hit = resolveOverviewHover(clickPct, turns, [], waterfall.hasRealTiming, waterfall.totalSpanMs)
       if (hit) onJumpToTurn(hit.turn)
     }
   }
@@ -432,7 +432,7 @@ export function TraceOverview({
     }
   }
 
-  const hoveredBucketIdx = hoverTip?.info.bucket?.index
+  const hoveredTurnNumber = hoverTip?.info.turn.turnNumber
   const detectedGaps = scale?.gaps ?? []
   const collapsedGaps = scale?.collapsedGaps ?? []
   const hasGaps = detectedGaps.length > 0
@@ -599,55 +599,51 @@ export function TraceOverview({
           ))}
         </span>
 
-        <div className='cx-wf-overview-histogram' data-wf-histogram='true' aria-hidden='true'>
-          {buckets.map(bucket => (
-            <span
-              key={`b:${bucket.index}`}
-              className='cx-wf-overview-col'
-              data-hovered={hoveredBucketIdx === bucket.index ? 'true' : undefined}
-              data-has-error={bucket.hasError ? 'true' : undefined}
+        <div
+          className='cx-wf-overview-waterfall'
+          data-wf-waterfall='true'
+          data-lane-count={waterfallLayout.lanes.length}
+          aria-hidden='true'
+        >
+          {waterfallLayout.errorBeacons.length > 0 && (
+            <div className='cx-wf-overview-error-beacons'>
+              {waterfallLayout.errorBeacons.map(beacon => (
+                <span
+                  key={beacon.id}
+                  className='cx-wf-overview-error-beacon'
+                  data-wf-error-beacon='true'
+                  style={{ left: `${beacon.leftPct}%`, width: `${beacon.widthPct}%` }}
+                />
+              ))}
+            </div>
+          )}
+          {waterfallLayout.lanes.map(lane => (
+            <div
+              key={lane.id}
+              className='cx-wf-overview-lane'
+              data-wf-lane={lane.id}
             >
-              {bucket.hasError && <span className='cx-wf-overview-error-beacon' data-wf-error-beacon='true' />}
-              {bucket.totalCount > 0 && (
-                <span className='cx-wf-overview-bar-stack' style={{ height: `${bucket.heightPct}%` }}>
-                  {bucket.errorPct > 0 && (
-                    <span
-                      className='cx-wf-overview-seg'
-                      data-tone='error'
-                      style={{ flexGrow: bucket.errorPct }}
-                    />
-                  )}
-                  {bucket.notableToolPct > 0 && (
-                    <span
-                      className='cx-wf-overview-seg'
-                      data-tone='notable-tool'
-                      style={{ flexGrow: bucket.notableToolPct }}
-                    />
-                  )}
-                  {bucket.toolPct > 0 && (
-                    <span
-                      className='cx-wf-overview-seg'
-                      data-tone='tool'
-                      style={{ flexGrow: bucket.toolPct }}
-                    />
-                  )}
-                  {bucket.reasoningPct > 0 && (
-                    <span
-                      className='cx-wf-overview-seg'
-                      data-tone='reasoning'
-                      style={{ flexGrow: bucket.reasoningPct }}
-                    />
-                  )}
-                  {bucket.messagePct > 0 && (
-                    <span
-                      className='cx-wf-overview-seg'
-                      data-tone='message'
-                      style={{ flexGrow: bucket.messagePct }}
-                    />
-                  )}
-                </span>
-              )}
-            </span>
+              {waterfallLayout.activeSegments.map((seg, segIdx) => (
+                <span
+                  key={`${lane.id}:seg:${segIdx}`}
+                  className='cx-wf-overview-lane-track'
+                  style={{
+                    left: `${seg.startPct}%`,
+                    width: `${Math.max(0, seg.endPct - seg.startPct)}%`,
+                  }}
+                />
+              ))}
+              {lane.bars.map(bar => (
+                <span
+                  key={bar.id}
+                  className='cx-wf-overview-hbar'
+                  data-wf-overview-bar='true'
+                  data-tone={bar.tone}
+                  data-hovered={hoveredTurnNumber === bar.turnNumber ? 'true' : undefined}
+                  style={{ left: `${bar.leftPct}%`, width: `${bar.widthPct}%` }}
+                />
+              ))}
+            </div>
           ))}
         </div>
 

@@ -167,6 +167,17 @@ type ActiveSpan = {
   lastTurnNumber: number
 }
 
+function resolveEntryMsSpan(entry: WaterfallEntry): { readonly startMs: number; readonly endMs: number } | undefined {
+  if (entry.absStartMs === undefined || !Number.isFinite(entry.absStartMs)) return undefined
+  const startMs = entry.absStartMs
+  const endMs = entry.absEndMs !== undefined && Number.isFinite(entry.absEndMs)
+    ? Math.max(startMs, entry.absEndMs)
+    : entry.durationMs !== undefined && Number.isFinite(entry.durationMs)
+    ? startMs + Math.max(0, entry.durationMs)
+    : startMs
+  return { startMs, endMs }
+}
+
 /**
  * Inspect real entry timestamps (`absStartMs`, `absEndMs`) and detect empty idle gaps
  * between disjoint merged active spans. Tiny intra-turn waits are never flagged.
@@ -182,16 +193,11 @@ export function detectTraceIdleGaps(
 ): readonly TraceIdleGap[] {
   const spans: ActiveSpan[] = []
   for (const entry of entries) {
-    if (entry.absStartMs === undefined || !Number.isFinite(entry.absStartMs)) continue
-    const startMs = entry.absStartMs
-    const rawEnd = entry.absEndMs !== undefined && Number.isFinite(entry.absEndMs)
-      ? Math.max(startMs, entry.absEndMs)
-      : entry.durationMs !== undefined && Number.isFinite(entry.durationMs)
-      ? startMs + Math.max(0, entry.durationMs)
-      : startMs
+    const resolved = resolveEntryMsSpan(entry)
+    if (!resolved) continue
     spans.push({
-      startMs,
-      endMs: rawEnd,
+      startMs: resolved.startMs,
+      endMs: resolved.endMs,
       firstTurnNumber: entry.turnNumber,
       lastTurnNumber: entry.turnNumber,
     })
@@ -387,23 +393,51 @@ export function buildTraceTimelineScale(
     readonly gapId?: string
     readonly startMs: number
     readonly endMs: number
+    readonly hasEntries: boolean
   }> = []
+
+  const entrySpans = waterfall.entries
+    .map(resolveEntryMsSpan)
+    .filter((span): span is { readonly startMs: number; readonly endMs: number } => span !== undefined)
+  const intervalHasEntries = (startMs: number, endMs: number): boolean =>
+    entrySpans.some(span => span.endMs >= startMs && span.startMs <= endMs)
 
   let cursorMs = minStartMs
   for (const gap of activeCollapsedGaps) {
     const clampedStart = Math.max(cursorMs, gap.startMs)
-    if (clampedStart >= cursorMs) {
-      rawIntervals.push({ kind: 'active', startMs: cursorMs, endMs: clampedStart })
+    if (clampedStart > cursorMs || (clampedStart === cursorMs && intervalHasEntries(cursorMs, clampedStart))) {
+      rawIntervals.push({
+        kind: 'active',
+        startMs: cursorMs,
+        endMs: clampedStart,
+        hasEntries: intervalHasEntries(cursorMs, clampedStart),
+      })
     }
-    rawIntervals.push({ kind: 'gap', gapId: gap.id, startMs: clampedStart, endMs: gap.endMs })
+    rawIntervals.push({ kind: 'gap', gapId: gap.id, startMs: clampedStart, endMs: gap.endMs, hasEntries: false })
     cursorMs = gap.endMs
   }
-  if (maxEndMs >= cursorMs) {
-    rawIntervals.push({ kind: 'active', startMs: cursorMs, endMs: maxEndMs })
+  if (maxEndMs > cursorMs || (maxEndMs === cursorMs && intervalHasEntries(cursorMs, maxEndMs))) {
+    rawIntervals.push({
+      kind: 'active',
+      startMs: cursorMs,
+      endMs: maxEndMs,
+      hasEntries: intervalHasEntries(cursorMs, maxEndMs),
+    })
   }
 
-  const activeIntervalCount = Math.max(1, rawIntervals.filter(s => s.kind === 'active').length)
+  const activeIntervals = rawIntervals.filter(s => s.kind === 'active')
+  const nonEmptyActiveCount = Math.max(1, activeIntervals.filter(s => s.hasEntries || s.endMs > s.startMs).length)
+  // Reserve a small minimum floor for every non-empty active interval (including 0ms boundary turns)
+  // so active bars never get crushed to 0% or pushed into an adjacent collapsed gap band.
+  const minActiveFloorPct = Math.min(0.9, activePctBudget / (nonEmptyActiveCount * 2.5))
+  const totalActiveFloorPct = activeIntervals.reduce(
+    (sum, s) => sum + (s.hasEntries || s.endMs > s.startMs ? minActiveFloorPct : 0),
+    0,
+  )
+  const remainingActiveBudget = Math.max(0, activePctBudget - totalActiveFloorPct)
+
   const segments: TimelineSegment[] = []
+  let rawCursorPct = 0
   let cursorPct = 0
 
   for (let i = 0; i < rawIntervals.length; i += 1) {
@@ -412,12 +446,15 @@ export function buildTraceTimelineScale(
     let widthPct: number
     if (interval.kind === 'gap') {
       widthPct = bandPct
-    } else if (activeDurationMs > 0) {
-      widthPct = ((interval.endMs - interval.startMs) / activeDurationMs) * activePctBudget
     } else {
-      widthPct = activePctBudget / activeIntervalCount
+      const floor = interval.hasEntries || interval.endMs > interval.startMs ? minActiveFloorPct : 0
+      const proportional = activeDurationMs > 0
+        ? ((interval.endMs - interval.startMs) / activeDurationMs) * remainingActiveBudget
+        : remainingActiveBudget / nonEmptyActiveCount
+      widthPct = floor + proportional
     }
-    const nextPct = isLast ? 100 : Math.min(100, cursorPct + widthPct)
+    rawCursorPct += widthPct
+    const nextPct = isLast ? 100 : Math.min(100, Math.max(cursorPct, Number(rawCursorPct.toFixed(2))))
     segments.push({
       kind: interval.kind,
       ...(interval.gapId ? { gapId: interval.gapId } : {}),
@@ -465,39 +502,100 @@ export function buildTraceTimelineScale(
   const projectedGaps: ProjectedIdleGap[] = rawGaps.map(gap => {
     const collapsed = collapsedSet.has(gap.id)
     const seg = gapSegMap.get(gap.id)
-    const displayStartPct = seg ? seg.startPct : msToPct(gap.startMs)
-    const displayEndPct = seg ? seg.endPct : msToPct(gap.endMs)
+    const displayStartPct = seg ? seg.startPct : Number(msToPct(gap.startMs).toFixed(2))
+    const displayEndPct = seg ? seg.endPct : Number(msToPct(gap.endMs).toFixed(2))
     return {
       ...gap,
       collapsed,
-      displayStartPct: Number(displayStartPct.toFixed(2)),
-      displayEndPct: Number(displayEndPct.toFixed(2)),
+      displayStartPct,
+      displayEndPct,
       displayWidthPct: Number(Math.max(0, displayEndPct - displayStartPct).toFixed(2)),
     }
   })
 
   const collapsedGaps = projectedGaps.filter(g => g.collapsed)
+  const activeSegments = segments.filter(s => s.kind === 'active' && s.endPct > s.startPct)
+
+  const findActiveSegmentForMs = (startMs: number, endMs: number): TimelineSegment | undefined => {
+    const exact = activeSegments.find(s => startMs >= s.startMs - 0.5 && endMs <= s.endMs + 0.5)
+    if (exact) return exact
+    const byStart = activeSegments.find(s => startMs >= s.startMs - 0.5 && startMs <= s.endMs + 0.5)
+    if (byStart) return byStart
+    let best: TimelineSegment | undefined
+    let bestDist = Number.POSITIVE_INFINITY
+    for (const s of activeSegments) {
+      const dist = startMs < s.startMs ? s.startMs - startMs : startMs > s.endMs ? startMs - s.endMs : 0
+      if (dist < bestDist) {
+        bestDist = dist
+        best = s
+      }
+    }
+    return best
+  }
+
+  const findActiveSegmentForPct = (pct: number): TimelineSegment | undefined => {
+    const containing = activeSegments.find(s => pct >= s.startPct && pct <= s.endPct)
+    if (containing) return containing
+    let best: TimelineSegment | undefined
+    let bestDist = Number.POSITIVE_INFINITY
+    for (const s of activeSegments) {
+      const dist = pct < s.startPct ? s.startPct - pct : pct > s.endPct ? pct - s.endPct : 0
+      if (dist < bestDist) {
+        bestDist = dist
+        best = s
+      }
+    }
+    return best
+  }
 
   const entries: WaterfallEntry[] = waterfall.entries.map(entry => {
-    if (entry.absStartMs === undefined) return entry
-    const startMs = entry.absStartMs
-    const endMs = entry.absEndMs !== undefined ? Math.max(startMs, entry.absEndMs) : startMs
-    const startPct = Math.min(99.2, Math.max(0, msToPct(startMs)))
-    const rawEndPct = Math.min(100, Math.max(startPct, msToPct(endMs)))
+    const resolved = resolveEntryMsSpan(entry)
+    if (!resolved) {
+      const seg = findActiveSegmentForPct(entry.startPct)
+      if (!seg) return entry
+      const segSpan = Math.max(0, seg.endPct - seg.startPct)
+      const clampedStart = Math.min(seg.endPct, Math.max(seg.startPct, entry.startPct))
+      const width = Math.min(seg.endPct - clampedStart, Math.max(Math.min(segSpan, 0.8), entry.widthPct))
+      const shiftedStart = clampedStart + width > seg.endPct ? Math.max(seg.startPct, seg.endPct - width) : clampedStart
+      return {
+        ...entry,
+        startPct: Number(shiftedStart.toFixed(2)),
+        widthPct: Number(Math.max(0, Math.min(seg.endPct - shiftedStart, width)).toFixed(2)),
+      }
+    }
 
-    // Prevent active bars immediately preceding a collapsed gap from spilling into the break band.
-    const nextGap = collapsedGaps.find(g => g.startMs >= endMs - 1 && g.displayStartPct >= startPct - 0.01)
-    const maxEndPct = nextGap ? nextGap.displayStartPct : 100
-    const available = Math.max(0, maxEndPct - startPct)
-    const minVisualWidth = Math.min(1.8, Math.max(0.25, available))
-    const widthPct = available > 0
-      ? Math.min(available, Math.max(minVisualWidth, rawEndPct - startPct))
-      : Math.min(100 - startPct, Math.max(0.5, rawEndPct - startPct))
+    const { startMs, endMs } = resolved
+    const seg = findActiveSegmentForMs(startMs, endMs)
+    if (!seg) {
+      const startPct = Math.min(99.2, Math.max(0, msToPct(startMs)))
+      const rawEndPct = Math.min(100, Math.max(startPct, msToPct(endMs)))
+      return {
+        ...entry,
+        startPct: Number(startPct.toFixed(2)),
+        widthPct: Number(Math.max(0.25, rawEndPct - startPct).toFixed(2)),
+      }
+    }
+
+    const segSpan = Math.max(0, seg.endPct - seg.startPct)
+    const rawStart = msToPct(startMs)
+    const rawEnd = msToPct(endMs)
+    const minVisual = Math.min(segSpan, 1.2)
+    let clampedStart = Math.min(seg.endPct, Math.max(seg.startPct, rawStart))
+    let clampedEnd = Math.min(seg.endPct, Math.max(clampedStart, rawEnd))
+    if (clampedEnd - clampedStart < minVisual) {
+      clampedEnd = Math.min(seg.endPct, clampedStart + minVisual)
+      if (clampedEnd - clampedStart < minVisual) {
+        clampedStart = Math.max(seg.startPct, clampedEnd - minVisual)
+      }
+    }
+    const startPct = Number(clampedStart.toFixed(2))
+    const maxAllowedWidth = Math.max(0, Number((seg.endPct - startPct).toFixed(2)))
+    const widthPct = Number(Math.min(maxAllowedWidth, Math.max(0, clampedEnd - startPct)).toFixed(2))
 
     return {
       ...entry,
-      startPct: Number(startPct.toFixed(2)),
-      widthPct: Number(widthPct.toFixed(2)),
+      startPct,
+      widthPct,
     }
   })
 
@@ -555,7 +653,7 @@ export function projectGapToRange(
   const clippedStart = Math.max(range.startPct, gap.displayStartPct)
   const clippedEnd = Math.min(range.endPct, gap.displayEndPct)
   const leftPct = Math.min(100, Math.max(0, ((clippedStart - range.startPct) / span) * 100))
-  const widthPct = Math.min(100 - leftPct, Math.max(0.8, ((clippedEnd - clippedStart) / span) * 100))
+  const widthPct = Math.min(100 - leftPct, Math.max(0, ((clippedEnd - clippedStart) / span) * 100))
   return {
     leftPct: Number(leftPct.toFixed(2)),
     widthPct: Number(widthPct.toFixed(2)),

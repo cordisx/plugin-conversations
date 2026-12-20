@@ -54,7 +54,7 @@
 .cx-wf-turn-band {
   display: grid;
   grid-template-columns:
-    minmax(180px, 1.55fr) 72px 58px 88px 66px minmax(190px, 1.55fr);
+    minmax(180px, 1.55fr) 84px 74px 96px 76px minmax(190px, 1.55fr);
   align-items: center;
   flex-shrink: 0;
   min-height: 26px;
@@ -68,7 +68,7 @@
 }
 
 .cx-wf-shell[data-inspector-open="true"] .cx-wf-turn-band {
-  grid-template-columns: minmax(150px, 1.4fr) 68px 58px minmax(130px, 1.2fr);
+  grid-template-columns: minmax(150px, 1.4fr) 80px 72px minmax(130px, 1.2fr);
 }
 
 .cx-wf-turn-band-meta {
@@ -141,12 +141,12 @@
 }
 
 .cx-wf-shell[data-narrow="true"] .cx-wf-turn-band {
-  grid-template-columns: minmax(140px, 1.35fr) 64px 56px minmax(110px, 1fr);
+  grid-template-columns: minmax(140px, 1.35fr) 78px 70px minmax(110px, 1fr);
 }
 
 @media (max-width: 780px) {
   .cx-wf-turn-band {
-    grid-template-columns: minmax(140px, 1.35fr) 64px 56px minmax(110px, 1fr);
+    grid-template-columns: minmax(140px, 1.35fr) 78px 70px minmax(110px, 1fr);
   }
 }
 

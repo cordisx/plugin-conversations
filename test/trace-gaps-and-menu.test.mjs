@@ -7,6 +7,8 @@ const { HISTORY_ACTIVITY_CONTRACT_V1 } = await import('../src/history-activity.t
 const {
   buildOverviewBuckets,
   buildOverviewTurnSummaries,
+  buildOverviewWaterfallLanes,
+  computeTurnBoundaryHairlines,
   zoomWaterfallRangeAt,
 } = await import('../src/trace-overview-model.ts')
 const {
@@ -269,8 +271,20 @@ test('buildTraceTimelineScale compresses gaps by default, supports per-gap toggl
   const ticks = computeScaledRulerTicks(FULL_WATERFALL_RANGE, collapsedScale)
   assert.equal(ticks.length, 5)
   assert.equal(ticks[0], '0ms')
-  const buckets = buildOverviewBuckets(collapsedWf.entries, 100, collapsedWf.hasRealTiming)
+  const buckets = buildOverviewBuckets(
+    collapsedWf.entries,
+    100,
+    collapsedWf.hasRealTiming,
+    collapsedScale.collapsedGaps,
+  )
   assert.equal(buckets.length, 100)
+  for (const bucket of buckets) {
+    if (bucket.totalCount === 0) continue
+    for (const gap of collapsedScale.collapsedGaps) {
+      const overlaps = bucket.endPct > gap.displayStartPct + 0.01 && bucket.startPct < gap.displayEndPct - 0.01
+      assert.equal(overlaps, false, `bucket #${bucket.index} must not overlap collapsed gap ${gap.id}`)
+    }
+  }
   const firstGap = collapsedScale.collapsedGaps[0]
   assert.equal(findGapAtPct(collapsedScale.gaps, (firstGap.displayStartPct + firstGap.displayEndPct) / 2)?.id, 'gap:0')
   const projFull = projectGapToRange(firstGap, FULL_WATERFALL_RANGE)
@@ -280,6 +294,90 @@ test('buildTraceTimelineScale compresses gaps by default, supports per-gap toggl
   assert.equal(projOutside.visible, false)
   const bar = projectBarToRange(collapsedWf.entries[0], FULL_WATERFALL_RANGE)
   assert.ok(bar.widthPct >= 2)
+})
+
+test('zero-duration boundary turns, horizontal waterfall bars, error beacons, and hairlines NEVER overlap collapsed idle gaps', () => {
+  const t1 = Date.parse('2026-12-09T09:00:00.000Z')
+  const t2 = Date.parse('2026-12-09T11:30:00.000Z') // 2h 30m idle gap
+  const t3 = Date.parse('2026-12-09T15:00:00.000Z') // 3h 30m idle gap
+  const session = makeTimedSession([
+    { startMs: t1, userMs: 0, reasoningMs: 0, toolCount: 0, assistantMs: 0 }, // 0ms boundary turn before gap:0
+    { startMs: t2, userMs: 0, reasoningMs: 0, toolCount: 0, assistantMs: 0 }, // 0ms boundary turn sandwiched between two gaps!
+    { startMs: t3, userMs: 500, reasoningMs: 2000, toolCount: 2, toolMs: 3000, assistantMs: 1000 },
+  ])
+  // Mark one entry in turn 2 as failed so an error beacon sits right next to a collapsed gap.
+  session.turns[1].items[0] = {
+    id: 'err-2',
+    kind: 'tool',
+    text: 'failed command',
+    startedAt: new Date(t2).toISOString(),
+    completedAt: new Date(t2).toISOString(),
+    activity: {
+      contract: HISTORY_ACTIVITY_CONTRACT_V1,
+      schemaVersion: 1,
+      kind: 'tool',
+      state: 'failed',
+      name: 'functions / exec',
+      exitCode: 1,
+    },
+  }
+
+  const rawWf = buildTraceWaterfall(session)
+  const { waterfall: collapsedWf, scale } = buildTraceTimelineScale(rawWf, {
+    collapseIdleGaps: true,
+    useUtc: true,
+  })
+  assert.equal(scale.collapsedGaps.length, 2)
+
+  // Every entry bar must remain strictly inside an active segment and disjoint from collapsed gaps.
+  for (const entry of collapsedWf.entries) {
+    const entryEnd = entry.startPct + entry.widthPct
+    assert.ok(entry.widthPct > 0, `entry ${entry.id} should stay visible`)
+    for (const gap of scale.collapsedGaps) {
+      const overlaps = entryEnd > gap.displayStartPct + 0.001 && entry.startPct < gap.displayEndPct - 0.001
+      assert.equal(
+        overlaps,
+        false,
+        `entry ${entry.id} [${entry.startPct}, ${entryEnd}] overlaps gap ${gap.id} [${gap.displayStartPct}, ${gap.displayEndPct}]`,
+      )
+    }
+  }
+
+  // Horizontal overview waterfall bars, active lane tracks, error beacons, and hairlines must NEVER enter collapsed gaps.
+  const layout = buildOverviewWaterfallLanes(collapsedWf.entries, {
+    canvasWidthPx: 720,
+    hasRealTiming: collapsedWf.hasRealTiming,
+    collapsedGaps: scale.collapsedGaps,
+    segments: scale.segments,
+  })
+  const allBars = layout.lanes.flatMap(l => l.bars)
+  assert.ok(allBars.length >= 4)
+  for (const item of [...allBars, ...layout.errorBeacons]) {
+    const itemEnd = item.leftPct + item.widthPct
+    for (const gap of scale.collapsedGaps) {
+      const overlaps = itemEnd > gap.displayStartPct + 0.001 && item.leftPct < gap.displayEndPct - 0.001
+      assert.equal(
+        overlaps,
+        false,
+        `overview item ${item.id} [${item.leftPct}, ${itemEnd}] overlaps gap ${gap.id} [${gap.displayStartPct}, ${gap.displayEndPct}]`,
+      )
+    }
+  }
+  for (const seg of layout.activeSegments) {
+    for (const gap of scale.collapsedGaps) {
+      const overlaps = seg.endPct > gap.displayStartPct + 0.001 && seg.startPct < gap.displayEndPct - 0.001
+      assert.equal(overlaps, false, `active segment [${seg.startPct}, ${seg.endPct}] overlaps gap ${gap.id}`)
+    }
+  }
+
+  const turns = buildOverviewTurnSummaries(collapsedWf.entries, collapsedWf.hasRealTiming)
+  const hairlines = computeTurnBoundaryHairlines(turns, 720, scale.collapsedGaps)
+  for (const hl of hairlines) {
+    for (const gap of scale.collapsedGaps) {
+      const inside = hl.pct > gap.displayStartPct + 0.02 && hl.pct < gap.displayEndPct - 0.02
+      assert.equal(inside, false, `hairline at ${hl.pct}% sits inside gap ${gap.id}`)
+    }
+  }
 })
 
 test('Context menu helpers: slowest turn, latest turn, zoom-in/out, copy summary, and range JSON export', () => {

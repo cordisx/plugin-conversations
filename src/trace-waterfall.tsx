@@ -7,6 +7,16 @@ import type { OverviewTurnSummary } from './trace-overview-model.js'
 import { TraceOverview } from './trace-overview.js'
 import { TraceTimingBreakdown } from './trace-timing-breakdown-ui.js'
 import { resolveTraceTurnFocusPlan, type TraceTurnFocusRequest } from './trace-turn-focus.js'
+import { ColumnHeaderControl, type ColumnMenuAnchor, TraceWaterfallColumnMenu } from './trace-waterfall-column-menu.js'
+import {
+  applyWaterfallColumnFiltersAndSort,
+  collectColumnFacetCounts,
+  EMPTY_WATERFALL_COLUMN_FILTERS,
+  hasActiveColumnFilters,
+  type WaterfallColumnFilters,
+  type WaterfallColumnId,
+  type WaterfallColumnSort,
+} from './trace-waterfall-columns.js'
 import {
   buildTraceTimelineScale,
   computeScaledRulerTicks,
@@ -119,6 +129,18 @@ const FILTER_KINDS: readonly { readonly id: WaterfallFilterKind; readonly labelK
   { id: 'error', labelKey: 'trace.waterfall.filter.error' },
 ]
 
+const HEADER_COLUMNS: readonly {
+  readonly id: WaterfallColumnId
+  readonly className: string
+  readonly labelKey: Parameters<Copy>[0]
+}[] = [
+  { id: 'name', className: 'cx-wf-col cx-wf-col-name', labelKey: 'trace.waterfall.col.name' },
+  { id: 'status', className: 'cx-wf-col cx-wf-col-status', labelKey: 'trace.waterfall.col.status' },
+  { id: 'type', className: 'cx-wf-col cx-wf-col-type', labelKey: 'trace.waterfall.col.type' },
+  { id: 'size', className: 'cx-wf-col cx-wf-col-size', labelKey: 'trace.waterfall.col.size' },
+  { id: 'time', className: 'cx-wf-col cx-wf-col-time', labelKey: 'trace.waterfall.col.time' },
+]
+
 export function TraceWaterfall({
   t,
   session,
@@ -139,6 +161,9 @@ export function TraceWaterfall({
   const [typeFilter, setTypeFilter] = useState<WaterfallFilterKind>('all')
   const [axisMode, setAxisMode] = useState<WaterfallAxisMode>('turn')
   const [query, setQuery] = useState('')
+  const [columnSort, setColumnSort] = useState<WaterfallColumnSort | null>(null)
+  const [columnFilters, setColumnFilters] = useState<WaterfallColumnFilters>(EMPTY_WATERFALL_COLUMN_FILTERS)
+  const [openColMenu, setOpenColMenu] = useState<ColumnMenuAnchor | null>(null)
   const [range, setRange] = useState<WaterfallRange>(FULL_WATERFALL_RANGE)
   const [collapseIdleGaps, setCollapseIdleGaps] = useState(true)
   const [gapOverrides, setGapOverrides] = useState<Readonly<Record<string, boolean>>>({})
@@ -165,6 +190,12 @@ export function TraceWaterfall({
     setCollapseIdleGaps(true)
     setGapOverrides({})
   }, [waterfall])
+
+  useEffect(() => {
+    setColumnSort(null)
+    setColumnFilters(EMPTY_WATERFALL_COLUMN_FILTERS)
+    setOpenColMenu(null)
+  }, [sessionId])
 
   const { waterfall: activeWaterfall, scale } = useMemo(
     () => buildTraceTimelineScale(waterfall, { collapseIdleGaps, gapOverrides }),
@@ -232,6 +263,8 @@ export function TraceWaterfall({
     if (!plan) return
     setTypeFilter('all')
     setQuery('')
+    setColumnFilters(EMPTY_WATERFALL_COLUMN_FILTERS)
+    setColumnSort(null)
     setRange(plan.framedRange ?? FULL_WATERFALL_RANGE)
     setSelectedId(plan.targetEntryId)
     setInspectorTab('payload')
@@ -252,7 +285,7 @@ export function TraceWaterfall({
     })
   }, [turnFocusRequest, activeWaterfall, scale.collapsedGaps, onConsumeTurnFocus])
 
-  const filteredEntries = useMemo(
+  const baseFilteredEntries = useMemo(
     () =>
       filterWaterfallEntries(activeWaterfall.entries, {
         typeFilter,
@@ -262,6 +295,39 @@ export function TraceWaterfall({
       }),
     [activeWaterfall.entries, typeFilter, selectedToolFilter, query, range],
   )
+
+  const columnFacets = useMemo(
+    () => collectColumnFacetCounts(activeWaterfall.entries),
+    [activeWaterfall.entries],
+  )
+
+  const filteredEntries = useMemo(
+    () =>
+      applyWaterfallColumnFiltersAndSort(baseFilteredEntries, {
+        columnFilters,
+        sort: columnSort,
+      }),
+    [baseFilteredEntries, columnFilters, columnSort],
+  )
+
+  const hasColumnOverrides = columnSort !== null || hasActiveColumnFilters(columnFilters)
+
+  const handleToggleColumnMenu = useCallback((column: WaterfallColumnId, buttonEl: HTMLButtonElement) => {
+    setOpenColMenu(current => {
+      if (current?.column === column) return null
+      const rect = buttonEl.getBoundingClientRect()
+      return {
+        column,
+        rect: {
+          left: rect.left,
+          right: rect.right,
+          top: rect.top,
+          bottom: rect.bottom,
+        },
+        triggerEl: buttonEl,
+      }
+    })
+  }, [])
 
   const detailedRulerTicks = useMemo(
     () => computeScaledRulerTicks(range, scale),
@@ -306,6 +372,8 @@ export function TraceWaterfall({
     if (!matchInFiltered && !outsideRange) {
       setTypeFilter('all')
       setQuery('')
+      setColumnFilters(EMPTY_WATERFALL_COLUMN_FILTERS)
+      setColumnSort(null)
       if (selectedToolFilter) onToolFilterChange(undefined)
     }
 
@@ -375,7 +443,10 @@ export function TraceWaterfall({
                 data-filter-kind={item.id}
                 data-active={active ? 'true' : undefined}
                 aria-pressed={active}
-                onClick={() => setTypeFilter(item.id)}
+                onClick={() => {
+                  setTypeFilter(item.id)
+                  setColumnFilters(current => current.categories.length > 0 ? { ...current, categories: [] } : current)
+                }}
               >
                 <span>{t(item.labelKey)}</span>
                 {showCount && <span className='cx-wf-filter-badge'>{errorCount}</span>}
@@ -389,6 +460,20 @@ export function TraceWaterfall({
               onClick={() => onToolFilterChange(undefined)}
             >
               <span>{selectedToolFilter}</span>
+              <span aria-hidden='true'>×</span>
+            </button>
+          )}
+          {hasColumnOverrides && (
+            <button
+              type='button'
+              className='cx-trace-filter-chip'
+              data-wf-clear-column-controls='true'
+              onClick={() => {
+                setColumnSort(null)
+                setColumnFilters(EMPTY_WATERFALL_COLUMN_FILTERS)
+              }}
+            >
+              <span>{t('trace.filter.clear')}</span>
               <span aria-hidden='true'>×</span>
             </button>
           )}
@@ -461,11 +546,20 @@ export function TraceWaterfall({
       <div className='cx-wf-split'>
         <div className='cx-wf-table-pane'>
           <div className='cx-wf-grid-head' role='row'>
-            <div className='cx-wf-col cx-wf-col-name'>{t('trace.waterfall.col.name')}</div>
-            <div className='cx-wf-col cx-wf-col-status'>{t('trace.waterfall.col.status')}</div>
-            <div className='cx-wf-col cx-wf-col-type'>{t('trace.waterfall.col.type')}</div>
-            <div className='cx-wf-col cx-wf-col-size'>{t('trace.waterfall.col.size')}</div>
-            <div className='cx-wf-col cx-wf-col-time'>{t('trace.waterfall.col.time')}</div>
+            {HEADER_COLUMNS.map(col => (
+              <div key={col.id} className={col.className}>
+                <ColumnHeaderControl
+                  column={col.id}
+                  label={t(col.labelKey)}
+                  t={t}
+                  openColumn={openColMenu?.column}
+                  sort={columnSort}
+                  columnFilters={columnFilters}
+                  typeFilter={typeFilter}
+                  onToggleMenu={handleToggleColumnMenu}
+                />
+              </div>
+            ))}
             <div className='cx-wf-col cx-wf-col-ruler'>
               <div className='cx-wf-ruler-ticks' aria-label={t('trace.waterfall.col.waterfall')}>
                 {activeRulerTicks.map((tick, idx) => (
@@ -482,7 +576,9 @@ export function TraceWaterfall({
               ? <p className='cx-wf-empty'>{t('trace.waterfall.empty.filter')}</p>
               : filteredEntries.map((entry, idx) => {
                 const prevEntry = idx > 0 ? filteredEntries[idx - 1] : undefined
-                const showTurnBand = axisMode === 'turn' && (!prevEntry || prevEntry.turnId !== entry.turnId)
+                const showTurnBand = axisMode === 'turn'
+                  && columnSort === null
+                  && (!prevEntry || prevEntry.turnId !== entry.turnId)
                 const turnSpan = showTurnBand ? turnSpanById.get(entry.turnId) : undefined
                 const turnClock = turnSpan?.absStartMs !== undefined
                   ? formatWallClockMs(turnSpan.absStartMs)
@@ -831,6 +927,18 @@ export function TraceWaterfall({
           </div>
         </div>
       )}
+      <TraceWaterfallColumnMenu
+        anchor={openColMenu}
+        t={t}
+        sort={columnSort}
+        columnFilters={columnFilters}
+        typeFilter={typeFilter}
+        facets={columnFacets}
+        onClose={() => setOpenColMenu(null)}
+        onSortChange={setColumnSort}
+        onColumnFiltersChange={setColumnFilters}
+        onResetTypeFilter={() => setTypeFilter('all')}
+      />
     </div>
   )
 }
