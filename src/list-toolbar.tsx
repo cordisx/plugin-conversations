@@ -367,6 +367,7 @@ export function ListToolbar({
             setFilterTrayOpen(true)
           }}
           onResetFilter={sidebarFilters.resetFilter}
+          onResetAll={sidebarFilters.resetAllFilters}
         />
       )}
 

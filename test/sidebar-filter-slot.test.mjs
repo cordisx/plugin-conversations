@@ -553,7 +553,7 @@ test('Sidebar filter toggle visibility, all 5 control kinds, ErrorBoundary isola
   assert.match(htmlBroken, /筛选控件加载失败/)
   assert.deepEqual(SidebarFilterCustomBoundary.getDerivedStateFromError(), { hasError: true })
 
-  // Verify active count badge & reset button when active filter is set
+  // Verify active count badge & inline row clear button (no dangling bottom footer) when 1 filter is active
   const htmlActiveTray = renderToStaticMarkup(
     React.createElement(
       ConversationList,
@@ -566,7 +566,10 @@ test('Sidebar filter toggle visibility, all 5 control kinds, ErrorBoundary isola
   )
   assert.match(htmlActiveTray, /data-filter-active="true"/)
   assert.match(htmlActiveTray, /data-active-count="1"/)
-  assert.match(htmlActiveTray, /data-sidebar-filter-reset="true"/)
+  assert.match(htmlActiveTray, /data-sidebar-filter-clear="mesh:device"/)
+  assert.equal(htmlActiveTray.includes('cx-sft-footer'), false)
+  assert.equal(htmlActiveTray.includes('data-sidebar-filter-header="true"'), false)
+  assert.equal(htmlActiveTray.includes('data-sidebar-filter-reset="true"'), false)
 
   // Collapsed active summary chips render when tray is closed & filter is active
   const htmlActiveChips = renderToStaticMarkup(
@@ -582,8 +585,9 @@ test('Sidebar filter toggle visibility, all 5 control kinds, ErrorBoundary isola
   assert.match(htmlActiveChips, /data-sidebar-active-filters="true"/)
   assert.match(htmlActiveChips, /data-active-filter-id="mesh:device"/)
   assert.match(htmlActiveChips, /gear-dev/)
+  assert.equal(htmlActiveChips.includes('data-sidebar-filter-reset="true"'), false)
 
-  // Standalone SidebarActiveFilterChips renders cleanly
+  // Standalone SidebarActiveFilterChips renders cleanly (and shows reset-all pill when 2+ filters active)
   const chipsHtml = renderToStaticMarkup(
     React.createElement(SidebarActiveFilterChips, {
       t: tEn,
@@ -602,12 +606,29 @@ test('Sidebar filter toggle visibility, all 5 control kinds, ErrorBoundary isola
           summary: 'Device: gear-dev',
           options: [],
         },
+        {
+          contribution: {
+            id: 'custom:model',
+            label: 'Model',
+            control: { kind: 'select' },
+            defaultValue: 'all',
+            matches: () => true,
+          },
+          label: 'Model',
+          value: 'gpt-5',
+          active: true,
+          summary: 'Model: gpt-5',
+          options: [],
+        },
       ],
       onOpenTray: () => {},
       onResetFilter: () => {},
+      onResetAll: () => {},
     }),
   )
   assert.match(chipsHtml, /Device: gear-dev/)
+  assert.match(chipsHtml, /Model: gpt-5/)
+  assert.match(chipsHtml, /data-sidebar-filter-reset="true"/)
 })
 
 test('external mesh:device contribution immediately overrides internal fallback mesh:device', () => {
@@ -674,8 +695,9 @@ test('all sidebarFilterStrings exist in zh-CN and en with zero missing or raw [[
     assert.equal(enDict[key].includes('[['), false)
   }
 
-  // Verify SidebarFilterTray renders cleanly in English with zero raw locale keys
-  const trayHtml = renderToStaticMarkup(
+  // Verify SidebarFilterTray renders cleanly in English with zero raw locale keys:
+  // 1 active filter -> inline clear button, no top header reset-all bar or bottom footer
+  const singleActiveHtml = renderToStaticMarkup(
     React.createElement(SidebarFilterTray, {
       t: tEn,
       locale: 'en',
@@ -690,7 +712,7 @@ test('all sidebarFilterStrings exist in zh-CN and en with zero missing or raw [[
             matches: () => true,
           },
           label: 'Device',
-          value: 'all',
+          value: 'local',
           active: true,
           summary: 'Device: local',
           options: [{ value: 'local', label: 'Local', statusTone: 'online' }],
@@ -703,8 +725,67 @@ test('all sidebarFilterStrings exist in zh-CN and en with zero missing or raw [[
       onClose: () => {},
     }),
   )
-  assert.equal(trayHtml.includes('[['), false)
-  assert.match(trayHtml, /Reset/)
+  assert.equal(singleActiveHtml.includes('[['), false)
+  assert.match(singleActiveHtml, /data-sidebar-filter-clear="mesh:device"/)
+  assert.match(singleActiveHtml, /Clear filter: Device: local/)
+  assert.equal(singleActiveHtml.includes('cx-sft-footer'), false)
+  assert.equal(singleActiveHtml.includes('data-sidebar-filter-reset="true"'), false)
+
+  // 2+ active filters -> sleek top header bar with active count and reset-all button
+  const multiActiveHtml = renderToStaticMarkup(
+    React.createElement(SidebarFilterTray, {
+      t: tEn,
+      locale: 'en',
+      context: { locale: 'en', sessions: [], models: [], runtimeTargets: [], searchTerm: '' },
+      items: [
+        {
+          contribution: {
+            id: 'mesh:device',
+            label: 'Device',
+            control: { kind: 'select', allLabel: 'All devices' },
+            defaultValue: 'all',
+            matches: () => true,
+          },
+          label: 'Device',
+          value: 'local',
+          active: true,
+          summary: 'Device: local',
+          options: [{ value: 'local', label: 'Local', statusTone: 'online' }],
+        },
+        {
+          contribution: {
+            id: 'custom:model',
+            label: 'Model',
+            control: { kind: 'multi-select', allLabel: 'All models' },
+            defaultValue: [],
+            matches: () => true,
+          },
+          label: 'Model',
+          value: ['gpt-5'],
+          active: true,
+          summary: 'Model: gpt-5',
+          options: [{ value: 'gpt-5', label: 'GPT-5' }],
+        },
+      ],
+      activeCount: 2,
+      onChangeValue: () => {},
+      onResetFilter: () => {},
+      onResetAll: () => {},
+      onClose: () => {},
+    }),
+  )
+  assert.equal(multiActiveHtml.includes('[['), false)
+  assert.match(multiActiveHtml, /data-sidebar-filter-header="true"/)
+  assert.match(multiActiveHtml, /2 active/)
+  assert.match(multiActiveHtml, /data-sidebar-filter-reset="true"/)
+  assert.match(multiActiveHtml, /Reset filters/)
+  assert.match(multiActiveHtml, /data-sidebar-filter-clear="mesh:device"/)
+  assert.match(multiActiveHtml, /data-sidebar-filter-clear="custom:model"/)
+  assert.equal(multiActiveHtml.includes('cx-sft-footer'), false)
+  assert.equal(
+    multiActiveHtml.indexOf('data-sidebar-filter-header="true"') < multiActiveHtml.indexOf('class="cx-sft-rows"'),
+    true,
+  )
 })
 
 test('filter tray renders single left icon without visible label, maps host:network to device glyph, and aligns CSS geometry with header & sidebar axes', () => {
@@ -800,4 +881,6 @@ test('filter tray renders single left icon without visible label, maps host:netw
     /\.cx-sft-select-trigger\s*\{[^}]*padding-inline-start:\s*calc\([^)]*--cx-sidebar-axis-start/s,
   )
   assert.match(filterTrayCss, /\.cx-sft-select-trigger\s*\{[^}]*width:\s*100%/s)
+  assert.match(filterTrayCss, /\.cx-sft-row-clear\s*\{[^}]*width:\s*20px;[^}]*height:\s*20px;/s)
+  assert.equal(filterTrayCss.includes('.cx-sft-footer'), false)
 })
