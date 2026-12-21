@@ -54,6 +54,7 @@ export type UseSidebarFiltersResult = {
   readonly activeItems: readonly ResolvedSidebarFilterItem[]
   readonly activeCount: number
   readonly hasActiveFilters: boolean
+  readonly filterSignature: string
   readonly filteredSessions: readonly CordisXSessionSummary[]
   readonly serverQuery: Partial<ExtendedTasksListInput>
   readonly setFilterValue: (id: string, nextValue: unknown) => void
@@ -179,6 +180,9 @@ export function useSidebarFilters({
 
   const filteredSessions = evaluateSidebarFilters(sessions, visibleContributions, effectiveValues, context)
   const serverQuery = mergeSidebarFilterServerQueries(visibleContributions, effectiveValues, context)
+  const filterSignature = `${hasActiveFilters ? '1' : '0'}::${
+    [...(serverQuery.providerIds ?? [])].sort((a, b) => a.localeCompare(b)).join('\0')
+  }`
 
   const setFilterValue = (id: string, nextValue: unknown) => {
     setValues(current => ({ ...current, [id]: nextValue }))
@@ -212,6 +216,7 @@ export function useSidebarFilters({
     activeItems,
     activeCount,
     hasActiveFilters,
+    filterSignature,
     filteredSessions,
     serverQuery,
     setFilterValue,

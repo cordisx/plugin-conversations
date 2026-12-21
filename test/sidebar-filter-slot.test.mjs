@@ -882,5 +882,79 @@ test('filter tray renders single left icon without visible label, maps host:netw
   )
   assert.match(filterTrayCss, /\.cx-sft-select-trigger\s*\{[^}]*width:\s*100%/s)
   assert.match(filterTrayCss, /\.cx-sft-row-clear\s*\{[^}]*width:\s*20px;[^}]*height:\s*20px;/s)
+  assert.match(filterTrayCss, /\.cx-sft-select-value\s*\{[^}]*flex:\s*0\s+1\s+auto;/s)
+  assert.match(filterTrayCss, /\.cx-sft-select-count-badge\s*\{[^}]*flex-shrink:\s*0;/s)
   assert.equal(filterTrayCss.includes('.cx-sft-footer'), false)
+  assert.equal(filterTrayCss.includes('.cx-sft-chip-row'), false)
+  assert.equal(filterTrayCss.includes('.cx-sft-value-chip'), false)
+  assert.equal(filterTrayCss.includes('.cx-sft-multiselect-wrap'), false)
+})
+
+test('multi-select filter renders clean single-row trigger with dot, primary label, inline +N badge, and no dangling chip row', () => {
+  const baseItem = {
+    contribution: {
+      id: 'mesh:device',
+      label: '设备',
+      icon: 'host:network',
+      control: { kind: 'multi-select', allLabel: '全部设备', maxVisibleChips: 1 },
+      defaultValue: [],
+      matches: () => true,
+    },
+    label: '设备',
+    options: [
+      { value: 'node:miniapp-gear', label: 'miniapp-gear', statusTone: 'online' },
+      { value: 'node:gear-dev', label: 'gear-dev', statusTone: 'degraded' },
+      { value: 'local', label: '本机', statusTone: 'offline' },
+    ],
+  }
+
+  const renderWith = value =>
+    renderToStaticMarkup(
+      React.createElement(SidebarFilterTray, {
+        t: tZh,
+        locale: 'zh-CN',
+        context: { locale: 'zh-CN', sessions: [], models: [], runtimeTargets: [], searchTerm: '' },
+        items: [{
+          ...baseItem,
+          value,
+          active: value.length > 0,
+          summary: value.length === 1 ? `设备: ${value[0]}` : `设备: ${value.length} 项`,
+        }],
+        activeCount: value.length > 0 ? 1 : 0,
+        onChangeValue: () => {},
+        onResetFilter: () => {},
+        onResetAll: () => {},
+        onClose: () => {},
+      }),
+    )
+
+  const zeroHtml = renderWith([])
+  assert.match(zeroHtml, /aria-label="设备: 全部设备"/)
+  assert.match(zeroHtml, /<span class="cx-sft-select-value">全部设备<\/span>/)
+  assert.equal(zeroHtml.includes('cx-sft-select-count-badge'), false)
+  assert.equal(zeroHtml.includes('cx-sft-chip-row'), false)
+
+  const oneHtml = renderWith(['node:miniapp-gear'])
+  assert.match(oneHtml, /aria-label="设备: miniapp-gear"/)
+  assert.match(oneHtml, /title="设备: miniapp-gear"/)
+  assert.match(oneHtml, /class="cx-sft-status-dot" data-tone="online"/)
+  assert.match(oneHtml, /<span class="cx-sft-select-value">miniapp-gear<\/span>/)
+  assert.equal(oneHtml.includes('cx-sft-select-count-badge'), false)
+  assert.equal(oneHtml.includes('cx-sft-chip-row'), false)
+
+  const twoHtml = renderWith(['node:miniapp-gear', 'node:gear-dev'])
+  assert.match(twoHtml, /aria-label="设备: miniapp-gear, gear-dev"/)
+  assert.match(twoHtml, /title="设备: miniapp-gear, gear-dev"/)
+  assert.match(twoHtml, /class="cx-sft-status-dot" data-tone="online"/)
+  assert.match(twoHtml, /<span class="cx-sft-select-value">miniapp-gear<\/span>/)
+  assert.match(twoHtml, /<span class="cx-sft-select-count-badge">\+1<\/span>/)
+  assert.equal(twoHtml.includes('已选 2 项'), false)
+  assert.equal(twoHtml.includes('cx-sft-chip-row'), false)
+  assert.equal(twoHtml.includes('cx-sft-value-chip'), false)
+  assert.equal(twoHtml.includes('cx-sft-multiselect-wrap'), false)
+  assert.match(twoHtml, /data-sidebar-filter-clear="mesh:device"/)
+
+  const threeHtml = renderWith(['node:miniapp-gear', 'node:gear-dev', 'local'])
+  assert.match(threeHtml, /aria-label="设备: miniapp-gear, gear-dev, 本机"/)
+  assert.match(threeHtml, /<span class="cx-sft-select-count-badge">\+2<\/span>/)
 })

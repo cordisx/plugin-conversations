@@ -406,6 +406,7 @@ export function ConversationList({
     catalogLoaded,
     unavailable,
     searchActive,
+    filterSignature: sidebarFilters.filterSignature,
     hasMore,
     loadingMore,
     hasCompleteProjectMeta,
@@ -731,6 +732,7 @@ export function ConversationList({
                     expandedLimits,
                     hasMore,
                     searchActive,
+                    sidebarFiltersActive,
                     completeMetadata: hasCompleteProjectMeta,
                   })
                   : undefined
@@ -743,6 +745,7 @@ export function ConversationList({
                     expandedLimits,
                     hasMore,
                     searchActive,
+                    sidebarFiltersActive,
                     expectedTotal: section.expectedCount,
                     serverExhausted: exhaustedSections?.has(section.id),
                   })
@@ -792,6 +795,7 @@ export function ConversationList({
                             expandedLimits,
                             hasMore,
                             searchActive,
+                            sidebarFiltersActive,
                             expectedTotal: child.expectedCount,
                             serverExhausted: exhaustedSections?.has(child.id),
                           })

@@ -271,13 +271,13 @@ function MultiSelectFilterControl({
     : []
   const selectedSet = new Set(selectedValues)
   const selectedOptions = selectedValues.map(val => item.options.find(opt => opt.value === val))
-  const maxVisibleChips = control.maxVisibleChips ?? 1
-
-  const triggerText = selectedValues.length === 0
-    ? allLabel
-    : selectedValues.length === 1
-    ? (selectedOptions[0]?.label ?? selectedValues[0])
-    : t('sidebar.filter.selected.count', { count: selectedValues.length })
+  const selectedLabels = selectedValues.map((val, idx) => selectedOptions[idx]?.label ?? val)
+  const primaryOption = selectedOptions[0]
+  const triggerText = selectedValues.length === 0 ? allLabel : selectedLabels[0]
+  const extraCount = selectedValues.length > 1 ? selectedValues.length - 1 : 0
+  const triggerDescription = selectedLabels.length > 0
+    ? `${item.label}: ${selectedLabels.join(', ')}`
+    : `${item.label}: ${allLabel}`
 
   const toggleOption = (value: string) => {
     const next = selectedSet.has(value)
@@ -290,140 +290,111 @@ function MultiSelectFilterControl({
   const clearLabel = t('sidebar.filter.clear.one', { label: item.summary ?? item.label })
 
   return (
-    <div className='cx-sft-multiselect-wrap'>
-      <div className='cx-sft-select-wrap' data-active={item.active ? 'true' : undefined}>
-        <ComposerPopover
-          open={open}
-          onOpenChange={setOpen}
-          role='menu'
-          aria-label={item.label}
-          className='cx-sft-popover'
-          placement='bottom'
-          align='start'
-          trigger={
+    <div className='cx-sft-select-wrap' data-active={item.active ? 'true' : undefined}>
+      <ComposerPopover
+        open={open}
+        onOpenChange={setOpen}
+        role='menu'
+        aria-label={item.label}
+        className='cx-sft-popover'
+        placement='bottom'
+        align='start'
+        trigger={
+          <button
+            ref={triggerRef}
+            type='button'
+            className='cx-sft-select-trigger'
+            data-sidebar-filter-control='multi-select'
+            data-filter-id={item.contribution.id}
+            data-active={item.active ? 'true' : undefined}
+            aria-label={triggerDescription}
+            title={triggerDescription}
+            aria-haspopup='menu'
+            aria-expanded={open}
+            onClick={() => setOpen(cur => !cur)}
+          >
+            <FilterRowIconSlot icon={item.contribution.icon} label={item.label} />
+            <span className='cx-sft-select-main'>
+              {selectedValues.length > 0 && primaryOption?.statusTone && (
+                <span className='cx-sft-status-dot' data-tone={primaryOption.statusTone} aria-hidden='true' />
+              )}
+              <span className='cx-sft-select-value'>{triggerText}</span>
+              {extraCount > 0 && <span className='cx-sft-select-count-badge'>+{extraCount}</span>}
+            </span>
+            <FilterChevronGlyph />
+          </button>
+        }
+        content={
+          <div className='cx-sft-menu-list'>
             <button
-              ref={triggerRef}
               type='button'
-              className='cx-sft-select-trigger'
-              data-sidebar-filter-control='multi-select'
-              data-filter-id={item.contribution.id}
-              data-active={item.active ? 'true' : undefined}
-              aria-label={`${item.label}: ${triggerText}`}
-              title={item.label}
-              aria-haspopup='menu'
-              aria-expanded={open}
-              onClick={() => setOpen(cur => !cur)}
+              role='menuitemcheckbox'
+              aria-checked={selectedValues.length === 0}
+              className='cx-sft-menu-item'
+              data-selected={selectedValues.length === 0 ? 'true' : undefined}
+              onClick={() => {
+                onReset()
+                setOpen(false)
+                requestAnimationFrame(() => triggerRef.current?.focus())
+              }}
             >
-              <FilterRowIconSlot icon={item.contribution.icon} label={item.label} />
-              <span className='cx-sft-select-main'>
-                {selectedValues.length === 1 && selectedOptions[0]?.statusTone && (
-                  <span className='cx-sft-status-dot' data-tone={selectedOptions[0].statusTone} aria-hidden='true' />
-                )}
-                <span className='cx-sft-select-value'>{triggerText}</span>
+              <span className='cx-sft-menu-item-main'>
+                <span className='cx-sft-menu-label'>{allLabel}</span>
               </span>
-              <FilterChevronGlyph />
+              {selectedValues.length === 0 && <SelectedCheck />}
             </button>
-          }
-          content={
-            <div className='cx-sft-menu-list'>
-              <button
-                type='button'
-                role='menuitemcheckbox'
-                aria-checked={selectedValues.length === 0}
-                className='cx-sft-menu-item'
-                data-selected={selectedValues.length === 0 ? 'true' : undefined}
-                onClick={() => {
-                  onReset()
-                  setOpen(false)
-                  requestAnimationFrame(() => triggerRef.current?.focus())
-                }}
-              >
-                <span className='cx-sft-menu-item-main'>
-                  <span className='cx-sft-menu-label'>{allLabel}</span>
-                </span>
-                {selectedValues.length === 0 && <SelectedCheck />}
-              </button>
-              {item.options.length === 0
-                ? <div className='cx-sft-menu-empty'>{t('sidebar.filter.empty.options')}</div>
-                : grouped.map((bucket, idx) => (
-                  <div key={bucket.group ?? `ungrouped-${idx}`} className='cx-sft-menu-group'>
-                    {bucket.group && (
-                      <div className='cx-sft-menu-group-label' role='presentation'>
-                        {bucket.group}
-                      </div>
-                    )}
-                    {bucket.items.map(opt => {
-                      const checked = selectedSet.has(opt.value)
-                      return (
-                        <button
-                          key={opt.value}
-                          type='button'
-                          role='menuitemcheckbox'
-                          aria-checked={checked}
-                          disabled={opt.disabled}
-                          className='cx-sft-menu-item'
-                          data-filter-option={opt.value}
-                          data-selected={checked ? 'true' : undefined}
-                          onClick={() => {
-                            if (!opt.disabled) toggleOption(opt.value)
-                          }}
-                        >
-                          <span className='cx-sft-menu-item-main'>
-                            <OptionCheckBox checked={checked} />
-                            {opt.statusTone && (
-                              <span className='cx-sft-status-dot' data-tone={opt.statusTone} aria-hidden='true' />
-                            )}
-                            <FilterOptionIcon icon={opt.icon} />
-                            <span className='cx-sft-menu-label'>{opt.label}</span>
-                            {opt.badge && <span className='cx-sft-menu-badge'>{opt.badge}</span>}
-                          </span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                ))}
-            </div>
-          }
+            {item.options.length === 0
+              ? <div className='cx-sft-menu-empty'>{t('sidebar.filter.empty.options')}</div>
+              : grouped.map((bucket, idx) => (
+                <div key={bucket.group ?? `ungrouped-${idx}`} className='cx-sft-menu-group'>
+                  {bucket.group && (
+                    <div className='cx-sft-menu-group-label' role='presentation'>
+                      {bucket.group}
+                    </div>
+                  )}
+                  {bucket.items.map(opt => {
+                    const checked = selectedSet.has(opt.value)
+                    return (
+                      <button
+                        key={opt.value}
+                        type='button'
+                        role='menuitemcheckbox'
+                        aria-checked={checked}
+                        disabled={opt.disabled}
+                        className='cx-sft-menu-item'
+                        data-filter-option={opt.value}
+                        data-selected={checked ? 'true' : undefined}
+                        onClick={() => {
+                          if (!opt.disabled) toggleOption(opt.value)
+                        }}
+                      >
+                        <span className='cx-sft-menu-item-main'>
+                          <OptionCheckBox checked={checked} />
+                          {opt.statusTone && (
+                            <span className='cx-sft-status-dot' data-tone={opt.statusTone} aria-hidden='true' />
+                          )}
+                          <FilterOptionIcon icon={opt.icon} />
+                          <span className='cx-sft-menu-label'>{opt.label}</span>
+                          {opt.badge && <span className='cx-sft-menu-badge'>{opt.badge}</span>}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              ))}
+          </div>
+        }
+      />
+      {item.active && (
+        <FilterRowClearButton
+          label={clearLabel}
+          filterId={item.contribution.id}
+          onClick={() => {
+            setOpen(false)
+            onReset()
+            requestAnimationFrame(() => triggerRef.current?.focus())
+          }}
         />
-        {item.active && (
-          <FilterRowClearButton
-            label={clearLabel}
-            filterId={item.contribution.id}
-            onClick={() => {
-              setOpen(false)
-              onReset()
-              requestAnimationFrame(() => triggerRef.current?.focus())
-            }}
-          />
-        )}
-      </div>
-      {selectedValues.length > 1 && maxVisibleChips > 0 && (
-        <div className='cx-sft-chip-row'>
-          {selectedValues.slice(0, maxVisibleChips).map(val => {
-            const opt = item.options.find(o => o.value === val)
-            const chipLabel = opt?.label ?? val
-            return (
-              <span key={val} className='cx-sft-value-chip'>
-                {opt?.statusTone && (
-                  <span className='cx-sft-status-dot' data-tone={opt.statusTone} aria-hidden='true' />
-                )}
-                <span className='cx-sft-value-chip-text'>{chipLabel}</span>
-                <button
-                  type='button'
-                  className='cx-sft-value-chip-remove'
-                  aria-label={t('sidebar.filter.clear.one', { label: chipLabel })}
-                  onClick={() =>
-                    toggleOption(val)}
-                >
-                  <Icon name='host:close' className='cx-sft-chip-close-icon' aria-hidden='true' />
-                </button>
-              </span>
-            )
-          })}
-          {selectedValues.length > maxVisibleChips && (
-            <span className='cx-sft-value-chip-more'>+{selectedValues.length - maxVisibleChips}</span>
-          )}
-        </div>
       )}
     </div>
   )

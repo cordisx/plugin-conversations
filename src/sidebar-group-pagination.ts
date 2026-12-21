@@ -113,6 +113,7 @@ export function resolveVisibleSlice<T>(input: {
   readonly expandedLimits: GroupVisibleLimits
   readonly hasMore: boolean
   readonly searchActive: boolean
+  readonly sidebarFiltersActive?: boolean
   readonly expectedTotal?: number
   readonly serverExhausted?: boolean
   readonly completeMetadata?: boolean
@@ -124,6 +125,7 @@ export function resolveVisibleSlice<T>(input: {
     expandedLimits,
     hasMore,
     searchActive,
+    sidebarFiltersActive = false,
     expectedTotal,
     serverExhausted = false,
     completeMetadata = false,
@@ -148,13 +150,13 @@ export function resolveVisibleSlice<T>(input: {
   const visible = totalLoaded > visibleLimit ? items.slice(0, visibleLimit) : items
   const hasHiddenLocal = totalLoaded > visibleLimit
   let mayHaveMoreFromServer = false
-  if (!serverExhausted) {
+  if (!serverExhausted && !(sidebarFiltersActive && !hasMore)) {
     if (sectionKind === 'project-root') {
       mayHaveMoreFromServer = !completeMetadata && hasMore && (
         totalLoaded >= visibleLimit
         || (hasExplicitLimit && totalLoaded >= DEFAULT_GROUP_VISIBLE_LIMIT)
       )
-    } else if (expectedTotal !== undefined) {
+    } else if (expectedTotal !== undefined && !sidebarFiltersActive) {
       mayHaveMoreFromServer = expectedTotal > totalLoaded
     } else if (sectionKind === 'ungrouped') {
       mayHaveMoreFromServer = hasMore

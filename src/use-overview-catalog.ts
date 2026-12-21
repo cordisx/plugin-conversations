@@ -72,7 +72,25 @@ export type RefreshRuntimeCatalogOptions = {
 
 type ServerFilterOverlay = {
   readonly sig: string
+  readonly providerIds: readonly string[]
   readonly sessions: readonly CordisXSessionSummary[]
+  readonly nextCursor?: string
+}
+
+function filterActiveCatalogRows(
+  catalogSessions: readonly CordisXSessionSummary[],
+  archivedNow: OrganizationState['archivedSessions'] | undefined,
+  archiveGuard: ArchivedMutationTracker,
+  catalogToken: ReturnType<ArchivedMutationTracker['captureSnapshot']>,
+): readonly CordisXSessionSummary[] {
+  const activeCatalog = catalogSessions.filter(s => !readNativeSessionMetadata(s).archived)
+  if (!archivedNow) return activeCatalog
+  return activeCatalog.filter(s => {
+    const record = archivedNow[key(s.ref)]
+    if (!record) return true
+    if (isLocalArchivedRecord(record)) return false
+    return !archiveGuard.isStaleForSession(s.ref, catalogToken)
+  })
 }
 
 export function useOverviewCatalog({
@@ -100,6 +118,7 @@ export function useOverviewCatalog({
     () => initialCache?.sessions ?? [],
   )
   const [serverFilterOverlay, setServerFilterOverlay] = useState<ServerFilterOverlay | undefined>(undefined)
+  const [activeServerFilterSig, setActiveServerFilterSig] = useState('')
   const [archivedCatalogSessions, setArchivedCatalogSessions] = useState<readonly CordisXSessionSummary[]>(
     () => initialCache?.archivedCatalogSessions ?? [],
   )
@@ -139,11 +158,12 @@ export function useOverviewCatalog({
   const loadingMoreRef = useRef(false)
   const failedMoreCursorRef = useRef<string | undefined>(undefined)
   const sectionCursorsRef = useRef<Map<string, { cursor?: string; exhausted: boolean }>>(new Map())
-  const sectionInFlightRef = useRef<Set<string>>(new Set())
+  const sectionInFlightRef = useRef<Map<string, string>>(new Map())
   const hostIdRef = useRef(hostId)
   const refreshSeq = useRef(0)
   const serverFilterSeqRef = useRef(0)
   const lastServerFilterSigRef = useRef('')
+  const activeServerFilterProviderIdsRef = useRef<readonly string[]>([])
   const runtimeCatalogSeqRef = useRef(0)
   const runtimeCatalogInFlightRef = useRef<
     { readonly hostId: string; readonly seq: number; readonly promise: Promise<void> } | undefined
@@ -172,13 +192,29 @@ export function useOverviewCatalog({
     (signal: SidebarCatalogChangeSignal | { readonly reason: 'focus' | 'fallback-poll' }) => void
   >(() => {})
 
+  const syncLoadingSections = () => {
+    const prefix = `${lastServerFilterSigRef.current}::`
+    const next = new Set<string>()
+    for (const [cursorKey, sectionId] of sectionInFlightRef.current) {
+      if (cursorKey.startsWith(prefix)) next.add(sectionId)
+    }
+    setLoadingSections(next)
+  }
+
   useEffect(() => {
     if (hostIdRef.current === hostId) return
     hostIdRef.current = hostId
     serverFilterSeqRef.current += 1
     lastServerFilterSigRef.current = ''
+    activeServerFilterProviderIdsRef.current = []
+    setActiveServerFilterSig('')
     serverFilterOverlayRef.current = undefined
     setServerFilterOverlay(undefined)
+    failedMoreCursorRef.current = undefined
+    sectionCursorsRef.current.clear()
+    sectionInFlightRef.current.clear()
+    setLoadingSections(old => (old.size === 0 ? old : new Set()))
+    setExhaustedSections(old => (old.size === 0 ? old : new Set()))
     setLoadingServerFilter(false)
     runtimeCatalogSeqRef.current += 1
     runtimeCatalogInFlightRef.current = undefined
@@ -240,14 +276,7 @@ export function useOverviewCatalog({
     const store = orgStoreRef.current
     const archivedNow = store?.state.archivedSessions
     const activeCatalog = catalogSessions.filter(s => !readNativeSessionMetadata(s).archived)
-    const freshCatalog = archivedNow
-      ? activeCatalog.filter(s => {
-        const record = archivedNow[key(s.ref)]
-        if (!record) return true
-        if (isLocalArchivedRecord(record)) return false
-        return !archiveGuardRef.current.isStaleForSession(s.ref, catalogToken)
-      })
-      : activeCatalog
+    const freshCatalog = filterActiveCatalogRows(catalogSessions, archivedNow, archiveGuardRef.current, catalogToken)
 
     const hasPaginatedTail = Boolean(
       silentMerge && (sessionsRef.current.length > CATALOG_PAGE_LIMIT || sectionCursorsRef.current.size > 0),
@@ -290,8 +319,14 @@ export function useOverviewCatalog({
     }
     if (!append) {
       if (!silentMerge) {
-        sectionCursorsRef.current.clear()
-        setExhaustedSections(old => (old.size === 0 ? old : new Set()))
+        if (activeServerFilterProviderIdsRef.current.length > 0) {
+          for (const cursorKey of sectionCursorsRef.current.keys()) {
+            if (cursorKey.startsWith('::')) sectionCursorsRef.current.delete(cursorKey)
+          }
+        } else {
+          sectionCursorsRef.current.clear()
+          setExhaustedSections(old => (old.size === 0 ? old : new Set()))
+        }
       }
       setUngroupedCount(pageMeta.ungroupedCount)
       setNativeGroups(old => (areJsonValuesEqual(old, pageMeta.nativeGroups) ? old : pageMeta.nativeGroups))
@@ -572,8 +607,9 @@ export function useOverviewCatalog({
         catalogToken,
       )
       if (!append && ungroupedSectionCursor) {
-        sectionCursorsRef.current.set(CUSTOM_UNGROUPED_SECTION_ID, ungroupedSectionCursor)
-        if (ungroupedSectionCursor.exhausted) {
+        const unfilteredKey = `::${CUSTOM_UNGROUPED_SECTION_ID}`
+        sectionCursorsRef.current.set(unfilteredKey, ungroupedSectionCursor)
+        if (ungroupedSectionCursor.exhausted && activeServerFilterProviderIdsRef.current.length === 0) {
           setExhaustedSections(prev => {
             const next = new Set(prev)
             next.add(CUSTOM_UNGROUPED_SECTION_ID)
@@ -592,14 +628,69 @@ export function useOverviewCatalog({
   }
 
   const loadMorePage = async () => {
-    if (
-      loadingMoreRef.current
-      || !cursorRef.current
-      || failedMoreCursorRef.current === cursorRef.current
-      || !caps.includes('tasks.catalog.read')
-    ) {
+    if (loadingMoreRef.current || !caps.includes('tasks.catalog.read')) return
+
+    const activeProviderIds = activeServerFilterProviderIdsRef.current
+    if (activeProviderIds.length > 0) {
+      const requestedSig = lastServerFilterSigRef.current
+      const overlay = serverFilterOverlayRef.current
+      const overlayCursor = overlay && overlay.sig === requestedSig ? overlay.nextCursor : undefined
+      if (!overlayCursor || failedMoreCursorRef.current === overlayCursor) return
+      loadingMoreRef.current = true
+      setLoadingMore(true)
+      try {
+        const catalogToken = archiveGuardRef.current.captureSnapshot()
+        const list = await listTasksPaginated(platform, {
+          limit: CATALOG_PAGE_LIMIT,
+          cursor: overlayCursor,
+          providerIds: activeProviderIds,
+        })
+        if (
+          !liveRef.current
+          || lastServerFilterSigRef.current !== requestedSig
+          || serverFilterOverlayRef.current?.nextCursor !== overlayCursor
+        ) {
+          return
+        }
+        if (list.ok) {
+          const archivedNow = orgStoreRef.current?.state.archivedSessions
+          const freshCatalog = filterActiveCatalogRows(
+            list.value.sessions,
+            archivedNow,
+            archiveGuardRef.current,
+            catalogToken,
+          )
+          const currentOverlay = serverFilterOverlayRef.current
+          const mergedSessions = [
+            ...new Map(
+              [...(currentOverlay?.sessions ?? []), ...freshCatalog].map(s => [key(s.ref), s]),
+            ).values(),
+          ]
+          const nextCursor = list.value.sessions.length === 0 ? undefined : list.value.nextCursor
+          const nextOverlay: ServerFilterOverlay = {
+            sig: requestedSig,
+            providerIds: activeProviderIds,
+            sessions: mergedSessions,
+            nextCursor,
+          }
+          serverFilterOverlayRef.current = nextOverlay
+          setServerFilterOverlay(nextOverlay)
+          failedMoreCursorRef.current = undefined
+        } else {
+          failedMoreCursorRef.current = overlayCursor
+          setError(diagnostic(Error(list.error.code), t))
+        }
+      } catch (e) {
+        failedMoreCursorRef.current = overlayCursor
+        if (liveRef.current) setError(diagnostic(e, t))
+      } finally {
+        loadingMoreRef.current = false
+        if (liveRef.current) setLoadingMore(false)
+      }
       return
     }
+
+    if (!cursorRef.current || failedMoreCursorRef.current === cursorRef.current) return
     const requestedCursor = cursorRef.current
     loadingMoreRef.current = true
     setLoadingMore(true)
@@ -633,12 +724,15 @@ export function useOverviewCatalog({
 
   const loadSectionSessions = async (sectionId: string, filter: NativeSectionFilter) => {
     if (!caps.includes('tasks.catalog.read')) return
-    if (sectionInFlightRef.current.has(sectionId)) return
-    const existing = sectionCursorsRef.current.get(sectionId)
+    const sig = lastServerFilterSigRef.current
+    const activeProviderIds = activeServerFilterProviderIdsRef.current
+    const sectionCursorKey = `${sig}::${sectionId}`
+    if (sectionInFlightRef.current.has(sectionCursorKey)) return
+    const existing = sectionCursorsRef.current.get(sectionCursorKey)
     if (existing?.exhausted) return
 
-    sectionInFlightRef.current.add(sectionId)
-    setLoadingSections(new Set(sectionInFlightRef.current))
+    sectionInFlightRef.current.set(sectionCursorKey, sectionId)
+    syncLoadingSections()
     const startSeq = refreshSeq.current
     try {
       const catalogToken = archiveGuardRef.current.captureSnapshot()
@@ -654,17 +748,18 @@ export function useOverviewCatalog({
         limit: CATALOG_PAGE_LIMIT,
         includePinned: false,
         ...filterParams,
+        ...(activeProviderIds.length > 0 ? { providerIds: activeProviderIds } : {}),
         ...(existing?.cursor ? { cursor: existing.cursor } : {}),
       }
       let list
       try {
         list = await listTasksPaginated(platform, requestInput)
       } catch {
-        // Older Host rejected new filter parameters; fall back to chronological page fetch.
+        // Older Host rejected new filter parameters; fall back to paginated fetch respecting active server filter.
         await loadMorePage()
         return
       }
-      if (!liveRef.current || refreshSeq.current !== startSeq) return
+      if (!liveRef.current || refreshSeq.current !== startSeq || lastServerFilterSigRef.current !== sig) return
       if (!list.ok) {
         if (!existing?.cursor && (list.error.code === 'invalid-request' || list.error.code === 'adapter-unavailable')) {
           await loadMorePage()
@@ -673,30 +768,75 @@ export function useOverviewCatalog({
         setError(diagnostic(Error(list.error.code), t))
         return
       }
-      applyCatalogPage(
+      const archivedNow = orgStoreRef.current?.state.archivedSessions
+      const freshCatalog = filterActiveCatalogRows(
         list.value.sessions,
-        cursorRef.current,
-        { nativeGroups, nativeProjects, ungroupedCount },
-        true,
+        archivedNow,
+        archiveGuardRef.current,
         catalogToken,
-        true,
       )
-      if (sectionId === CUSTOM_UNGROUPED_SECTION_ID) {
-        writeCachedCatalogSnapshot(hostId, { sessions: sessionsRef.current })
-      }
-      if (list.value.nextCursor) {
-        sectionCursorsRef.current.set(sectionId, { cursor: list.value.nextCursor, exhausted: false })
+      const knownKeys = new Set<string>([
+        ...sessionsRef.current.map(s => key(s.ref)),
+        ...(activeProviderIds.length > 0
+          ? (serverFilterOverlayRef.current?.sessions ?? []).map(s => key(s.ref))
+          : []),
+      ])
+      const newKeyCount = freshCatalog.reduce((count, s) => (knownKeys.has(key(s.ref)) ? count : count + 1), 0)
+
+      if (activeProviderIds.length > 0) {
+        if (freshCatalog.length > 0) {
+          const currentOverlay = serverFilterOverlayRef.current
+          const mergedSessions = [
+            ...new Map(
+              [...(currentOverlay?.sessions ?? []), ...freshCatalog].map(s => [key(s.ref), s]),
+            ).values(),
+          ]
+          const nextOverlay: ServerFilterOverlay = {
+            sig,
+            providerIds: activeProviderIds,
+            sessions: mergedSessions,
+            nextCursor: currentOverlay?.sig === sig ? currentOverlay.nextCursor : undefined,
+          }
+          serverFilterOverlayRef.current = nextOverlay
+          setServerFilterOverlay(prev =>
+            prev
+              && prev.sig === nextOverlay.sig
+              && prev.nextCursor === nextOverlay.nextCursor
+              && areSessionListsEquivalent(prev.sessions, nextOverlay.sessions)
+              ? prev
+              : nextOverlay
+          )
+        }
       } else {
-        sectionCursorsRef.current.set(sectionId, { exhausted: true })
+        applyCatalogPage(
+          list.value.sessions,
+          cursorRef.current,
+          { nativeGroups, nativeProjects, ungroupedCount },
+          true,
+          catalogToken,
+          true,
+        )
+        if (sectionId === CUSTOM_UNGROUPED_SECTION_ID) {
+          writeCachedCatalogSnapshot(hostId, { sessions: sessionsRef.current })
+        }
+      }
+
+      const nextCursor = list.value.nextCursor
+      const cursorStalled = newKeyCount === 0 && existing?.cursor !== undefined && nextCursor === existing.cursor
+      if (!nextCursor || list.value.sessions.length === 0 || cursorStalled) {
+        sectionCursorsRef.current.set(sectionCursorKey, { exhausted: true })
         setExhaustedSections(prev => {
+          if (prev.has(sectionId)) return prev
           const next = new Set(prev)
           next.add(sectionId)
           return next
         })
+      } else {
+        sectionCursorsRef.current.set(sectionCursorKey, { cursor: nextCursor, exhausted: false })
       }
     } finally {
-      sectionInFlightRef.current.delete(sectionId)
-      if (liveRef.current) setLoadingSections(new Set(sectionInFlightRef.current))
+      sectionInFlightRef.current.delete(sectionCursorKey)
+      if (liveRef.current) syncLoadingSections()
     }
   }
 
@@ -724,7 +864,7 @@ export function useOverviewCatalog({
         if (!current) return current
         const next = update(current.sessions)
         if (areSessionListsEquivalent(current.sessions, next)) return current
-        const updated: ServerFilterOverlay = { sig: current.sig, sessions: next }
+        const updated: ServerFilterOverlay = { ...current, sessions: next }
         serverFilterOverlayRef.current = updated
         return updated
       })
@@ -753,18 +893,27 @@ export function useOverviewCatalog({
       : []
     const sig = providerIds.join('\0')
     if (sig === lastServerFilterSigRef.current) return
+    sectionCursorsRef.current.clear()
+    setExhaustedSections(old => (old.size === 0 ? old : new Set()))
+    failedMoreCursorRef.current = undefined
     if (!sig) {
       serverFilterSeqRef.current += 1
       lastServerFilterSigRef.current = ''
+      activeServerFilterProviderIdsRef.current = []
+      setActiveServerFilterSig('')
       serverFilterOverlayRef.current = undefined
       setServerFilterOverlay(undefined)
+      syncLoadingSections()
       setLoadingServerFilter(false)
       return
     }
     if (!canCatalogRead) return
     lastServerFilterSigRef.current = sig
+    activeServerFilterProviderIdsRef.current = providerIds
+    setActiveServerFilterSig(sig)
     serverFilterOverlayRef.current = undefined
     setServerFilterOverlay(undefined)
+    syncLoadingSections()
     const seq = ++serverFilterSeqRef.current
     const startHostId = hostIdRef.current
     setLoadingServerFilter(true)
@@ -774,20 +923,26 @@ export function useOverviewCatalog({
         if (!liveRef.current || hostIdRef.current !== startHostId || serverFilterSeqRef.current !== seq) return
         if (!list.ok) return
         const archivedNow = orgStoreRef.current?.state.archivedSessions
-        const activeCatalog = list.value.sessions.filter(s => !readNativeSessionMetadata(s).archived)
-        const freshCatalog = archivedNow
-          ? activeCatalog.filter(s => {
-            const record = archivedNow[key(s.ref)]
-            if (!record) return true
-            if (isLocalArchivedRecord(record)) return false
-            return !archiveGuardRef.current.isStaleForSession(s.ref, catalogToken)
-          })
-          : activeCatalog
-        if (freshCatalog.length === 0) return
-        const nextOverlay: ServerFilterOverlay = { sig, sessions: freshCatalog }
+        const freshCatalog = filterActiveCatalogRows(
+          list.value.sessions,
+          archivedNow,
+          archiveGuardRef.current,
+          catalogToken,
+        )
+        const nextOverlay: ServerFilterOverlay = {
+          sig,
+          providerIds,
+          sessions: freshCatalog,
+          nextCursor: list.value.sessions.length === 0 ? undefined : list.value.nextCursor,
+        }
         serverFilterOverlayRef.current = nextOverlay
         setServerFilterOverlay(prev =>
-          prev && prev.sig === sig && areSessionListsEquivalent(prev.sessions, freshCatalog) ? prev : nextOverlay
+          prev
+            && prev.sig === sig
+            && prev.nextCursor === nextOverlay.nextCursor
+            && areSessionListsEquivalent(prev.sessions, freshCatalog)
+            ? prev
+            : nextOverlay
         )
       })
       .catch(() => {
@@ -800,6 +955,14 @@ export function useOverviewCatalog({
       })
   }
 
+  const hasServerFilterQuery = activeServerFilterSig.length > 0
+  const serverFilterHasMore = Boolean(
+    hasServerFilterQuery
+      && serverFilterOverlay
+      && serverFilterOverlay.sig === activeServerFilterSig
+      && serverFilterOverlay.nextCursor,
+  )
+
   return {
     initialCachedOrg: initialCache?.org,
     initialCachedKnownLinks: initialCache?.knownContinuationLinks,
@@ -810,6 +973,8 @@ export function useOverviewCatalog({
     setSessions,
     archivedCatalogSessions,
     cursor,
+    hasServerFilterQuery,
+    serverFilterHasMore,
     ungroupedCount,
     nativeGroups,
     nativeProjects,
