@@ -577,6 +577,21 @@ test('sidebar pagination helpers enforce 10-item initial cap, +20 expand steps, 
     }).showExpandMore,
     false,
   )
+
+  // Small filtered section with !hasMore must NEVER show bogus 展开更多 even if expectedTotal is stale.
+  assert.equal(
+    resolveVisibleSlice({
+      sectionId: 'ungrouped',
+      sectionKind: 'ungrouped',
+      items: [0],
+      expandedLimits: {},
+      hasMore: false,
+      searchActive: false,
+      sidebarFiltersActive: true,
+      expectedTotal: 25,
+    }).showExpandMore,
+    false,
+  )
 })
 
 test('initial open eliminates runaway auto-pagination flicker and stabilizes SWR cache revalidation', async () => {

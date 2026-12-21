@@ -152,15 +152,6 @@
   background: var(--cx-warning, #d97706);
 }
 
-.cx-sft-multiselect-wrap {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 4px;
-  min-width: 0;
-  width: 100%;
-}
-
 .cx-sft-select-trigger {
   display: flex;
   align-items: center;
@@ -262,8 +253,19 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
-  flex: 1;
+  flex: 0 1 auto;
   text-align: start;
+}
+
+.cx-sft-select-count-badge {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  color: var(--cx-muted, inherit);
+  font-size: 11px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
 }
 
 .cx-sft-popover {
@@ -390,72 +392,6 @@
   width: 10px;
   height: 10px;
   display: block;
-}
-
-.cx-sft-chip-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  width: 100%;
-  padding-inline-start: calc(
-    var(--cx-sidebar-label-start, 44px) - var(--cx-column-inset, 12px)
-  );
-  box-sizing: border-box;
-}
-
-.cx-sft-value-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  padding: 1px 4px 1px 6px;
-  border: 1px solid
-    color-mix(in srgb, var(--cx-border, currentColor) 60%, transparent);
-  border-radius: 6px;
-  background: color-mix(in srgb, currentColor 5%, transparent);
-  font-size: 11px;
-  line-height: 1.4;
-  color: var(--cx-text, inherit);
-}
-
-.cx-sft-value-chip-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-
-.cx-sft-value-chip-remove {
-  display: inline-grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--cx-muted, inherit);
-  cursor: pointer;
-}
-
-.cx-sft-value-chip-remove:hover {
-  background: var(
-    --cx-hover,
-    color-mix(in srgb, currentColor 10%, transparent)
-  );
-  color: var(--cx-text, inherit);
-}
-
-.cx-sft-chip-close-icon {
-  width: 10px;
-  height: 10px;
-  font-size: 10px;
-}
-
-.cx-sft-value-chip-more {
-  font-size: 11px;
-  color: var(--cx-muted, inherit);
-  padding: 1px 4px;
 }
 
 /* Segmented control */

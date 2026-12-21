@@ -54,6 +54,7 @@ export function useSidebarSectionPagination(input: {
   readonly catalogLoaded: boolean
   readonly unavailable: boolean
   readonly searchActive: boolean
+  readonly filterSignature?: string
   readonly hasMore: boolean
   readonly loadingMore: boolean
   readonly hasCompleteProjectMeta: boolean
@@ -71,6 +72,7 @@ export function useSidebarSectionPagination(input: {
     catalogLoaded,
     unavailable,
     searchActive,
+    filterSignature = '',
     hasMore,
     loadingMore,
     hasCompleteProjectMeta,
@@ -93,7 +95,7 @@ export function useSidebarSectionPagination(input: {
     setExpandedLimits({})
     setLoadingExpandTarget(null)
     autoFilledRecentRef.current = false
-  }, [groupMode])
+  }, [groupMode, filterSignature])
 
   const recentSection = sections.find(section => section.kind === 'ungrouped')
   const recentItemCount = recentSection?.items.length ?? 0

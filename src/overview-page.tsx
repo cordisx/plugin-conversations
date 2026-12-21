@@ -744,7 +744,8 @@ function OwnerOverviewPage({
       loadingSections={catalog.loadingSections}
       exhaustedSections={catalog.exhaustedSections}
       unavailable={status.mode === 'unavailable'}
-      hasMore={!!catalog.cursor && !search.filter.trim()}
+      hasMore={!search.filter.trim()
+        && (catalog.hasServerFilterQuery ? catalog.serverFilterHasMore : Boolean(catalog.cursor))}
       canCreate={canCreate}
       canTaskControl={caps.includes('tasks.control')}
       archivedOpen={archivedOpen}
