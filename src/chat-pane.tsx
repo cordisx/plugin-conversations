@@ -93,6 +93,7 @@ export function ChatPane(
     archiveGuard,
     onBack,
     onExpandList,
+    listOpen = false,
     resolveSessionLink,
     org,
     onContinuedSession,
@@ -648,6 +649,7 @@ export function ChatPane(
           feedback={feedback}
           onExpandList={onExpandList}
           onBack={onBack}
+          listOpen={listOpen}
           resolveSessionLink={resolveSessionLink}
           org={org}
           {...headerSessionHandlers}

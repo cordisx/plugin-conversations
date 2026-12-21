@@ -747,7 +747,7 @@
 .cx-conversations[data-narrow="true"] .cx-utility-bar,
 .cx-conversations[data-narrow="true"] .cx-chat-notices,
 .cx-conversations[data-narrow="true"] .cx-chat-log {
-  padding-inline: 0.9rem;
+  padding-inline: var(--cx-column-inset, 12px);
 }
 .cx-conversations[data-narrow="true"] .cx-field-grid {
   grid-template-columns: minmax(0, 1fr);
@@ -774,7 +774,7 @@
   .cx-utility-bar,
   .cx-chat-notices,
   .cx-chat-log {
-    padding-inline: 0.9rem;
+    padding-inline: var(--cx-column-inset, 12px);
   }
   .cx-field-grid {
     grid-template-columns: minmax(0, 1fr);

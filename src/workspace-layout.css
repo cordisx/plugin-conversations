@@ -99,6 +99,7 @@
     transition: none;
   }
 
+  /* Fallback non-Host .cx-workspace layout only; Host WorkspaceColumns keeps both panes mounted as a push-drawer. */
   .cx-conversations[data-view="list"] .cx-workspace > .cx-chat-main {
     display: none;
   }

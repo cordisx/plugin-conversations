@@ -52,6 +52,7 @@ type Props = {
   readonly unsupportedQuestion?: boolean
   readonly onExpandList?: () => void
   readonly onBack?: () => void
+  readonly listOpen?: boolean
   readonly resolveSessionLink?: (ref: Ref) => Promise<string | undefined>
   readonly org?: OrganizationState
   readonly onTogglePin?: (ref: Ref) => void
@@ -106,6 +107,7 @@ export function ChatHeader({
   feedback,
   onExpandList,
   onBack,
+  listOpen = false,
   resolveSessionLink,
   org,
   onTogglePin,
@@ -304,11 +306,12 @@ export function ChatHeader({
                 variant='ghost'
                 presentation='icon'
                 className='cx-header-quick-btn cx-back-btn'
-                aria-label={t('back.sessions')}
-                title={t('back.sessions')}
+                aria-label={t('expand.list')}
+                title={t('expand.list')}
+                aria-expanded={listOpen}
                 onClick={onBack}
               >
-                <Icon name='host:back' className='cx-btn-icon' aria-hidden='true' />
+                <Icon name='host:sidebar-expand' className='cx-btn-icon' aria-hidden='true' />
               </Button>
             </span>
           )}

@@ -71,6 +71,7 @@ export type ChatPaneProps = {
   externalSyncSeq?: number
   onBack?: () => void
   onExpandList?: () => void
+  listOpen?: boolean
   resolveSessionLink?: (ref: Ref) => Promise<string | undefined>
   org?: OrganizationState
   onTogglePin?: (ref: Ref) => void
