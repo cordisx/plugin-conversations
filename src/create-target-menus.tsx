@@ -6,6 +6,7 @@ import { type Choices, defaults } from './create-settings.js'
 import type { Copy } from './locales.js'
 import { buildProviderModelDisplayMap, formatDescriptorModelDisplay, formatModelTriggerLabel } from './model-display.js'
 import { buildModelPickerLabels, buildModelPickerMenuItems, useModelPreferences } from './model-picker-items.js'
+import { ModelQuotaFooter } from './model-quota-footer.js'
 import {
   advertisedDefaultEffort,
   modelTriggerDisplay,
@@ -280,6 +281,21 @@ export function CreateTargetMenus({
             />
           )
           : undefined}
+        footer={
+          <ModelQuotaFooter
+            runtimeId={activeRuntimeId}
+            serviceId={activeServiceId}
+            providerId={selectedModel?.ref.providerId ?? providerFilter}
+            zh={t('effort') === '推理强度'}
+            open={openMenu === 'model'}
+            onNavigate={targetPath => {
+              setOpenMenu(null)
+              if (typeof window !== 'undefined' && window.location?.assign) {
+                window.location.assign(targetPath)
+              }
+            }}
+          />
+        }
         trigger={
           <button
             ref={modelBtnRef}

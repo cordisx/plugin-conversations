@@ -22,6 +22,7 @@ import {
 import type { Copy } from './locales.js'
 import { buildProviderModelDisplayMap, formatModelDisplay, formatModelTriggerLabel } from './model-display.js'
 import { buildModelPickerLabels, buildModelPickerMenuItems, useModelPreferences } from './model-picker-items.js'
+import { ModelQuotaFooter } from './model-quota-footer.js'
 import { SearchableMenu, type SearchableMenuItem } from './searchable-menu.js'
 import type { Notebook } from './session.js'
 import type { TargetSelection } from './target-selection.js'
@@ -677,6 +678,21 @@ export function ChatToolbar({
                   />
                 )
                 : undefined}
+              footer={
+                <ModelQuotaFooter
+                  runtimeId={activeRuntimeId}
+                  serviceId={activeServiceId}
+                  providerId={selectedModel?.ref.providerId ?? currentProvider}
+                  zh={t('effort') === '推理强度'}
+                  open={openMenu === 'model' && !!chat}
+                  onNavigate={targetPath => {
+                    closeMenu(false)
+                    if (typeof window !== 'undefined' && window.location?.assign) {
+                      window.location.assign(targetPath)
+                    }
+                  }}
+                />
+              }
               trigger={
                 <button
                   ref={modelBtnRef}

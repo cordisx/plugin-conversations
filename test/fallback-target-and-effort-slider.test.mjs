@@ -389,24 +389,26 @@ test('ReasoningEffortSection renders real stops only and syncs effective default
       }),
     )
 
-  // default-reasoning-effort/low with unset value -> thumb at index 0, header shows 低.
+  // default-reasoning-effort/low with unset value -> thumb at index 0, no header row, controls title shows 低.
   const solHtml = renderSection({
     efforts: ['low', 'medium', 'high'],
     defaultEffort: advertisedDefaultEffort(FM_AIDEN_SOL),
     value: '',
   })
-  assert.match(solHtml, /class="cx-model-effort-current">低<\/span>/u)
+  assert.equal(solHtml.includes('cx-model-effort-header'), false)
+  assert.match(solHtml, /title="推理强度: 低"/u)
   assert.match(solHtml, /min="0" max="2" step="1" value="0"/u)
   assert.match(solHtml, /aria-valuetext="低"/u)
   assert.equal(solHtml.includes('提供方默认设置'), false)
 
-  // default-reasoning-effort/high with unset value -> thumb at index 2, header shows 高.
+  // default-reasoning-effort/high with unset value -> thumb at index 2, controls title shows 高.
   const flashHtml = renderSection({
     efforts: ['low', 'medium', 'high'],
     defaultEffort: advertisedDefaultEffort(FM_AIDEN_FLASH),
     value: '',
   })
-  assert.match(flashHtml, /class="cx-model-effort-current">高<\/span>/u)
+  assert.equal(flashHtml.includes('cx-model-effort-header'), false)
+  assert.match(flashHtml, /title="推理强度: 高"/u)
   assert.match(flashHtml, /min="0" max="2" step="1" value="2"/u)
   assert.match(flashHtml, /aria-valuetext="高"/u)
 
@@ -416,7 +418,7 @@ test('ReasoningEffortSection renders real stops only and syncs effective default
     defaultEffort: undefined,
     value: '',
   })
-  assert.match(fallbackMediumHtml, /class="cx-model-effort-current">中<\/span>/u)
+  assert.match(fallbackMediumHtml, /title="推理强度: 中"/u)
   assert.match(fallbackMediumHtml, /min="0" max="2" step="1" value="1"/u)
 
   // No default feature and no medium -> fallback first effort (low, index 0, 低).
@@ -425,7 +427,7 @@ test('ReasoningEffortSection renders real stops only and syncs effective default
     defaultEffort: undefined,
     value: '',
   })
-  assert.match(fallbackFirstHtml, /class="cx-model-effort-current">低<\/span>/u)
+  assert.match(fallbackFirstHtml, /title="推理强度: 低"/u)
   assert.match(fallbackFirstHtml, /min="0" max="1" step="1" value="0"/u)
   assert.equal(resolveDisplayedReasoningEffort({ value: undefined, efforts: ['low', 'high'] }), 'low')
 })
@@ -465,9 +467,10 @@ test('CreateTargetMenus and ChatToolbar consistently show model default effort i
     }),
   )
 
-  // Trigger keeps clean model name without fabricated override badge; popover shows effective default 低 at index 0.
+  // Trigger keeps clean model name without fabricated override badge; popover removes header row and sets accessible controls title.
   assert.match(createHtml, /class="cx-model-trigger-label">gpt-6\.1-sol<\/span>/u)
-  assert.match(createHtml, /class="cx-model-effort-current">低<\/span>/u)
+  assert.equal(createHtml.includes('cx-model-effort-header'), false)
+  assert.match(createHtml, /title="推理强度: 低"/u)
   assert.match(createHtml, /min="0" max="2" step="1" value="0"/u)
 
   // ChatToolbar trigger stays clean when selection.effort is undefined.

@@ -328,7 +328,11 @@ test('model/effort popover omits provider-default stop/text, displays effective 
     /const displayedValue = resolveDisplayedReasoningEffort\(\{ value, efforts, defaultEffort \}\)/u,
   )
   assert.match(effortSrc, /const currentLabel = displayedValue \? effortDisplayLabel\(displayedValue, t\) : undefined/u)
-  assert.match(effortSrc, /\{currentLabel && <span className='cx-model-effort-current'>\{currentLabel\}<\/span>\}/u)
+  assert.doesNotMatch(effortSrc, /cx-model-effort-header/u)
+  assert.match(
+    effortSrc,
+    /const controlsTitle = currentLabel \? `\$\{t\('effort'\)\}: \$\{currentLabel\}` : t\('effort'\)/u,
+  )
   assert.match(toolbarSrc, /defaultEffort=\{advertisedDefaultEffort\(selectedModel, effortPolicy\.efforts\)\}/u)
   assert.match(createMenusSrc, /defaultEffort=\{advertisedDefaultEffort\(selectedModel, efforts\)\}/u)
 
