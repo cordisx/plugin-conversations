@@ -46,6 +46,7 @@ const { renderToStaticMarkup } = await import('react-dom/server')
 const { messages } = await import('../src/locales.ts')
 const { ChatHeader } = await import('../src/chat-header.tsx')
 const { OverviewCreatePane } = await import('../src/overview-create-pane.tsx')
+const { OptimisticCreateChatPane } = await import('../src/optimistic-create.tsx')
 
 const dictZh = messages(0)
 const tZh = key => dictZh[key] ?? key
@@ -107,81 +108,162 @@ const EMPTY_FILES_CONTROLLER = {
   dismissNotices: () => {},
 }
 
-function assertBackButtonMarkup(html, label) {
+function assertDrawerToggleMarkup(html, label, expectedExpanded = 'false') {
   const match = html.match(/<span class="cx-back-wrap"><button\b([^>]*)>([\s\S]*?)<\/button><\/span>/u)
-  assert.ok(match, `${label}: expected .cx-back-wrap containing back button`)
+  assert.ok(match, `${label}: expected .cx-back-wrap containing drawer toggle button`)
   const [, attrs, inner] = match
-  assert.match(attrs, /data-variant="ghost"/u, `${label}: back button must use ghost variant`)
-  assert.match(attrs, /data-presentation="icon"/u, `${label}: back button must use icon presentation`)
+  assert.match(attrs, /data-variant="ghost"/u, `${label}: drawer toggle button must use ghost variant`)
+  assert.match(attrs, /data-presentation="icon"/u, `${label}: drawer toggle button must use icon presentation`)
   assert.match(
     attrs,
     /class="[^"]*\bcx-header-quick-btn\b[^"]*\bcx-back-btn\b[^"]*"/u,
-    `${label}: back button must share cx-header-quick-btn and cx-back-btn classes`,
+    `${label}: drawer toggle button must share cx-header-quick-btn and cx-back-btn classes`,
   )
-  assert.match(attrs, /aria-label="返回会话列表"/u, `${label}: back button must keep accessible label`)
-  assert.match(attrs, /title="返回会话列表"/u, `${label}: back button must keep tooltip title`)
-  assert.match(inner, /data-icon="host:back"/u, `${label}: back button must render host:back icon`)
-  assert.match(inner, /class="cx-btn-icon"/u, `${label}: back button icon must use cx-btn-icon`)
+  assert.match(attrs, /aria-label="展开会话列表"/u, `${label}: drawer toggle button must use expand.list label`)
+  assert.match(attrs, /title="展开会话列表"/u, `${label}: drawer toggle button must use expand.list tooltip title`)
+  assert.match(
+    attrs,
+    new RegExp(`aria-expanded="${expectedExpanded}"`, 'u'),
+    `${label}: drawer toggle button must expose aria-expanded="${expectedExpanded}"`,
+  )
+  assert.match(
+    inner,
+    /data-icon="host:sidebar-expand"/u,
+    `${label}: drawer toggle button must render host:sidebar-expand icon`,
+  )
+  assert.match(inner, /class="cx-btn-icon"/u, `${label}: drawer toggle button icon must use cx-btn-icon`)
 }
 
-test('ChatHeader and OverviewCreatePane render narrow back button with cx-header-quick-btn cx-back-btn ghost icon contract', () => {
+test('ChatHeader, OverviewCreatePane, and OptimisticCreateChatPane render narrow drawer toggle with sidebar-expand icon and aria-expanded', () => {
   const noop = () => {}
 
-  const chatHeaderHtml = renderToStaticMarkup(
-    React.createElement(ChatHeader, {
-      t: tZh,
-      platform: {
-        tasks: { control: async () => ({ ok: true, value: { action: 'restore', session: PROJECTION } }) },
-      },
-      target: REF,
-      chat: PROJECTION,
-      runtime: { runtimeId: 'codex', runtimeLabel: 'Codex' },
-      supportedCapabilities: ['tasks.control'],
-      creationUnverified: false,
-      hasOutstanding: false,
-      busy: false,
-      feedback: '',
-      onBack: noop,
-      onTogglePin: noop,
-      resolveSessionLink: async () => 'http://127.0.0.1/sessions/aiden/sess-narrow-back-1',
-      onToggleTrace: noop,
-      work: async () => {},
-      read: async () => PROJECTION,
-      live: () => true,
-      onFeedback: noop,
-      onError: noop,
-    }),
-  )
-  assertBackButtonMarkup(chatHeaderHtml, 'ChatHeader')
+  const makeChatHeader = listOpen =>
+    renderToStaticMarkup(
+      React.createElement(ChatHeader, {
+        t: tZh,
+        platform: {
+          tasks: { control: async () => ({ ok: true, value: { action: 'restore', session: PROJECTION } }) },
+        },
+        target: REF,
+        chat: PROJECTION,
+        runtime: { runtimeId: 'codex', runtimeLabel: 'Codex' },
+        supportedCapabilities: ['tasks.control'],
+        creationUnverified: false,
+        hasOutstanding: false,
+        busy: false,
+        feedback: '',
+        onBack: noop,
+        listOpen,
+        onTogglePin: noop,
+        resolveSessionLink: async () => 'http://127.0.0.1/sessions/aiden/sess-narrow-back-1',
+        onToggleTrace: noop,
+        work: async () => {},
+        read: async () => PROJECTION,
+        live: () => true,
+        onFeedback: noop,
+        onError: noop,
+      }),
+    )
+  assertDrawerToggleMarkup(makeChatHeader(false), 'ChatHeader (closed)', 'false')
+  assertDrawerToggleMarkup(makeChatHeader(true), 'ChatHeader (open)', 'true')
 
-  const createPaneHtml = renderToStaticMarkup(
-    React.createElement(OverviewCreatePane, {
+  const makeCreatePane = listOpen =>
+    renderToStaticMarkup(
+      React.createElement(OverviewCreatePane, {
+        t: tZh,
+        showExpandListButton: false,
+        listOpen,
+        models: [MODEL],
+        sessions: [],
+        runtimeTargets: RUNTIME_TARGETS,
+        providerFilter: 'aiden',
+        setProviderFilter: noop,
+        chosen: 'aiden:gpt-6.1-terra',
+        setChosen: noop,
+        selectedModel: MODEL,
+        choices: {},
+        setChoices: noop,
+        cwd: '/Users/dev/cordisxmono',
+        setCwd: noop,
+        draft: { text: '', note: '' },
+        onDraftChange: noop,
+        filesController: EMPTY_FILES_CONTROLLER,
+        busy: false,
+        pending: false,
+        canCreateAndSend: true,
+        onExpandList: noop,
+        onReturnToList: noop,
+        onSend: noop,
+      }),
+    )
+  assertDrawerToggleMarkup(makeCreatePane(false), 'OverviewCreatePane (closed)', 'false')
+  assertDrawerToggleMarkup(makeCreatePane(true), 'OverviewCreatePane (open)', 'true')
+
+  const optimistic = {
+    id: 'opt-1',
+    tempRef: { providerId: 'aiden', remoteSessionId: 'optimistic:opt-1' },
+    title: '新对话测试',
+    messageText: '你好',
+    note: '',
+    attachmentNames: [],
+    model: MODEL,
+    effort: undefined,
+    cwd: '/Users/dev/cordisxmono',
+    matchedTarget: RUNTIME_TARGETS[0],
+    createdAt: '2026-12-12T07:00:00.000Z',
+  }
+  const optimisticClosed = renderToStaticMarkup(
+    React.createElement(OptimisticCreateChatPane, {
       t: tZh,
-      showExpandListButton: false,
-      models: [MODEL],
-      sessions: [],
+      optimistic,
       runtimeTargets: RUNTIME_TARGETS,
-      providerFilter: 'aiden',
-      setProviderFilter: noop,
-      chosen: 'aiden:gpt-6.1-terra',
-      setChosen: noop,
-      selectedModel: MODEL,
-      choices: {},
-      setChoices: noop,
-      cwd: '/Users/dev/cordisxmono',
-      setCwd: noop,
-      draft: { text: '', note: '' },
-      onDraftChange: noop,
-      filesController: EMPTY_FILES_CONTROLLER,
-      busy: false,
-      pending: false,
-      canCreateAndSend: true,
+      showExpandListButton: false,
+      listOpen: false,
       onExpandList: noop,
       onReturnToList: noop,
-      onSend: noop,
     }),
   )
-  assertBackButtonMarkup(createPaneHtml, 'OverviewCreatePane')
+  const optimisticOpen = renderToStaticMarkup(
+    React.createElement(OptimisticCreateChatPane, {
+      t: tZh,
+      optimistic,
+      runtimeTargets: RUNTIME_TARGETS,
+      showExpandListButton: false,
+      listOpen: true,
+      onExpandList: noop,
+      onReturnToList: noop,
+    }),
+  )
+  assertDrawerToggleMarkup(optimisticClosed, 'OptimisticCreateChatPane (closed)', 'false')
+  assertDrawerToggleMarkup(optimisticOpen, 'OptimisticCreateChatPane (open)', 'true')
+})
+
+test('workspace-layout.css only hides panes under fallback .cx-workspace and conversation.css uses shared mobile inset', async () => {
+  const layoutCss = await readFile(new URL('../src/workspace-layout.css', import.meta.url), 'utf8')
+  const hiddenMainMatches = [...layoutCss.matchAll(/([^{}]+)\{[^{}]*display:\s*none[^{}]*\}/gu)]
+  assert.ok(hiddenMainMatches.length > 0)
+  for (const match of hiddenMainMatches) {
+    assert.match(
+      match[1],
+      /\.cx-workspace\s*>/u,
+      `display:none rule in workspace-layout.css must only scope to fallback .cx-workspace: ${match[1].trim()}`,
+    )
+    assert.doesNotMatch(
+      match[1],
+      /\.cx-workspace-columns|\.cxr-workspace/u,
+      'workspace-layout.css must not hide Host WorkspaceColumns panes',
+    )
+  }
+
+  const convCss = await readFile(new URL('../src/conversation.css', import.meta.url), 'utf8')
+  assert.match(
+    convCss,
+    /\.cx-conversations\[data-narrow="true"\]\s+\.cx-pane-header,[\s\S]*?padding-inline:\s*var\(--cx-column-inset,\s*12px\);/u,
+  )
+  assert.match(
+    convCss,
+    /@media\s*\(max-width:\s*760px\)[\s\S]*?\.cx-pane-header,[\s\S]*?padding-inline:\s*var\(--cx-column-inset,\s*12px\);/u,
+  )
 })
 
 test('conversation.css aligns .cx-back-btn and .cx-back-wrap > button with header quick icon buttons', async () => {

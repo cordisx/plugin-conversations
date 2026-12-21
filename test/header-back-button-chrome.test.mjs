@@ -510,7 +510,7 @@ test('Real Headless Chrome 2x Retina narrow viewport (dark & light): back button
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${started.port}/` })
     await cdp.evalJson(`async () => {
       for (let i = 0; i < 60; i++) {
-        if (window.__backBtnHarness && document.querySelector('button[aria-label="返回会话列表"]')) return true
+        if (window.__backBtnHarness && document.querySelector('button[aria-label="展开会话列表"]')) return true
         await new Promise(r => setTimeout(r, 50))
       }
       throw new Error('Back button harness did not mount in time')
@@ -556,7 +556,7 @@ test('Real Headless Chrome 2x Retina narrow viewport (dark & light): back button
 
       const restMetrics = await cdp.evalJson(`async () => {
         const inspect = ${inspectButton}
-        const back = document.querySelector('button[aria-label="返回会话列表"]')
+        const back = document.querySelector('button[aria-label="展开会话列表"]')
         const quick = document.querySelector('.cx-header-actions .cx-header-quick-btn')
         const title = document.querySelector('.cx-pane-title')
         const titleRect = title.getBoundingClientRect()
@@ -618,7 +618,7 @@ test('Real Headless Chrome 2x Retina narrow viewport (dark & light): back button
       })
       const backHover = await cdp.evalJson(`async () => {
         await new Promise(r => setTimeout(r, 180))
-        const el = document.querySelector('button[aria-label="返回会话列表"]')
+        const el = document.querySelector('button[aria-label="展开会话列表"]')
         const s = getComputedStyle(el)
         return { backgroundColor: s.backgroundColor, color: s.color }
       }`)
@@ -643,7 +643,7 @@ test('Real Headless Chrome 2x Retina narrow viewport (dark & light): back button
       })
       const backActive = await cdp.evalJson(`async () => {
         await new Promise(r => setTimeout(r, 160))
-        const el = document.querySelector('button[aria-label="返回会话列表"]')
+        const el = document.querySelector('button[aria-label="展开会话列表"]')
         return { backgroundColor: getComputedStyle(el).backgroundColor }
       }`)
       assert.notEqual(
@@ -683,7 +683,7 @@ test('Real Headless Chrome 2x Retina narrow viewport (dark & light): back button
         windowsVirtualKeyCode: 9,
       })
       const focusState = await cdp.evalJson(`() => {
-        const back = document.querySelector('button[aria-label="返回会话列表"]')
+        const back = document.querySelector('button[aria-label="展开会话列表"]')
         const s = getComputedStyle(back)
         return {
           isFocused: document.activeElement === back,
@@ -706,7 +706,7 @@ test('Real Headless Chrome 2x Retina narrow viewport (dark & light): back button
       await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 })
       const createMetrics = await cdp.evalJson(`async () => {
         const inspect = ${inspectButton}
-        const back = document.querySelector('.cx-create-pane button[aria-label="返回会话列表"]')
+        const back = document.querySelector('.cx-create-pane button[aria-label="展开会话列表"]')
         const title = document.querySelector('.cx-create-pane .cx-pane-title')
         const titleRect = title.getBoundingClientRect()
         return {

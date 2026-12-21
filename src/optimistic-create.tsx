@@ -60,6 +60,7 @@ type OptimisticChatPaneProps = {
   readonly runtimeTargets: readonly RuntimeTarget[]
   readonly providerIcons?: ProviderIconMap
   readonly showExpandListButton: boolean
+  readonly listOpen?: boolean
   readonly onExpandList: () => void
   readonly onReturnToList: () => void
   readonly rightDock?: ChatPaneRightDockBinding
@@ -75,6 +76,7 @@ export function OptimisticCreateChatPane({
   runtimeTargets,
   providerIcons,
   showExpandListButton,
+  listOpen = false,
   onExpandList,
   onReturnToList,
   rightDock,
@@ -121,11 +123,13 @@ export function OptimisticCreateChatPane({
               <Button
                 variant='ghost'
                 presentation='icon'
-                aria-label={t('back.sessions')}
-                title={t('back.sessions')}
+                className='cx-header-quick-btn cx-back-btn'
+                aria-label={t('expand.list')}
+                title={t('expand.list')}
+                aria-expanded={listOpen}
                 onClick={onReturnToList}
               >
-                <Icon name='host:back' className='cx-btn-icon' aria-hidden='true' />
+                <Icon name='host:sidebar-expand' className='cx-btn-icon' aria-hidden='true' />
               </Button>
             </span>
             <div className='cx-header-identity'>

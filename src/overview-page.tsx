@@ -332,14 +332,13 @@ function OwnerOverviewPage({
 
   const navigateTo = (next: ConversationView) => {
     if (!route) return false
-    void route.navigate(next).catch(err => {
-      if (live.current) setError(diagnostic(err, t))
-    })
+    if (conversationViewKey(next) === routeKey && next.kind !== 'list') setMobileList(false)
+    void route.navigate(next).catch(err => live.current && setError(diagnostic(err, t)))
     return true
   }
   const returnToList = () => {
     userInteractedRef.current = true
-    if (!navigateTo({ kind: 'list' })) setMobileList(true)
+    if ((narrow && useHostColumns) || !navigateTo({ kind: 'list' })) setMobileList(true)
   }
 
   const createFiles = useComposerFiles({
@@ -849,6 +848,7 @@ function OwnerOverviewPage({
                   t={t}
                   platform={platform}
                   showExpandListButton={showExpandListButton}
+                  listOpen={!showingDetail}
                   sessions={sessions}
                   {...sharedCatalogProps}
                   providerFilter={providerFilter}
@@ -902,6 +902,7 @@ function OwnerOverviewPage({
                   key={key(resolvedSelected)}
                   target={resolvedSelected}
                   narrow={narrow}
+                  listOpen={!showingDetail}
                   initialNotice={continuedNotice && continuedNotice.targetKey === selectedKey
                     ? continuedNotice.text
                     : undefined}

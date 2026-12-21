@@ -29,6 +29,7 @@ type Props = {
   readonly t: Copy
   readonly platform?: CordisXPlatform
   readonly showExpandListButton: boolean
+  readonly listOpen?: boolean
   readonly models: readonly CordisXModelDescriptor[]
   readonly sessions: readonly CordisXSessionSummary[]
   readonly runtimeTargets: readonly RuntimeTarget[]
@@ -165,6 +166,7 @@ export function OverviewCreatePane({
   t,
   platform,
   showExpandListButton,
+  listOpen = false,
   models,
   sessions,
   runtimeTargets,
@@ -217,6 +219,7 @@ export function OverviewCreatePane({
         runtimeTargets={runtimeTargets}
         providerIcons={providerIcons}
         showExpandListButton={showExpandListButton}
+        listOpen={listOpen}
         onExpandList={onExpandList}
         onReturnToList={onReturnToList}
         rightDock={rightDock}
@@ -271,11 +274,12 @@ export function OverviewCreatePane({
                 variant='ghost'
                 presentation='icon'
                 className='cx-header-quick-btn cx-back-btn'
-                aria-label={t('back.sessions')}
-                title={t('back.sessions')}
+                aria-label={t('expand.list')}
+                title={t('expand.list')}
+                aria-expanded={listOpen}
                 onClick={onReturnToList}
               >
-                <Icon name='host:back' className='cx-btn-icon' aria-hidden='true' />
+                <Icon name='host:sidebar-expand' className='cx-btn-icon' aria-hidden='true' />
               </Button>
             </span>
             <div className='cx-header-identity'>
