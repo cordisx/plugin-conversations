@@ -59,7 +59,7 @@ export function initialRouteViewState(view: ConversationView | undefined): Route
   return {
     selected: view?.kind === 'session' ? view.ref : undefined,
     creating: view?.kind === 'create',
-    mobileList: !view || view.kind === 'list',
+    mobileList: false,
   }
 }
 
@@ -87,7 +87,7 @@ export function transitionRouteViewState(
   return {
     selected: undefined,
     creating: false,
-    mobileList: true,
+    mobileList: false,
   }
 }
 

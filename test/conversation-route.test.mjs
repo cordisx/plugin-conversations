@@ -86,9 +86,10 @@ test('same-page route state transitions keep selection, create cancel target, na
   const s1 = { providerId: 'codex', remoteSessionId: 'a' }
   const s2 = { providerId: 'codex', remoteSessionId: 'b' }
 
-  // Initial list mount
+  // Initial undefined or list mount starts with the mobile drawer closed
+  assert.deepEqual(initialRouteViewState(undefined), { selected: undefined, creating: false, mobileList: false })
   let state = initialRouteViewState({ kind: 'list' })
-  assert.deepEqual(state, { selected: undefined, creating: false, mobileList: true })
+  assert.deepEqual(state, { selected: undefined, creating: false, mobileList: false })
   assert.equal(conversationViewKey({ kind: 'list' }), 'list')
 
   // Select session A
@@ -118,9 +119,9 @@ test('same-page route state transitions keep selection, create cancel target, na
   state = transitionRouteViewState(state, { kind: 'session', ref: s2 })
   assert.deepEqual(state, { selected: s2, creating: false, mobileList: false })
 
-  // Narrow back or browser back to list
+  // Browser back or route reset to list keeps the mobile drawer closed
   state = transitionRouteViewState(state, { kind: 'list' })
-  assert.deepEqual(state, { selected: undefined, creating: false, mobileList: true })
+  assert.deepEqual(state, { selected: undefined, creating: false, mobileList: false })
 
   // Browser forward to session A
   state = transitionRouteViewState(state, { kind: 'session', ref: s1 })
@@ -215,6 +216,11 @@ test('plugin opts into same-page/v1 route updates without remounting list or reo
   // OverviewPage reacts to authoritative routeKey updates, keeps startup mount effect independent,
   // and protects pre-open org edits and create drafts from async startup overwrites.
   assert.match(overviewSource, /transitionRouteViewState/u)
+  assert.match(
+    overviewSource,
+    /const returnToList = \(\) => \{\s*userInteractedRef\.current = true\s*setMobileList\(true\)\s*\}/u,
+  )
+  assert.match(overviewSource, /const showingDetail = !mobileList\b/u)
   assert.match(combinedOverview, /shouldApplyStartupRestore/u)
   assert.match(overviewSource, /pendingOrgEditsRef/u)
   assert.match(combinedOverview, /!latestRef\.current\.createDraft\.text && !latestRef\.current\.createDraft\.note/u)
