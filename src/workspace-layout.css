@@ -1,4 +1,4 @@
-/* Desktop conversation sidebar smooth collapse/expand wrapper (fallback .cx-workspace layout). */
+/* Desktop conversation sidebar smooth collapse/expand wrapper (fallback .cx-workspace layout) and shared chat stage primitives. */
 
 .cx-workspace-columns {
   flex: 1;
@@ -23,6 +23,55 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+}
+
+.cx-chat-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* Shared message body/attachment primitives rendered eagerly by optimistic/create panes before lazy message-history.css loads. */
+.cx-message-selectable {
+  min-width: 0;
+  user-select: text;
+}
+
+.cx-user-attachment-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0.22rem 0.55rem;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 16%, transparent));
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  font-size: 0.76rem;
+  font-weight: 500;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.cx-chat-message[data-role="user-message"] .cx-user-attachment-summary {
+  align-self: flex-end;
+}
+
+.cx-user-attachment-summary:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 2px;
+}
+
+.cx-attachment-summary-icon {
+  width: 14px;
+  height: 14px;
+  font-size: 14px;
+  opacity: 0.78;
+  flex-shrink: 0;
 }
 
 .cx-workspace {
