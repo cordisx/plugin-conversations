@@ -128,7 +128,7 @@ async function importWithMockReact(sourcePath, runtimeKey, specifier) {
   if (specifier === 'use-chat-history.ts') {
     patched = patched.replace(
       "import { reconcilePendingContinuationOnMount } from './chat-composer-controls.js'",
-      "const reconcilePendingContinuationOnMount = async () => {}",
+      'const reconcilePendingContinuationOnMount = async () => {}',
     )
   }
   patched = patched.replaceAll("'./", `'${srcBase}`).replaceAll(".js'", ".ts'")
