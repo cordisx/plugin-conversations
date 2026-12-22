@@ -6,6 +6,78 @@ import { displayTitle } from './prefix.js'
 import { resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
 import { key } from './session.js'
 
+const MAX_GROUP_NAME_LENGTH = 48
+const MAX_PINNED_PROJECTS = 64
+const MAX_TAG_LENGTH = 32
+const MAX_TAGS_PER_SESSION = 12
+const MAX_CUSTOM_TITLE_LENGTH = 80
+
+export function normalizeGroupName(raw: string): string {
+  return raw.trim().replace(/\s+/gu, ' ').slice(0, MAX_GROUP_NAME_LENGTH)
+}
+
+export function normalizeTag(raw: string): string {
+  return raw.trim().replace(/\s+/gu, ' ').slice(0, MAX_TAG_LENGTH)
+}
+
+export function normalizeCustomTitle(raw: string): string {
+  return raw.trim().replace(/\s+/gu, ' ').slice(0, MAX_CUSTOM_TITLE_LENGTH)
+}
+
+export function normalizeTags(rawTags: readonly string[]): readonly string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const raw of rawTags) {
+    const clean = normalizeTag(raw)
+    if (!clean) continue
+    const dedupeKey = clean.toLocaleLowerCase()
+    if (seen.has(dedupeKey)) continue
+    seen.add(dedupeKey)
+    result.push(clean)
+    if (result.length >= MAX_TAGS_PER_SESSION) break
+  }
+  return result
+}
+
+export function normalizePinnedProjectKey(raw: string): string {
+  const trimmed = raw.trim()
+  const withoutPrefix = trimmed.startsWith('project:') ? trimmed.slice('project:'.length) : trimmed
+  return withoutPrefix.trim().toLocaleLowerCase().slice(0, 128)
+}
+
+export function isSessionPinned(state: OrganizationState, session: CordisXSessionSummary): boolean {
+  const meta = state.sessions[key(session.ref)]
+  if (meta?.pinned === true) return true
+  if (meta?.pinned === false) return false
+  return readNativeSessionMetadata(session).pinned
+}
+
+export function hasNativeBucketMetadata(session: CordisXSessionSummary): boolean {
+  const native = readNativeSessionMetadata(session)
+  return Boolean(native.groupName || native.projectName)
+}
+
+export function isProjectPinned(state: OrganizationState, projectKeyOrSectionId: string): boolean {
+  const normalized = normalizePinnedProjectKey(projectKeyOrSectionId)
+  if (!normalized) return false
+  return Boolean(state.pinnedProjects?.includes(normalized))
+}
+
+export function toggleProjectPin(state: OrganizationState, projectKeyOrSectionId: string): OrganizationState {
+  const normalized = normalizePinnedProjectKey(projectKeyOrSectionId)
+  if (!normalized) return state
+  const current = state.pinnedProjects ?? []
+  if (current.includes(normalized)) {
+    const next = current.filter(item => item !== normalized)
+    if (next.length === 0) {
+      const { pinnedProjects: _removed, ...rest } = state
+      return rest
+    }
+    return { ...state, pinnedProjects: next }
+  }
+  return { ...state, pinnedProjects: [normalized, ...current].slice(0, MAX_PINNED_PROJECTS) }
+}
+
 export function sortByManualOrder(
   items: readonly CordisXSessionSummary[],
   manualOrder: readonly string[] | undefined,

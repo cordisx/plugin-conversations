@@ -7,12 +7,37 @@ import {
   type NativeProjectDescriptor,
   readNativeSessionMetadata,
 } from './native-session-metadata.js'
-import { isPinnedSectionLabel, matchesSessionSearch, sortByManualOrder } from './organization-helpers.js'
+import {
+  hasNativeBucketMetadata,
+  isPinnedSectionLabel,
+  isProjectPinned,
+  isSessionPinned,
+  matchesSessionSearch,
+  normalizeCustomTitle,
+  normalizeGroupName,
+  normalizePinnedProjectKey,
+  normalizeTag,
+  normalizeTags,
+  sortByManualOrder,
+  toggleProjectPin,
+} from './organization-helpers.js'
 import { resolveSessionRuntime, type RuntimeTarget, workspaceDisplayName } from './runtime-targets.js'
 import { key, normalizeSessionRef, type PersistedSessionRef, type Ref } from './session.js'
 import type { SideConversationParentLink } from './side-conversation-relations.js'
 
-export { matchesSessionSearch, type SideConversationParentLink }
+export {
+  hasNativeBucketMetadata,
+  isProjectPinned,
+  isSessionPinned,
+  matchesSessionSearch,
+  normalizeCustomTitle,
+  normalizeGroupName,
+  normalizePinnedProjectKey,
+  normalizeTag,
+  normalizeTags,
+  type SideConversationParentLink,
+  toggleProjectPin,
+}
 
 export const ORGANIZATION_DOC_ID = 'conversations-org-v1'
 export const PINNED_SECTION_ID = '__pinned__'
@@ -21,11 +46,7 @@ export const CUSTOM_UNGROUPED_SECTION_ID = 'custom:'
 export const PROJECT_UNASSIGNED_SECTION_ID = 'project:'
 export const TAG_UNTAGGED_SECTION_ID = 'tag:'
 
-const MAX_GROUP_NAME_LENGTH = 48
 const MAX_GROUPS = 64
-const MAX_TAG_LENGTH = 32
-const MAX_TAGS_PER_SESSION = 12
-const MAX_CUSTOM_TITLE_LENGTH = 80
 
 export type GroupMode = 'custom' | 'project' | 'model' | 'runtime' | 'tag'
 
@@ -54,6 +75,7 @@ export type OrganizationState = {
   readonly listCollapsed: boolean
   readonly defaultCollapsed?: boolean
   readonly groups: readonly UserGroup[]
+  readonly pinnedProjects?: readonly string[]
   readonly sessions: Readonly<Record<string, SessionOrgRecord>>
   readonly archivedSessions: Readonly<Record<string, ArchivedSessionRecord>>
   readonly order: Readonly<Record<string, readonly string[]>>
@@ -126,45 +148,6 @@ export function runtimeSectionId(runtimeId: string): string {
 
 export function tagSectionId(tag: string): string {
   return `tag:${tag}`
-}
-
-export function normalizeGroupName(raw: string): string {
-  return raw.trim().replace(/\s+/gu, ' ').slice(0, MAX_GROUP_NAME_LENGTH)
-}
-
-export function normalizeTag(raw: string): string {
-  return raw.trim().replace(/\s+/gu, ' ').slice(0, MAX_TAG_LENGTH)
-}
-
-export function normalizeCustomTitle(raw: string): string {
-  return raw.trim().replace(/\s+/gu, ' ').slice(0, MAX_CUSTOM_TITLE_LENGTH)
-}
-
-export function normalizeTags(rawTags: readonly string[]): readonly string[] {
-  const seen = new Set<string>()
-  const result: string[] = []
-  for (const raw of rawTags) {
-    const clean = normalizeTag(raw)
-    if (!clean) continue
-    const dedupeKey = clean.toLocaleLowerCase()
-    if (seen.has(dedupeKey)) continue
-    seen.add(dedupeKey)
-    result.push(clean)
-    if (result.length >= MAX_TAGS_PER_SESSION) break
-  }
-  return result
-}
-
-export function isSessionPinned(state: OrganizationState, session: CordisXSessionSummary): boolean {
-  const meta = state.sessions[key(session.ref)]
-  if (meta?.pinned === true) return true
-  if (meta?.pinned === false) return false
-  return readNativeSessionMetadata(session).pinned
-}
-
-export function hasNativeBucketMetadata(session: CordisXSessionSummary): boolean {
-  const native = readNativeSessionMetadata(session)
-  return Boolean(native.groupName || native.projectName)
 }
 
 export function setGroupMode(state: OrganizationState, groupMode: GroupMode): OrganizationState {
@@ -594,20 +577,34 @@ export function buildConversationSections(input: {
     else regularItems.push(session)
   }
 
-  const sections: ConversationSection[] = []
-  if (pinnedItems.length > 0) {
-    sections.push({
+  const sortedPinnedItems = sortByManualOrder(
+    pinnedItems,
+    org.order[PINNED_SECTION_ID],
+    item => readNativeSessionMetadata(item).pinnedOrder,
+  )
+  const pinnedOrderIndex = new Map((org.pinnedProjects ?? []).map((item, idx) => [item, idx]))
+  const sortPinnedProjectSections = (list: readonly ConversationSection[]) =>
+    [...list].sort((a, b) => {
+      const ia = pinnedOrderIndex.get(normalizePinnedProjectKey(a.id)) ?? Number.MAX_SAFE_INTEGER
+      const ib = pinnedOrderIndex.get(normalizePinnedProjectKey(b.id)) ?? Number.MAX_SAFE_INTEGER
+      return ia - ib
+    })
+  const pushPinnedSection = (pinnedProjectsList: readonly ConversationSection[] = []) => {
+    if (sortedPinnedItems.length === 0 && pinnedProjectsList.length === 0) return
+    sections.unshift({
       id: PINNED_SECTION_ID,
       kind: 'pinned',
       label: t('group.pinned'),
       collapsed: isSectionCollapsed(org, PINNED_SECTION_ID),
-      items: sortByManualOrder(
-        pinnedItems,
-        org.order[PINNED_SECTION_ID],
-        item => readNativeSessionMetadata(item).pinnedOrder,
-      ),
+      items: sortedPinnedItems,
+      ...(pinnedProjectsList.length > 0 ? { children: sortPinnedProjectSections(pinnedProjectsList) } : {}),
       emptyDroppable: false,
     })
+  }
+
+  const sections: ConversationSection[] = []
+  if (org.groupMode !== 'custom' && org.groupMode !== 'project') {
+    pushPinnedSection()
   }
 
   if (org.groupMode === 'custom') {
@@ -792,31 +789,37 @@ export function buildConversationSections(input: {
       })
     }
 
-    if (orderedNativeProjects.length > 0) {
-      const projectChildren: ConversationSection[] = orderedNativeProjects.map(bucket => {
-        const sectionId = projectSectionId(bucket.key)
-        return {
-          id: sectionId,
-          kind: 'project',
-          label: bucket.label,
-          ...(bucket.rootPath ? { projectPath: bucket.rootPath } : {}),
-          collapsed: isSectionCollapsed(org, sectionId),
-          items: sortByManualOrder(bucket.items, org.order[sectionId]),
-          emptyDroppable: false,
-          ...(!trimmedSearch && bucket.expectedCount !== undefined ? { expectedCount: bucket.expectedCount } : {}),
-          nativeFilter: { kind: 'project', projectName: bucket.label, excludeNativeGroups: true },
-        }
-      })
+    const pinnedProjectSections: ConversationSection[] = []
+    const unpinnedProjectSections: ConversationSection[] = []
+    for (const bucket of orderedNativeProjects) {
+      const sectionId = projectSectionId(bucket.key)
+      const projectSection: ConversationSection = {
+        id: sectionId,
+        kind: 'project',
+        label: bucket.label,
+        ...(bucket.rootPath ? { projectPath: bucket.rootPath } : {}),
+        collapsed: isSectionCollapsed(org, sectionId),
+        items: sortByManualOrder(bucket.items, org.order[sectionId]),
+        emptyDroppable: false,
+        ...(!trimmedSearch && bucket.expectedCount !== undefined ? { expectedCount: bucket.expectedCount } : {}),
+        nativeFilter: { kind: 'project', projectName: bucket.label, excludeNativeGroups: true },
+      }
+      if (isProjectPinned(org, bucket.key)) pinnedProjectSections.push(projectSection)
+      else unpinnedProjectSections.push(projectSection)
+    }
+
+    if (unpinnedProjectSections.length > 0) {
       sections.push({
         id: PROJECTS_ROOT_SECTION_ID,
         kind: 'project-root',
         label: t('group.mode.project.short'),
         collapsed: isSectionCollapsed(org, PROJECTS_ROOT_SECTION_ID),
         items: [],
-        children: projectChildren,
+        children: unpinnedProjectSections,
         emptyDroppable: false,
       })
     }
+    pushPinnedSection(pinnedProjectSections)
     return sections
   }
 
@@ -861,8 +864,9 @@ export function buildConversationSections(input: {
       }
       bucket.items.push(session)
     }
+    const pinnedProjectSections: ConversationSection[] = []
     for (const [id, bucket] of buckets) {
-      sections.push({
+      const projectSection: ConversationSection = {
         id,
         kind: 'project',
         label: bucket.label,
@@ -874,8 +878,14 @@ export function buildConversationSections(input: {
         ...(id !== PROJECT_UNASSIGNED_SECTION_ID
           ? { nativeFilter: { kind: 'project', projectName: bucket.label } }
           : {}),
-      })
+      }
+      if (id !== PROJECT_UNASSIGNED_SECTION_ID && isProjectPinned(org, id)) {
+        pinnedProjectSections.push(projectSection)
+      } else {
+        sections.push(projectSection)
+      }
     }
+    pushPinnedSection(pinnedProjectSections)
     return sections
   }
 

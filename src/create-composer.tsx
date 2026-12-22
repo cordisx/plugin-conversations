@@ -40,6 +40,7 @@ import {
   restoreRememberedEffort,
 } from './reasoning-effort.js'
 import {
+  collectRuntimeOptions,
   findTargetForModel,
   isAbsoluteCwd,
   isLocalRuntimeTarget,
@@ -228,12 +229,7 @@ export function CreateComposer({
     : models
   const effectiveModels = nodeScopedModels.length > 0 ? nodeScopedModels : models
   const defaultTarget = hasRuntimeCatalog ? pickDefaultTarget(effectiveTargets) : undefined
-  const runtimes = hasRuntimeCatalog
-    ? [...new Map(effectiveTargets.map(rt => [rt.runtimeId, rt.runtimeLabel])).entries()].map(([id, label]) => ({
-      id,
-      label,
-    }))
-    : []
+  const runtimes = hasRuntimeCatalog ? collectRuntimeOptions(effectiveTargets) : []
   const activeRuntimeId = matchedTarget?.runtimeId ?? defaultTarget?.runtimeId
   const [selectedPermissionPreset, setSelectedPermissionPreset] = useState<SessionExecutionPresetId | undefined>(() =>
     readLastExecutionPreset(activeRuntimeId)

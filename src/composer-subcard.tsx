@@ -44,11 +44,13 @@ import {
 import { ComposerPopover, hasHostPopover } from './host-popover.js'
 import type { Copy } from './locales.js'
 import {
+  collectRuntimeOptions,
   defaultRuntimeLabel,
   findTargetForModel,
   pickDefaultTarget,
   resolveSessionRuntime,
   type RuntimeTarget,
+  scopeRuntimeTargetsToSession,
 } from './runtime-targets.js'
 import { key, type Ref } from './session.js'
 import type { TargetSelection } from './target-selection.js'
@@ -752,18 +754,15 @@ export function ChatComposerDock({
     )
     : undefined
   const fallbackSessionRuntime = !matchedTarget && chat ? resolveSessionRuntime(runtimeTargets, chat) : undefined
-  const runtimes = hasRuntimeCatalog
-    ? [...new Map(
-      runtimeTargets.map(rt => [rt.runtimeId, defaultRuntimeLabel(rt.runtimeId, rt.runtimeLabel) ?? rt.runtimeLabel]),
-    ).entries()].map(([id, label]) => ({
-      id,
-      label,
-    }))
+  const scopedRuntimeTargets = hasRuntimeCatalog
+    ? scopeRuntimeTargetsToSession(runtimeTargets, selection?.providerId ?? chat?.model.providerId)
     : []
+  const runtimes = hasRuntimeCatalog ? collectRuntimeOptions(scopedRuntimeTargets) : []
   const activeRuntimeId = matchedTarget?.runtimeId ?? fallbackSessionRuntime?.runtimeId
-  const activeRuntimeLabel = matchedTarget
-    ? (defaultRuntimeLabel(matchedTarget.runtimeId, matchedTarget.runtimeLabel) ?? matchedTarget.runtimeLabel)
-    : fallbackSessionRuntime?.runtimeLabel
+  const activeRuntimeLabel = runtimes.find(r => r.id === activeRuntimeId)?.label
+    ?? (matchedTarget
+      ? (defaultRuntimeLabel(matchedTarget.runtimeId) ?? matchedTarget.runtimeLabel)
+      : fallbackSessionRuntime?.runtimeLabel)
   const fallbackSummary = target && catalogSessions
     ? catalogSessions.find(item => key(item.ref) === key(target))
     : undefined
@@ -811,7 +810,7 @@ export function ChatComposerDock({
             onOpenChange={next => setOpenMenu(next ? 'runtime' : null)}
             onSelectRuntime={runtimeId => {
               if (runtimeId !== activeRuntimeId || !matchedTarget) {
-                const nextTarget = pickDefaultTarget(runtimeTargets.filter(item => item.runtimeId === runtimeId))
+                const nextTarget = pickDefaultTarget(scopedRuntimeTargets.filter(item => item.runtimeId === runtimeId))
                 if (nextTarget) onSelectionChange(buildTargetSelection(nextTarget.model, false))
               }
               closeMenu(true)
@@ -917,18 +916,15 @@ export function ChatComposerSubcard({
     )
     : undefined
   const fallbackSessionRuntime = !matchedTarget && chat ? resolveSessionRuntime(runtimeTargets, chat) : undefined
-  const runtimes = hasRuntimeCatalog
-    ? [...new Map(
-      runtimeTargets.map(rt => [rt.runtimeId, defaultRuntimeLabel(rt.runtimeId, rt.runtimeLabel) ?? rt.runtimeLabel]),
-    ).entries()].map(([id, label]) => ({
-      id,
-      label,
-    }))
+  const scopedRuntimeTargets = hasRuntimeCatalog
+    ? scopeRuntimeTargetsToSession(runtimeTargets, selection?.providerId ?? chat?.model.providerId)
     : []
+  const runtimes = hasRuntimeCatalog ? collectRuntimeOptions(scopedRuntimeTargets) : []
   const activeRuntimeId = matchedTarget?.runtimeId ?? fallbackSessionRuntime?.runtimeId
-  const activeRuntimeLabel = matchedTarget
-    ? (defaultRuntimeLabel(matchedTarget.runtimeId, matchedTarget.runtimeLabel) ?? matchedTarget.runtimeLabel)
-    : fallbackSessionRuntime?.runtimeLabel
+  const activeRuntimeLabel = runtimes.find(r => r.id === activeRuntimeId)?.label
+    ?? (matchedTarget
+      ? (defaultRuntimeLabel(matchedTarget.runtimeId) ?? matchedTarget.runtimeLabel)
+      : fallbackSessionRuntime?.runtimeLabel)
   const fallbackSummary = target && catalogSessions
     ? catalogSessions.find(item => key(item.ref) === key(target))
     : undefined
@@ -956,7 +952,7 @@ export function ChatComposerSubcard({
           onOpenChange={next => setOpenMenu(next ? 'runtime' : null)}
           onSelectRuntime={runtimeId => {
             if (runtimeId !== activeRuntimeId || !matchedTarget) {
-              const nextTarget = pickDefaultTarget(runtimeTargets.filter(item => item.runtimeId === runtimeId))
+              const nextTarget = pickDefaultTarget(scopedRuntimeTargets.filter(item => item.runtimeId === runtimeId))
               if (nextTarget && buildTargetSelection && onSelectionChange) {
                 onSelectionChange(buildTargetSelection(nextTarget.model, false))
               }

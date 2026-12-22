@@ -36,6 +36,7 @@ import {
   setSessionCustomTitle,
   setSessionGroup,
   setSessionTags,
+  toggleProjectPin,
   toggleSectionCollapsed,
   toggleSessionPin,
 } from './organization.js'
@@ -416,6 +417,7 @@ export function buildOverviewListOrgHandlers(input: {
       }),
     onRenameGroup: (groupId: string, name: string) => input.mutateOrg(state => renameGroup(state, groupId, name)),
     onDeleteGroup: (groupId: string) => input.mutateOrg(state => deleteGroup(state, groupId)),
+    onToggleProjectPin: (sectionId: string) => input.mutateOrg(state => toggleProjectPin(state, sectionId)),
     onToggleSectionCollapsed: (sectionId: string) => input.mutateOrg(state => toggleSectionCollapsed(state, sectionId)),
     onSetAllSectionsCollapsed: (ids: readonly string[], collapsed: boolean) =>
       input.mutateOrg(state => setAllSectionsCollapsed(state, ids, collapsed)),

@@ -38,6 +38,8 @@ export const organizationStrings = {
   'group.collapse.one': ['折叠此分组', 'Collapse this group'],
   'group.expand.more': ['展开更多', 'Show more'],
   'group.hide.one': ['隐藏此分组', 'Hide this group'],
+  'group.pin.project': ['置顶项目', 'Pin project'],
+  'group.unpin.project': ['取消置顶项目', 'Unpin project'],
   'refresh.list': ['刷新会话列表', 'Refresh chat list'],
   'card.pin': ['置顶', 'Pin'],
   'card.unpin': ['取消置顶', 'Unpin'],
