@@ -154,6 +154,8 @@ test('useChatPaneMount starts read() in parallel before Notebook.open resolves',
 
   const openDef = deferred()
   const readDef = deferred()
+  const hydratedDef = deferred()
+  const markedOkDef = deferred()
   let readStartedBeforeOpenResolved = false
   let openResolved = false
   let hydratedBook = false
@@ -181,6 +183,7 @@ test('useChatPaneMount starts read() in parallel before Notebook.open resolves',
       aliveRef,
       setBook: () => {
         hydratedBook = true
+        hydratedDef.resolve()
       },
       setDraft: () => {},
       loadAnnotationsFromBook: () => {},
@@ -192,6 +195,7 @@ test('useChatPaneMount starts read() in parallel before Notebook.open resolves',
       },
       markInitialReadOk: () => {
         markedOk = true
+        markedOkDef.resolve()
       },
       showError: () => {},
       sync: () => {},
@@ -203,8 +207,10 @@ test('useChatPaneMount starts read() in parallel before Notebook.open resolves',
   assert.equal(hydratedBook, false)
 
   openDef.resolve()
-  await flush()
-  await flush()
+  await Promise.race([
+    hydratedDef.promise,
+    new Promise((_, rej) => setTimeout(() => rej(new Error('timed out waiting for notebook hydration')), 2000)),
+  ])
   assert.equal(hydratedBook, true, 'notebook state must hydrate without waiting on read()')
   assert.equal(markedOk, false)
 
@@ -218,9 +224,10 @@ test('useChatPaneMount starts read() in parallel before Notebook.open resolves',
     state: 'active',
     turns: [],
   })
-  await flush()
-  await flush()
-  await flush()
+  await Promise.race([
+    markedOkDef.promise,
+    new Promise((_, rej) => setTimeout(() => rej(new Error('timed out waiting for markInitialReadOk')), 2000)),
+  ])
   assert.equal(markedOk, true)
   runtime.unmount()
 })
