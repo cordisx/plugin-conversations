@@ -683,6 +683,7 @@ export function ChatToolbar({
                   runtimeId={activeRuntimeId}
                   serviceId={activeServiceId}
                   providerId={selectedModel?.ref.providerId ?? currentProvider}
+                  serviceLabel={providerLabelText}
                   zh={t('effort') === '推理强度'}
                   open={openMenu === 'model' && !!chat}
                   onNavigate={targetPath => {

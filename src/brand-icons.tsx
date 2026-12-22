@@ -42,12 +42,14 @@ const KNOWN_MODEL_BRAND_RULE =
   /^(?:(?:openai|anthropic|google|deepseek|bytedance|doubao|moonshotai|moonshot|minimax|x-ai|xai|z-ai|zai)[/:])?(?:gpt|chatgpt|codex-mini|o[134]|claude|gemini|deepseek|doubao|seed|kimi|minimax|grok|glm)(?:[-_.]|$)/u
 
 const KNOWN_PROVIDER_IDS = new Set([
+  'agent-plan',
   'agy',
   'agy-local',
   'agy-native',
   'anthropic',
   'antigravity',
   'ark',
+  'ark-connector',
   'aws-bedrock',
   'azure-foundry',
   'azure-openai',
@@ -70,6 +72,8 @@ const KNOWN_PROVIDER_IDS = new Set([
   'native:agy',
   'openai',
   'opencode',
+  'opencode-go',
+  'opencode-zen',
   'openrouter',
   'siliconflow',
   'together',

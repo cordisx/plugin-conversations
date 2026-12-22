@@ -138,6 +138,19 @@ test('stripMeshProviderPrefix and matchQuotaEntry normalize runtime aliases and 
     matchQuotaEntry(snapshot, { runtimeId: 'codex', providerId: 'mesh:home-mac:deepseek' })?.id,
     'provider:deepseek',
   )
+  // Non-native model services under codex runtime must NOT fall back to Codex subscription quota.
+  assert.equal(
+    matchQuotaEntry(snapshot, { runtimeId: 'codex', serviceId: 'fm-aiden', providerId: 'fm-aiden' }),
+    undefined,
+  )
+  assert.equal(
+    matchQuotaEntry(snapshot, { runtimeId: 'codex', serviceId: 'agent-plan', providerId: 'agent-plan' }),
+    undefined,
+  )
+  assert.equal(
+    matchQuotaEntry(snapshot, { runtimeId: 'codex', serviceId: 'openai', providerId: 'openai' })?.id,
+    'runtime:codex:default',
+  )
   assert.equal(matchQuotaEntry(snapshot, { serviceId: 'empty-svc' }), undefined)
 })
 
@@ -218,13 +231,47 @@ test('ModelQuotaFooter renders at most 2 remaining-% progress rows, balance-only
 
   const emptyHtml = renderToStaticMarkup(
     React.createElement(ModelQuotaFooter, {
+      runtimeId: 'codex',
       serviceId: 'empty-svc',
+      serviceLabel: 'Empty Service',
       zh: true,
       open: true,
       snapshotOverride: snapshot,
     }),
   )
-  assert.equal(emptyHtml, '')
+  assert.match(emptyHtml, /data-model-quota-fallback="true"/u)
+  assert.match(emptyHtml, /data-quota-target="\/manager\/model-services\/empty-svc"/u)
+  assert.match(emptyHtml, /Empty Service · 服务详情/u)
+  assert.equal(emptyHtml.includes('runtime:codex:default'), false)
+
+  const combinedSnapshot = {
+    fetchedAt: '2026-12-22T06:00:00Z',
+    entries: [
+      {
+        id: 'provider:agent-plan',
+        kind: 'model-service',
+        providerId: 'agent-plan',
+        displayName: 'Agent Plan',
+        status: 'ok',
+        balance: { amount: 483.78, currency: 'USD', limit: 483.87, used: 0.09 },
+        windows: [{ id: 'subscribe-window', label: '30d', usedPercent: 0.02, remainingPercent: 99.98 }],
+      },
+    ],
+  }
+  const agentPlanHtml = renderToStaticMarkup(
+    React.createElement(ModelQuotaFooter, {
+      runtimeId: 'codex',
+      serviceId: 'agent-plan',
+      serviceLabel: 'Agent Plan',
+      zh: true,
+      open: true,
+      snapshotOverride: combinedSnapshot,
+    }),
+  )
+  assert.match(agentPlanHtml, /data-model-quota-footer="provider:agent-plan"/u)
+  assert.match(agentPlanHtml, /\$483\.78/u)
+  assert.match(agentPlanHtml, /剩余 100%/u)
+  assert.match(agentPlanHtml, /data-quota-target="\/manager\/model-services\/agent-plan"/u)
 })
 
 test('fetchQuotaSnapshotCached caches successful responses and fails silently on HTTP errors', async () => {

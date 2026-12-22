@@ -120,14 +120,32 @@ function normalizeQuotaRuntimeAlias(raw?: string): string | undefined {
   return undefined
 }
 
+function isNativeRuntimeAlias(raw?: string): boolean {
+  const stripped = stripMeshProviderPrefix(raw)?.toLowerCase()
+  if (!stripped) return false
+  return normalizeQuotaRuntimeAlias(stripped) !== undefined || stripped === 'native:agy'
+}
+
+function resolveExplicitModelServiceId(target: {
+  readonly serviceId?: string
+  readonly providerId?: string
+}): string | undefined {
+  const candidate = stripMeshProviderPrefix(target.serviceId) ?? stripMeshProviderPrefix(target.providerId)
+  if (!candidate) return undefined
+  if (isNativeRuntimeAlias(candidate)) return undefined
+  return candidate
+}
+
 export function isQuotaEntryLive(entry: ComposerQuotaEntry | undefined): entry is ComposerQuotaEntry {
   return Boolean(entry && (entry.windows.length > 0 || entry.balance !== undefined))
 }
 
 /**
- * Match the active runtime / service / provider to a live quota entry:
- * - First checks exact `provider:<serviceId>` / `provider:<providerId>` (after stripping any `mesh:` prefix).
- * - Falls back to `runtime:<canonicalRuntime>:...` (preferring `:default` when multiple profiles exist).
+ * Match the active runtime / service / provider strictly to its own live quota entry:
+ * - If an explicit non-native model service (`agent-plan`, `opencode-go`, `deepseek`, `fm-aiden`, etc.)
+ *   is selected, ONLY match `model-service` entries for that provider — never fall back to the host runtime (`codex`).
+ * - Otherwise (no distinct model service, or native runtime aliases like `openai`, `codex`, `claude`, `agy`, `dsh`),
+ *   match `runtime-subscription` for the canonical runtime (preferring `:default`).
  */
 export function matchQuotaEntry(
   snapshot: ComposerQuotaSnapshot | null,
@@ -138,19 +156,24 @@ export function matchQuotaEntry(
   },
 ): ComposerQuotaEntry | undefined {
   if (!snapshot || snapshot.entries.length === 0) return undefined
+  const explicitServiceId = resolveExplicitModelServiceId(target)
   const providerCandidates = [
     stripMeshProviderPrefix(target.serviceId)?.toLowerCase(),
     stripMeshProviderPrefix(target.providerId)?.toLowerCase(),
   ].filter((value, index, list): value is string => Boolean(value) && list.indexOf(value) === index)
 
-  for (const candidate of providerCandidates) {
-    const exact = snapshot.entries.find(
-      entry =>
-        entry.kind === 'model-service'
-        && (entry.providerId?.toLowerCase() === candidate || entry.id.toLowerCase() === `provider:${candidate}`)
-        && isQuotaEntryLive(entry),
-    )
-    if (exact) return exact
+  if (explicitServiceId) {
+    const candidates = providerCandidates.filter(candidate => !isNativeRuntimeAlias(candidate))
+    for (const candidate of candidates) {
+      const exact = snapshot.entries.find(
+        entry =>
+          entry.kind === 'model-service'
+          && (entry.providerId?.toLowerCase() === candidate || entry.id.toLowerCase() === `provider:${candidate}`)
+          && isQuotaEntryLive(entry),
+      )
+      if (exact) return exact
+    }
+    return undefined
   }
 
   const runtimeCandidates = [
@@ -245,6 +268,7 @@ export function ModelQuotaFooter({
   runtimeId,
   serviceId,
   providerId,
+  serviceLabel,
   zh,
   open,
   snapshotOverride,
@@ -253,6 +277,7 @@ export function ModelQuotaFooter({
   readonly runtimeId?: string
   readonly serviceId?: string
   readonly providerId?: string
+  readonly serviceLabel?: string
   readonly zh: boolean
   readonly open: boolean
   readonly snapshotOverride?: ComposerQuotaSnapshot | null
@@ -277,17 +302,15 @@ export function ModelQuotaFooter({
     }
   }, [open, snapshotOverride])
 
+  if (isGuestReadOnly()) return null
+
   const entry = matchQuotaEntry(snapshotOverride !== undefined ? snapshotOverride : snapshot, {
     runtimeId,
     serviceId,
     providerId,
   })
-  if (!isQuotaEntryLive(entry)) return null
 
-  const windows = entry.windows.slice(0, 2)
-  const targetPath = quotaEntryTargetPath(entry)
-
-  const handleClick = () => {
+  const navigateTo = (targetPath: string | undefined) => {
     if (!targetPath) return
     onNavigate?.(targetPath)
     if (onNavigate) return
@@ -296,7 +319,46 @@ export function ModelQuotaFooter({
     }
   }
 
+  if (!isQuotaEntryLive(entry)) {
+    const explicitServiceId = resolveExplicitModelServiceId({ serviceId, providerId })
+    const canonicalRuntime = normalizeQuotaRuntimeAlias(serviceId)
+      ?? normalizeQuotaRuntimeAlias(providerId)
+      ?? normalizeQuotaRuntimeAlias(runtimeId)
+    const fallbackPath = explicitServiceId
+      ? `/manager/model-services/${encodeURIComponent(explicitServiceId)}`
+      : canonicalRuntime
+      ? `/manager/model-services?subscription=${encodeURIComponent(`${canonicalRuntime}:default`)}`
+      : undefined
+    if (!fallbackPath) return null
+    const cleanServiceLabel = serviceLabel?.trim()
+    const fallbackText = explicitServiceId
+      ? (cleanServiceLabel
+        ? `${cleanServiceLabel} · ${zh ? '服务详情' : 'Details'}`
+        : zh
+        ? '查看模型服务详情'
+        : 'Model service details')
+      : (zh ? '查看订阅详情' : 'Subscription details')
+    return (
+      <div className='cx-model-quota-footer' data-model-quota-fallback='true'>
+        <button
+          type='button'
+          className='cx-model-quota-button'
+          aria-label={fallbackText}
+          title={fallbackText}
+          data-quota-target={fallbackPath}
+          onClick={() => navigateTo(fallbackPath)}
+        >
+          <span className='cx-model-quota-fallback-label'>{fallbackText}</span>
+          <ChevronRightGlyph />
+        </button>
+      </div>
+    )
+  }
+
+  const windows = entry.windows.slice(0, 2)
+  const targetPath = quotaEntryTargetPath(entry)
   const label = zh ? `查看 ${entry.displayName} 额度详情` : `View ${entry.displayName} quota details`
+  const balanceShort = entry.balance ? formatQuotaBalanceShort(entry.balance) : undefined
 
   return (
     <div className='cx-model-quota-footer' data-model-quota-footer={entry.id}>
@@ -306,11 +368,11 @@ export function ModelQuotaFooter({
         aria-label={label}
         title={label}
         data-quota-target={targetPath}
-        onClick={handleClick}
+        onClick={() => navigateTo(targetPath)}
       >
         <span className='cx-model-quota-content'>
           {windows.length > 0
-            ? windows.map(win => {
+            ? windows.map((win, index) => {
               const remaining = remainingPercentOf(win)
               const rounded = Math.round(remaining)
               const tone = quotaRemainingTone(remaining)
@@ -320,6 +382,9 @@ export function ModelQuotaFooter({
                   <span className='cx-model-quota-row-head'>
                     <span className='cx-model-quota-label-group'>
                       <span className='cx-model-quota-label'>{win.label}</span>
+                      {index === 0 && balanceShort && (
+                        <span className='cx-model-quota-balance-inline'>{balanceShort}</span>
+                      )}
                       {resetShort && <span className='cx-model-quota-reset'>{resetShort}</span>}
                     </span>
                     <span className='cx-model-quota-value' data-tone={tone}>
@@ -347,7 +412,7 @@ export function ModelQuotaFooter({
             ? (
               <span className='cx-model-quota-balance-row'>
                 <span className='cx-model-quota-label'>{entry.balance.label ?? (zh ? '余额' : 'Balance')}</span>
-                <span className='cx-model-quota-value'>{formatQuotaBalanceShort(entry.balance)}</span>
+                <span className='cx-model-quota-value'>{balanceShort}</span>
               </span>
             )
             : null}

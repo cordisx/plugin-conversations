@@ -286,6 +286,7 @@ export function CreateTargetMenus({
             runtimeId={activeRuntimeId}
             serviceId={activeServiceId}
             providerId={selectedModel?.ref.providerId ?? providerFilter}
+            serviceLabel={providerLabelText}
             zh={t('effort') === '推理强度'}
             open={openMenu === 'model'}
             onNavigate={targetPath => {
