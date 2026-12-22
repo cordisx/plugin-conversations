@@ -524,7 +524,9 @@ test(
           optionCount: options.length,
           sliderDisabled: slider?.disabled,
           hasBusyCopy: bodyText.includes('运行中暂不可调整推理强度'),
-          effortCurrent: dialog?.querySelector('.cx-model-effort-current')?.textContent,
+          hasHeader: Boolean(dialog?.querySelector('.cx-model-effort-header')),
+          effortCurrent: slider?.getAttribute('aria-valuetext'),
+          controlsTitle: dialog?.querySelector('.cx-model-effort-controls')?.getAttribute('title'),
         }
       })()`)
 
@@ -535,7 +537,9 @@ test(
       assert.equal(collapsedState.optionCount, 0, 'model options must stay collapsed until user clicks disclosure')
       assert.equal(collapsedState.sliderDisabled, false, 'reasoning effort slider must stay enabled while running')
       assert.equal(collapsedState.hasBusyCopy, false, 'busy blocking message must not appear')
+      assert.equal(collapsedState.hasHeader, false, 'effort header row must be removed')
       assert.equal(collapsedState.effortCurrent, '中')
+      assert.equal(collapsedState.controlsTitle, '推理强度: 中')
 
       const shotDir = process.env.SCREENSHOT_OUT_DIR
       if (shotDir) {
@@ -562,7 +566,8 @@ test(
           maxBefore,
           valueBefore,
           triggerText: document.querySelector('button.cx-model-trigger:not(.cx-trigger-icon-only) .cx-model-trigger-label')?.textContent,
-          effortCurrent: document.querySelector('.cx-model-effort-current')?.textContent,
+          effortCurrent: document.querySelector('[role="dialog"][aria-label="提供方和模型"] input[type="range"]')?.getAttribute('aria-valuetext'),
+          controlsTitle: document.querySelector('.cx-model-effort-controls')?.getAttribute('title'),
           state: window.__GET_STATE__(),
         }
       })()`)
@@ -576,6 +581,7 @@ test(
       assert.equal(afterEffort.valueBefore, '1', 'medium must sit at index 1')
       assert.equal(afterEffort.triggerText, 'GPT-5.4 · 高')
       assert.equal(afterEffort.effortCurrent, '高')
+      assert.equal(afterEffort.controlsTitle, '推理强度: 高')
       assert.equal(afterEffort.state.selection.effort, 'high')
       assert.equal(afterEffort.state.selectionChanges.at(-1)?.effortEdited, true)
 
@@ -714,7 +720,7 @@ test(
         const triggerLabel = document.querySelector('button.cx-model-trigger:not(.cx-trigger-icon-only) .cx-model-trigger-label')?.textContent
         const disclosureLabel = disclosure?.querySelector('.cx-model-disclosure-label')?.textContent
         const disclosureMeta = disclosure?.querySelector('.cx-model-disclosure-meta')?.textContent
-        const effortCurrent = dialog?.querySelector('.cx-model-effort-current')?.textContent ?? null
+        const effortCurrent = slider?.getAttribute('aria-valuetext') ?? null
         const sliderValue = slider?.value ?? null
         const sliderMax = slider?.max ?? null
         const selectionEffortUnset = window.__GET_STATE__().selection.effort ?? null
@@ -731,7 +737,7 @@ test(
         dialog.querySelectorAll('[role="menuitemradio"]')[2].click()
         await new Promise(r => setTimeout(r, 80))
         const solSlider = dialog?.querySelector('input[type="range"]')
-        const solEffortCurrent = dialog?.querySelector('.cx-model-effort-current')?.textContent ?? null
+        const solEffortCurrent = solSlider?.getAttribute('aria-valuetext') ?? null
         const solSliderValue = solSlider?.value ?? null
         const solSelectionEffort = window.__GET_STATE__().selection.effort ?? null
 

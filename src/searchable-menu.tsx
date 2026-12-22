@@ -215,13 +215,13 @@ function CollapsibleModelMenu(props: SearchableMenuProps & { readonly selectedIt
               emptyLabel={emptyLabel}
               noMatchesLabel={noMatchesLabel}
               locale={locale}
-              footer={footer}
               labels={labels}
               onSelectOption={handleSelectOption}
               onSelectSiblingAndClose={handleSelectSiblingAndClose}
               active={open && expanded}
             />
           )}
+          {footer}
         </>
       }
     />
@@ -289,7 +289,6 @@ function ExpandedModelMenu(props: SearchableMenuProps) {
             emptyLabel={emptyLabel}
             noMatchesLabel={noMatchesLabel}
             locale={locale}
-            footer={footer}
             labels={labels}
             onSelectOption={id => {
               onSelect(id)
@@ -303,6 +302,7 @@ function ExpandedModelMenu(props: SearchableMenuProps) {
             }}
             active={open}
           />
+          {footer}
         </>
       }
     />

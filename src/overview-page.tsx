@@ -338,7 +338,7 @@ function OwnerOverviewPage({
   }
   const returnToList = () => {
     userInteractedRef.current = true
-    if ((narrow && useHostColumns) || !navigateTo({ kind: 'list' })) setMobileList(true)
+    setMobileList(true)
   }
 
   const createFiles = useComposerFiles({
@@ -641,7 +641,7 @@ function OwnerOverviewPage({
       searchTerm: search.filter,
     }).map(s => s.id)
 
-  const showingDetail = !mobileList && (effectiveCreating || !!selected)
+  const showingDetail = !mobileList
   const HostWorkspaceColumns = resolveWorkspaceColumns()
   const useHostColumns = HostWorkspaceColumns !== undefined
   const useHostHeaderActions = embedded && hasHostHeaderActions && useHostColumns && headerBridge !== undefined
@@ -948,13 +948,13 @@ function OwnerOverviewPage({
             : (
               <OverviewEmptyPane
                 t={t}
-                showExpandListButton={showExpandListButton}
+                showExpandListButton={narrow ? true : showExpandListButton}
                 unavailable={status.mode === 'unavailable'}
                 catalogLoaded={catalog.catalogLoaded}
                 hasSessions={sessions.length > 0}
                 canCreate={canCreate}
                 busy={busy}
-                onExpandList={expandList}
+                onExpandList={narrow ? returnToList : expandList}
                 onOpenCreate={() => openCreate()}
               />
             )}

@@ -341,16 +341,16 @@ export function ReasoningEffortSection({
     ? t('fast.enable.unknown')
     : t('fast.enable')
 
+  const controlsTitle = currentLabel ? `${t('effort')}: ${currentLabel}` : t('effort')
+
   return (
     <div className='cx-model-effort-section'>
-      {(sliderOptions.length > 0 || displayedValue) && (
-        <div className='cx-model-effort-header'>
-          <span className='cx-model-effort-title'>{t('effort')}</span>
-          {currentLabel && <span className='cx-model-effort-current'>{currentLabel}</span>}
-        </div>
-      )}
       {(sliderOptions.length > 0 || showFast) && (
-        <div className='cx-model-effort-controls' data-has-fast={showFast ? 'true' : undefined}>
+        <div
+          className='cx-model-effort-controls'
+          data-has-fast={showFast ? 'true' : undefined}
+          title={sliderOptions.length > 0 ? controlsTitle : undefined}
+        >
           {showFast && fast && (
             <button
               type='button'

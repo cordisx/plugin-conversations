@@ -263,6 +263,7 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
     let silenceTimer: ReturnType<typeof setTimeout> | undefined
     let reconcileRetryTimer: ReturnType<typeof setTimeout> | undefined
     let reconcileRetryCount = 0
+    let reconcilingReceiptId: string | undefined
 
     const clearSilenceTimer = () => {
       if (silenceTimer !== undefined) {
@@ -430,6 +431,34 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
         }
         overlayRef.current = nextOverlay
         setOverlay(nextOverlay)
+      }
+
+      const activeBook = bookRef.current
+      const activeReceipt = activeBook?.data.receipt
+      if (
+        updated
+        && activeBook
+        && activeReceipt
+        && !activeReceipt.withFiles
+        && activeReceipt.action === 'send'
+        && activeReceipt.state === 'accepted'
+        && activeReceipt.turn
+        && event.kind !== 'sessions-changed'
+        && event.turnId === activeReceipt.turn
+        && reconcilingReceiptId !== activeReceipt.id
+      ) {
+        const receiptId = activeReceipt.id
+        reconcilingReceiptId = receiptId
+        void observe(activeBook, updated)
+          .then(() => {
+            if (!ended && aliveRef.current) callbacksRef.current.sync()
+          })
+          .catch(() => {
+            // Keep UI calm; authoritative reconcile or manual refresh can retry.
+          })
+          .finally(() => {
+            if (reconcilingReceiptId === receiptId) reconcilingReceiptId = undefined
+          })
       }
 
       if (event.kind === 'turn' && isTerminalTurnStatus(event.status)) {

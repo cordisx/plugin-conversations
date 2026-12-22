@@ -960,7 +960,7 @@ test(
       assert.equal(backOnList.hasCreatePane, true)
       assert.equal(backOnList.hasEmptyPane, false)
 
-      // 9. Verify narrow/mobile viewport preserves list-first navigation on { kind: 'list' }
+      // 9. Verify narrow/mobile viewport keeps the drawer closed on { kind: 'list' } and opens it on demand
       await cdp('Emulation.setDeviceMetricsOverride', {
         width: 390,
         height: 844,
@@ -969,7 +969,11 @@ test(
       })
       await new Promise(r => setTimeout(r, 120))
       const mobileView = await evalJson(`document.querySelector('.cx-conversations')?.getAttribute('data-view')`)
-      assert.equal(mobileView, 'list')
+      assert.equal(mobileView, 'detail')
+      await evalJson(`document.querySelector('.cx-create-pane button[aria-expanded="false"]')?.click()`)
+      await new Promise(r => setTimeout(r, 120))
+      const mobileDrawerView = await evalJson(`document.querySelector('.cx-conversations')?.getAttribute('data-view')`)
+      assert.equal(mobileDrawerView, 'list')
 
       ws.close()
     } finally {
