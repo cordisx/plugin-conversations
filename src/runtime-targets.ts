@@ -211,6 +211,8 @@ export function pickInitialLocalCwd(
   return firstLocal?.cwd?.trim() ?? ''
 }
 
+const AGY_WORKTREE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
+
 export function workspaceDisplayName(cwd: string): string {
   const trimmed = cwd.trim()
   if (!trimmed) return ''
@@ -218,6 +220,15 @@ export function workspaceDisplayName(cwd: string): string {
   if (!stripped) return trimmed.startsWith('/') ? '/' : trimmed
   if (/^[a-zA-Z]:$/u.test(stripped)) return `${stripped}\\`
   const segments = stripped.split(/[\\/]/u).filter(Boolean)
+  if (
+    segments.length >= 5
+    && segments.at(-5) === '.gemini'
+    && segments.at(-4) === 'antigravity'
+    && segments.at(-3) === 'worktrees'
+    && !AGY_WORKTREE_UUID_RE.test(segments.at(-2)!)
+  ) {
+    return segments.at(-2) ?? stripped
+  }
   return segments.at(-1) ?? stripped
 }
 

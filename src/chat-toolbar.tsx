@@ -9,7 +9,14 @@ import {
   resolveServiceDisplayLabel,
 } from './brand-icons.js'
 import { ComposerPopover, hasHostPopover } from './host-popover.js'
-import { findTargetForModel, pickDefaultTarget, resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
+import { parseMeshProviderId } from './mesh-peer-meta.js'
+import {
+  findTargetForModel,
+  pickDefaultTarget,
+  resolveSessionRuntime,
+  type RuntimeTarget,
+  scopeRuntimeTargetsToSession,
+} from './runtime-targets.js'
 import {
   advertisedDefaultEffort,
   modelTriggerDisplay,
@@ -253,22 +260,23 @@ export function ChatToolbar({
     }
   }, [openMenu])
 
-  const hasRuntimeCatalog = runtimeTargets.length > 0
+  const scopedRuntimeTargets = scopeRuntimeTargetsToSession(runtimeTargets, chat?.ref.providerId)
+  const hasRuntimeCatalog = scopedRuntimeTargets.length > 0
   const matchedTarget = hasRuntimeCatalog && selection?.providerId && selection.modelId
     ? findTargetForModel(
-      runtimeTargets,
+      scopedRuntimeTargets,
       { providerId: selection.providerId, modelId: selection.modelId },
       selection.hostId,
     )
     : undefined
-  const fallbackSessionRuntime = !matchedTarget && chat ? resolveSessionRuntime(runtimeTargets, chat) : undefined
+  const fallbackSessionRuntime = !matchedTarget && chat ? resolveSessionRuntime(scopedRuntimeTargets, chat) : undefined
   const activeRuntimeId = matchedTarget?.runtimeId
-    ?? (fallbackSessionRuntime && runtimeTargets.some(rt => rt.runtimeId === fallbackSessionRuntime.runtimeId)
+    ?? (fallbackSessionRuntime && scopedRuntimeTargets.some(rt => rt.runtimeId === fallbackSessionRuntime.runtimeId)
       ? fallbackSessionRuntime.runtimeId
-      : pickDefaultTarget(runtimeTargets)?.runtimeId)
+      : pickDefaultTarget(scopedRuntimeTargets)?.runtimeId)
   const runtimeScopedTargets = activeRuntimeId
-    ? runtimeTargets.filter(rt => rt.runtimeId === activeRuntimeId)
-    : runtimeTargets
+    ? scopedRuntimeTargets.filter(rt => rt.runtimeId === activeRuntimeId)
+    : scopedRuntimeTargets
   const services = hasRuntimeCatalog
     ? [...new Map(runtimeScopedTargets.map(rt => [rt.serviceId, rt.serviceLabel])).entries()].map(([id, label]) => ({
       id,
@@ -367,25 +375,34 @@ export function ChatToolbar({
     }, true)
   }
 
+  const resolveProviderIcon = (svcId: string) => {
+    const iconKey = parseMeshProviderId(svcId)?.remoteProviderId ?? svcId
+    return {
+      providerId: iconKey,
+      icon: providerIcons?.get(svcId)?.icon ?? providerIcons?.get(iconKey)?.icon,
+    }
+  }
   const providerMenuItems: readonly SearchableMenuItem[] = hasRuntimeCatalog
     ? services.map(svc => {
       const displayLabel = resolveServiceDisplayLabel(svc.id, svc.label, providerIcons)
+      const resolvedIcon = resolveProviderIcon(svc.id)
       return {
         id: svc.id,
         label: displayLabel,
         searchText: [svc.id, svc.label, displayLabel],
         selected: svc.id === activeServiceId,
-        leading: <ProviderGlyph providerId={svc.id} icon={providerIcons?.get(svc.id)?.icon} size={16} />,
+        leading: <ProviderGlyph providerId={resolvedIcon.providerId} icon={resolvedIcon.icon} size={16} />,
       }
     })
     : providers.map(id => {
       const displayLabel = resolveServiceDisplayLabel(id, undefined, providerIcons)
+      const resolvedIcon = resolveProviderIcon(id)
       return {
         id,
         label: displayLabel,
         searchText: [id, displayLabel],
         selected: id === currentProvider,
-        leading: <ProviderGlyph providerId={id} icon={providerIcons?.get(id)?.icon} size={16} />,
+        leading: <ProviderGlyph providerId={resolvedIcon.providerId} icon={resolvedIcon.icon} size={16} />,
       }
     })
 
@@ -404,7 +421,7 @@ export function ChatToolbar({
     activeRuntimeId,
     activeServiceId,
     runtimeScopedTargets,
-    allRuntimeTargets: runtimeTargets,
+    allRuntimeTargets: scopedRuntimeTargets,
     allModels: models,
     providerIcons,
     onSelectCrossProviderModel: nextModel => {
@@ -567,11 +584,10 @@ export function ChatToolbar({
               disabled={busy || !chat || (hasRuntimeCatalog ? services.length === 0 : providers.length === 0)}
               onClick={() => setOpenMenu(current => current === 'provider' ? null : 'provider')}
             >
-              <ProviderGlyph
-                providerId={activeProviderKey}
-                icon={providerIcons?.get(activeProviderKey)?.icon}
-                size={16}
-              />
+              {(() => {
+                const resolvedIcon = resolveProviderIcon(activeProviderKey)
+                return <ProviderGlyph providerId={resolvedIcon.providerId} icon={resolvedIcon.icon} size={16} />
+              })()}
             </button>
           }
         />

@@ -741,6 +741,10 @@ export function ConversationList({
                 const dropSectionCount = isProjectRoot
                   ? visibleChildren.length
                   : (itemSlice?.visible.length ?? 0) + visibleChildren.length
+                const sectionCollapsed = !searchActive && section.collapsed
+                const displaySection = sectionCollapsed !== section.collapsed
+                  ? { ...section, collapsed: sectionCollapsed }
+                  : section
                 const isDropSectionTarget = activeDrag?.dropTarget?.sectionId === section.id
                 const isRenaming = section.groupId !== undefined && renamingGroupId === section.groupId
                 return (
@@ -755,8 +759,8 @@ export function ConversationList({
                   >
                     <SidebarGroupHeader
                       t={t}
-                      section={section}
-                      icon={renderSectionIcon(section)}
+                      section={displaySection}
+                      icon={renderSectionIcon(displaySection)}
                       remoteOnlyPeers={resolveRemoteOnlySectionPeers(section, meshCatalog)}
                       canCreate={canCreate}
                       busy={busy}
@@ -773,10 +777,14 @@ export function ConversationList({
                       onToggleMoreMenu={toggleGroupMoreMenu}
                     />
 
-                    {!section.collapsed && hasNestedChildren && visibleChildren.length > 0 && (
+                    {!sectionCollapsed && hasNestedChildren && visibleChildren.length > 0 && (
                       <div className='cx-project-tree-children'>
                         {visibleChildren.map(child => {
                           const childOrderedKeys = child.items.map(item => key(item.ref))
+                          const childCollapsed = !searchActive && child.collapsed
+                          const displayChild = childCollapsed !== child.collapsed
+                            ? { ...child, collapsed: childCollapsed }
+                            : child
                           const childSlice = resolveVisibleSlice({
                             sectionId: child.id,
                             sectionKind: child.kind,
@@ -801,8 +809,8 @@ export function ConversationList({
                             >
                               <SidebarGroupHeader
                                 t={t}
-                                section={child}
-                                icon={renderSectionIcon(child)}
+                                section={displayChild}
+                                icon={renderSectionIcon(displayChild)}
                                 remoteOnlyPeers={resolveRemoteOnlySectionPeers(child, meshCatalog)}
                                 canCreate={canCreate}
                                 busy={busy}
@@ -813,7 +821,7 @@ export function ConversationList({
                                 onOpenContextMenu={openGroupContextMenu}
                                 onToggleMoreMenu={toggleGroupMoreMenu}
                               />
-                              {!child.collapsed
+                              {!childCollapsed
                                 && renderSectionItems(
                                   child,
                                   childSlice.visible,
@@ -835,7 +843,7 @@ export function ConversationList({
                       </div>
                     )}
 
-                    {!section.collapsed && !isProjectRoot && itemSlice
+                    {!sectionCollapsed && !isProjectRoot && itemSlice
                       && (!isPinnedWithProjects || section.items.length > 0)
                       && renderSectionItems(section, itemSlice.visible, orderedKeys, itemSlice.showExpandMore)}
                   </section>
