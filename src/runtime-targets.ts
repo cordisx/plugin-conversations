@@ -349,6 +349,37 @@ export function isLocalRuntimeTarget(target: RuntimeTarget): boolean {
   return !hasRawWorkspace(target) && !isMeshProviderId(target.model.ref.providerId)
 }
 
+export function scopeRuntimeTargetsToSession(
+  targets: readonly RuntimeTarget[],
+  sessionProviderId?: string,
+): readonly RuntimeTarget[] {
+  const nodeId = parseMeshProviderNodeId(sessionProviderId)
+  const scoped = nodeId
+    ? targets.filter(t => parseMeshProviderNodeId(t.model.ref.providerId) === nodeId)
+    : targets.filter(t => !isMeshProviderId(t.model.ref.providerId))
+  return scoped.length > 0 ? scoped : targets
+}
+
+export function collectRuntimeOptions(
+  targets: readonly RuntimeTarget[],
+): readonly { readonly id: string; readonly label: string }[] {
+  const byId = new Map<string, { label: string; isLocal: boolean }>()
+  for (const rt of targets) {
+    const isMesh = isMeshProviderId(rt.model.ref.providerId)
+    const isLocal = !isMesh
+    const label = isMesh || rt.runtimeLabel.includes(' · ')
+      ? (defaultRuntimeLabel(rt.runtimeId) ?? rt.runtimeId)
+      : (defaultRuntimeLabel(rt.runtimeId, rt.runtimeLabel) ?? rt.runtimeLabel)
+    const existing = byId.get(rt.runtimeId)
+    if (!existing) {
+      byId.set(rt.runtimeId, { label, isLocal })
+    } else if (!existing.isLocal && isLocal) {
+      byId.set(rt.runtimeId, { label, isLocal: true })
+    }
+  }
+  return [...byId.entries()].map(([id, entry]) => ({ id, label: entry.label }))
+}
+
 export function pickTargetForPairedSshWorkspace(
   targets: readonly RuntimeTarget[],
   option: Pick<PairedSshWorkspaceOption, 'hostId' | 'cwd'>,

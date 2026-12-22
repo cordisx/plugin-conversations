@@ -397,8 +397,17 @@ export function applyDisplayRulesToSections(input: {
           if (nextChild) survivingChildren.push(nextChild)
         }
       }
-      if (survivingChildren.length > 0) {
-        filteredSections.push({ ...section, children: survivingChildren })
+      const filteredLeaf = section.items.length > 0
+        ? filterLeafSection({ ...section, children: undefined })
+        : undefined
+      const survivingItems = filteredLeaf ? filteredLeaf.items : []
+      if (survivingChildren.length > 0 || survivingItems.length > 0) {
+        const { children: _oldChildren, ...sectionRest } = section
+        filteredSections.push({
+          ...sectionRest,
+          items: survivingItems,
+          ...(survivingChildren.length > 0 ? { children: survivingChildren } : {}),
+        })
       }
       continue
     }

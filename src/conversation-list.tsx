@@ -47,6 +47,7 @@ import {
   type ConversationSection,
   type GroupMode,
   hasNativeBucketMetadata,
+  isProjectPinned,
   isSessionPinned,
   matchesSessionSearch,
   type NativeSectionFilter,
@@ -127,6 +128,7 @@ type Props = {
   readonly onCreateGroupAndMove: (name: string, ref: Ref) => void
   readonly onRenameGroup: (groupId: string, name: string) => void
   readonly onDeleteGroup: (groupId: string) => void
+  readonly onToggleProjectPin?: (sectionId: string) => void
   readonly onToggleSectionCollapsed: (sectionId: string) => void
   readonly onSetAllSectionsCollapsed?: (sectionIds: readonly string[], collapsed: boolean) => void
   readonly onTogglePin: (ref: Ref, nativePinned: boolean) => void
@@ -209,6 +211,7 @@ export function ConversationList({
   onCreateGroupAndMove,
   onRenameGroup,
   onDeleteGroup,
+  onToggleProjectPin,
   onToggleSectionCollapsed,
   onSetAllSectionsCollapsed,
   onTogglePin,
@@ -675,18 +678,20 @@ export function ConversationList({
             }}
           >
             {showInitialLoading
+                || ((sections.length === 0
+                  || (totalVisibleSessions === 0 && org.groups.length === 0 && !hasMetadataBackedSections))
+                  && loadingServerFilter && !unavailable)
               ? (
                 <HostLoadingState
                   variant='panel'
                   size='sm'
                   label={t('list.loading')}
-                  delayed
+                  delayed={showInitialLoading}
                   fallback={
                     <div className='cx-list-skeleton' role='status' aria-label={t('list.loading')}>
-                      <span className='cx-list-skeleton-row' />
-                      <span className='cx-list-skeleton-row' />
-                      <span className='cx-list-skeleton-row' />
-                      <span className='cx-list-skeleton-row' />
+                      {(showInitialLoading ? [0, 1, 2, 3] : [0, 1, 2]).map(i => (
+                        <span key={i} className='cx-list-skeleton-row' />
+                      ))}
                     </div>
                   }
                 />
@@ -694,36 +699,21 @@ export function ConversationList({
               : sections.length === 0
                   || (totalVisibleSessions === 0 && org.groups.length === 0 && !hasMetadataBackedSections)
               ? (
-                loadingServerFilter && !unavailable
-                  ? (
-                    <HostLoadingState
-                      variant='panel'
-                      size='sm'
-                      label={t('list.loading')}
-                      fallback={
-                        <div className='cx-list-skeleton' role='status' aria-label={t('list.loading')}>
-                          <span className='cx-list-skeleton-row' />
-                          <span className='cx-list-skeleton-row' />
-                          <span className='cx-list-skeleton-row' />
-                        </div>
-                      }
-                    />
-                  )
-                  : (
-                    <p className='cx-list-empty'>
-                      {unavailable
-                        ? t('no.connection')
-                        : filter.trim()
-                        ? t('list.empty.search')
-                        : sidebarFiltersActive
-                        ? t('sidebar.filter.empty.results')
-                        : t('empty')}
-                    </p>
-                  )
+                <p className='cx-list-empty'>
+                  {unavailable
+                    ? t('no.connection')
+                    : filter.trim()
+                    ? t('list.empty.search')
+                    : sidebarFiltersActive
+                    ? t('sidebar.filter.empty.results')
+                    : t('empty')}
+                </p>
               )
               : sections.map(section => {
                 const orderedKeys = section.items.map(item => key(item.ref))
                 const isProjectRoot = section.kind === 'project-root' && Boolean(section.children?.length)
+                const isPinnedWithProjects = section.kind === 'pinned' && Boolean(section.children?.length)
+                const hasNestedChildren = isProjectRoot || isPinnedWithProjects
                 const projectRootSlice = isProjectRoot && section.children
                   ? resolveVisibleSlice({
                     sectionId: section.id,
@@ -736,6 +726,11 @@ export function ConversationList({
                     completeMetadata: hasCompleteProjectMeta,
                   })
                   : undefined
+                const visibleChildren = isProjectRoot
+                  ? (projectRootSlice?.visible ?? [])
+                  : isPinnedWithProjects
+                  ? (section.children ?? [])
+                  : []
                 const itemSlice = isProjectRoot
                   ? undefined
                   : resolveVisibleSlice({
@@ -750,8 +745,8 @@ export function ConversationList({
                     serverExhausted: exhaustedSections?.has(section.id),
                   })
                 const dropSectionCount = isProjectRoot
-                  ? (projectRootSlice?.visible.length ?? 0)
-                  : (itemSlice?.visible.length ?? 0)
+                  ? visibleChildren.length
+                  : (itemSlice?.visible.length ?? 0) + visibleChildren.length
                 const isDropSectionTarget = activeDrag?.dropTarget?.sectionId === section.id
                 const isRenaming = section.groupId !== undefined && renamingGroupId === section.groupId
                 return (
@@ -784,9 +779,9 @@ export function ConversationList({
                       onToggleMoreMenu={toggleGroupMoreMenu}
                     />
 
-                    {!section.collapsed && isProjectRoot && section.children && projectRootSlice && (
+                    {!section.collapsed && hasNestedChildren && visibleChildren.length > 0 && (
                       <div className='cx-project-tree-children'>
-                        {projectRootSlice.visible.map(child => {
+                        {visibleChildren.map(child => {
                           const childOrderedKeys = child.items.map(item => key(item.ref))
                           const childSlice = resolveVisibleSlice({
                             sectionId: child.id,
@@ -834,7 +829,7 @@ export function ConversationList({
                             </section>
                           )
                         })}
-                        {projectRootSlice.showExpandMore && (
+                        {isProjectRoot && projectRootSlice?.showExpandMore && (
                           <SidebarExpandMoreRow
                             t={t}
                             kind='project-root'
@@ -847,6 +842,7 @@ export function ConversationList({
                     )}
 
                     {!section.collapsed && !isProjectRoot && itemSlice
+                      && (!isPinnedWithProjects || section.items.length > 0)
                       && renderSectionItems(section, itemSlice.visible, orderedKeys, itemSlice.showExpandMore)}
                   </section>
                 )
@@ -956,6 +952,8 @@ export function ConversationList({
             setRenameDraft(label)
           }}
           onDeleteGroup={onDeleteGroup}
+          isProjectPinned={sectionId => isProjectPinned(org, sectionId)}
+          onToggleProjectPin={onToggleProjectPin}
           onHideGroup={handleHideGroup}
           rulesMode={displayRulesConfig.mode}
           isGroupWhitelisted={label => isGroupInWhitelist(displayRulesConfig, label)}

@@ -6,6 +6,7 @@ import {
   type GroupMode,
   normalizeCustomTitle,
   normalizeGroupName,
+  normalizePinnedProjectKey,
   normalizeTags,
   ORGANIZATION_DOC_ID,
   type OrganizationState,
@@ -55,6 +56,7 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
     'listCollapsed',
     'defaultCollapsed',
     'groups',
+    'pinnedProjects',
     'sessions',
     'archivedSessions',
     'order',
@@ -226,12 +228,26 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
     }
   }
 
+  const pinnedProjects: string[] = []
+  const seenPinnedProjects = new Set<string>()
+  if (Array.isArray(value.pinnedProjects)) {
+    for (const raw of value.pinnedProjects) {
+      if (typeof raw !== 'string') continue
+      const normalized = normalizePinnedProjectKey(raw)
+      if (!normalized || seenPinnedProjects.has(normalized)) continue
+      seenPinnedProjects.add(normalized)
+      pinnedProjects.push(normalized)
+      if (pinnedProjects.length >= MAX_GROUPS) break
+    }
+  }
+
   return {
     state: {
       groupMode,
       listCollapsed,
       ...(defaultCollapsed ? { defaultCollapsed: true } : {}),
       groups,
+      ...(pinnedProjects.length > 0 ? { pinnedProjects } : {}),
       sessions,
       archivedSessions,
       order,
@@ -326,6 +342,7 @@ function serializeSnapshot(
     listCollapsed: state.listCollapsed,
     ...(defaultCollapsed ? { defaultCollapsed: true } : {}),
     groups,
+    ...(state.pinnedProjects && state.pinnedProjects.length > 0 ? { pinnedProjects: [...state.pinnedProjects] } : {}),
     sessions,
     ...(Object.keys(archivedSessions).length > 0 ? { archivedSessions } : {}),
     order,

@@ -1,7 +1,7 @@
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'cordisx/react'
 import { Button, Icon } from 'cordisx/ui'
 import type { Copy } from './locales.js'
-import type { ConversationSection } from './organization.js'
+import { type ConversationSection, PROJECT_UNASSIGNED_SECTION_ID } from './organization.js'
 import { OverlayPortal } from './overlay-portal.js'
 import { nextMenuItemIndex } from './sidebar-more-menu.js'
 
@@ -34,6 +34,8 @@ type Props = {
   readonly onToggleSectionCollapsed: (sectionId: string) => void
   readonly onStartRenameGroup?: (groupId: string, currentLabel: string) => void
   readonly onDeleteGroup?: (groupId: string) => void
+  readonly isProjectPinned?: (sectionId: string) => boolean
+  readonly onToggleProjectPin?: (sectionId: string) => void
   readonly onHideGroup: (groupLabel: string) => void
   readonly rulesMode?: 'blacklist' | 'whitelist'
   readonly isGroupWhitelisted?: (groupLabel: string) => boolean
@@ -54,6 +56,8 @@ export function SidebarContextMenu({
   onToggleSectionCollapsed,
   onStartRenameGroup,
   onDeleteGroup,
+  isProjectPinned,
+  onToggleProjectPin,
   onHideGroup,
   rulesMode = 'blacklist',
   isGroupWhitelisted,
@@ -314,6 +318,29 @@ export function SidebarContextMenu({
                   {state.section.collapsed ? t('group.expand.one') : t('group.collapse.one')}
                 </span>
               </button>
+              {state.section.kind === 'project'
+                && state.section.id !== PROJECT_UNASSIGNED_SECTION_ID
+                && onToggleProjectPin && (() => {
+                  const pinned = Boolean(isProjectPinned?.(state.section.id))
+                  return (
+                    <button
+                      type='button'
+                      role='menuitem'
+                      className='cx-card-menu-item'
+                      data-context-action={pinned ? 'unpin-project' : 'pin-project'}
+                      onClick={() => {
+                        const sectionId = state.section.id
+                        onClose()
+                        onToggleProjectPin(sectionId)
+                      }}
+                    >
+                      <Icon name={pinned ? 'host:pinned' : 'host:pin'} className='cx-menu-icon' aria-hidden='true' />
+                      <span className='cx-card-menu-label'>
+                        {pinned ? t('group.unpin.project') : t('group.pin.project')}
+                      </span>
+                    </button>
+                  )
+                })()}
               {onCreateGroup && (
                 <button
                   type='button'
