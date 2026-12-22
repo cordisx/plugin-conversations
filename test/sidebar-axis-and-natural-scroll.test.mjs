@@ -57,9 +57,9 @@ test('sidebar group headers render 16px leading icons for all section kinds, cri
   )
 
   // Recent / ungrouped section renders crisp 16px clock icon; every section kind renders a 16px leading icon.
-  assert.match(listSrc, /section\.kind === 'ungrouped'[\s\S]*?name='host:clock'/u)
-  assert.match(listSrc, /<RuntimeGlyph runtimeId=\{section\.runtimeId\} size=\{16\} \/>/u)
-  assert.doesNotMatch(listSrc, /const renderSectionIcon[\s\S]*?return null\s*\}/u)
+  assert.match(`${listSrc}\n${groupHeaderSrc}`, /section\.kind === 'ungrouped'[\s\S]*?name='host:clock'/u)
+  assert.match(`${listSrc}\n${groupHeaderSrc}`, /<RuntimeGlyph runtimeId=\{section\.runtimeId\} size=\{16\} \/>/u)
+  assert.doesNotMatch(`${listSrc}\n${groupHeaderSrc}`, /renderSectionIcon[\s\S]*?return null\s*\}/u)
 
   // Shared vertical axis tokens align Row 1, Row 2 tab-1, Row 3 New Chat, Group headers (Axis 1), and indented children (Axis 2).
   assert.match(convCss, /--cx-sidebar-axis-start:/u)

@@ -1,6 +1,11 @@
 import type { CordisXModelDescriptor, CordisXPlatform, CordisXSessionSummary } from 'cordisx/contracts'
 import { type Dispatch, type RefObject, type SetStateAction, useEffect, useRef, useState } from 'cordisx/react'
-import { type ArchivedMutationTracker, mergeSessionLists, reconcileArchivedWithCatalog } from './archived-sessions.js'
+import {
+  type ArchivedMutationTracker,
+  filterActiveCatalogRows,
+  mergeSessionLists,
+  reconcileArchivedWithCatalog,
+} from './archived-sessions.js'
 import { modelSelectionKey } from './model-display.js'
 import { type Copy, diagnostic } from './locales.js'
 import {
@@ -24,7 +29,6 @@ import {
   areJsonValuesEqual,
   areSessionListsEquivalent,
   CATALOG_PAGE_LIMIT,
-  filterActiveCatalogRows,
   readCachedCatalogSnapshot,
   writeCachedCatalogSnapshot,
 } from './session-cache.js'

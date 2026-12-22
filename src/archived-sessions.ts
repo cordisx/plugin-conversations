@@ -1,6 +1,7 @@
 import type { CordisXPlatform, CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/contracts'
 import { readInBackground } from './background-read.js'
 import { type CordisXChannelTaskProjection, readChannelTaskProjection } from './channel-task.js'
+import { readNativeSessionMetadata } from './native-session-metadata.js'
 import { normalizeSupportedControlActions } from './session-menu-actions.js'
 import {
   areSessionStatusFieldsEqual,
@@ -838,4 +839,20 @@ export async function runTwoPhaseArchiveOrRestore(input: {
   } finally {
     releaseGuard?.()
   }
+}
+
+export function filterActiveCatalogRows(
+  catalogSessions: readonly CordisXSessionSummary[],
+  archivedNow: Readonly<Record<string, ArchivedSessionRecord>> | undefined,
+  archiveGuard: ArchivedMutationTracker,
+  catalogToken: ReturnType<ArchivedMutationTracker['captureSnapshot']>,
+): readonly CordisXSessionSummary[] {
+  const activeCatalog = catalogSessions.filter(s => !readNativeSessionMetadata(s).archived)
+  if (!archivedNow) return activeCatalog
+  return activeCatalog.filter(s => {
+    const record = archivedNow[key(s.ref)]
+    if (!record) return true
+    if (isLocalArchivedRecord(record)) return false
+    return !archiveGuard.isStaleForSession(s.ref, catalogToken)
+  })
 }
