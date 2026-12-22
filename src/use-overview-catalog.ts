@@ -1,11 +1,6 @@
 import type { CordisXModelDescriptor, CordisXPlatform, CordisXSessionSummary } from 'cordisx/contracts'
 import { type Dispatch, type RefObject, type SetStateAction, useEffect, useRef, useState } from 'cordisx/react'
-import {
-  type ArchivedMutationTracker,
-  isLocalArchivedRecord,
-  mergeSessionLists,
-  reconcileArchivedWithCatalog,
-} from './archived-sessions.js'
+import { type ArchivedMutationTracker, mergeSessionLists, reconcileArchivedWithCatalog } from './archived-sessions.js'
 import { modelSelectionKey } from './model-display.js'
 import { type Copy, diagnostic } from './locales.js'
 import {
@@ -29,9 +24,11 @@ import {
   areJsonValuesEqual,
   areSessionListsEquivalent,
   CATALOG_PAGE_LIMIT,
+  filterActiveCatalogRows,
   readCachedCatalogSnapshot,
   writeCachedCatalogSnapshot,
 } from './session-cache.js'
+import type { ServerFilteredCatalogMeta } from './use-sidebar-filters.js'
 import { key } from './session.js'
 import { type SidebarCatalogChangeSignal, useLiveSidebarStatusStream } from './live-session-stream.js'
 
@@ -75,22 +72,7 @@ type ServerFilterOverlay = {
   readonly providerIds: readonly string[]
   readonly sessions: readonly CordisXSessionSummary[]
   readonly nextCursor?: string
-}
-
-function filterActiveCatalogRows(
-  catalogSessions: readonly CordisXSessionSummary[],
-  archivedNow: OrganizationState['archivedSessions'] | undefined,
-  archiveGuard: ArchivedMutationTracker,
-  catalogToken: ReturnType<ArchivedMutationTracker['captureSnapshot']>,
-): readonly CordisXSessionSummary[] {
-  const activeCatalog = catalogSessions.filter(s => !readNativeSessionMetadata(s).archived)
-  if (!archivedNow) return activeCatalog
-  return activeCatalog.filter(s => {
-    const record = archivedNow[key(s.ref)]
-    if (!record) return true
-    if (isLocalArchivedRecord(record)) return false
-    return !archiveGuard.isStaleForSession(s.ref, catalogToken)
-  })
+  readonly meta?: ServerFilteredCatalogMeta
 }
 
 export function useOverviewCatalog({
@@ -672,6 +654,7 @@ export function useOverviewCatalog({
             providerIds: activeProviderIds,
             sessions: mergedSessions,
             nextCursor,
+            ...(currentOverlay?.sig === requestedSig && currentOverlay.meta ? { meta: currentOverlay.meta } : {}),
           }
           serverFilterOverlayRef.current = nextOverlay
           setServerFilterOverlay(nextOverlay)
@@ -796,6 +779,7 @@ export function useOverviewCatalog({
             providerIds: activeProviderIds,
             sessions: mergedSessions,
             nextCursor: currentOverlay?.sig === sig ? currentOverlay.nextCursor : undefined,
+            ...(currentOverlay?.sig === sig && currentOverlay.meta ? { meta: currentOverlay.meta } : {}),
           }
           serverFilterOverlayRef.current = nextOverlay
           setServerFilterOverlay(prev =>
@@ -929,17 +913,24 @@ export function useOverviewCatalog({
           archiveGuardRef.current,
           catalogToken,
         )
+        const meta: ServerFilteredCatalogMeta = {
+          nativeGroups: list.value.nativeGroups,
+          nativeProjects: list.value.nativeProjects,
+          ...(list.value.ungroupedCount !== undefined ? { ungroupedCount: list.value.ungroupedCount } : {}),
+        }
         const nextOverlay: ServerFilterOverlay = {
           sig,
           providerIds,
           sessions: freshCatalog,
           nextCursor: list.value.sessions.length === 0 ? undefined : list.value.nextCursor,
+          meta,
         }
         serverFilterOverlayRef.current = nextOverlay
         setServerFilterOverlay(prev =>
           prev
             && prev.sig === sig
             && prev.nextCursor === nextOverlay.nextCursor
+            && areJsonValuesEqual(prev.meta, meta)
             && areSessionListsEquivalent(prev.sessions, freshCatalog)
             ? prev
             : nextOverlay
@@ -975,6 +966,9 @@ export function useOverviewCatalog({
     cursor,
     hasServerFilterQuery,
     serverFilterHasMore,
+    serverFilterMeta: hasServerFilterQuery && serverFilterOverlay?.sig === activeServerFilterSig
+      ? serverFilterOverlay.meta
+      : undefined,
     ungroupedCount,
     nativeGroups,
     nativeProjects,

@@ -1,4 +1,5 @@
 import type { CordisXModelDescriptor, CordisXSessionSummary, CordisXTurnProjection } from 'cordisx/contracts'
+import { type ArchivedMutationTracker, isLocalArchivedRecord } from './archived-sessions.js'
 import type { LinkedContinuationEdge } from './continuation-chain.js'
 import type {
   NativeGroupDescriptor,
@@ -491,6 +492,22 @@ export function areSessionListsEquivalent(
     if (sessionFingerprint(a[i]!) !== sessionFingerprint(b[i]!)) return false
   }
   return true
+}
+
+export function filterActiveCatalogRows(
+  catalogSessions: readonly CordisXSessionSummary[],
+  archivedNow: OrganizationState['archivedSessions'] | undefined,
+  archiveGuard: ArchivedMutationTracker,
+  catalogToken: ReturnType<ArchivedMutationTracker['captureSnapshot']>,
+): readonly CordisXSessionSummary[] {
+  const activeCatalog = catalogSessions.filter(s => !readNativeSessionMetadata(s).archived)
+  if (!archivedNow) return activeCatalog
+  return activeCatalog.filter(s => {
+    const record = archivedNow[key(s.ref)]
+    if (!record) return true
+    if (isLocalArchivedRecord(record)) return false
+    return !archiveGuard.isStaleForSession(s.ref, catalogToken)
+  })
 }
 
 export function resetConversationSwrCacheForTests(): void {

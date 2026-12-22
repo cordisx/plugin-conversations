@@ -729,6 +729,7 @@ function OwnerOverviewPage({
       nativeGroups={catalog.nativeGroups}
       nativeProjects={catalog.nativeProjects}
       ungroupedCount={catalog.ungroupedCount}
+      serverFilterMeta={catalog.serverFilterMeta}
       ancestorsByHeadKey={chainIndex.ancestorsByHeadKey}
       models={models}
       runtimeTargets={runtimeTargets}
