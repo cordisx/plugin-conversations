@@ -23,8 +23,49 @@ import {
   sidebarValuesToMeshNodeFilter,
 } from './mesh-sidebar-filter-fallback.js'
 import type { MeshNodeCatalog, MeshNodeFilter } from './mesh-peer-meta.js'
-import type { ExtendedTasksListInput } from './native-session-metadata.js'
+import type {
+  ExtendedTasksListInput,
+  NativeGroupDescriptor,
+  NativeProjectDescriptor,
+} from './native-session-metadata.js'
 import type { RuntimeTarget } from './runtime-targets.js'
+
+export type ServerFilteredCatalogMeta = {
+  readonly nativeGroups: readonly NativeGroupDescriptor[]
+  readonly nativeProjects: readonly NativeProjectDescriptor[]
+  readonly ungroupedCount?: number
+}
+
+/**
+ * Resolve which first-level native group/project metadata should back the sidebar.
+ * When a server-backed filter (such as `mesh:device`) is active and the server returned
+ * filtered metadata for that exact query, keep those filtered groups instead of clearing them.
+ */
+export function resolveSidebarCatalogMeta(input: {
+  readonly sidebarFiltersActive: boolean
+  readonly serverQueryProviderIds?: readonly string[]
+  readonly allActiveFiltersServerBacked: boolean
+  readonly nativeGroups: readonly NativeGroupDescriptor[]
+  readonly nativeProjects: readonly NativeProjectDescriptor[]
+  readonly ungroupedCount?: number
+  readonly serverFilterMeta?: ServerFilteredCatalogMeta
+}): ServerFilteredCatalogMeta {
+  if (!input.sidebarFiltersActive) {
+    return {
+      nativeGroups: input.nativeGroups,
+      nativeProjects: input.nativeProjects,
+      ...(input.ungroupedCount !== undefined ? { ungroupedCount: input.ungroupedCount } : {}),
+    }
+  }
+  if (
+    input.serverFilterMeta
+    && input.allActiveFiltersServerBacked
+    && Boolean(input.serverQueryProviderIds?.length)
+  ) {
+    return input.serverFilterMeta
+  }
+  return { nativeGroups: [], nativeProjects: [] }
+}
 
 export type ResolvedSidebarFilterItem = {
   readonly contribution: ConversationSidebarFilterContribution

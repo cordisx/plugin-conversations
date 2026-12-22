@@ -1,6 +1,6 @@
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'cordisx/react'
 import { Button, Icon } from 'cordisx/ui'
-import { SectionChevron } from './brand-icons.js'
+import { ModelGlyph, RuntimeGlyph, SectionChevron } from './brand-icons.js'
 import type { Copy } from './locales.js'
 import type { MeshPeerDescriptor } from './mesh-peer-meta.js'
 import { MeshGroupRemoteCornerBadge } from './mesh-peer-ui.js'
@@ -17,6 +17,28 @@ import {
   resolveGroupNewChatLabel,
   shouldShowGroupHeaderActions,
 } from './sidebar-group-actions.js'
+
+export function renderSectionIcon(section: ConversationSection): ReactNode {
+  if (section.kind === 'pinned') return <Icon name='host:pinned' className='cx-group-icon' aria-hidden='true' />
+  if (section.kind === 'project-root') return <Icon name='host:layers' className='cx-group-icon' aria-hidden='true' />
+  if (section.kind === 'custom' || section.kind === 'native-group' || section.kind === 'project') {
+    return (
+      <Icon
+        name={section.collapsed ? 'host:folder' : 'host:folder-open'}
+        className='cx-group-icon'
+        aria-hidden='true'
+      />
+    )
+  }
+  if (section.kind === 'ungrouped') return <Icon name='host:clock' className='cx-group-icon' aria-hidden='true' />
+  if (section.kind === 'runtime') return <RuntimeGlyph runtimeId={section.runtimeId} size={16} />
+  if (section.kind === 'model') {
+    return section.modelIdentity
+      ? <ModelGlyph providerId={section.modelIdentity.providerId} modelId={section.modelIdentity.modelId} size={16} />
+      : <Icon name='host:chat' className='cx-group-icon' aria-hidden='true' />
+  }
+  return <Icon name='host:tags' className='cx-group-icon' aria-hidden='true' />
+}
 
 export type GroupMoreMenuTrigger = {
   readonly section: ConversationSection

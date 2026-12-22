@@ -1,7 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'cordisx/react'
 import type { CordisXModelDescriptor, CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/contracts'
 import { Icon } from 'cordisx/ui'
-import { ModelGlyph, RuntimeGlyph } from './brand-icons.js'
 import { filterLocallyArchivedSessions } from './archived-sessions.js'
 import { ArchivedList } from './archived-list.js'
 import { buildChannelTaskHierarchy } from './channel-task.js'
@@ -25,7 +24,12 @@ import type { ConversationsSidebarFilterRegistryService } from './conversation-s
 import { SidebarContextMenu, type SidebarContextMenuState } from './sidebar-context-menu.js'
 import { SidebarExpandMoreRow } from './sidebar-expand-more-row.js'
 import type { CreateChatIntent } from './sidebar-group-actions.js'
-import { type GroupMoreMenuTrigger, SidebarGroupHeader, useSidebarSectionPagination } from './sidebar-group-header.js'
+import {
+  type GroupMoreMenuTrigger,
+  renderSectionIcon,
+  SidebarGroupHeader,
+  useSidebarSectionPagination,
+} from './sidebar-group-header.js'
 import { resolveVisibleSlice } from './sidebar-group-pagination.js'
 import {
   applyDisplayRulesToSections,
@@ -58,7 +62,12 @@ import { resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
 import { resolveSessionControlCapabilities } from './session-menu-actions.js'
 import { key, type Ref } from './session.js'
 import { useConversationListDrag } from './use-conversation-list-drag.js'
-import { useSidebarFilters, useSidebarServerQuerySync } from './use-sidebar-filters.js'
+import {
+  resolveSidebarCatalogMeta,
+  type ServerFilteredCatalogMeta,
+  useSidebarFilters,
+  useSidebarServerQuerySync,
+} from './use-sidebar-filters.js'
 
 type OpenCardMenu = {
   readonly session: CordisXSessionSummary
@@ -77,6 +86,7 @@ type Props = {
   readonly nativeGroups?: readonly NativeGroupDescriptor[]
   readonly nativeProjects?: readonly NativeProjectDescriptor[]
   readonly ungroupedCount?: number
+  readonly serverFilterMeta?: ServerFilteredCatalogMeta
   readonly ancestorsByHeadKey?: ReadonlyMap<string, readonly CordisXSessionSummary[]>
   readonly models: readonly CordisXModelDescriptor[]
   readonly runtimeTargets: readonly RuntimeTarget[]
@@ -160,6 +170,7 @@ export function ConversationList({
   nativeGroups = [],
   nativeProjects = [],
   ungroupedCount,
+  serverFilterMeta,
   ancestorsByHeadKey,
   models,
   runtimeTargets,
@@ -280,14 +291,23 @@ export function ConversationList({
       : undefined,
   })
 
+  const catalogMeta = resolveSidebarCatalogMeta({
+    sidebarFiltersActive,
+    serverQueryProviderIds: sidebarFilters.serverQuery.providerIds,
+    allActiveFiltersServerBacked: sidebarFilters.activeItems.every(
+      item => typeof item.contribution.toServerQuery === 'function',
+    ),
+    nativeGroups,
+    nativeProjects,
+    ungroupedCount,
+    serverFilterMeta,
+  })
   const rawSections = buildConversationSections({
     sessions: activeFilteredSessions,
     org,
     models,
     runtimeTargets,
-    nativeGroups: sidebarFiltersActive ? [] : nativeGroups,
-    nativeProjects: sidebarFiltersActive ? [] : nativeProjects,
-    ungroupedCount: sidebarFiltersActive ? undefined : ungroupedCount,
+    ...catalogMeta,
     ancestorsByHeadKey,
     t,
     searchTerm: filter,
@@ -358,32 +378,6 @@ export function ConversationList({
     setRenameDraft('')
   }
 
-  const renderSectionIcon = (section: ConversationSection) => {
-    if (section.kind === 'pinned') return <Icon name='host:pinned' className='cx-group-icon' aria-hidden='true' />
-    if (section.kind === 'project-root') {
-      return <Icon name='host:layers' className='cx-group-icon' aria-hidden='true' />
-    }
-    if (section.kind === 'custom' || section.kind === 'native-group' || section.kind === 'project') {
-      return (
-        <Icon
-          name={section.collapsed ? 'host:folder' : 'host:folder-open'}
-          className='cx-group-icon'
-          aria-hidden='true'
-        />
-      )
-    }
-    if (section.kind === 'ungrouped') {
-      return <Icon name='host:clock' className='cx-group-icon' aria-hidden='true' />
-    }
-    if (section.kind === 'runtime') return <RuntimeGlyph runtimeId={section.runtimeId} size={16} />
-    if (section.kind === 'model') {
-      return section.modelIdentity
-        ? <ModelGlyph providerId={section.modelIdentity.providerId} modelId={section.modelIdentity.modelId} size={16} />
-        : <Icon name='host:chat' className='cx-group-icon' aria-hidden='true' />
-    }
-    return <Icon name='host:tags' className='cx-group-icon' aria-hidden='true' />
-  }
-
   const totalVisibleSessions = sections.reduce(
     (sum, s) => sum + s.items.length + (s.children?.reduce((childSum, c) => childSum + c.items.length, 0) ?? 0),
     0,
@@ -391,7 +385,7 @@ export function ConversationList({
   const hasMetadataBackedSections = sections.some(
     s => (s.expectedCount ?? 0) > 0 || Boolean(s.children?.some(c => (c.expectedCount ?? 0) > 0)),
   )
-  const hasCompleteProjectMeta = nativeProjects.some(
+  const hasCompleteProjectMeta = catalogMeta.nativeProjects.some(
     p => p.sessionCount !== undefined || p.totalSessionCount !== undefined,
   )
   const sectionIds = sections.flatMap(s => [s.id, ...(s.children?.map(c => c.id) ?? [])])
