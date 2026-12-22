@@ -107,13 +107,10 @@ export function ChatPane(
     ...headerSessionHandlers
   }: ChatPaneProps,
 ) {
-  const [book, setBook] = useState<Notebook>()
-  const [noteOpen, setNoteOpen] = useState(false),
-    [reselectNotice, setReselectNotice] = useState(false)
-  const [draft, setDraft] = useState<Draft>({ text: '', note: '' }),
-    [error, showError] = useState(initialNotice ?? ''),
-    [busy, setBusy] = useState(false),
-    [fastOp, setFastOp] = useState<FastOpState | undefined>(undefined)
+  const [book, setBook] = useState<Notebook>(), [noteOpen, setNoteOpen] = useState(false)
+  const [reselectNotice, setReselectNotice] = useState(false), [busy, setBusy] = useState(false)
+  const [draft, setDraft] = useState<Draft>({ text: '', note: '' }), [error, showError] = useState(initialNotice ?? '')
+  const [fastOp, setFastOp] = useState<FastOpState | undefined>(undefined)
   const [, render] = useState(0), actions = useRef(new SessionActions()), alive = useRef(false)
   const [feedback, setTransientFeedback] = useTransientFeedback(() => alive.current)
   const logRef = useRef<HTMLDivElement>(null), stickBottom = useRef(true)
@@ -528,6 +525,8 @@ export function ChatPane(
     t,
     book,
     chat,
+    displayedChat,
+    streamActive: liveTurn.streamActive,
     error,
     unsupportedQuestion,
     meshPeerOffline: isMeshPeerOffline,

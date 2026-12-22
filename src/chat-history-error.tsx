@@ -229,6 +229,8 @@ export function useChatHistoryNotices(input: {
   readonly t: Copy
   readonly book?: Notebook
   readonly chat?: CordisXSessionProjection
+  readonly displayedChat?: CordisXSessionProjection
+  readonly streamActive?: boolean
   readonly error: string
   readonly unsupportedQuestion: boolean
   readonly meshPeerOffline?: boolean
@@ -248,10 +250,29 @@ export function useChatHistoryNotices(input: {
     ? input.chat?.turns.find(item => item.id === receipt.turn)?.state
     : undefined
   const plainSendAccepted = isPlainAcceptedSendReceipt(receipt)
+  const receiptObservedInStream = Boolean(
+    plainSendAccepted
+      && receipt?.turn
+      && input.displayedChat?.turns.some(item => item.id === receipt.turn),
+  )
+  const streamShowingNewTurn = Boolean(
+    plainSendAccepted
+      && input.streamActive
+      && input.displayedChat
+      && (() => {
+        const prevIds = receipt?.previousTurns ? new Set(receipt.previousTurns) : undefined
+        return input.displayedChat.turns.some(
+          item => item.state === 'in-progress' && (!prevIds || !prevIds.has(item.id)),
+        )
+      })(),
+  )
+  const suppressStalledPlainNotice = Boolean(
+    input.streamActive && (receiptObservedInStream || streamShowingNewTurn),
+  )
   const [stalledPlainReceiptId, setStalledPlainReceiptId] = useState<string | undefined>(undefined)
 
   useEffect(() => {
-    if (!plainSendAccepted || !receipt?.id) {
+    if (!plainSendAccepted || !receipt?.id || suppressStalledPlainNotice) {
       setStalledPlainReceiptId(undefined)
       return
     }
@@ -259,7 +280,7 @@ export function useChatHistoryNotices(input: {
     const receiptId = receipt.id
     const timer = setTimeout(() => setStalledPlainReceiptId(receiptId), STALLED_ACCEPTED_RECEIPT_MS)
     return () => clearTimeout(timer)
-  }, [plainSendAccepted, receipt?.id])
+  }, [plainSendAccepted, receipt?.id, suppressStalledPlainNotice])
 
   const handleRefresh = () => {
     void input.work(async () => {

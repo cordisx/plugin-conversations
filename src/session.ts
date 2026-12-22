@@ -783,7 +783,14 @@ export async function dispatch(
       if (mode === 'steer' && evidence) {
         d.acceptedSteers = [...(d.acceptedSteers ?? []), evidence].slice(-32)
         d.receipt = null
-      } else d.receipt = { ...d.receipt, state: 'accepted', turn }
+      } else {
+        d.receipt = {
+          ...d.receipt,
+          state: 'accepted',
+          turn,
+          ...(mode === 'send' && evidence ? { inputId: evidence.id } : {}),
+        }
+      }
       if (queued) {
         d.queue = d.queue.filter(q => q.id !== id)
         if (d.queue[0]) d.queue[0].after = turn
@@ -800,13 +807,29 @@ export async function dispatch(
 }
 function normalizePlainTurnText(raw: string | undefined): string {
   if (!raw) return ''
-  const trimmed = raw.startsWith('@cordisx/message/1 ')
-    ? (() => {
-      const nl = raw.indexOf('\n')
-      return nl > 0 ? raw.slice(nl + 1) : raw
-    })()
-    : raw
-  return trimmed.replace(/\r\n/gu, '\n').trim()
+  let body = raw
+  if (raw.startsWith('@cordisx/message/2 ')) {
+    const nl = raw.indexOf('\n')
+    if (nl > 0) {
+      try {
+        const header = JSON.parse(raw.slice('@cordisx/message/2 '.length, nl)) as Record<string, unknown>
+        const rest = raw.slice(nl + 1)
+        const ctxLen = typeof header.contextLength === 'number' && Number.isInteger(header.contextLength)
+            && header.contextLength >= 0
+          ? header.contextLength
+          : 0
+        if (ctxLen === 0) body = rest
+        else if (rest.length === ctxLen) body = ''
+        else if (rest.length > ctxLen && rest.startsWith('\n\n', ctxLen)) body = rest.slice(ctxLen + 2)
+      } catch {
+        // Keep raw body on malformed envelope header (fail-closed).
+      }
+    }
+  } else if (raw.startsWith('@cordisx/message/1 ')) {
+    const nl = raw.indexOf('\n')
+    if (nl > 0) body = raw.slice(nl + 1)
+  }
+  return body.replace(/\r\n/gu, '\n').trim()
 }
 
 function findReconciledPlainSendTurn(
@@ -814,10 +837,15 @@ function findReconciledPlainSendTurn(
   receipt: Receipt,
 ): CordisXSessionProjection['turns'][number] | undefined {
   if (receipt.withFiles || receipt.action !== 'send' || receipt.state !== 'accepted' || !receipt.turn) return undefined
-  if (!receipt.draft.text.trim()) return undefined
+  if (receipt.inputId) {
+    const byInputId = chat.turns.filter(turn =>
+      turn.items.some(item => parseHistoryInputAssociation(item) === receipt.inputId)
+    )
+    if (byInputId.length === 1) return byInputId[0]
+  }
   let expectedPrompt = ''
   try {
-    expectedPrompt = normalizePlainTurnText(outgoing(receipt.draft))
+    expectedPrompt = normalizePlainTurnText(outgoingAllowingEmpty(receipt.draft))
   } catch {
     return undefined
   }

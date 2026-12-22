@@ -28,9 +28,12 @@ export type OptimisticPendingTurn = {
 }
 
 function formatDraftTextSafe(draft: Draft): string {
-  const text = draft.text
-  if (!text.trim()) return ''
-  return draft.note ? `${text}\n\n[${draft.noteLabel ?? '用户批注'}]\n${draft.note}` : text
+  const hasText = draft.text.trim().length > 0
+  const hasNote = draft.note.trim().length > 0
+  if (!hasText && !hasNote) return ''
+  const noteSection = `[${draft.noteLabel ?? '用户批注'}]\n${draft.note}`
+  if (hasText && hasNote) return `${draft.text}\n\n${noteSection}`
+  return hasText ? draft.text : noteSection
 }
 
 /** Normalize prompt text for turn matching across envelope framing and CRLF/whitespace differences. */
@@ -527,6 +530,11 @@ export function findReconciledPlainSendTurn(
   }
   const exact = chat.turns.find(t => t.id === receipt.turn)
   if (exact) return exact
+
+  if (receipt.inputId) {
+    const byInputId = chat.turns.filter(turn => turn.items.some(item => readItemInputId(item) === receipt.inputId))
+    if (byInputId.length === 1) return byInputId[0]
+  }
 
   const expectedPrompt = normalizeTurnPromptText(formatDraftTextSafe(receipt.draft))
   if (!expectedPrompt) return undefined
