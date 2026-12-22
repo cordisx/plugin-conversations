@@ -549,6 +549,12 @@ export function useOverviewCatalog({
     if (!liveRef.current || seq !== refreshSeq.current) return
     if (list.ok) {
       let pageSessions = list.value.sessions
+      const pageMeta = {
+        nativeGroups: list.value.nativeGroups,
+        nativeProjects: list.value.nativeProjects,
+        ungroupedCount: list.value.ungroupedCount,
+      }
+      applyCatalogPage(pageSessions, list.value.nextCursor, pageMeta, append, catalogToken)
       let ungroupedSectionCursor: { cursor?: string; exhausted: boolean } | undefined
       if (
         !append
@@ -566,48 +572,27 @@ export function useOverviewCatalog({
           })
           if (!liveRef.current || seq !== refreshSeq.current) return
           if (topUp.ok) {
-            if (topUp.value.sessions.length > 0) {
-              const existingKeys = new Set(pageSessions.map(item => key(item.ref)))
-              const extraUngrouped = topUp.value.sessions.filter(item => !existingKeys.has(key(item.ref)))
-              if (extraUngrouped.length > 0) {
-                pageSessions = [...pageSessions, ...extraUngrouped]
-              }
+            const existingKeys = new Set(pageSessions.map(item => key(item.ref)))
+            const extraUngrouped = topUp.value.sessions.filter(item => !existingKeys.has(key(item.ref)))
+            if (extraUngrouped.length > 0) {
+              pageSessions = [...pageSessions, ...extraUngrouped]
+              applyCatalogPage(pageSessions, list.value.nextCursor, pageMeta, false, catalogToken)
             }
             ungroupedSectionCursor = topUp.value.nextCursor
               ? { cursor: topUp.value.nextCursor, exhausted: false }
               : { exhausted: true }
           }
-        } catch {
-          /* Older Hosts rejecting ungroupedOnly gracefully keep Page 1 sessions. */
-        }
+        } catch { /* Older Hosts rejecting ungroupedOnly gracefully keep Page 1 sessions. */ }
       }
-      applyCatalogPage(
-        pageSessions,
-        list.value.nextCursor,
-        {
-          nativeGroups: list.value.nativeGroups,
-          nativeProjects: list.value.nativeProjects,
-          ungroupedCount: list.value.ungroupedCount,
-        },
-        append,
-        catalogToken,
-      )
       if (!append && ungroupedSectionCursor) {
-        const unfilteredKey = `::${CUSTOM_UNGROUPED_SECTION_ID}`
-        sectionCursorsRef.current.set(unfilteredKey, ungroupedSectionCursor)
+        sectionCursorsRef.current.set(`::${CUSTOM_UNGROUPED_SECTION_ID}`, ungroupedSectionCursor)
         if (ungroupedSectionCursor.exhausted && activeServerFilterProviderIdsRef.current.length === 0) {
-          setExhaustedSections(prev => {
-            const next = new Set(prev)
-            next.add(CUSTOM_UNGROUPED_SECTION_ID)
-            return next
-          })
+          setExhaustedSections(
+            prev => (prev.has(CUSTOM_UNGROUPED_SECTION_ID) ? prev : new Set([...prev, CUSTOM_UNGROUPED_SECTION_ID])),
+          )
         }
       }
-      return {
-        listOk: true,
-        sessions: pageSessions,
-        hasMore: Boolean(list.value.nextCursor),
-      }
+      return { listOk: true, sessions: pageSessions, hasMore: Boolean(list.value.nextCursor) }
     }
     setCatalogLoaded(true)
     throw Error(list.error.code)

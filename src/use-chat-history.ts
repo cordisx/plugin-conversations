@@ -742,6 +742,8 @@ export function useChatPaneMount(input: {
     inputRef.current.aliveRef.current = true
     void (async () => {
       const cfg = inputRef.current
+      const readPromise = cfg.read()
+      readPromise.catch(() => undefined)
       const b = await Notebook.open(cfg.documents, cfg.target)
       if (!current) return
       if (cfg.initialDraft && b.revision === 0) {
@@ -756,7 +758,7 @@ export function useChatPaneMount(input: {
       const { hydratedDraftText } = cfg.loadQuotesFromBook(b)
       if (hydratedDraftText !== undefined) cfg.setDraft({ ...b.data.draft, text: hydratedDraftText })
       cfg.loadTargetStateFromBook(b)
-      const c = await cfg.read()
+      const c = await readPromise
       if (current) {
         inputRef.current.markInitialReadOk()
         await observe(b, c)
