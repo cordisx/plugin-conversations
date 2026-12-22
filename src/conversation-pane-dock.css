@@ -522,17 +522,6 @@ svg.cx-right-dock-provider-icon {
   border-radius: var(--cx-right-dock-radius);
 }
 
-.cx-header-dock-indicator {
-  position: absolute;
-  top: -1px;
-  right: -2px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--cx-text, currentColor);
-  box-shadow: 0 0 0 1.5px var(--cx-surface, Canvas);
-}
-
 .cx-right-dock[data-slide-over="true"],
 .cx-right-dock[data-narrow="true"] {
   position: absolute;
