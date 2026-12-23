@@ -9,6 +9,7 @@ import { meshStrings } from './locales-mesh.js'
 import { modelPickerStrings } from './locales-model-picker.js'
 import { multiSelectStrings } from './locales-multiselect.js'
 import { organizationStrings } from './locales-organization.js'
+import { queueStrings } from './locales-queue.js'
 import { rightPaneStrings } from './locales-right-panes.js'
 import { settingsStrings } from './locales-settings.js'
 import { shareStrings } from './locales-share.js'
@@ -32,6 +33,7 @@ const strings = {
   ...meshStrings,
   ...modelPickerStrings,
   ...multiSelectStrings,
+  ...queueStrings,
   ...rightPaneStrings,
   ...settingsStrings,
   ...shareStrings,

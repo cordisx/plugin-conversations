@@ -73,6 +73,36 @@ export const settingsStrings = {
     'Base directory used when automatically cloning a remote-only Git repository to local (e.g. ~/Projects).',
   ],
   'settings.workspace.default.clone.dir.placeholder': ['~/Projects', '~/Projects'],
+  'settings.submit.title': ['运行中提交与快捷键', 'Running submit & shortcuts'],
+  'settings.submit.description': [
+    '配置对话运行中点击主按钮或按 ⌘/Ctrl+Enter 时的默认提交方式，以及直接追加与加入队列的独立快捷键。',
+    'Choose the default submit behavior while a turn is running, and set dedicated shortcuts for direct steer and enqueue.',
+  ],
+  'settings.submit.default': ['运行中默认提交行为', 'Default running submit behavior'],
+  'settings.submit.default.desc': [
+    '控制回复生成中按主按钮或默认提交快捷键时的行为；不支持追加的运行时会自动回退到加入队列。',
+    'Action taken by the primary button and standard Mod+Enter while running. Runtimes without mid-turn steer fall back to enqueue.',
+  ],
+  'settings.submit.default.steer': ['直接追加 (Steer)', 'Direct steer (Steer)'],
+  'settings.submit.default.queue': ['加入队列 (Enqueue)', 'Enqueue (Queue)'],
+  'settings.submit.shortcut.steer': ['直接追加快捷键', 'Direct steer shortcut'],
+  'settings.submit.shortcut.steer.desc': [
+    '对话运行中直接向当前回复追加指令的独立快捷键（点击按键框录入，Backspace 清除）。',
+    'Dedicated shortcut to steer the active turn directly while running (click to record, Backspace to clear).',
+  ],
+  'settings.submit.shortcut.queue': ['加入队列快捷键', 'Enqueue shortcut'],
+  'settings.submit.shortcut.queue.desc': [
+    '对话运行中将消息加入待发送队列的独立快捷键（点击按键框录入，Backspace 清除）。',
+    'Dedicated shortcut to enqueue a follow-up message while running (click to record, Backspace to clear).',
+  ],
+  'settings.submit.shortcut.record.hint': ['请按下快捷键…', 'Press shortcut…'],
+  'settings.submit.shortcut.unset': ['未设置', 'Not set'],
+  'settings.submit.shortcut.clear': ['清除', 'Clear'],
+  'settings.submit.shortcut.reset': ['恢复默认', 'Reset'],
+  'settings.submit.shortcut.conflict': [
+    '直接追加与加入队列快捷键不能相同，请选择不同的按键组合。',
+    'Direct steer and enqueue shortcuts cannot be identical. Choose a different key combination.',
+  ],
   'settings.layout.org.unavailable': [
     '当前环境未启用会话组织存储，分组与列表偏好暂不可修改。',
     'Organization document storage is unavailable in this environment; sidebar grouping preferences are read-only.',

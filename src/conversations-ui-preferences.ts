@@ -1,4 +1,12 @@
 import { useEffect, useState } from 'cordisx/react'
+import {
+  DEFAULT_QUEUE_SHORTCUT,
+  DEFAULT_RUNNING_SUBMIT_BEHAVIOR,
+  DEFAULT_STEER_SHORTCUT,
+  normalizeRunningSubmitBehavior,
+  normalizeShortcutBinding,
+  type RunningSubmitBehavior,
+} from './composer-submit-preferences.js'
 import { DEFAULT_CLONE_DIR, normalizeDefaultCloneDir } from './workspace-git-client.js'
 
 export const CONVERSATIONS_UI_PREFERENCES_STORAGE_KEY = 'cordisx.conversations.ui-preferences/v1'
@@ -11,6 +19,12 @@ export type ConversationsUiPreferences = {
   readonly showRightDockHideButton: boolean
   /** Default local base directory used when auto-cloning remote-only Git repositories. */
   readonly defaultCloneDir: string
+  /** Default submit action when a turn is running (primary button and standard Mod+Enter). */
+  readonly runningSubmitDefault: RunningSubmitBehavior
+  /** Dedicated keyboard shortcut for direct Steer while a turn is running (empty string disables). */
+  readonly steerShortcut: string
+  /** Dedicated keyboard shortcut for Enqueue while a turn is running (empty string disables). */
+  readonly queueShortcut: string
 }
 
 export const DEFAULT_CONVERSATIONS_UI_PREFERENCES: ConversationsUiPreferences = {
@@ -18,6 +32,9 @@ export const DEFAULT_CONVERSATIONS_UI_PREFERENCES: ConversationsUiPreferences = 
   showSessionTimeline: true,
   showRightDockHideButton: true,
   defaultCloneDir: DEFAULT_CLONE_DIR,
+  runningSubmitDefault: DEFAULT_RUNNING_SUBMIT_BEHAVIOR,
+  steerShortcut: DEFAULT_STEER_SHORTCUT,
+  queueShortcut: DEFAULT_QUEUE_SHORTCUT,
 }
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem'>
@@ -38,11 +55,17 @@ export function normalizeConversationsUiPreferences(raw: unknown): Conversations
   const showRaw = Reflect.get(raw, 'showSessionTimeline')
   const hideBtnRaw = Reflect.get(raw, 'showRightDockHideButton')
   const cloneDirRaw = Reflect.get(raw, 'defaultCloneDir')
+  const runningSubmitRaw = Reflect.get(raw, 'runningSubmitDefault')
+  const steerShortcutRaw = Reflect.get(raw, 'steerShortcut')
+  const queueShortcutRaw = Reflect.get(raw, 'queueShortcut')
   return {
     version: 1,
     showSessionTimeline: typeof showRaw === 'boolean' ? showRaw : true,
     showRightDockHideButton: typeof hideBtnRaw === 'boolean' ? hideBtnRaw : true,
     defaultCloneDir: normalizeDefaultCloneDir(cloneDirRaw),
+    runningSubmitDefault: normalizeRunningSubmitBehavior(runningSubmitRaw),
+    steerShortcut: normalizeShortcutBinding(steerShortcutRaw, DEFAULT_STEER_SHORTCUT),
+    queueShortcut: normalizeShortcutBinding(queueShortcutRaw, DEFAULT_QUEUE_SHORTCUT),
   }
 }
 
@@ -115,6 +138,33 @@ export function setDefaultCloneDir(
   const normalized = normalizeDefaultCloneDir(defaultCloneDir)
   if (prefs.defaultCloneDir === normalized) return prefs
   return { ...prefs, version: 1, defaultCloneDir: normalized }
+}
+
+export function setRunningSubmitDefault(
+  prefs: ConversationsUiPreferences,
+  runningSubmitDefault: RunningSubmitBehavior,
+): ConversationsUiPreferences {
+  const normalized = normalizeRunningSubmitBehavior(runningSubmitDefault)
+  if (prefs.runningSubmitDefault === normalized) return prefs
+  return { ...prefs, version: 1, runningSubmitDefault: normalized }
+}
+
+export function setSteerShortcut(
+  prefs: ConversationsUiPreferences,
+  steerShortcut: string,
+): ConversationsUiPreferences {
+  const normalized = normalizeShortcutBinding(steerShortcut, prefs.steerShortcut)
+  if (prefs.steerShortcut === normalized) return prefs
+  return { ...prefs, version: 1, steerShortcut: normalized }
+}
+
+export function setQueueShortcut(
+  prefs: ConversationsUiPreferences,
+  queueShortcut: string,
+): ConversationsUiPreferences {
+  const normalized = normalizeShortcutBinding(queueShortcut, prefs.queueShortcut)
+  if (prefs.queueShortcut === normalized) return prefs
+  return { ...prefs, version: 1, queueShortcut: normalized }
 }
 
 export function resetConversationsUiPreferences(

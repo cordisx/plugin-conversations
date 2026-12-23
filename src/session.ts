@@ -9,7 +9,7 @@ export const key = (r: Ref) => JSON.stringify([r.providerId, r.remoteSessionId])
 export const same = (a: Ref, b: Ref) => key(a) === key(b)
 export const active = (chat: CordisXSessionProjection) => chat.turns.findLast(t => t.state === 'in-progress')
 export type Draft = { text: string; note: string; noteLabel?: string }
-type Entry = { id: string; draft: Draft; after: string; paused?: boolean }
+export type Entry = { id: string; draft: Draft; after: string; paused?: boolean }
 export type Receipt = {
   id: string
   draft: Draft
@@ -724,7 +724,9 @@ export async function dispatch(
   const id = queued?.id ?? crypto.randomUUID()
   await book.change(d => {
     if (d.creationUnverified) throw Error('unverified.session')
-    if (d.receipt || d.modelChange || d.continuation || (queued && d.queue[0]?.id !== id)) throw Error('outstanding')
+    if (d.receipt || d.modelChange || d.continuation || (queued && !d.queue.some(q => q.id === id))) {
+      throw Error('outstanding')
+    }
     d.receipt = {
       id,
       draft,
@@ -763,7 +765,10 @@ export async function dispatch(
       await book.change(d => {
         if (d.receipt?.id === id) {
           d.receipt = null
-          if (queued && d.queue[0]?.id === id) d.queue[0].paused = true
+          if (queued) {
+            const failed = d.queue.find(q => q.id === id)
+            if (failed) failed.paused = true
+          }
         }
       })
     }
@@ -956,9 +961,18 @@ export async function observe(book: Notebook, chat: CordisXSessionProjection) {
 export function releaseReviewedReceipt(book: Notebook, receiptId: string) {
   return book.change(d => {
     if (d.receipt?.id !== receiptId) throw Error('receipt.conflict')
-    const head = d.queue[0]
-    if (head?.id === receiptId) head.paused = true
+    const entry = d.queue.find(q => q.id === receiptId)
+    if (entry) entry.paused = true
     d.receipt = null
+  })
+}
+
+export function updateQueued(book: Notebook, id: string, nextText: string) {
+  if (!nextText.trim()) return Promise.resolve()
+  if (nextText.length > 24000) return Promise.reject(Error('invalid.text'))
+  return book.change(d => {
+    if (d.receipt || d.continuation) throw Error('outstanding')
+    d.queue = d.queue.map(e => (e.id === id ? { ...e, draft: { ...e.draft, text: nextText } } : e))
   })
 }
 

@@ -1,5 +1,12 @@
 import { type ReactNode, useEffect, useState } from 'cordisx/react'
+import { ComposerShortcutRecorder } from './composer-shortcut-recorder.js'
 import type { ComposerStatusLayoutState } from './composer-status-layout.js'
+import {
+  DEFAULT_QUEUE_SHORTCUT,
+  DEFAULT_RUNNING_SUBMIT_BEHAVIOR,
+  DEFAULT_STEER_SHORTCUT,
+  type RunningSubmitBehavior,
+} from './composer-submit-preferences.js'
 import type { ConversationsLayeredPrefKey } from './layered-user-prefs.js'
 import type { Copy } from './locales.js'
 import type { GroupMode, OrganizationState } from './organization.js'
@@ -61,6 +68,9 @@ export function LegacyConversationsSettingsForm({
   showSessionTimeline,
   showRightDockHideButton = true,
   defaultCloneDir = DEFAULT_CLONE_DIR,
+  runningSubmitDefault = DEFAULT_RUNNING_SUBMIT_BEHAVIOR,
+  steerShortcut = DEFAULT_STEER_SHORTCUT,
+  queueShortcut = DEFAULT_QUEUE_SHORTCUT,
   topHeaderAction,
   onToggleDefaultTop,
   onToggleDefaultBottom,
@@ -70,6 +80,9 @@ export function LegacyConversationsSettingsForm({
   onToggleTimeline,
   onToggleRightDockHideButton,
   onChangeDefaultCloneDir,
+  onChangeRunningSubmitDefault,
+  onChangeSteerShortcut,
+  onChangeQueueShortcut,
 }: {
   readonly t: Copy
   readonly layout: ComposerStatusLayoutState
@@ -79,6 +92,9 @@ export function LegacyConversationsSettingsForm({
   readonly showSessionTimeline: boolean
   readonly showRightDockHideButton?: boolean
   readonly defaultCloneDir?: string
+  readonly runningSubmitDefault?: RunningSubmitBehavior
+  readonly steerShortcut?: string
+  readonly queueShortcut?: string
   readonly topHeaderAction?: ReactNode
   readonly onToggleDefaultTop: (next: boolean) => void
   readonly onToggleDefaultBottom: (next: boolean) => void
@@ -88,6 +104,9 @@ export function LegacyConversationsSettingsForm({
   readonly onToggleTimeline: (next: boolean) => void
   readonly onToggleRightDockHideButton?: (next: boolean) => void
   readonly onChangeDefaultCloneDir?: (next: string) => void
+  readonly onChangeRunningSubmitDefault?: (next: RunningSubmitBehavior) => void
+  readonly onChangeSteerShortcut?: (next: string) => void
+  readonly onChangeQueueShortcut?: (next: string) => void
 }) {
   const [cloneDirDraft, setCloneDirDraft] = useState(defaultCloneDir)
   useEffect(() => {
@@ -109,6 +128,9 @@ export function LegacyConversationsSettingsForm({
   const timelineLocked = locked?.showSessionTimeline === true
   const hideBtnLocked = locked?.showRightDockHideButton === true
   const cloneDirLocked = locked?.defaultCloneDir === true
+  const runningSubmitLocked = locked?.runningSubmitDefault === true
+  const steerShortcutLocked = locked?.steerShortcut === true
+  const queueShortcutLocked = locked?.queueShortcut === true
   const commitCloneDir = () => {
     if (cloneDirLocked) return
     const trimmed = cloneDirDraft.trim()
@@ -302,6 +324,95 @@ export function LegacyConversationsSettingsForm({
                   commitCloneDir()
                 }
               }}
+            />
+          </div>
+        </div>
+      </section>
+
+      <section className='cx-settings-section' aria-labelledby='cx-settings-submit-heading'>
+        <header className='cx-settings-section-heading'>
+          <div>
+            <h3 id='cx-settings-submit-heading' className='cx-settings-section-title'>
+              {t('settings.submit.title')}
+            </h3>
+            <p className='cx-settings-section-desc'>{t('settings.submit.description')}</p>
+          </div>
+        </header>
+
+        <div className='cx-settings-grid'>
+          <div className='cx-settings-row' data-disabled={runningSubmitLocked ? 'true' : undefined}>
+            <div className='cx-settings-row-info'>
+              <div className='cx-settings-row-title-line'>
+                <span className='cx-settings-row-title'>{t('settings.submit.default')}</span>
+                {lockedBadge(runningSubmitLocked)}
+              </div>
+              <span className='cx-settings-row-desc'>{t('settings.submit.default.desc')}</span>
+            </div>
+            <div
+              className='cx-settings-segmented'
+              role='group'
+              aria-label={t('settings.submit.default')}
+            >
+              {(
+                [
+                  { value: 'steer', labelKey: 'settings.submit.default.steer' },
+                  { value: 'queue', labelKey: 'settings.submit.default.queue' },
+                ] as const
+              ).map(option => (
+                <button
+                  key={option.value}
+                  type='button'
+                  className='cx-settings-seg-btn'
+                  disabled={runningSubmitLocked}
+                  aria-pressed={runningSubmitDefault === option.value}
+                  data-running-submit-default={option.value}
+                  onClick={() => onChangeRunningSubmitDefault?.(option.value)}
+                >
+                  {t(option.labelKey)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className='cx-settings-row' data-disabled={steerShortcutLocked ? 'true' : undefined}>
+            <div className='cx-settings-row-info'>
+              <div className='cx-settings-row-title-line'>
+                <span className='cx-settings-row-title'>{t('settings.submit.shortcut.steer')}</span>
+                {lockedBadge(steerShortcutLocked)}
+              </div>
+              <span className='cx-settings-row-desc'>{t('settings.submit.shortcut.steer.desc')}</span>
+            </div>
+            <ComposerShortcutRecorder
+              t={t}
+              value={steerShortcut}
+              defaultValue={DEFAULT_STEER_SHORTCUT}
+              otherShortcut={queueShortcut}
+              disabled={steerShortcutLocked}
+              label={t('settings.submit.shortcut.steer')}
+              testId='shortcut-recorder-steer'
+              showInlineConflictHint
+              onChange={next => onChangeSteerShortcut?.(next)}
+            />
+          </div>
+
+          <div className='cx-settings-row' data-disabled={queueShortcutLocked ? 'true' : undefined}>
+            <div className='cx-settings-row-info'>
+              <div className='cx-settings-row-title-line'>
+                <span className='cx-settings-row-title'>{t('settings.submit.shortcut.queue')}</span>
+                {lockedBadge(queueShortcutLocked)}
+              </div>
+              <span className='cx-settings-row-desc'>{t('settings.submit.shortcut.queue.desc')}</span>
+            </div>
+            <ComposerShortcutRecorder
+              t={t}
+              value={queueShortcut}
+              defaultValue={DEFAULT_QUEUE_SHORTCUT}
+              otherShortcut={steerShortcut}
+              disabled={queueShortcutLocked}
+              label={t('settings.submit.shortcut.queue')}
+              testId='shortcut-recorder-queue'
+              showInlineConflictHint
+              onChange={next => onChangeQueueShortcut?.(next)}
             />
           </div>
         </div>

@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import type { ButtonProps, EmptyStateProps, SelectOption, SelectProps, StatusBadgeProps } from 'cordisx/ui'
+import { ComposerShortcutRecorder } from './composer-shortcut-recorder.js'
 import {
   type ComposerStatusBarLocale,
   type ConversationsComposerStatusBarService,
@@ -26,15 +27,26 @@ import {
   writePersistedStatusLayout,
 } from './composer-status-layout.js'
 import {
+  DEFAULT_QUEUE_SHORTCUT,
+  DEFAULT_STEER_SHORTCUT,
+  hasSubmitShortcutConflict,
+  normalizeRunningSubmitBehavior,
+  normalizeShortcutBinding,
+} from './composer-submit-preferences.js'
+import {
   CONVERSATIONS_GROUP_MODE_OPTIONS,
   type ConversationsSettingsLockedMap,
   LegacyConversationsSettingsForm,
   ToggleSwitch,
 } from './conversations-settings-legacy.js'
+import { buildConversationsSettingsFields, buildConversationsSettingsValue } from './conversations-settings-schema.js'
 import {
   setDefaultCloneDir,
+  setQueueShortcut,
+  setRunningSubmitDefault,
   setShowRightDockHideButton,
   setShowSessionTimeline,
+  setSteerShortcut,
   useConversationsUiPreferences,
   writeConversationsUiPreferences,
 } from './conversations-ui-preferences.js'
@@ -42,8 +54,7 @@ import {
   type DeclarativeSchemaFormComponent,
   resolveDeclarativeSchemaForm,
   resolveSettingsHostUiComponent,
-  type SchemaFormFieldGroupV1,
-  type SchemaFormFieldV1,
+  type SchemaFormCustomControlContextV1,
   type SchemaFormSnapshotV1,
   type SettingsHostUiPrimitives,
 } from './host-schema-form.js'
@@ -66,7 +77,7 @@ import {
   setListCollapsed,
 } from './organization.js'
 import { OrganizationStore } from './organization-store.js'
-import { DEFAULT_CLONE_DIR, isValidCloneDirInput } from './workspace-git-client.js'
+import { isValidCloneDirInput } from './workspace-git-client.js'
 import './conversations-settings.css'
 
 const BUILTIN_REGISTERED_IDS = new Set(BUILTIN_COMPOSER_STATUS_ITEMS.map(item => item.id))
@@ -111,136 +122,7 @@ function zoneLabel(zone: ComposerStatusZone, t: Copy): string {
 }
 
 export type { ConversationsSettingsLockedMap }
-
-function withLockedCue(description: string, locked: boolean, t: Copy): string {
-  return locked ? `${description} · ${t('settings.layered.locked.badge')}` : description
-}
-
-export function buildConversationsSettingsFields(
-  t: Copy,
-  orgDisabled: boolean,
-  locked?: ConversationsSettingsLockedMap,
-): readonly SchemaFormFieldV1[] {
-  const dockDefaultsGroup: SchemaFormFieldGroupV1 = {
-    id: 'dock-defaults',
-    title: t('settings.dock.defaults.title'),
-    description: t('settings.dock.defaults.description'),
-    icon: 'host:settings',
-  }
-  const layoutGroup: SchemaFormFieldGroupV1 = {
-    id: 'conversation-layout',
-    title: t('settings.layout.title'),
-    description: t('settings.layout.description'),
-    icon: 'host:palette',
-  }
-  const topLocked = locked?.defaultTopCollapsed === true
-  const bottomLocked = locked?.defaultBottomCollapsed === true
-  const groupLocked = locked?.groupMode === true
-  const collapsedLocked = locked?.defaultCollapsed === true
-  const listLocked = locked?.listCollapsed === true
-  const timelineLocked = locked?.showSessionTimeline === true
-  const hideBtnLocked = locked?.showRightDockHideButton === true
-  const cloneDirLocked = locked?.defaultCloneDir === true
-
-  return [
-    {
-      key: 'defaultTopCollapsed',
-      type: 'boolean',
-      label: t('settings.dock.default.top.collapsed'),
-      description: withLockedCue(t('settings.dock.default.top.collapsed.desc'), topLocked, t),
-      defaultValue: false,
-      ...(topLocked ? { disabled: true } : {}),
-      group: dockDefaultsGroup,
-    },
-    {
-      key: 'defaultBottomCollapsed',
-      type: 'boolean',
-      label: t('settings.dock.default.bottom.collapsed'),
-      description: withLockedCue(t('settings.dock.default.bottom.collapsed.desc'), bottomLocked, t),
-      defaultValue: false,
-      ...(bottomLocked ? { disabled: true } : {}),
-      group: dockDefaultsGroup,
-    },
-    {
-      key: 'groupMode',
-      type: 'enum',
-      label: t('settings.layout.group.mode'),
-      description: withLockedCue(t('settings.layout.group.mode.desc'), groupLocked, t),
-      defaultValue: 'custom',
-      disabled: orgDisabled || groupLocked,
-      options: CONVERSATIONS_GROUP_MODE_OPTIONS.map(option => ({
-        value: option.mode,
-        label: t(option.labelKey),
-      })),
-      group: layoutGroup,
-    },
-    {
-      key: 'defaultCollapsed',
-      type: 'boolean',
-      label: t('settings.layout.groups.collapsed'),
-      description: withLockedCue(t('settings.layout.groups.collapsed.desc'), collapsedLocked, t),
-      defaultValue: false,
-      disabled: orgDisabled || collapsedLocked,
-      group: layoutGroup,
-    },
-    {
-      key: 'listCollapsed',
-      type: 'boolean',
-      label: t('settings.layout.list.collapsed'),
-      description: withLockedCue(t('settings.layout.list.collapsed.desc'), listLocked, t),
-      defaultValue: false,
-      disabled: orgDisabled || listLocked,
-      group: layoutGroup,
-    },
-    {
-      key: 'showSessionTimeline',
-      type: 'boolean',
-      label: t('settings.layout.timeline.show'),
-      description: withLockedCue(t('settings.layout.timeline.show.desc'), timelineLocked, t),
-      defaultValue: true,
-      ...(timelineLocked ? { disabled: true } : {}),
-      group: layoutGroup,
-    },
-    {
-      key: 'showRightDockHideButton',
-      type: 'boolean',
-      label: t('settings.layout.right.dock.hide.btn'),
-      description: withLockedCue(t('settings.layout.right.dock.hide.btn.desc'), hideBtnLocked, t),
-      defaultValue: true,
-      ...(hideBtnLocked ? { disabled: true } : {}),
-      group: layoutGroup,
-    },
-    {
-      key: 'defaultCloneDir',
-      type: 'string',
-      label: t('settings.workspace.default.clone.dir'),
-      description: withLockedCue(t('settings.workspace.default.clone.dir.desc'), cloneDirLocked, t),
-      placeholder: t('settings.workspace.default.clone.dir.placeholder'),
-      defaultValue: DEFAULT_CLONE_DIR,
-      ...(cloneDirLocked ? { disabled: true } : {}),
-      group: layoutGroup,
-    },
-  ]
-}
-
-export function buildConversationsSettingsValue(
-  layout: ComposerStatusLayoutState,
-  orgState: OrganizationState,
-  showSessionTimeline: boolean,
-  showRightDockHideButton = true,
-  defaultCloneDir = DEFAULT_CLONE_DIR,
-): Readonly<Record<string, unknown>> {
-  return {
-    defaultTopCollapsed: Boolean(layout.defaultTopCollapsed),
-    defaultBottomCollapsed: Boolean(layout.defaultBottomCollapsed),
-    groupMode: orgState.groupMode,
-    defaultCollapsed: orgState.defaultCollapsed === true,
-    listCollapsed: orgState.listCollapsed,
-    showSessionTimeline,
-    showRightDockHideButton,
-    defaultCloneDir,
-  }
-}
+export { buildConversationsSettingsFields, buildConversationsSettingsValue }
 
 export type { SettingsHostUiPrimitives }
 
@@ -278,6 +160,8 @@ export function ConversationsSettingsPage({
   layeredRef.current = layered
   const [resettingPlatform, setResettingPlatform] = useState(false)
   const resettingPlatformRef = useRef(false)
+  const [steerShortcutConflict, setSteerShortcutConflict] = useState(false)
+  const [queueShortcutConflict, setQueueShortcutConflict] = useState(false)
 
   const [layout, setLayout] = useState<ComposerStatusLayoutState>(() => readPersistedStatusLayout())
   const layoutRef = useRef(layout)
@@ -486,8 +370,20 @@ export function ConversationsSettingsPage({
         uiPrefs.showSessionTimeline,
         uiPrefs.showRightDockHideButton,
         uiPrefs.defaultCloneDir,
+        uiPrefs.runningSubmitDefault,
+        uiPrefs.steerShortcut,
+        uiPrefs.queueShortcut,
       ),
-    [layout, orgState, uiPrefs.showSessionTimeline, uiPrefs.showRightDockHideButton, uiPrefs.defaultCloneDir],
+    [
+      layout,
+      orgState,
+      uiPrefs.showSessionTimeline,
+      uiPrefs.showRightDockHideButton,
+      uiPrefs.defaultCloneDir,
+      uiPrefs.runningSubmitDefault,
+      uiPrefs.steerShortcut,
+      uiPrefs.queueShortcut,
+    ],
   )
 
   const handleResetPlatformDefaults = useCallback(async () => {
@@ -603,10 +499,27 @@ export function ConversationsSettingsPage({
       ? next.defaultCloneDir.trim()
       : uiPrefsRef.current.defaultCloneDir
     const nextCloneDir = isValidCloneDirInput(rawCloneDir) ? rawCloneDir : uiPrefsRef.current.defaultCloneDir
+    const nextRunningSubmitDefault = (next.runningSubmitDefault === 'steer' || next.runningSubmitDefault === 'queue')
+        && !locked?.runningSubmitDefault
+      ? normalizeRunningSubmitBehavior(next.runningSubmitDefault)
+      : uiPrefsRef.current.runningSubmitDefault
+    const candidateSteerShortcut = typeof next.steerShortcut === 'string' && !locked?.steerShortcut
+      ? normalizeShortcutBinding(next.steerShortcut, uiPrefsRef.current.steerShortcut)
+      : uiPrefsRef.current.steerShortcut
+    const candidateQueueShortcut = typeof next.queueShortcut === 'string' && !locked?.queueShortcut
+      ? normalizeShortcutBinding(next.queueShortcut, uiPrefsRef.current.queueShortcut)
+      : uiPrefsRef.current.queueShortcut
+    const shortcutConflict = hasSubmitShortcutConflict(candidateSteerShortcut, candidateQueueShortcut)
+    const nextSteerShortcut = shortcutConflict ? uiPrefsRef.current.steerShortcut : candidateSteerShortcut
+    const nextQueueShortcut = shortcutConflict ? uiPrefsRef.current.queueShortcut : candidateQueueShortcut
+
     let updatedUi = uiPrefsRef.current
     const timelineChanged = nextShowTimeline !== updatedUi.showSessionTimeline
     const hideBtnChanged = nextShowHideBtn !== updatedUi.showRightDockHideButton
     const cloneDirChanged = nextCloneDir !== updatedUi.defaultCloneDir
+    const runningSubmitChanged = nextRunningSubmitDefault !== updatedUi.runningSubmitDefault
+    const steerShortcutChanged = nextSteerShortcut !== updatedUi.steerShortcut
+    const queueShortcutChanged = nextQueueShortcut !== updatedUi.queueShortcut
     if (timelineChanged) {
       updatedUi = setShowSessionTimeline(updatedUi, nextShowTimeline)
     }
@@ -616,13 +529,29 @@ export function ConversationsSettingsPage({
     if (cloneDirChanged) {
       updatedUi = setDefaultCloneDir(updatedUi, nextCloneDir)
     }
+    if (runningSubmitChanged) {
+      updatedUi = setRunningSubmitDefault(updatedUi, nextRunningSubmitDefault)
+    }
+    if (steerShortcutChanged) {
+      updatedUi = setSteerShortcut(updatedUi, nextSteerShortcut)
+    }
+    if (queueShortcutChanged) {
+      updatedUi = setQueueShortcut(updatedUi, nextQueueShortcut)
+    }
     if (updatedUi !== uiPrefsRef.current) {
       writeConversationsUiPreferences(updatedUi)
-      if (layeredRef.current.synced && (timelineChanged || hideBtnChanged || cloneDirChanged)) {
+      if (
+        layeredRef.current.synced
+        && (timelineChanged || hideBtnChanged || cloneDirChanged || runningSubmitChanged || steerShortcutChanged
+          || queueShortcutChanged)
+      ) {
         const layeredUiPatch: Partial<ConversationsLayeredValues> = {
           ...(timelineChanged ? { showSessionTimeline: nextShowTimeline } : {}),
           ...(hideBtnChanged ? { showRightDockHideButton: nextShowHideBtn } : {}),
           ...(cloneDirChanged ? { defaultCloneDir: nextCloneDir } : {}),
+          ...(runningSubmitChanged ? { runningSubmitDefault: nextRunningSubmitDefault } : {}),
+          ...(steerShortcutChanged ? { steerShortcut: nextSteerShortcut } : {}),
+          ...(queueShortcutChanged ? { queueShortcut: nextQueueShortcut } : {}),
         }
         void saveLayeredConversationsPrefs(layeredUiPatch)
       }
@@ -674,6 +603,48 @@ export function ConversationsSettingsPage({
       )
     : undefined
 
+  const schemaFieldErrors = useMemo<Readonly<Record<string, string>> | undefined>(() => {
+    const persistedConflict = hasSubmitShortcutConflict(uiPrefs.steerShortcut, uiPrefs.queueShortcut)
+    const msg = t('settings.submit.shortcut.conflict')
+    const errors: Record<string, string> = {}
+    if (steerShortcutConflict || persistedConflict) errors.steerShortcut = msg
+    if (queueShortcutConflict || persistedConflict) errors.queueShortcut = msg
+    return Object.keys(errors).length > 0 ? errors : undefined
+  }, [queueShortcutConflict, steerShortcutConflict, t, uiPrefs.queueShortcut, uiPrefs.steerShortcut])
+
+  const schemaFieldControls = useMemo<
+    Readonly<Record<string, (context: SchemaFormCustomControlContextV1) => ReactNode>>
+  >(() => ({
+    steerShortcut: ({ value, disabled, onChange }) => (
+      <ComposerShortcutRecorder
+        t={t}
+        value={typeof value === 'string' ? value : uiPrefs.steerShortcut}
+        defaultValue={DEFAULT_STEER_SHORTCUT}
+        otherShortcut={uiPrefs.queueShortcut}
+        disabled={disabled}
+        label={t('settings.submit.shortcut.steer')}
+        testId='shortcut-recorder-steer'
+        ButtonComponent={HostButton}
+        onChange={next => onChange(next)}
+        onConflictChange={setSteerShortcutConflict}
+      />
+    ),
+    queueShortcut: ({ value, disabled, onChange }) => (
+      <ComposerShortcutRecorder
+        t={t}
+        value={typeof value === 'string' ? value : uiPrefs.queueShortcut}
+        defaultValue={DEFAULT_QUEUE_SHORTCUT}
+        otherShortcut={uiPrefs.steerShortcut}
+        disabled={disabled}
+        label={t('settings.submit.shortcut.queue')}
+        testId='shortcut-recorder-queue'
+        ButtonComponent={HostButton}
+        onChange={next => onChange(next)}
+        onConflictChange={setQueueShortcutConflict}
+      />
+    ),
+  }), [HostButton, t, uiPrefs.queueShortcut, uiPrefs.steerShortcut])
+
   return (
     <div
       className='cx-settings-page cxr-settings-column'
@@ -690,6 +661,8 @@ export function ConversationsSettingsPage({
             locale={locale}
             hideFooter
             {...(resetPlatformAction ? { renderGroupHeaderActions: { 'dock-defaults': resetPlatformAction } } : {})}
+            {...(schemaFieldErrors ? { fieldErrors: schemaFieldErrors } : {})}
+            renderFieldControls={schemaFieldControls}
             onChange={handleSchemaFormChange}
           />
         )
@@ -703,6 +676,9 @@ export function ConversationsSettingsPage({
             showSessionTimeline={uiPrefs.showSessionTimeline}
             showRightDockHideButton={uiPrefs.showRightDockHideButton}
             defaultCloneDir={uiPrefs.defaultCloneDir}
+            runningSubmitDefault={uiPrefs.runningSubmitDefault}
+            steerShortcut={uiPrefs.steerShortcut}
+            queueShortcut={uiPrefs.queueShortcut}
             topHeaderAction={resetPlatformAction}
             onToggleDefaultTop={next => {
               if (activeLocked?.defaultTopCollapsed) return
@@ -744,6 +720,31 @@ export function ConversationsSettingsPage({
               writeConversationsUiPreferences(setDefaultCloneDir(uiPrefsRef.current, trimmed))
               if (layeredRef.current.synced) {
                 void saveLayeredConversationsPrefs({ defaultCloneDir: trimmed })
+              }
+            }}
+            onChangeRunningSubmitDefault={next => {
+              if (activeLocked?.runningSubmitDefault) return
+              writeConversationsUiPreferences(setRunningSubmitDefault(uiPrefsRef.current, next))
+              if (layeredRef.current.synced) {
+                void saveLayeredConversationsPrefs({ runningSubmitDefault: next })
+              }
+            }}
+            onChangeSteerShortcut={next => {
+              if (activeLocked?.steerShortcut) return
+              const normalized = normalizeShortcutBinding(next, uiPrefsRef.current.steerShortcut)
+              if (hasSubmitShortcutConflict(normalized, uiPrefsRef.current.queueShortcut)) return
+              writeConversationsUiPreferences(setSteerShortcut(uiPrefsRef.current, normalized))
+              if (layeredRef.current.synced) {
+                void saveLayeredConversationsPrefs({ steerShortcut: normalized })
+              }
+            }}
+            onChangeQueueShortcut={next => {
+              if (activeLocked?.queueShortcut) return
+              const normalized = normalizeShortcutBinding(next, uiPrefsRef.current.queueShortcut)
+              if (hasSubmitShortcutConflict(uiPrefsRef.current.steerShortcut, normalized)) return
+              writeConversationsUiPreferences(setQueueShortcut(uiPrefsRef.current, normalized))
+              if (layeredRef.current.synced) {
+                void saveLayeredConversationsPrefs({ queueShortcut: normalized })
               }
             }}
           />
