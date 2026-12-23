@@ -7,6 +7,7 @@ import type { Copy } from './locales.js'
 import { normalizeCustomTitle, normalizeTag, type UserGroup } from './organization.js'
 import { OverlayPortal } from './overlay-portal.js'
 import { displayTitle } from './prefix.js'
+import { SplitBottomIcon, SplitLeftIcon, SplitRightIcon, SplitTopIcon } from './split-pane-icons.js'
 import {
   normalizeNativeSessionTitle,
   type SessionControlCapabilities,
@@ -44,7 +45,7 @@ type Props = {
   readonly resolveSessionLink?: (ref: Ref) => Promise<string | undefined>
   readonly onClose: (restoreFocus: boolean) => void
   readonly onOpenInRightDock?: () => void
-  readonly onOpenInSplit?: () => void
+  readonly onOpenInSplit?: (zone: 'left' | 'right' | 'top' | 'bottom') => void
   readonly onTogglePin: () => void
   readonly onSetCustomTitle?: (title: string) => void
   readonly onSetGroup: (groupId: string | null) => void
@@ -97,7 +98,7 @@ export function ConversationCardMenu({
   const nativeRenameInputRef = useRef<HTMLInputElement>(null)
   const tagInputRef = useRef<HTMLInputElement>(null)
   const newGroupInputRef = useRef<HTMLInputElement>(null)
-  const [mode, setMode] = useState<'menu' | 'alias' | 'native-rename' | 'groups' | 'tags'>(initialMode)
+  const [mode, setMode] = useState<'menu' | 'alias' | 'native-rename' | 'groups' | 'tags' | 'split'>(initialMode)
   const [aliasDraft, setAliasDraft] = useState('')
   const [nativeTitleDraft, setNativeTitleDraft] = useState('')
   const [tagDraft, setTagDraft] = useState('')
@@ -281,15 +282,14 @@ export function ConversationCardMenu({
               <button
                 type='button'
                 role='menuitem'
+                aria-haspopup='menu'
                 className='cx-card-menu-item'
-                data-card-menu-action='open-in-split'
-                onClick={() => {
-                  onOpenInSplit()
-                  onClose(false)
-                }}
+                data-card-menu-action='open-split-submenu'
+                onClick={() => setMode('split')}
               >
                 <Icon name='host:columns' className='cx-menu-icon' aria-hidden='true' />
-                <span className='cx-card-menu-label'>{t('card.open.split')}</span>
+                <span className='cx-card-menu-label'>{t('card.split.menu')}</span>
+                <span className='cx-card-menu-chevron' aria-hidden='true'>›</span>
               </button>
             )}
             {onOpenInRightDock && (
@@ -648,6 +648,45 @@ export function ConversationCardMenu({
               </Button>
             </div>
           </div>
+        )}
+
+        {mode === 'split' && onOpenInSplit && (
+          <>
+            <div className='cx-card-menu-subhead'>
+              <button
+                type='button'
+                className='cx-card-menu-back'
+                aria-label={t('back.sessions')}
+                onClick={() => setMode('menu')}
+              >
+                <Icon name='host:back' className='cx-menu-icon' aria-hidden='true' />
+              </button>
+              <span className='cx-card-menu-subtitle'>{t('card.split.menu')}</span>
+            </div>
+            {(
+              [
+                ['right', 'card.split.right', SplitRightIcon],
+                ['left', 'card.split.left', SplitLeftIcon],
+                ['top', 'card.split.top', SplitTopIcon],
+                ['bottom', 'card.split.bottom', SplitBottomIcon],
+              ] as const
+            ).map(([zone, labelKey, ZoneIcon]) => (
+              <button
+                key={zone}
+                type='button'
+                role='menuitem'
+                className='cx-card-menu-item'
+                data-card-menu-action={`split-${zone}`}
+                onClick={() => {
+                  onOpenInSplit(zone)
+                  onClose(false)
+                }}
+              >
+                <ZoneIcon className='cx-menu-icon' />
+                <span className='cx-card-menu-label'>{t(labelKey)}</span>
+              </button>
+            ))}
+          </>
         )}
 
         {mode === 'groups' && (

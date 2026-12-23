@@ -95,11 +95,18 @@ export function useConversationsWorkbench(input: {
     }
   }, [enabled, hostId])
 
-  const selectSession = useCallback((ref: Ref, options?: { readonly split?: boolean }) => {
+  const selectSession = useCallback((
+    ref: Ref,
+    options?: {
+      readonly split?: boolean
+      readonly splitZone?: 'left' | 'right' | 'top' | 'bottom'
+    },
+  ) => {
     const sessionKey = key(ref)
     const current = layoutRef.current
     if (options?.split && enabled && !workbenchNarrow) {
-      const next = splitWorkbenchPane(current, current.focusedPaneId, 'right', sessionKey, WORKBENCH_MAX_PANES)
+      const zone = options.splitZone ?? 'right'
+      const next = splitWorkbenchPane(current, current.focusedPaneId, zone, sessionKey, WORKBENCH_MAX_PANES)
       commitLayout(next)
       return next
     }
@@ -110,6 +117,14 @@ export function useConversationsWorkbench(input: {
     commitLayout(next)
     return next
   }, [commitLayout, enabled, workbenchNarrow])
+
+  const replaceSessionKey = useCallback((oldKey: string, newKey: string) => {
+    const current = layoutRef.current
+    const existing = findLeafByItemKey(current.root, oldKey)
+    if (!existing) return
+    const next = replaceWorkbenchPaneItem(current, existing.id, newKey)
+    if (next !== current) commitLayout(next)
+  }, [commitLayout])
 
   const openCreate = useCallback((options?: { readonly split?: boolean; readonly direction?: WorkbenchDirection }) => {
     const current = layoutRef.current
@@ -179,6 +194,7 @@ export function useConversationsWorkbench(input: {
     setExternalDrag,
     syncExternalFocus,
     selectSession,
+    replaceSessionKey,
     openCreate,
     dropSessionAt,
     commitExternalDrag,

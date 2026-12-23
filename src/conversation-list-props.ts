@@ -66,7 +66,10 @@ export type ConversationListProps = {
   readonly onOpenCreate: (intent?: CreateChatIntent) => void
   readonly onSelectSession: (ref: Ref) => void
   readonly onOpenInRightDock?: (session: CordisXSessionSummary) => void
-  readonly onOpenInSplit?: (session: CordisXSessionSummary) => void
+  readonly onOpenInSplit?: (
+    session: CordisXSessionSummary,
+    zone?: 'left' | 'right' | 'top' | 'bottom',
+  ) => void
   readonly onWorkbenchExternalDragMove?: (drag: WorkbenchExternalDrag | null) => void
   readonly onWorkbenchExternalDragCommit?: (input: {
     readonly session: CordisXSessionSummary

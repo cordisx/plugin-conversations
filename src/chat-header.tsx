@@ -320,7 +320,7 @@ export function ChatHeader({
           )}
           <div
             className='cx-header-identity'
-            {...(splitPaneActions ? splitPaneActions.dragHandleProps : {})}
+            {...(splitPaneActions?.isMultiPane ? splitPaneActions.dragHandleProps : {})}
           >
             {chat && (
               <SessionRuntimeStatusIcon
@@ -381,7 +381,7 @@ export function ChatHeader({
           </div>
         </div>
         {(chat
-          || (!readOnly && splitPaneActions)
+          || (!readOnly && splitPaneActions?.isMultiPane)
           || (!readOnly && effectiveToggleRightDock && !effectiveRightDockOpen)
           || (!readOnly && linkedChannelTasks.length > 0 && openTaskInRightDock)
           || (readOnly && onOpenInteractiveChat)) && (
@@ -414,7 +414,6 @@ export function ChatHeader({
                 <Icon name={isPinned ? 'host:pinned' : 'host:pin'} className='cx-btn-icon' aria-hidden='true' />
               </Button>
             )}
-            {!readOnly && splitPaneActions && <SplitPaneHeaderActions t={t} actions={splitPaneActions} />}
             {chat && !readOnly && (effectiveCanManageShares
               ? (
                 <SessionSharePopover
@@ -508,7 +507,7 @@ export function ChatHeader({
                 <Icon name='host:open' className='cx-btn-icon' aria-hidden='true' />
               </Button>
             )}
-            {!readOnly && splitPaneActions && <SplitPaneHeaderActions t={t} actions={splitPaneActions} />}
+            {!readOnly && splitPaneActions?.isMultiPane && <SplitPaneHeaderActions t={t} actions={splitPaneActions} />}
             {chat && !readOnly && (
               <SessionHeaderMenu
                 t={t}

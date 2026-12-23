@@ -53,7 +53,7 @@ export type WorkbenchPaneRenderProps = {
 
 export const WORKBENCH_CREATE_PREFIX = '__create__'
 export const WORKBENCH_MAX_PANES = 6
-export const WORKBENCH_NARROW_BREAKPOINT = 720
+export const WORKBENCH_NARROW_BREAKPOINT = 760
 const DROP_EDGE_THRESHOLD = 0.26
 
 let idSeq = 0

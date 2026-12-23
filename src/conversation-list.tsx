@@ -433,10 +433,10 @@ export function ConversationList({
                   setSwipedCardId(null)
                   onSelectSession(session.ref)
                 }}
-                onOpenInSplit={onOpenInSplit
+                onOpenInSplit={onOpenInSplit && selectedKey !== canonical
                   ? () => {
                     setSwipedCardId(null)
-                    onOpenInSplit(session)
+                    onOpenInSplit(session, 'right')
                   }
                   : undefined}
                 onTogglePin={() => onTogglePin(session.ref, nativePinned)}
@@ -833,7 +833,9 @@ export function ConversationList({
               if (restoreFocus) requestAnimationFrame(() => restore?.())
             }}
             onOpenInRightDock={onOpenInRightDock ? () => onOpenInRightDock(openCardMenu.session) : undefined}
-            onOpenInSplit={onOpenInSplit ? () => onOpenInSplit(openCardMenu.session) : undefined}
+            onOpenInSplit={onOpenInSplit && selectedKey !== canonical
+              ? zone => onOpenInSplit(openCardMenu.session, zone)
+              : undefined}
             onTogglePin={() => onTogglePin(openCardMenu.session.ref, nativePinned)}
             onSetCustomTitle={onSetSessionCustomTitle
               ? title => onSetSessionCustomTitle(openCardMenu.session.ref, title)

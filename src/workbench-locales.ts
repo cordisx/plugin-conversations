@@ -1,5 +1,10 @@
 export const workbenchStrings = {
   'card.open.split': ['在分屏中打开', 'Open in split pane'],
+  'card.split.menu': ['分栏布局', 'Split layout'],
+  'card.split.right': ['添加到右侧', 'Add to right'],
+  'card.split.left': ['添加到左侧', 'Add to left'],
+  'card.split.top': ['添加到上方', 'Add above'],
+  'card.split.bottom': ['添加到下方', 'Add below'],
   'pane.split.right': ['向右分屏', 'Split right'],
   'pane.split.down': ['向下分屏', 'Split down'],
   'pane.maximize': ['最大化此窗格', 'Maximize pane'],

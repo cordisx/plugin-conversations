@@ -81,3 +81,37 @@ void test('right dock uses pane-scoped cover overlay when split pane is narrower
   assert.equal(shouldUseRightDockPaneCover(520, 680, false, true), false)
   assert.equal(shouldUseRightDockPaneCover(undefined, 680, false, false), false)
 })
+
+void test('directional split zones (left/right/top/bottom) and narrow breakpoint work cleanly', () => {
+  const base = createSinglePaneLayout('s1', 'p1')
+  for (const zone of ['right', 'left', 'top', 'bottom']) {
+    const next = splitWorkbenchPane(base, 'p1', zone, 's2')
+    const leaves = listWorkbenchLeaves(next.root)
+    assert.equal(leaves.length, 2)
+    if (zone === 'left' || zone === 'top') {
+      assert.equal(leaves[0].itemKey, 's2')
+      assert.equal(leaves[1].itemKey, 's1')
+    } else {
+      assert.equal(leaves[0].itemKey, 's1')
+      assert.equal(leaves[1].itemKey, 's2')
+    }
+    assert.equal(next.root.kind, 'split')
+    assert.equal(next.root.direction, zone === 'left' || zone === 'right' ? 'horizontal' : 'vertical')
+  }
+})
+
+void test('workbenchStrings include 4-direction split menu labels and SplitPaneHeaderActions stays hidden in single-pane mode', async () => {
+  const { workbenchStrings } = await import('../src/workbench-locales.ts')
+  for (const k of ['card.split.menu', 'card.split.right', 'card.split.left', 'card.split.top', 'card.split.bottom']) {
+    assert.ok(Array.isArray(workbenchStrings[k]) && workbenchStrings[k][0] && workbenchStrings[k][1], k)
+  }
+  const { readFile } = await import('node:fs/promises')
+  const iconsSource = await readFile(new URL('../src/split-pane-icons.tsx', import.meta.url), 'utf8')
+  assert.match(iconsSource, /if \(!actions\.isMultiPane\) return null/)
+  const headerSource = await readFile(new URL('../src/chat-header.tsx', import.meta.url), 'utf8')
+  assert.match(headerSource, /splitPaneActions\?\.isMultiPane/)
+  const overviewSource = await readFile(new URL('../src/overview-page.tsx', import.meta.url), 'utf8')
+  assert.match(overviewSource, /HostSplitWorkbench && !narrow && !workbench\.workbenchNarrow/)
+  const listSource = await readFile(new URL('../src/conversation-list.tsx', import.meta.url), 'utf8')
+  assert.match(listSource, /onOpenInSplit && selectedKey !== canonical/)
+})

@@ -798,15 +798,17 @@ function OwnerOverviewPage({
         activateSession(ref)
       }}
       onOpenInRightDock={session => rightDockActionsRef.current.openSessionInRightDock?.(session)}
-      onOpenInSplit={HostSplitWorkbench && !narrow
-        ? session => {
+      onOpenInSplit={HostSplitWorkbench && !narrow && !workbench.workbenchNarrow
+        ? (session, zone = 'right') => {
           setOptimisticCreate(undefined)
-          workbench.selectSession(session.ref, { split: true })
+          workbench.selectSession(session.ref, { split: true, splitZone: zone })
           activateSession(session.ref)
         }
         : undefined}
-      onWorkbenchExternalDragMove={HostSplitWorkbench && !narrow ? workbench.setExternalDrag : undefined}
-      onWorkbenchExternalDragCommit={HostSplitWorkbench && !narrow
+      onWorkbenchExternalDragMove={HostSplitWorkbench && !narrow && !workbench.workbenchNarrow
+        ? workbench.setExternalDrag
+        : undefined}
+      onWorkbenchExternalDragCommit={HostSplitWorkbench && !narrow && !workbench.workbenchNarrow
         ? input => {
           const committed = workbench.commitExternalDrag(input)
           if (committed) {
