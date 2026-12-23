@@ -148,3 +148,18 @@ test('chat-turn-item renders UserMessageImages above selectable text bubble with
   const optTextIdx = optimistic.indexOf("className='cx-message-selectable'")
   assert.ok(optImgIdx > 0 && optTextIdx > optImgIdx, 'optimistic attachment summary must appear ABOVE bubble')
 })
+
+test('user-message-images and structured comment thumbnails delegate full-screen viewing to HostResourceViewer', async () => {
+  const imagesSrc = await readFile(new URL('../src/user-message-images.tsx', import.meta.url), 'utf8')
+  assert.match(imagesSrc, /<HostResourceViewer\b/u)
+  assert.match(imagesSrc, /activeIndex=\{viewerIndex \?\? 0\}/u)
+  assert.doesNotMatch(imagesSrc, /cx-user-image-lightbox/u)
+
+  const commentsSrc = await readFile(new URL('../src/codex-structured-comments-ui.tsx', import.meta.url), 'utf8')
+  assert.match(commentsSrc, /<HostResourceViewer\b/u)
+  assert.match(commentsSrc, /activeIndex=\{viewerIndex \?\? 0\}/u)
+
+  const wrapperSrc = await readFile(new URL('../src/host-resource-viewer.tsx', import.meta.url), 'utf8')
+  assert.match(wrapperSrc, /Reflect\.get\(cordisxUi, RESOURCE_VIEWER_KEY\)/u)
+  assert.match(wrapperSrc, /<OverlayPortal>/u)
+})

@@ -7,6 +7,7 @@ import {
   formatCommentPageUrlLabel,
 } from './codex-structured-comments.js'
 import { ComposerPopover } from './host-popover.js'
+import { HostResourceViewer } from './host-resource-viewer.js'
 import type { Copy } from './locales.js'
 import './codex-structured-comments.css'
 
@@ -64,7 +65,7 @@ export function CodexStructuredCommentBadges({
 }) {
   const [open, setOpen] = useState(false)
   const [pinnedOpen, setPinnedOpen] = useState(false)
-  const [expandedThumbId, setExpandedThumbId] = useState<string | undefined>(undefined)
+  const [viewerIndex, setViewerIndex] = useState<number | undefined>(undefined)
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   const clearTimer = () => {
@@ -92,42 +93,43 @@ export function CodexStructuredCommentBadges({
 
   const count = parsed.comments.length
   const pillLabel = count === 1 ? t('codex.comments.one') : `${count} ${t('codex.comments.many')}`
-  const expandedThumb = expandedThumbId
-    ? imagePreviews.find(preview => preview.id === expandedThumbId)
-    : undefined
 
   return (
     <div className='cx-codex-structured-wrap'>
       {!hideThumbnails && imagePreviews.length > 0 && (
         <div className='cx-codex-thumbs-wrap' aria-label={t('codex.comments.screenshots')}>
           <div className='cx-codex-thumbs-row'>
-            {imagePreviews.map(preview => {
-              const isExpanded = expandedThumbId === preview.id
-              return (
-                <button
-                  key={preview.id}
-                  type='button'
-                  className='cx-codex-thumb-btn'
-                  data-expanded={isExpanded ? 'true' : undefined}
-                  aria-expanded={isExpanded}
-                  aria-label={preview.alt}
-                  title={preview.alt}
-                  onClick={() => setExpandedThumbId(cur => (cur === preview.id ? undefined : preview.id))}
-                >
-                  <img className='cx-codex-thumb-img' src={preview.dataUrl} alt={preview.alt} />
-                </button>
-              )
-            })}
+            {imagePreviews.map((preview, idx) => (
+              <button
+                key={preview.id}
+                type='button'
+                className='cx-codex-thumb-btn'
+                aria-label={preview.alt}
+                title={preview.alt}
+                onClick={event => {
+                  event.stopPropagation()
+                  setViewerIndex(idx)
+                }}
+              >
+                <img className='cx-codex-thumb-img' src={preview.dataUrl} alt={preview.alt} />
+              </button>
+            ))}
           </div>
-          {expandedThumb && (
-            <div className='cx-codex-thumb-preview'>
-              <img
-                className='cx-codex-thumb-preview-img'
-                src={expandedThumb.dataUrl}
-                alt={expandedThumb.alt}
-              />
-            </div>
-          )}
+          <HostResourceViewer
+            open={viewerIndex !== undefined}
+            items={imagePreviews.map(preview => ({
+              kind: 'image' as const,
+              id: preview.id,
+              src: preview.dataUrl,
+              alt: preview.alt,
+              title: preview.alt,
+            }))}
+            activeIndex={viewerIndex ?? 0}
+            onActiveIndexChange={setViewerIndex}
+            onClose={() =>
+              setViewerIndex(undefined)}
+            labels={{ dialogLabel: t('codex.comments.screenshots') }}
+          />
         </div>
       )}
 

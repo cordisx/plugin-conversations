@@ -6,12 +6,17 @@ const projectRoot = fileURLToPath(new URL('.', import.meta.url))
 const CORDISX_UI_VIRTUAL_ID = '\0cordisx-production-shared:cordisx/ui'
 const PUBLIC_HOST_UI_COMPAT_EXPORTS = [
   'WorkspaceColumns',
+  'SplitWorkbench',
   'Popover',
   'SearchableMenu',
   'BrandIcon',
   'ReasoningSlider',
   'SessionExecutionPolicyControl',
   'SchemaForm',
+  'PanZoomCanvas',
+  'ResourceViewer',
+  'ResourceViewerProvider',
+  'useResourceViewer',
   'LoadingState',
 ] as const
 

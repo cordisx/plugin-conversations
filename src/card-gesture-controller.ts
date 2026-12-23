@@ -330,7 +330,7 @@ export function attachListDragController(input: {
   readonly win: EventTarget
   readonly scrollContainer?: EventTarget | null
   readonly pointerId: number
-  readonly onMove: (clientY: number) => void
+  readonly onMove: (clientY: number, clientX?: number) => void
   readonly onCommit: () => void
   readonly onCancel: () => void
 }): () => void {
@@ -355,7 +355,7 @@ export function attachListDragController(input: {
     const event = rawEvent as unknown as PointerLikeEvent
     if (event.pointerId !== pointerId) return
     if (event.cancelable) event.preventDefault()
-    onMove(event.clientY)
+    onMove(event.clientY, event.clientX)
   }
 
   const onTouchMove = (rawEvent: Event) => {
@@ -363,7 +363,7 @@ export function attachListDragController(input: {
     const event = rawEvent as unknown as TouchLikeEvent
     if (event.cancelable) event.preventDefault()
     const point = firstTouchPoint(event)
-    if (point) onMove(point.clientY)
+    if (point) onMove(point.clientY, point.clientX)
   }
 
   const onPointerUp = (rawEvent: Event) => {

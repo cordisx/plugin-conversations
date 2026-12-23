@@ -1,6 +1,11 @@
 import type { CordisXCommands, CordisXIconToken } from 'cordisx/contracts'
 import type { createElement } from 'cordisx/react'
 import * as cordisxUi from 'cordisx/ui'
+import type {
+  WorkbenchExternalDrag,
+  WorkbenchLayout,
+  WorkbenchPaneRenderProps,
+} from './conversations-workbench-model.js'
 import type { GroupMode } from './organization.js'
 
 type HostElement = ReturnType<typeof createElement>
@@ -54,11 +59,41 @@ export type SettingsHeaderBridge = {
   readonly dispose: () => void
 }
 
+export type HostSplitWorkbenchProps = {
+  readonly layout: WorkbenchLayout
+  readonly onLayoutChange: (next: WorkbenchLayout) => void
+  readonly renderPane: (props: WorkbenchPaneRenderProps) => HostElement
+  readonly createSplitItemKey?: (sourcePaneId: string, direction: 'horizontal' | 'vertical') => string
+  readonly minPaneWidth?: number
+  readonly minPaneHeight?: number
+  readonly narrowBreakpoint?: number
+  readonly maxPanes?: number
+  readonly externalDrag?: WorkbenchExternalDrag | null
+  readonly onNarrowModeChange?: (narrow: boolean) => void
+  readonly labels?: {
+    readonly resize?: string
+    readonly dropLeft?: string
+    readonly dropRight?: string
+    readonly dropTop?: string
+    readonly dropBottom?: string
+    readonly dropCenter?: string
+  }
+  readonly className?: string
+}
+
+export type HostSplitWorkbenchComponent = (props: HostSplitWorkbenchProps) => HostElement
+
 const WORKSPACE_COLUMNS_KEY = ['Workspace', 'Columns'].join('')
+const SPLIT_WORKBENCH_KEY = ['Split', 'Workbench'].join('')
 
 export function resolveWorkspaceColumns(): HostWorkspaceColumnsComponent | undefined {
   const candidate = Reflect.get(cordisxUi, WORKSPACE_COLUMNS_KEY)
   return typeof candidate === 'function' ? (candidate as HostWorkspaceColumnsComponent) : undefined
+}
+
+export function resolveSplitWorkbench(): HostSplitWorkbenchComponent | undefined {
+  const candidate = Reflect.get(cordisxUi, SPLIT_WORKBENCH_KEY)
+  return typeof candidate === 'function' ? (candidate as HostSplitWorkbenchComponent) : undefined
 }
 
 const SECONDARY_HEADER_COMMANDS: readonly {

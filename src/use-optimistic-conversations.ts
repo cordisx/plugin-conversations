@@ -54,6 +54,8 @@ type HookInput = {
   readonly createMode: (next: boolean) => void
   readonly setMobileList: (next: boolean) => void
   readonly activateSession: (ref: Ref, notice?: string) => void
+  readonly onPromoteSessionKey?: (tempRef: Ref, realRef: Ref) => void
+  readonly onDiscardSessionKey?: (tempRef: Ref) => void
   readonly onSelectOptimistic?: (tempRef: Ref) => void
   readonly onPromoteView?: (input: { readonly tempRef: Ref; readonly realRef: Ref; readonly notice?: string }) => void
   readonly onDiscardView?: (tempRef: Ref) => void
@@ -87,6 +89,7 @@ export function useOptimisticConversations(input: HookInput) {
     { tempRef, realRef, notice }: { readonly tempRef: Ref; readonly realRef: Ref; readonly notice?: string },
   ) => {
     const cur = callbacksInputRef.current
+    cur.onPromoteSessionKey?.(tempRef, realRef)
     const selectedNow = getEffectiveSelectedRef()
     if (selectedNow && same(selectedNow, tempRef)) {
       pendingSelectedRef.current = realRef
@@ -95,6 +98,7 @@ export function useOptimisticConversations(input: HookInput) {
   }
   const defaultDiscardView = (tempRef: Ref) => {
     const cur = callbacksInputRef.current
+    cur.onDiscardSessionKey?.(tempRef)
     const selectedNow = getEffectiveSelectedRef()
     if (selectedNow && same(selectedNow, tempRef)) {
       pendingSelectedRef.current = undefined

@@ -15,9 +15,22 @@ import type { Copy } from './locales.js'
 import type { OrganizationState } from './organization.js'
 import type { QuoteChip } from './quote-attachment.js'
 import type { RuntimeTarget } from './runtime-targets.js'
+import type { WorkbenchDragHandleProps } from './conversations-workbench-model.js'
 import type { Draft, Ref } from './session.js'
 import type { ReviewCommentBridgeRef } from './use-chat-review-bridge.js'
 import type { ChatPaneUiReviewCommentsBinding } from './use-ui-review-comments.js'
+
+export type ChatPaneSplitActions = {
+  readonly isMultiPane: boolean
+  readonly isFocused: boolean
+  readonly isMaximized: boolean
+  readonly canSplit: boolean
+  readonly onSplitRight: () => void
+  readonly onSplitDown: () => void
+  readonly onToggleMaximize: () => void
+  readonly onClosePane: () => void
+  readonly dragHandleProps: WorkbenchDragHandleProps
+}
 
 export type ChatPaneRightDockBinding = {
   readonly rightDockOpen: boolean
@@ -89,6 +102,7 @@ export type ChatPaneProps = {
   onStartNewChatWithQuotes?: (quotes: readonly QuoteChip[]) => void
   knownContinuationLinks?: readonly LinkedContinuationEdge[]
   rightDock?: ChatPaneRightDockBinding
+  splitPaneActions?: ChatPaneSplitActions
   uiReviewComments?: ChatPaneUiReviewCommentsBinding
   /** Omit outer ChatHeader and avoid hijacking the primary review-comment bridge when mounted in a Right Dock tab. */
   embeddedInRightDock?: boolean

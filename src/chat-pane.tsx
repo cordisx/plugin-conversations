@@ -106,6 +106,7 @@ export function ChatPane(
     onStartNewChatWithQuotes,
     knownContinuationLinks,
     rightDock,
+    splitPaneActions,
     uiReviewComments,
     embeddedInRightDock = false,
     ...headerSessionHandlers
@@ -649,6 +650,7 @@ export function ChatPane(
           onToggleTrace={tracePanel.toggleOpen}
           onCloseTrace={tracePanel.close}
           rightDock={rightDock}
+          splitPaneActions={splitPaneActions}
           channelTasks={{ sessions: catalogSessions, runtimeTargets, onOpenInMain: onOpenLinkedSession }}
         />
       )}
