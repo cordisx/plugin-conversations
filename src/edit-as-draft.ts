@@ -1,4 +1,5 @@
 import type { CordisXSessionProjection, CordisXTaskContentItem, CordisXTurnProjection } from 'cordisx/contracts'
+import { stripInlineCodexImageTags } from './codex-structured-comments.js'
 import { parseUserAttachmentSummary } from './history-activity.js'
 import { isSystemNoticeEnvelope, parseMessageEnvelope } from './message-envelope.js'
 import { extractMessageCopyBody, type MessageCommentTarget } from './message-interactions.js'
@@ -85,11 +86,16 @@ export function extractHistoricalDraftCandidate(input: {
     return undefined
   }
 
-  const { body, literal, originSummary } = extractMessageCopyBody(item.text)
+  const { body: rawBody, literal, originSummary } = extractMessageCopyBody(item.text)
+  const stripped = item.kind === 'user-message' && !literal
+    ? stripInlineCodexImageTags(rawBody)
+    : { text: rawBody, imageCount: 0 }
+  const body = stripped.text
   if (body.trim().length === 0) return undefined
   if (body.length > EDIT_DRAFT_MAX_CHARS) return undefined
 
-  const omittedImageCount = parseUserAttachmentSummary(item)?.images
+  const rawOmitted = Math.max(parseUserAttachmentSummary(item)?.images ?? 0, stripped.imageCount)
+  const omittedImageCount = rawOmitted > 0 ? rawOmitted : undefined
   return {
     sessionRef: normalizeSessionRef(chat.ref),
     turnId: turn.id,

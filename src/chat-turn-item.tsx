@@ -2,7 +2,7 @@ import type { CordisXSessionProjection } from 'cordisx/contracts'
 import { type KeyboardEvent as ReactKeyboardEvent, memo } from 'cordisx/react'
 import { Icon } from 'cordisx/ui'
 import type { ActivityContextMenuRequest } from './activity-run-group.js'
-import type { ResolvedTurnCodexUserItem } from './codex-structured-comments.js'
+import { type ResolvedTurnCodexUserItem, stripInlineCodexImageTags } from './codex-structured-comments.js'
 import { CodexStructuredCommentBadges } from './codex-structured-comments-ui.js'
 import { type PreparedStitchedTurn, scopedSegmentItemKey } from './continuation-timeline.js'
 import { useConversationDockRuntime } from './conversation-pane-runtime-context.js'
@@ -248,11 +248,18 @@ export const ChatTurnItem = memo(function ChatTurnItem({
             )
           }
 
-          const { body: rawBody, literal, originSummary } = extractMessageCopyBody(item.text)
+          const { body: rawUnstrippedBody, literal, originSummary } = extractMessageCopyBody(item.text)
+          const strippedUserInline = item.kind === 'user-message' && !literal
+            ? stripInlineCodexImageTags(rawUnstrippedBody)
+            : { text: rawUnstrippedBody, imageCount: 0 }
+          const rawBody = strippedUserInline.text
           const codexStructured = codexUserView?.parsed
           const codexImagePreviews = codexUserView?.imagePreviews ?? []
           const envelopeBody = envelope.version === 'plain' ? envelope.raw : envelope.body
-          const rawDisplayBody = codexStructured ? codexStructured.requestText : envelopeBody
+          const cleanedEnvelopeBody = item.kind === 'user-message' && !literal
+            ? stripInlineCodexImageTags(envelopeBody).text
+            : envelopeBody
+          const rawDisplayBody = codexStructured ? codexStructured.requestText : cleanedEnvelopeBody
           const inheritedFold = item.kind === 'user-message' && !codexStructured
             ? splitSideInheritedFirstTurn(rawDisplayBody)
             : undefined
@@ -263,11 +270,15 @@ export const ChatTurnItem = memo(function ChatTurnItem({
             ? inheritedFold!.userMessage
             : literal
             ? envelope.raw
-            : (envelopeBody || body)
+            : (cleanedEnvelopeBody || body)
           const hasTextBody = body.trim().length > 0 || hasInheritedFold
           const hasDisplayBody = displayBody.trim().length > 0
           const attachmentSummary = parseUserAttachmentSummary(item)
-          const imageCount = codexUserView?.imageCount ?? attachmentSummary?.images
+          const mergedImageCount = Math.max(
+            codexUserView?.imageCount ?? attachmentSummary?.images ?? 0,
+            strippedUserInline.imageCount,
+          )
+          const imageCount = mergedImageCount > 0 ? mergedImageCount : undefined
           const imageCountLabel = imageCount !== undefined
             ? (imageCount === 1
               ? t('message.images.one')

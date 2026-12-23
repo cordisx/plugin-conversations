@@ -173,11 +173,51 @@ export function formatCommentPageUrlLabel(rawUrl: string | undefined): string | 
   return withoutScheme.length > 52 ? `${withoutScheme.slice(0, 51)}…` : withoutScheme
 }
 
+const INLINE_CODEX_IMAGE_TAG_RE = /<image\b([^>]*)>(?:[ \t\r\n]*<\/image>)?/giu
+const CODEX_IMAGE_ATTR_RE = /\b(?:name|path|url|src)\s*=/iu
+const CODE_SEGMENT_RE = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/gu
+
+/**
+ * Strip Codex-injected `<image name=[Image #1] path="..."> </image>` (and unclosed/self-closing
+ * `<image name=[Image #1] path="...">`) tags outside Markdown code blocks and inline code spans,
+ * preserving literal examples inside code verbatim.
+ */
+export function stripInlineCodexImageTags(raw: string): {
+  readonly text: string
+  readonly imageCount: number
+} {
+  if (!raw || !/<image\b/iu.test(raw)) return { text: raw, imageCount: 0 }
+  let imageCount = 0
+  const parts = raw.split(CODE_SEGMENT_RE)
+  const rebuilt = parts.map((segment, index) => {
+    if (index % 2 === 1) return segment
+    return segment.replace(INLINE_CODEX_IMAGE_TAG_RE, (match, attrs: string) => {
+      const hasClose = /<\/image>\s*$/iu.test(match)
+      if (!CODEX_IMAGE_ATTR_RE.test(attrs)) {
+        if (!hasClose) return match
+        const inner = match.replace(/^<image\b[^>]*>/iu, '').replace(/<\/image>\s*$/iu, '')
+        if (inner.trim().length > 0) return match
+      }
+      imageCount += 1
+      return '\u0000IMG\u0000'
+    })
+  }).join('')
+  if (imageCount === 0) return { text: raw, imageCount: 0 }
+  const cleaned = rebuilt
+    .replace(/[ \t]+\u0000IMG\u0000[ \t]+/gu, ' ')
+    .replace(/[ \t]*\u0000IMG\u0000[ \t]*/gu, '')
+    .replace(/\n{3,}/gu, '\n\n')
+    .trim()
+  return { text: cleaned, imageCount }
+}
+
 function cleanUserRequestText(raw: string): string {
-  const stripped = raw
-    .replace(/\r\n/gu, '\n')
-    .replace(IMAGE_EVIDENCE_PARAGRAPH_RE, '\n')
-    .replace(IMAGE_TAG_BLOCK_RE, '\n')
+  const stripped = stripInlineCodexImageTags(
+    raw
+      .replace(/\r\n/gu, '\n')
+      .replace(IMAGE_EVIDENCE_PARAGRAPH_RE, '\n')
+      .replace(IMAGE_TAG_BLOCK_RE, '\n'),
+  ).text
 
   const lines = stripped.split('\n')
   const kept: string[] = []
