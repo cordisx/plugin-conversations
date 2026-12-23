@@ -16,9 +16,17 @@ import type { PendingFileHandoffCallbacks, PendingFileHandoffStore } from './fil
 import { selectSessionPendingFiles } from './file-handoff-store.js'
 import type { HostSplitWorkbenchComponent } from './host-workspace.js'
 import type { Copy } from './locales.js'
+import type { ComponentProps } from 'cordisx/react'
+import type { OptimisticCreateChatPane } from './optimistic-create.js'
 import type { FailedCreateAttempt, OptimisticCreateSession } from './optimistic-create-state.js'
+import { isOptimisticSessionRef } from './optimistic-create-state.js'
 import type { OrganizationState } from './organization.js'
-import { ChatPaneLoadingSkeleton, LazyChatPane, LazyOverviewCreatePane } from './overview-lazy-panes.js'
+import {
+  ChatPaneLoadingSkeleton,
+  LazyChatPane,
+  LazyOptimisticCreateChatPane,
+  LazyOverviewCreatePane,
+} from './overview-lazy-panes.js'
 import { OverviewEmptyPane } from './overview-empty-pane.js'
 import { type OverviewRightDockActionsHandle, OverviewRightDockShell } from './overview-right-dock-shell.js'
 import type { QuoteChip } from './quote-attachment.js'
@@ -125,6 +133,18 @@ export type OverviewSplitWorkbenchProps = {
   readonly onCreateFileRefsChange: (next: readonly WorkspaceFileReference[]) => void
   readonly createFiles: ReturnType<typeof useComposerFiles>
   readonly optimisticCreate?: OptimisticCreateSession
+  readonly optimisticSessions?: readonly OptimisticCreateSession[]
+  readonly getOptimisticPaneProps?: (
+    target: OptimisticCreateSession,
+    extra: {
+      readonly showExpandListButton: boolean
+      readonly listOpen: boolean
+      readonly busy: boolean
+      readonly onExpandList: () => void
+      readonly onReturnToList: () => void
+      readonly rightDock?: ComponentProps<typeof OptimisticCreateChatPane>['rightDock']
+    },
+  ) => ComponentProps<typeof OptimisticCreateChatPane>
   readonly createError: string
   readonly failedCreateAttempt?: FailedCreateAttempt
   readonly pendingDraft?: Draft
@@ -346,6 +366,30 @@ export function OverviewSplitWorkbench(props: OverviewSplitWorkbenchProps) {
                   </Suspense>
                 </>
               )
+              : paneRef && isOptimisticSessionRef(paneRef)
+              ? (() => {
+                const opt = props.optimisticSessions?.find(item => key(item.tempRef) === paneKey)
+                if (!opt || !props.getOptimisticPaneProps) return null
+                const baseProps = props.getOptimisticPaneProps(opt, {
+                  showExpandListButton: paneShowExpand,
+                  listOpen: !showingDetail,
+                  busy,
+                  onExpandList,
+                  onReturnToList,
+                  rightDock,
+                })
+                return (
+                  <Suspense fallback={<ChatPaneLoadingSkeleton />}>
+                    <LazyOptimisticCreateChatPane
+                      {...baseProps}
+                      headerActionsSlot={splitActions?.isMultiPane
+                        ? <SplitPaneHeaderActions t={t} actions={splitActions} />
+                        : null}
+                      dragHandleProps={splitActions?.isMultiPane ? splitActions.dragHandleProps : undefined}
+                    />
+                  </Suspense>
+                )
+              })()
               : paneRef
               ? (
                 <Suspense fallback={<ChatPaneLoadingSkeleton label={t('chat.loading')} />}>

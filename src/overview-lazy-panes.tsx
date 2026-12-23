@@ -18,6 +18,10 @@ export const loadOverviewCreatePane = () =>
   import('./overview-create-pane.js').then(m => ({ default: m.OverviewCreatePane }))
 export const LazyOverviewCreatePane = lazy(loadOverviewCreatePane)
 
+export const loadOptimisticCreateChatPane = () =>
+  import('./optimistic-create.js').then(m => ({ default: m.OptimisticCreateChatPane }))
+export const LazyOptimisticCreateChatPane = lazy(loadOptimisticCreateChatPane)
+
 export function ChatPaneLoadingSkeleton({
   guestReadOnly = false,
   label,

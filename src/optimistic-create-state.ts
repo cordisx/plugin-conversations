@@ -44,6 +44,8 @@ import { isCloudRuntimeTarget } from './workspace-picker-model.js'
 export const OPTIMISTIC_SESSION_PREFIX = '__optimistic__:'
 const MAX_OPTIMISTIC_TITLE_LEN = 72
 
+export type OptimisticCreateStatus = 'creating' | 'failed' | 'pending-reconcile'
+
 const selectionKeyForModel = (model: Pick<CordisXModelDescriptor, 'hostId' | 'ref'>) =>
   JSON.stringify([model.hostId, model.ref.providerId, model.ref.modelId])
 
@@ -66,6 +68,18 @@ export type OptimisticCreateSession = {
   readonly matchedTarget?: RuntimeTarget
   readonly intent?: CreateChatIntent
   readonly createdAt: string
+  readonly status?: OptimisticCreateStatus
+  readonly draft?: Draft
+  readonly quotes?: readonly QuoteChip[]
+  readonly fileReferences?: readonly WorkspaceFileReference[]
+  readonly fileReferencesPayload?: readonly import('./workspace-mentions.js').HostFileReferencePayload[]
+  readonly stagedAttachments?: readonly import('./staged-attachments.js').CordisXStagedAttachment[]
+  readonly choices?: Choices
+  readonly updatedAt?: string
+  readonly errorMessage?: string
+  readonly errorCode?: string
+  readonly createdSessionRef?: Ref
+  readonly hadVolatileFiles?: boolean
   /** Set once `tasks.create` resolved in routed mode so the sidebar drops the temp entry while route settles. */
   readonly handedOffRef?: Ref
 }
@@ -157,9 +171,10 @@ export function buildOptimisticSessionSummary(optimistic: OptimisticCreateSessio
     createdAt: optimistic.createdAt,
     updatedAt: optimistic.createdAt,
   }
+  const status: OptimisticCreateStatus = optimistic.status ?? 'creating'
   const runtimeMeta: Record<string, unknown> = {
-    runState: 'in-progress',
-    activeTurn: true,
+    runState: status === 'creating' ? 'in-progress' : status === 'failed' ? 'failed' : 'interrupted',
+    activeTurn: status === 'creating',
     ...(optimistic.matchedTarget
       ? {
         runtimeId: optimistic.matchedTarget.runtimeId,
@@ -202,9 +217,10 @@ export function buildCreatedSessionInitialProjection(input: {
   return normalized
 }
 
-/** Overlay an active in-flight optimistic chat entry onto the sidebar sessions and organization state. */
+/** Overlay active/failed/pending optimistic chat entries onto the sidebar sessions and organization state. */
 export function buildSidebarOptimisticOverlay(input: {
   readonly optimistic?: OptimisticCreateSession
+  readonly optimisticSessions?: readonly OptimisticCreateSession[]
   readonly sessions: readonly CordisXSessionSummary[]
   readonly org: OrganizationState
   readonly selected?: Ref
@@ -215,7 +231,24 @@ export function buildSidebarOptimisticOverlay(input: {
   readonly selected?: Ref
   readonly creating: boolean
 } {
-  const { optimistic, sessions, org, selected, creating } = input
+  const { optimistic, optimisticSessions, sessions, org, selected, creating } = input
+  if (optimisticSessions !== undefined) {
+    const activeEntries = optimisticSessions.filter(item => !item.handedOffRef)
+    if (activeEntries.length === 0) return { sessions, org, selected, creating }
+    const existingKeys = new Set(sessions.map(item => key(item.ref)))
+    const summaries: CordisXSessionSummary[] = []
+    let nextOrg = org
+    for (const entry of activeEntries) {
+      if (!existingKeys.has(key(entry.tempRef))) summaries.push(buildOptimisticSessionSummary(entry))
+      if (entry.intent) nextOrg = applyCreateIntentToOrg(nextOrg, entry.tempRef, entry.intent)
+    }
+    return {
+      sessions: [...summaries, ...sessions],
+      org: nextOrg,
+      selected,
+      creating,
+    }
+  }
   if (!optimistic || optimistic.handedOffRef) {
     return { sessions, org, selected, creating }
   }

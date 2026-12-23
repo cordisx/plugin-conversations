@@ -38,6 +38,10 @@
   resize: none;
 }
 
+.cx-optimistic-composer-retry {
+  resize: none;
+}
+
 @keyframes cx-optimistic-dot-pulse {
   0%, 80%, 100% {
     opacity: 0.28;

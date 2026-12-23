@@ -656,8 +656,8 @@ test(
         await cdp.capturePng(path.join(process.env.CAPTURE_DIR, '02-resolved-chat-pane-model-preserved.png'))
       }
 
-      // 3. Definite failure rollback: click New Chat, type draft, fail tasks.create with permission-denied -> rolls back cleanly!
-      const rollbackSnapshot = await cdp.evalJson(`(async () => {
+      // 3. Definite failure stays as a standalone retryable conversation instance and leaves New Chat completely unblocked!
+      const failedInstanceSnapshot = await cdp.evalJson(`(async () => {
         const waitFor = async (fn, label, timeout = 8000) => {
           const deadline = Date.now() + timeout
           while (Date.now() < deadline) {
@@ -671,7 +671,7 @@ test(
 
         document.querySelector('button[aria-label="新建对话"]').click()
         await waitFrames()
-        const textarea = await waitFor(() => document.querySelector('textarea[aria-label="消息"]'), 'Rollback create textarea')
+        const textarea = await waitFor(() => document.querySelector('textarea[aria-label="消息"]'), 'Create textarea')
         const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
         setter.call(textarea, '失败回滚测试草稿')
         textarea.dispatchEvent(new Event('input', { bubbles: true }))
@@ -680,20 +680,33 @@ test(
         window.__TEST_API__.failNextCreate('permission-denied')
         document.querySelector('button.cx-composer-send').click()
         await waitFor(
-          () => window.__TEST_API__.getCallbackErrors().length > 0 && document.querySelector('.cx-create-pane'),
-          'Rollback back to New Chat pane',
+          () => document.querySelector('[data-optimistic-create-pane="true"][data-optimistic-status="failed"]'),
+          'Failed standalone optimistic conversation pane',
         )
         await waitFrames()
+        const historyErrorCount = document.querySelectorAll('[data-optimistic-create-pane="true"] .cx-history-error').length
+        const retryText = document.querySelector('[data-optimistic-create-pane="true"]')?.innerText ?? ''
+
+        // Clicking New Chat opens a clean, unblocked New Chat composer immediately.
+        document.querySelector('button[aria-label="新建对话"]').click()
+        await waitFor(() => document.querySelector('.cx-create-pane'), 'Clean New Chat pane after failure')
+        await waitFrames()
         return {
-          restoredDraft: document.querySelector('textarea[aria-label="消息"]')?.value ?? '',
-          callbackErrors: window.__TEST_API__.getCallbackErrors(),
+          historyErrorCount,
+          hasRetryButton: retryText.includes('重试创建'),
+          hasDeleteButton: retryText.includes('删除'),
+          newChatDraft: document.querySelector('.cx-create-pane textarea[aria-label="消息"]')?.value ?? '',
+          newChatHasPendingBanner: document.body.innerText.includes('创建结果待核对'),
           sidebarInlineNoticeCount: document.querySelectorAll('.cx-chat-list .cx-notice').length,
         }
       })()`)
 
-      assert.equal(rollbackSnapshot.restoredDraft, '失败回滚测试草稿')
-      assert.equal(rollbackSnapshot.callbackErrors.length, 1)
-      assert.equal(rollbackSnapshot.sidebarInlineNoticeCount, 0)
+      assert.equal(failedInstanceSnapshot.historyErrorCount, 1)
+      assert.equal(failedInstanceSnapshot.hasRetryButton, true)
+      assert.equal(failedInstanceSnapshot.hasDeleteButton, true)
+      assert.equal(failedInstanceSnapshot.newChatDraft, '')
+      assert.equal(failedInstanceSnapshot.newChatHasPendingBanner, false)
+      assert.equal(failedInstanceSnapshot.sidebarInlineNoticeCount, 0)
       assert.deepEqual(cdp.exceptions, [])
     } catch (err) {
       if (cdp?.exceptions?.length) {
