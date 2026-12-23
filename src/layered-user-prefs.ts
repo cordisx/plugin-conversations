@@ -8,10 +8,21 @@ import {
   writePersistedStatusLayout,
 } from './composer-status-layout.js'
 import {
+  DEFAULT_QUEUE_SHORTCUT,
+  DEFAULT_RUNNING_SUBMIT_BEHAVIOR,
+  DEFAULT_STEER_SHORTCUT,
+  normalizeRunningSubmitBehavior,
+  normalizeShortcutBinding,
+  type RunningSubmitBehavior,
+} from './composer-submit-preferences.js'
+import {
   readConversationsUiPreferences,
   setDefaultCloneDir,
+  setQueueShortcut,
+  setRunningSubmitDefault,
   setShowRightDockHideButton,
   setShowSessionTimeline,
+  setSteerShortcut,
   writeConversationsUiPreferences,
 } from './conversations-ui-preferences.js'
 import type { GroupMode, OrganizationState } from './organization.js'
@@ -28,6 +39,9 @@ export const CONVERSATIONS_UI_PREF_KEYS = [
   'showSessionTimeline',
   'showRightDockHideButton',
   'defaultCloneDir',
+  'runningSubmitDefault',
+  'steerShortcut',
+  'queueShortcut',
   'statusDockLayout',
 ] as const
 
@@ -52,6 +66,9 @@ export type ConversationsLayeredValues = {
   readonly showSessionTimeline: boolean
   readonly showRightDockHideButton: boolean
   readonly defaultCloneDir: string
+  readonly runningSubmitDefault: RunningSubmitBehavior
+  readonly steerShortcut: string
+  readonly queueShortcut: string
   readonly statusDockLayout: ConversationsStatusDockLayoutPref
 }
 
@@ -101,6 +118,9 @@ export const DEFAULT_CONVERSATIONS_LAYERED_VALUES: ConversationsLayeredValues = 
   showSessionTimeline: true,
   showRightDockHideButton: true,
   defaultCloneDir: DEFAULT_CLONE_DIR,
+  runningSubmitDefault: DEFAULT_RUNNING_SUBMIT_BEHAVIOR,
+  steerShortcut: DEFAULT_STEER_SHORTCUT,
+  queueShortcut: DEFAULT_QUEUE_SHORTCUT,
   statusDockLayout: DEFAULT_STATUS_DOCK_LAYOUT_PREF,
 })
 
@@ -113,6 +133,9 @@ const DEFAULT_PROVENANCE: Readonly<Record<ConversationsLayeredPrefKey, LayeredCo
   showSessionTimeline: 'default',
   showRightDockHideButton: 'default',
   defaultCloneDir: 'default',
+  runningSubmitDefault: 'default',
+  steerShortcut: 'default',
+  queueShortcut: 'default',
   statusDockLayout: 'default',
 })
 
@@ -125,6 +148,9 @@ const DEFAULT_LOCKED: Readonly<Record<ConversationsLayeredPrefKey, boolean>> = O
   showSessionTimeline: false,
   showRightDockHideButton: false,
   defaultCloneDir: false,
+  runningSubmitDefault: false,
+  steerShortcut: false,
+  queueShortcut: false,
   statusDockLayout: false,
 })
 
@@ -239,6 +265,9 @@ export function parseConversationsLayeredValues(raw: unknown): ConversationsLaye
       ? record.showRightDockHideButton
       : true,
     defaultCloneDir: normalizeDefaultCloneDir(record.defaultCloneDir),
+    runningSubmitDefault: normalizeRunningSubmitBehavior(record.runningSubmitDefault),
+    steerShortcut: normalizeShortcutBinding(record.steerShortcut, DEFAULT_STEER_SHORTCUT),
+    queueShortcut: normalizeShortcutBinding(record.queueShortcut, DEFAULT_QUEUE_SHORTCUT),
     statusDockLayout: Object.freeze(extractStatusDockLayoutPref(dockNormalized)),
   })
 }
@@ -254,6 +283,9 @@ function parseLayeredResponse(payload: LayeredApiResponse): ConversationsLayered
     showSessionTimeline: normalizeLayerName(payload.provenance?.showSessionTimeline),
     showRightDockHideButton: normalizeLayerName(payload.provenance?.showRightDockHideButton),
     defaultCloneDir: normalizeLayerName(payload.provenance?.defaultCloneDir),
+    runningSubmitDefault: normalizeLayerName(payload.provenance?.runningSubmitDefault),
+    steerShortcut: normalizeLayerName(payload.provenance?.steerShortcut),
+    queueShortcut: normalizeLayerName(payload.provenance?.queueShortcut),
     statusDockLayout: normalizeLayerName(payload.provenance?.statusDockLayout),
   }
   const locked: Record<ConversationsLayeredPrefKey, boolean> = {
@@ -265,6 +297,9 @@ function parseLayeredResponse(payload: LayeredApiResponse): ConversationsLayered
     showSessionTimeline: payload.locked?.showSessionTimeline === true,
     showRightDockHideButton: payload.locked?.showRightDockHideButton === true,
     defaultCloneDir: payload.locked?.defaultCloneDir === true,
+    runningSubmitDefault: payload.locked?.runningSubmitDefault === true,
+    steerShortcut: payload.locked?.steerShortcut === true,
+    queueShortcut: payload.locked?.queueShortcut === true,
     statusDockLayout: payload.locked?.statusDockLayout === true,
   }
   const lockedKeys = Array.isArray(payload.lockedKeys)
@@ -314,6 +349,15 @@ function syncEffectiveToLocalStores(effective: ConversationsLayeredValues): void
   }
   if (nextUi.defaultCloneDir !== effective.defaultCloneDir) {
     nextUi = setDefaultCloneDir(nextUi, effective.defaultCloneDir)
+  }
+  if (nextUi.runningSubmitDefault !== effective.runningSubmitDefault) {
+    nextUi = setRunningSubmitDefault(nextUi, effective.runningSubmitDefault)
+  }
+  if (nextUi.steerShortcut !== effective.steerShortcut) {
+    nextUi = setSteerShortcut(nextUi, effective.steerShortcut)
+  }
+  if (nextUi.queueShortcut !== effective.queueShortcut) {
+    nextUi = setQueueShortcut(nextUi, effective.queueShortcut)
   }
   if (nextUi !== currentUi) {
     writeConversationsUiPreferences(nextUi)

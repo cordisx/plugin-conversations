@@ -539,7 +539,6 @@
 }
 .cx-inline-disclosure,
 .cx-status-stack,
-.cx-queue-list,
 .cx-question-item {
   display: flex;
   flex-direction: column;
@@ -646,47 +645,6 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 0.55rem;
-}
-.cx-queue-tray {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-  padding: 0.6rem 0.75rem;
-  border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
-  border-radius: 0.6rem;
-  background: color-mix(in srgb, currentColor 2.5%, transparent);
-}
-.cx-queue-header {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-}
-.cx-chat-queued {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.45rem 0.75rem;
-  padding-top: 0.4rem;
-  border-top: 1px solid color-mix(in srgb, currentColor 8%, transparent);
-  font-size: 0.82rem;
-}
-.cx-queued-body {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.cx-queued-tag {
-  font-size: 0.74rem;
-  font-weight: 600;
-  opacity: 0.72;
-}
-.cx-queued-text {
-  opacity: 0.9;
 }
 .cx-queued-actions {
   display: flex;

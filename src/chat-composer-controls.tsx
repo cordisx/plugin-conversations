@@ -3,6 +3,7 @@ import { type KeyboardEvent, type RefObject, useEffect, useRef, useState } from 
 import { Button } from 'cordisx/ui'
 import type { CordisXPlatform, CordisXSessionProjection } from 'cordisx/contracts'
 import { SendArrow } from './brand-icons.js'
+import type { RunningSubmitBehavior } from './composer-submit-preferences.js'
 import { reconcileConversationContinuation } from './continuation.js'
 import type { Copy } from './locales.js'
 import type { SelectableChatMessage } from './message-batch-export.js'
@@ -301,6 +302,12 @@ export function ChatComposerNotePanel({
 
 export type ComposerPrimaryActionMode = 'pending' | 'stop' | 'steer' | 'queue' | 'continue' | 'send'
 
+export type ComposerShortcutLabels = {
+  readonly send?: string
+  readonly steer?: string
+  readonly queue?: string
+}
+
 export type ResolvedComposerAction = {
   readonly mode: ComposerPrimaryActionMode
   readonly disabled: boolean
@@ -309,7 +316,7 @@ export type ResolvedComposerAction = {
 
 /**
  * Resolve the smart context-aware rightmost circular composer button state based on
- * `(running, hasDraftContent, canSteer, canControlTurn, canSubmitTurn, busy)`.
+ * `(running, hasDraftContent, canSteer, canControlTurn, canSubmitTurn, busy, runningSubmitDefault)`.
  */
 export function resolveComposerPrimaryAction(input: {
   readonly running: boolean
@@ -321,6 +328,7 @@ export function resolveComposerPrimaryAction(input: {
   readonly submitDisabled: boolean
   readonly steerDisabled: boolean
   readonly canContinue?: boolean
+  readonly runningSubmitDefault?: RunningSubmitBehavior
 }): ResolvedComposerAction {
   if (input.busy) {
     return { mode: 'pending', disabled: true, showSecondaryStop: false }
@@ -331,11 +339,20 @@ export function resolveComposerPrimaryAction(input: {
         ? { mode: 'stop', disabled: false, showSecondaryStop: false }
         : { mode: 'send', disabled: true, showSecondaryStop: false }
     }
-    if (input.canControlTurn && input.canSteer && !input.steerDisabled) {
-      return { mode: 'steer', disabled: false, showSecondaryStop: true }
-    }
-    if (input.canSubmitTurn) {
-      return { mode: 'queue', disabled: input.submitDisabled, showSecondaryStop: input.canControlTurn }
+    if (input.runningSubmitDefault === 'queue') {
+      if (input.canSubmitTurn) {
+        return { mode: 'queue', disabled: input.submitDisabled, showSecondaryStop: input.canControlTurn }
+      }
+      if (input.canControlTurn && input.canSteer && !input.steerDisabled) {
+        return { mode: 'steer', disabled: false, showSecondaryStop: true }
+      }
+    } else {
+      if (input.canControlTurn && input.canSteer && !input.steerDisabled) {
+        return { mode: 'steer', disabled: false, showSecondaryStop: true }
+      }
+      if (input.canSubmitTurn) {
+        return { mode: 'queue', disabled: input.submitDisabled, showSecondaryStop: input.canControlTurn }
+      }
     }
     return input.canControlTurn
       ? { mode: 'stop', disabled: false, showSecondaryStop: false }
@@ -404,6 +421,8 @@ export function ChatComposerPrimaryAction({
   submitDisabled,
   steerDisabled,
   canContinue,
+  runningSubmitDefault,
+  shortcutLabels,
   onSend,
   onSteer,
   onQueue,
@@ -420,6 +439,8 @@ export function ChatComposerPrimaryAction({
   readonly submitDisabled: boolean
   readonly steerDisabled: boolean
   readonly canContinue?: boolean
+  readonly runningSubmitDefault?: RunningSubmitBehavior
+  readonly shortcutLabels?: ComposerShortcutLabels
   readonly onSend: () => void
   readonly onSteer: () => void
   readonly onQueue: () => void
@@ -436,6 +457,7 @@ export function ChatComposerPrimaryAction({
     submitDisabled,
     steerDisabled,
     canContinue,
+    runningSubmitDefault,
   })
   if (!canSubmitTurn && !canControlTurn) return null
 
@@ -448,9 +470,16 @@ export function ChatComposerPrimaryAction({
     : action.mode === 'continue'
     ? t('continue.interrupted')
     : t('send')
+  const shortcutLabel = action.mode === 'steer'
+    ? (shortcutLabels?.steer ?? t('shortcut.submit'))
+    : action.mode === 'queue'
+    ? (shortcutLabels?.queue ?? t('shortcut.submit'))
+    : action.mode === 'send' || action.mode === 'continue'
+    ? (shortcutLabels?.send ?? t('shortcut.submit'))
+    : ''
   const title = action.mode === 'send' || action.mode === 'steer' || action.mode === 'queue'
       || action.mode === 'continue'
-    ? `${label} (${t('shortcut.submit')})`
+    ? (shortcutLabel ? `${label} (${shortcutLabel})` : label)
     : label
 
   const handlePrimaryClick = () => {

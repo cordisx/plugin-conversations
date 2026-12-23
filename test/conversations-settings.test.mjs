@@ -346,6 +346,9 @@ test('ConversationsSettingsPage delegates all 6 standard fields to Host declarat
           'showSessionTimeline',
           'showRightDockHideButton',
           'defaultCloneDir',
+          'runningSubmitDefault',
+          'steerShortcut',
+          'queueShortcut',
         ],
       )
       assert.deepEqual(
@@ -359,6 +362,9 @@ test('ConversationsSettingsPage delegates all 6 standard fields to Host declarat
           'conversation-layout',
           'conversation-layout',
           'conversation-layout',
+          'composer-submit',
+          'composer-submit',
+          'composer-submit',
         ],
       )
       // Per-field prefix icons must be omitted so SchemaForm rows remain uncluttered.
@@ -414,6 +420,9 @@ test('ConversationsSettingsPage delegates all 6 standard fields to Host declarat
           showSessionTimeline: false,
           showRightDockHideButton: true,
           defaultCloneDir: '~/Projects',
+          runningSubmitDefault: 'steer',
+          steerShortcut: 'Mod+Alt+Enter',
+          queueShortcut: 'Mod+Shift+Enter',
         },
       )
     }

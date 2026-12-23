@@ -1,0 +1,308 @@
+/* Sleek queued-messages surface tucked directly above the composer card. */
+
+.cx-queue-tray {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 82%, transparent);
+  border-radius: 13px;
+  background: color-mix(
+    in srgb,
+    var(--cx-surface, Canvas) 56%,
+    var(--cx-surface-raised, Canvas)
+  );
+  color: var(--cx-text, inherit);
+  overflow: hidden;
+}
+
+.cx-queue-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 4px;
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 55%, transparent);
+  color: var(--cx-muted, inherit);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  user-select: none;
+}
+
+.cx-queue-header-icon {
+  display: block;
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+  opacity: 0.72;
+}
+
+.cx-queue-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.cx-queue-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 6px 5px 10px;
+  transition: background-color 120ms ease;
+}
+
+.cx-queue-row + .cx-queue-row {
+  border-top: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 50%, transparent);
+}
+
+.cx-queue-row:hover {
+  background: color-mix(
+    in srgb,
+    var(--cx-hover, currentColor) 52%,
+    transparent
+  );
+}
+
+.cx-queue-row[data-editing="true"] {
+  align-items: flex-start;
+  padding: 6px 6px 6px 10px;
+  background: var(
+    --cx-surface-raised,
+    color-mix(in srgb, currentColor 3%, transparent)
+  );
+}
+
+.cx-queue-leading {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 18px;
+  flex: 0 0 14px;
+  color: var(--cx-muted, inherit);
+}
+
+.cx-queue-row[data-editing="true"] .cx-queue-leading {
+  margin-top: 4px;
+}
+
+.cx-queue-dot {
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(
+    in srgb,
+    var(--cx-muted, currentColor) 62%,
+    transparent
+  );
+}
+
+.cx-queue-dot[data-paused="true"] {
+  background: var(--cx-warning, currentColor);
+  box-shadow: 0 0 0 2px
+    color-mix(in srgb, var(--cx-warning, currentColor) 22%, transparent);
+}
+
+.cx-queue-content {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.cx-queue-preview-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cx-queue-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.42;
+  color: var(--cx-text, inherit);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cx-queue-paused-cue {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-warning, currentColor) 36%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--cx-warning, currentColor) 10%,
+    transparent
+  );
+  color: var(--cx-warning, inherit);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.cx-queue-meta-cue {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  align-self: flex-start;
+  max-width: 100%;
+  color: var(--cx-muted, inherit);
+  font-size: 11px;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-queue-meta-icon {
+  display: block;
+  width: 11px;
+  height: 11px;
+  flex: 0 0 11px;
+  opacity: 0.78;
+}
+
+.cx-queue-edit-input {
+  width: 100%;
+  min-height: 36px;
+  max-height: 120px;
+  margin: 0;
+  padding: 5px 8px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 95%, transparent);
+  border-radius: 8px;
+  background: var(--cx-surface, Canvas);
+  color: var(--cx-text, inherit);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.42;
+  resize: vertical;
+  box-sizing: border-box;
+  transition: border-color 120ms ease;
+}
+
+.cx-queue-edit-input:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: -1px;
+}
+
+.cx-queue-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.cx-queue-row:hover .cx-queue-actions,
+.cx-queue-row:focus-within .cx-queue-actions,
+.cx-queue-row[data-editing="true"] .cx-queue-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.cx-queue-action-btn {
+  appearance: none;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cx-muted, inherit);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+.cx-queue-action-btn:hover:not(:disabled) {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+  color: var(--cx-text, inherit);
+}
+
+.cx-queue-action-btn:active:not(:disabled) {
+  background: var(
+    --cx-pressed,
+    var(--cx-hover, color-mix(in srgb, currentColor 12%, transparent))
+  );
+  color: var(--cx-text, inherit);
+}
+
+.cx-queue-action-btn:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: -2px;
+}
+
+.cx-queue-action-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.cx-queue-action-btn-primary:hover:not(:disabled) {
+  color: var(--cx-primary, var(--cx-text, inherit));
+}
+
+.cx-queue-action-btn-danger:hover:not(:disabled) {
+  background: color-mix(
+    in srgb,
+    var(--cx-danger, currentColor) 12%,
+    transparent
+  );
+  color: var(--cx-danger, inherit);
+}
+
+.cx-queue-action-icon {
+  display: block;
+  width: 15px;
+  height: 15px;
+  font-size: 15px;
+  flex-shrink: 0;
+}
+
+.cx-conversations[data-narrow="true"] .cx-queue-actions {
+  opacity: 0.86;
+  pointer-events: auto;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .cx-queue-actions {
+    opacity: 0.88;
+    pointer-events: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-queue-row,
+  .cx-queue-edit-input,
+  .cx-queue-actions,
+  .cx-queue-action-btn {
+    transition: none;
+  }
+}

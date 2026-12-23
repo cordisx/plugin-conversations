@@ -32,9 +32,15 @@ export interface SchemaFormFieldGroupV1 {
   readonly icon?: SchemaFormFieldIcon
 }
 
+export interface SchemaFormCustomControlContextV1 {
+  readonly value: unknown
+  readonly disabled: boolean
+  readonly onChange: (next: unknown) => void
+}
+
 export interface SchemaFormFieldV1 {
   readonly key: string
-  readonly type: 'boolean' | 'string' | 'number' | 'integer' | 'enum' | 'select' | 'radio'
+  readonly type: 'boolean' | 'string' | 'number' | 'integer' | 'enum' | 'select' | 'radio' | 'custom'
   readonly label: string
   readonly description?: string
   readonly placeholder?: string
@@ -71,6 +77,10 @@ export interface DeclarativeSchemaFormOptionsV1 {
   readonly statusMessage?: string
   readonly dirty?: boolean
   readonly renderGroupHeaderActions?: Readonly<Record<string, ReactNode>>
+  readonly fieldErrors?: Readonly<Record<string, string>>
+  readonly renderFieldControls?: Readonly<
+    Record<string, (context: SchemaFormCustomControlContextV1) => ReactNode>
+  >
 }
 
 export type DeclarativeSchemaFormComponent = ((props: DeclarativeSchemaFormOptionsV1) => ReactElement) & {

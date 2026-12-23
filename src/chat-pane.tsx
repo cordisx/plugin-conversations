@@ -24,7 +24,13 @@ import { ComposerUiReviewBar } from './composer-ui-review-bar.js'
 import { attachUnavailableNoteKey, ComposerFileTray } from './composer-file-tray.js'
 import { ChatHeader } from './chat-header.js'
 import { historyNoticesSignature, useChatHistoryNotices } from './chat-history-error.js'
+import { createChatQueueHandlers } from './chat-queue-tray.js'
 import { ChatStatusTray } from './chat-status-tray.js'
+import {
+  formatComposerPrimaryShortcutLabels,
+  resolveRunningSubmitShortcutAction,
+} from './composer-submit-preferences.js'
+import { useConversationsUiPreferences } from './conversations-ui-preferences.js'
 import { pushToast } from './toast-notifications.js'
 import { useExecutionPolicyRecovery } from './use-execution-policy-recovery.js'
 import { readNativeFastMode } from './reasoning-effort.js'
@@ -35,7 +41,7 @@ import { ChatStage } from './chat-stage.js'
 import { buildDelegatedSessionLookup } from './delegated-session-target.js'
 import { resolveContinuationService } from './continuation.js'
 import { ComposerAnnotationsBar } from './message-action-bar.js'
-import { extractUserMessageHistory, type MessageCommentTarget } from './message-interactions.js'
+import type { MessageCommentTarget } from './message-interactions.js'
 import { MessageMultiSelectBar } from './message-multiselect-bar.js'
 import { ChatComposerQuoteSurface, useInlineQuotePreview } from './composer-quote-chips.js'
 import {
@@ -50,10 +56,8 @@ import { dispatchComposedChatSend } from './use-chat-send.js'
 import { ComposerStagedAttachments } from './staged-attachment-chips.js'
 import { useComposerFiles } from './use-composer-files.js'
 import { sessionDraftFileScope } from './draft-files-client.js'
-import { useComposerRecall } from './use-composer-recall.js'
 import { useContinuationAncestors } from './use-continuation-ancestors.js'
-import { useEditAsDraft } from './use-edit-as-draft.js'
-import { useFileReceiptReconciliation } from './use-file-receipt-reconciliation.js'
+import { useChatPaneDraftLifecycle } from './use-chat-pane-draft-lifecycle.js'
 import * as fileHandoffStore from './file-handoff-store.js'
 import { useMessageAnnotations } from './use-message-annotations.js'
 import { useMessageMultiSelect } from './use-message-multiselect.js'
@@ -68,7 +72,7 @@ import { writeTextToClipboard } from './session-menu-actions.js'
 import { useLiveProjectionStatusSync } from './session-status-icon.js'
 import { hasPendingUiReviewScreenshots } from './ui-review-comments.js'
 import type { CordisXSessionProjection } from 'cordisx/contracts'
-import { active, type Draft, key, type Notebook, sameDraft } from './session.js'
+import { active, type Draft, key, type Notebook } from './session.js'
 export function ChatPane(
   {
     t,
@@ -117,7 +121,8 @@ export function ChatPane(
   const composerBoxRef = useRef<HTMLDivElement>(null), draftRef = useRef(draft)
   draftRef.current = draft
   const editorRef = useRef<MarkdownEditorHandle>(null), textareaRef = useRef<HTMLTextAreaElement>(null)
-  const status = platform.status(), caps = status.supportedCapabilities
+  const status = platform.status(), caps = status.supportedCapabilities, isLive = () => alive.current
+  const uiPrefs = useConversationsUiPreferences()
   const observeAcceptedRef = useRef<(accepted: CordisXSessionProjection) => void>(undefined)
   const history = useChatHistory({
     t,
@@ -141,13 +146,7 @@ export function ChatPane(
     canControl: caps.includes('tasks.control'),
   })
   observeAcceptedRef.current = targetState.observeRead
-  const messageAnnotations = useMessageAnnotations({
-    t,
-    book,
-    draftNote: draft.note,
-    live: () => alive.current,
-    onError: showError,
-  })
+  const messageAnnotations = useMessageAnnotations({ t, book, draftNote: draft.note, live: isLive, onError: showError })
   const focusComposer = () => {
     requestAnimationFrame(() => {
       if (hasHostPopover()) editorRef.current?.focus()
@@ -227,7 +226,7 @@ export function ChatPane(
     models,
     targetState,
     read,
-    live: () => alive.current,
+    live: isLive,
   })
   const liveTurn = useLiveSessionTurnWithStream({
     t,
@@ -283,26 +282,7 @@ export function ChatPane(
     onFeedback: setTransientFeedback,
     onError: pushUtilityError,
   })
-  const userHistory = useMemo(() => extractUserMessageHistory(chat), [chat])
-  const recall = useComposerRecall({
-    userHistory,
-    draftText: draft.text,
-    disabled: busy,
-    onReplaceDraftText: nextText => {
-      composerQuotes.syncWithDraftText(nextText)
-      saveDraftState({ ...draftRef.current, text: nextText })
-    },
-  })
-  const edit = (d: Draft) => {
-    recall.resetRecall()
-    composerQuotes.syncWithDraftText(d.text)
-    saveDraftState(d)
-  }
   const activeSelection = targetState.activeSelection
-  const mentionCtx = { t, platform, chat, catalogSessions, target, runtimeTargets, selection: activeSelection }
-  const mentionComposer = { draft, edit, busy, focusComposer, editorRef, textareaRef }
-  const workspaceMentions = useSessionWorkspaceMentions(mentionCtx, mentionComposer)
-  const composerSkills = useSessionComposerSkills(workspaceMentions, mentionComposer, mentionCtx)
   const handleCommentMessage = (nextTarget: MessageCommentTarget) => messageAnnotations.openForTarget(nextTarget)
   const questions = chat ? questionCatalog(chat) : undefined
   const resumeNeeded = !!(chat && 'connectionState' in chat && chat.connectionState === 'resume-required')
@@ -339,57 +319,36 @@ export function ChatPane(
     disabled: busy || !!book?.data.receipt,
     initialFiles: initialMemoryFiles,
   })
-  const editAsDraft = useEditAsDraft({
+  const { recall, editAsDraft, matchedFileBatch, fileReceiptReconciliation } = useChatPaneDraftLifecycle({
     t,
+    chat,
     book,
     target,
     draft,
-    commentTarget: messageAnnotations.pendingTarget,
-    hasAnnotations: messageAnnotations.annotations.length > 0 || composerQuotes.quotes.length > 0,
-    stagedFileCount: composerFiles.files.length + composerFiles.stagedAttachments.length,
+    draftRef,
     busy,
-    live: () => alive.current,
-    onApplyDraft: nextDraft => {
-      composerQuotes.syncWithDraftText(nextDraft.text)
-      setDraft(nextDraft)
-    },
-    onRestoreCommentTarget: nextTarget => {
-      if (nextTarget) messageAnnotations.openForTarget(nextTarget)
-      else messageAnnotations.setPendingTarget(undefined)
-    },
-    onClearStagedFiles: () =>
-      fileHandoffStore.clearStagedFilesWithHandoff(
-        target,
-        composerFiles.files,
-        composerFiles.clearFiles,
-        fileHandoffCallbacks,
-      ),
-    onResetRecall: recall.resetRecall,
-    onFocusComposer: focusComposer,
-    onError: showError,
-  })
-  const matchedFileBatch = fileHandoffStore.findMatchingAcceptedFileBatch(
+    live: isLive,
     pendingFileBatches,
-    book?.data.receipt,
-    target,
-  )
-  const fileReceiptReconciliation = useFileReceiptReconciliation({
-    book,
-    target,
-    initialHandoffId: matchedFileBatch?.id,
-    initialHandoff: matchedFileBatch?.acceptedHandoff,
-    live: () => alive.current,
-    removeSentFiles: composerFiles.removeFiles,
-    clearSentAnnotations: messageAnnotations.clearSentAnnotations,
-    clearSentQuotes: composerQuotes.clearSentQuotes,
+    fileHandoffCallbacks,
+    composerFiles,
+    composerQuotes,
+    messageAnnotations,
     clearSentReviewComments: uiReviewComments?.clearSent,
-    resolveCompletedFileDigests: fileHandoffCallbacks?.onResolveCompletedFileDigests,
-    onReconcilePersistedDeletes: fileHandoffCallbacks?.onReconcilePersistedDeletes,
-    onCompletedBatch: c => fileHandoffCallbacks?.onCompleteFileBatch(c.session, c.fileIds, c.handoffId),
-    onSyncDraft: (snap, persisted, expectedVersion) =>
-      setDraft(cur => book?.currentDraftEditVersion() === expectedVersion && sameDraft(cur, snap) ? persisted : cur),
+    saveDraftState,
+    onFocusComposer: focusComposer,
+    setDraft,
+    onError: showError,
     onSynced: sync,
   })
+  const edit = (d: Draft) => {
+    recall.resetRecall()
+    composerQuotes.syncWithDraftText(d.text)
+    saveDraftState(d)
+  }
+  const mentionCtx = { t, platform, chat, catalogSessions, target, runtimeTargets, selection: activeSelection }
+  const mentionComposer = { draft, edit, busy, focusComposer, editorRef, textareaRef }
+  const workspaceMentions = useSessionWorkspaceMentions(mentionCtx, mentionComposer)
+  const composerSkills = useSessionComposerSkills(workspaceMentions, mentionComposer, mentionCtx)
   const send = (mode: 'send' | 'steer' | 'queue', expectedTurnId?: string, overrideText?: string) =>
     work(async () => {
       if (!book) return
@@ -466,6 +425,21 @@ export function ChatPane(
   const runtimeFeatures =
     models.find(m => m.ref.providerId === chat?.ref.providerId && m.ref.modelId === chat.model.modelId)?.features ?? []
   const canSteer = !runtimeFeatures.includes('interrupt-only/v1')
+  const canSteerTurn = canSteer && caps.includes('turns.control')
+  const shortcutLabels = useMemo(
+    () => formatComposerPrimaryShortcutLabels(uiPrefs, { canSteer: canSteerTurn }),
+    [uiPrefs.runningSubmitDefault, uiPrefs.steerShortcut, uiPrefs.queueShortcut, canSteerTurn],
+  )
+  const queueHandlers = createChatQueueHandlers({
+    platform,
+    book,
+    baselineTurnCount: chat?.turns.length ?? 0,
+    work,
+    read,
+    live: isLive,
+    prepareQueuedSend,
+    markSubmittedTurn: liveTurn.markSubmittedTurn,
+  })
   const continuation = book?.data.continuation
   const policyRecovery = useExecutionPolicyRecovery({
     t,
@@ -513,7 +487,6 @@ export function ChatPane(
   const unsupportedQuestion = !!(
     questions?.unsupported || (!!questions?.requests.length && !caps.includes('turns.control'))
   )
-  const isLive = () => alive.current
   const historyNotices = useChatHistoryNotices({
     t,
     book,
@@ -539,6 +512,24 @@ export function ChatPane(
     },
   })
   const showNote = noteOpen || !!draft.note
+  const handleSubmitKey = (e: KeyboardEvent<HTMLTextAreaElement>, allowContinue: boolean) => {
+    if (run) {
+      const action = resolveRunningSubmitShortcutAction(e, uiPrefs, {
+        canSteer: canSteerTurn,
+        canSteerNow: canSteerTurn && !steerDisabled,
+        canQueueNow: caps.includes('turns.submit') && !submitDisabled,
+      })
+      if (!action) return
+      e.preventDefault()
+      void (action === 'steer' ? send('steer', run.id) : send('queue'))
+      return
+    }
+    triggerSubmitShortcut(
+      e,
+      caps.includes('turns.submit') && (!submitDisabled || (allowContinue && canContinue)),
+      () => allowContinue && canContinue ? void send('send', undefined, continuePrompt) : void send('send'),
+    )
+  }
   const handleComposerKeyDown = (
     e: KeyboardEvent<HTMLTextAreaElement>,
     readSel?: () => { readonly start: number; readonly end: number },
@@ -547,11 +538,7 @@ export function ChatPane(
       composerSkills.handleCombinedKeyDown(e, readSel) || composerQuotes.handleBackspaceKeyDown(e, readSel)
       || recall.handleRecallKeyDown(e, readSel)
     ) return
-    triggerSubmitShortcut(
-      e,
-      caps.includes('turns.submit') && (!submitDisabled || canContinue),
-      () => canContinue ? void send('send', undefined, continuePrompt) : void send(run ? 'queue' : 'send'),
-    )
+    handleSubmitKey(e, true)
   }
   const scrollSig = streamScrollSignature(displayedChat), historyNoticesSig = historyNoticesSignature(historyNotices)
   useLayoutEffect(() => {
@@ -574,16 +561,19 @@ export function ChatPane(
     () => selectableMessages.filter(msg => multiSelect.selectedIds.has(msg.id)),
     [selectableMessages, multiSelect.selectedIds],
   )
-  const exportMeta = useMemo(() =>
-    buildChatExportMeta({
-      sessionTitle: sessionDisplayTitle,
-      runtimeLabel: resolvedRuntime?.runtimeLabel,
-      modelLabel: displayedChat?.model.modelId,
-    }), [sessionDisplayTitle, resolvedRuntime?.runtimeLabel, displayedChat?.model.modelId])
+  const exportMeta = useMemo(
+    () =>
+      buildChatExportMeta({
+        sessionTitle: sessionDisplayTitle,
+        runtimeLabel: resolvedRuntime?.runtimeLabel,
+        modelLabel: displayedChat?.model.modelId,
+      }),
+    [sessionDisplayTitle, resolvedRuntime?.runtimeLabel, displayedChat?.model.modelId],
+  )
   const { handleCopyMessage, handleQuoteSelectedMessages, handleNewChatFromSelectedMessages } =
     createChatMessageActionHandlers({
       t,
-      live: () => alive.current,
+      live: isLive,
       writeClipboard: writeTextToClipboard,
       formatError: diagnostic,
       quoteSelectedMessages: composerQuotes.quoteSelectedMessages,
@@ -760,6 +750,8 @@ export function ChatPane(
                           runtimeTargets={runtimeTargets}
                           pendingTargetInfo={pendingTargetInfo}
                           running={!!run}
+                          canSteer={canSteerTurn}
+                          canSubmitTurn={caps.includes('turns.submit')}
                           busy={busy}
                           canRestoreStashedDraft={recall.canRestoreStashedDraft}
                           editDraftConflict={editAsDraft.pendingConflict}
@@ -776,6 +768,10 @@ export function ChatPane(
                           onResolveEditDraftConflict={editAsDraft.resolveConflict}
                           onUndoEditDraft={editAsDraft.undoLastEdit}
                           prepareQueuedSend={prepareQueuedSend}
+                          onSteerQueued={queueHandlers.onSteerQueued}
+                          onSendQueued={queueHandlers.onSendQueued}
+                          onEditQueued={queueHandlers.onEditQueued}
+                          onRemoveQueued={queueHandlers.onRemoveQueued}
                           onError={showError}
                           onContinuedSession={onContinuedSession}
                         />
@@ -910,10 +906,7 @@ export function ChatPane(
                                   noteRef={noteRef}
                                   onEditDraft={edit}
                                   onCloseNote={() => setNoteOpen(false)}
-                                  onShortcutKeyDown={e =>
-                                    triggerSubmitShortcut(e, caps.includes('turns.submit') && !submitDisabled, () => {
-                                      void send(run ? 'queue' : 'send')
-                                    })}
+                                  onShortcutKeyDown={e => handleSubmitKey(e, false)}
                                 />
                               )}
                               <ChatToolbar
@@ -974,6 +967,8 @@ export function ChatPane(
                                   submitDisabled={submitDisabled}
                                   steerDisabled={steerDisabled}
                                   canContinue={canContinue}
+                                  runningSubmitDefault={uiPrefs.runningSubmitDefault}
+                                  shortcutLabels={shortcutLabels}
                                   onSend={() => void send('send')}
                                   onSteer={() => void send('steer', run?.id)}
                                   onQueue={() => void send('queue')}

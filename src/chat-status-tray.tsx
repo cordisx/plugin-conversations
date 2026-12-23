@@ -1,13 +1,13 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { CordisXPlatform, CordisXSessionProjection } from 'cordisx/contracts'
 import { useEffect, useRef } from 'cordisx/react'
-import { Button } from 'cordisx/ui'
+import { ChatQueueTray, createChatQueueHandlers } from './chat-queue-tray.js'
 import { ContinuationBanner } from './continuation-banner.js'
 import type { EditAsDraftResolutionAction, PendingEditAsDraftConflict } from './edit-as-draft.js'
 import type { Copy } from './locales.js'
 import { PendingTargetBar, type PendingTargetInfo } from './pending-target-bar.js'
 import type { RuntimeTarget } from './runtime-targets.js'
-import { dispatch, type Draft, type Notebook, removeQueued } from './session.js'
+import type { Draft, Entry, Notebook } from './session.js'
 
 export {
   isPlainAcceptedSendReceipt,
@@ -23,6 +23,8 @@ type Props = {
   readonly runtimeTargets: readonly RuntimeTarget[]
   readonly pendingTargetInfo?: PendingTargetInfo
   readonly running: boolean
+  readonly canSteer?: boolean
+  readonly canSubmitTurn?: boolean
   readonly busy: boolean
   readonly canRestoreStashedDraft: boolean
   readonly editDraftConflict?: PendingEditAsDraftConflict
@@ -44,6 +46,10 @@ type Props = {
     chat: CordisXSessionProjection,
     draft: Draft,
   ) => Promise<CordisXSessionProjection>
+  readonly onSteerQueued?: (entry: Entry) => void
+  readonly onSendQueued?: (entry: Entry) => void
+  readonly onEditQueued?: (id: string, nextText: string) => void
+  readonly onRemoveQueued?: (id: string) => void
   readonly onError: (message: string) => void
   readonly onContinuedSession?: (destination: CordisXSessionProjection, notice?: string) => void
 }
@@ -56,6 +62,8 @@ export function ChatStatusTray({
   runtimeTargets,
   pendingTargetInfo,
   running,
+  canSteer = true,
+  canSubmitTurn = true,
   busy,
   canRestoreStashedDraft,
   editDraftConflict,
@@ -69,6 +77,10 @@ export function ChatStatusTray({
   onResolveEditDraftConflict,
   onUndoEditDraft,
   prepareQueuedSend,
+  onSteerQueued,
+  onSendQueued,
+  onEditQueued,
+  onRemoveQueued,
   onError,
   onContinuedSession,
 }: Props) {
@@ -84,8 +96,15 @@ export function ChatStatusTray({
   }, [conflictKey])
 
   const receipt = book.data.receipt
-
   const continuation = book.data.continuation
+  const fallbackQueueHandlers = createChatQueueHandlers({
+    platform,
+    book,
+    work,
+    read,
+    live,
+    prepareQueuedSend,
+  })
   const showStatusStack = !!(
     continuation
     || pendingTargetInfo
@@ -214,51 +233,18 @@ export function ChatStatusTray({
           )}
         </div>
       )}
-      {book.data.queue.length > 0 && (
-        <div className='cx-queue-tray'>
-          <div className='cx-queue-header'>
-            <span className='cx-sub-heading'>{t('queue.heading')}</span>
-            <span className='cx-badge'>{book.data.queue.length}</span>
-          </div>
-          <div className='cx-queue-list'>
-            {book.data.queue.map(q => (
-              <div className='cx-chat-queued' key={q.id}>
-                <div className='cx-queued-body'>
-                  <span className='cx-queued-tag'>
-                    {q.paused ? t('queue.paused') : t('queued')}
-                  </span>
-                  <span className='cx-queued-text'>{q.draft.text.slice(0, 80)}</span>
-                </div>
-                <div className='cx-queued-actions'>
-                  {!running && book.data.queue[0]?.id === q.id && (
-                    <Button
-                      variant='secondary'
-                      disabled={busy || !!receipt || !!continuation}
-                      onClick={() =>
-                        void work(async () => {
-                          const c = await read()
-                          if (live()) {
-                            const prepared = prepareQueuedSend ? await prepareQueuedSend(c, q.draft) : c
-                            if (live()) await dispatch(platform, book, prepared, q.draft, 'send', q, live)
-                          }
-                        })}
-                    >
-                      {t('send.first')}
-                    </Button>
-                  )}
-                  <Button
-                    variant='ghost'
-                    disabled={busy || !!receipt || !!continuation}
-                    onClick={() => void work(() => removeQueued(book, q.id))}
-                  >
-                    {t('remove')}
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      <ChatQueueTray
+        t={t}
+        queue={book.data.queue}
+        running={running}
+        canSteer={canSteer}
+        canSubmitTurn={canSubmitTurn}
+        disabled={busy || !!receipt || !!continuation}
+        onSteerQueued={onSteerQueued ?? fallbackQueueHandlers.onSteerQueued}
+        onSendQueued={onSendQueued ?? fallbackQueueHandlers.onSendQueued}
+        onEditQueued={onEditQueued ?? fallbackQueueHandlers.onEditQueued}
+        onRemoveQueued={onRemoveQueued ?? fallbackQueueHandlers.onRemoveQueued}
+      />
     </>
   )
 }
