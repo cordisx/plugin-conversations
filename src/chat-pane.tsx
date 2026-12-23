@@ -492,14 +492,7 @@ export function ChatPane(
   })
   const composerDisabled = busy || isMeshPeerOffline
   const composerPlaceholder = isMeshPeerOffline ? t('mesh.peer.offline.placeholder') : t('message.placeholder')
-  const {
-    hasFiles,
-    hasOutgoingContent,
-    hasOutstanding,
-    submitDisabled,
-    steerDisabled,
-    canSendMcpDirect,
-  } = computeChatComposerGuards({
+  const guards = computeChatComposerGuards({
     draft,
     book,
     chat,
@@ -515,7 +508,10 @@ export function ChatPane(
     resumeNeeded,
     canControlTasks: caps.includes('tasks.control'),
     meshPeerOffline: isMeshPeerOffline,
+    lastTurnState: displayedChat?.turns.at(-1)?.state,
   })
+  const { hasFiles, hasOutgoingContent, hasOutstanding, submitDisabled, steerDisabled, canSendMcpDirect } = guards
+  const canContinueInterrupted = guards.canContinueInterrupted
   const attachHint = composerFiles.stagingMode === 'path-based' ? t('attach.hint.path.files') : undefined
   const unsupportedQuestion = !!(
     questions?.unsupported || (!!questions?.requests.length && !caps.includes('turns.control'))
@@ -554,7 +550,11 @@ export function ChatPane(
       composerSkills.handleCombinedKeyDown(e, readSel) || composerQuotes.handleBackspaceKeyDown(e, readSel)
       || recall.handleRecallKeyDown(e, readSel)
     ) return
-    triggerSubmitShortcut(e, caps.includes('turns.submit') && !submitDisabled, () => void send(run ? 'queue' : 'send'))
+    const submitAction = () =>
+      canContinueInterrupted
+        ? void send('send', undefined, t('continue.interrupted.prompt'))
+        : void send(run ? 'queue' : 'send')
+    triggerSubmitShortcut(e, caps.includes('turns.submit') && (!submitDisabled || canContinueInterrupted), submitAction)
   }
   const scrollSig = streamScrollSignature(displayedChat), historyNoticesSig = historyNoticesSignature(historyNotices)
   useLayoutEffect(() => {
@@ -976,10 +976,12 @@ export function ChatPane(
                                   busy={busy}
                                   submitDisabled={submitDisabled}
                                   steerDisabled={steerDisabled}
+                                  canContinue={canContinueInterrupted}
                                   onSend={() => void send('send')}
                                   onSteer={() => void send('steer', run?.id)}
                                   onQueue={() => void send('queue')}
                                   onStop={turnControls.onStop}
+                                  onContinue={() => void send('send', undefined, t('continue.interrupted.prompt'))}
                                 />
                               </ChatToolbar>
                             </div>

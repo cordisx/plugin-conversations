@@ -82,6 +82,7 @@ export function computeChatComposerGuards(input: {
   readonly resumeNeeded: boolean
   readonly canControlTasks: boolean
   readonly meshPeerOffline?: boolean
+  readonly lastTurnState?: string
 }) {
   const { draft, book, chat, files } = input
   const hasFiles = files.files.length > 0
@@ -111,6 +112,11 @@ export function computeChatComposerGuards(input: {
     && chat?.state === 'active'
     && input.hasSelectedModel && !book?.data.creationUnverified && !hasFiles && !hasPathAttachments
     && input.quoteCount === 0 && input.annotationCount === 0 && !hasReviewComments
+  const resolvedLastTurnState = input.lastTurnState ?? chat?.turns.at(-1)?.state
+  const canContinueInterrupted = resolvedLastTurnState === 'interrupted'
+    && !input.busy && !input.meshPeerOffline && !input.running && !hasOutstanding
+    && !hasOutgoingContent && chat?.state === 'active' && input.hasSelectedModel
+    && !book?.data.creationUnverified && !(input.resumeNeeded && !input.canControlTasks)
   return {
     hasFiles,
     hasPathAttachments,
@@ -119,6 +125,7 @@ export function computeChatComposerGuards(input: {
     submitDisabled,
     steerDisabled,
     canSendMcpDirect,
+    canContinueInterrupted,
   }
 }
 
@@ -292,7 +299,7 @@ export function ChatComposerNotePanel({
   )
 }
 
-export type ComposerPrimaryActionMode = 'pending' | 'stop' | 'steer' | 'queue' | 'send'
+export type ComposerPrimaryActionMode = 'pending' | 'stop' | 'steer' | 'queue' | 'continue' | 'send'
 
 export type ResolvedComposerAction = {
   readonly mode: ComposerPrimaryActionMode
@@ -313,6 +320,7 @@ export function resolveComposerPrimaryAction(input: {
   readonly busy: boolean
   readonly submitDisabled: boolean
   readonly steerDisabled: boolean
+  readonly canContinue?: boolean
 }): ResolvedComposerAction {
   if (input.busy) {
     return { mode: 'pending', disabled: true, showSecondaryStop: false }
@@ -332,6 +340,9 @@ export function resolveComposerPrimaryAction(input: {
     return input.canControlTurn
       ? { mode: 'stop', disabled: false, showSecondaryStop: false }
       : { mode: 'send', disabled: true, showSecondaryStop: false }
+  }
+  if (input.canSubmitTurn && input.canContinue && !input.hasDraftContent) {
+    return { mode: 'continue', disabled: false, showSecondaryStop: false }
   }
   return {
     mode: 'send',
@@ -371,6 +382,17 @@ function PendingSpinnerIcon() {
   )
 }
 
+function ContinuePlayIcon() {
+  return (
+    <svg className='cx-send-icon' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M5.25 3.65c0-.62.68-1 1.21-.68l6.2 3.85c.5.31.5 1.05 0 1.36l-6.2 3.85a.79.79 0 0 1-1.21-.68V3.65Z'
+        fill='currentColor'
+      />
+    </svg>
+  )
+}
+
 export function ChatComposerPrimaryAction({
   t,
   running,
@@ -381,10 +403,12 @@ export function ChatComposerPrimaryAction({
   busy,
   submitDisabled,
   steerDisabled,
+  canContinue,
   onSend,
   onSteer,
   onQueue,
   onStop,
+  onContinue,
 }: {
   readonly t: Copy
   readonly running: boolean
@@ -395,10 +419,12 @@ export function ChatComposerPrimaryAction({
   readonly busy: boolean
   readonly submitDisabled: boolean
   readonly steerDisabled: boolean
+  readonly canContinue?: boolean
   readonly onSend: () => void
   readonly onSteer: () => void
   readonly onQueue: () => void
   readonly onStop: () => void
+  readonly onContinue?: () => void
 }) {
   const action = resolveComposerPrimaryAction({
     running,
@@ -409,6 +435,7 @@ export function ChatComposerPrimaryAction({
     busy,
     submitDisabled,
     steerDisabled,
+    canContinue,
   })
   if (!canSubmitTurn && !canControlTurn) return null
 
@@ -418,8 +445,11 @@ export function ChatComposerPrimaryAction({
     ? t('steer')
     : action.mode === 'queue'
     ? t('enqueue')
+    : action.mode === 'continue'
+    ? t('continue.interrupted')
     : t('send')
   const title = action.mode === 'send' || action.mode === 'steer' || action.mode === 'queue'
+      || action.mode === 'continue'
     ? `${label} (${t('shortcut.submit')})`
     : label
 
@@ -428,6 +458,7 @@ export function ChatComposerPrimaryAction({
     if (action.mode === 'stop') onStop()
     else if (action.mode === 'steer') onSteer()
     else if (action.mode === 'queue') onQueue()
+    else if (action.mode === 'continue') onContinue?.()
     else if (action.mode === 'send') onSend()
   }
 
@@ -463,6 +494,8 @@ export function ChatComposerPrimaryAction({
           ? <StopSquareIcon />
           : action.mode === 'steer'
           ? <SteerArrowIcon />
+          : action.mode === 'continue'
+          ? <ContinuePlayIcon />
           : <SendArrow />}
       </Button>
     </span>
