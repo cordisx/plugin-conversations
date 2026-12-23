@@ -62,8 +62,134 @@ export function defaultRuntimeLabel(runtimeId?: string, explicitLabel?: string):
   return cleanExplicit ?? canonical
 }
 
-export type RuntimeTarget = PlatformRuntimeTargetV1<CordisXModelDescriptor>
+export type RuntimeTarget = PlatformRuntimeTargetV1<CordisXModelDescriptor> & {
+  readonly canonicalServiceId?: string
+  readonly nodeId?: string
+}
 export type PairedSshWorkspace = NonNullable<RuntimeTarget['workspace']>
+
+const ACP_SERVICE_WRAPPER_PREFIXES = ['acp-agy-', 'acp-dsh-', 'acp-claude-code-'] as const
+
+function normalizeCanonicalServiceToken(raw: string): string {
+  let clean = raw.trim()
+  for (const prefix of ACP_SERVICE_WRAPPER_PREFIXES) {
+    if (clean.startsWith(prefix) && clean.length > prefix.length) {
+      clean = clean.slice(prefix.length)
+      break
+    }
+  }
+  switch (clean) {
+    case 'agy-local':
+    case 'native:agy':
+    case 'antigravity':
+    case 'agy':
+      return 'agy'
+    case 'claude-code-local':
+    case 'native:claude-code':
+    case 'claude':
+    case 'claude-code':
+      return 'claude-code'
+    case 'acp-aiden':
+    case 'aiden-local':
+    case 'aiden':
+      return 'aiden'
+    case 'codex':
+    case 'openai':
+      return 'openai'
+    default:
+      return clean
+  }
+}
+
+/**
+ * Resolve the cross-device, cross-runtime logical model service ID from a `RuntimeTarget`
+ * or raw service/provider ID. Prefers the Host-issued `canonicalServiceId` when present.
+ */
+export function resolveCanonicalServiceId(
+  targetOrId:
+    | Pick<RuntimeTarget, 'serviceId' | 'canonicalServiceId'> & {
+      readonly model?: { readonly ref?: { readonly providerId?: string } }
+    }
+    | string,
+): string {
+  if (typeof targetOrId === 'string') {
+    const clean = targetOrId.trim()
+    if (clean.startsWith('mesh:')) {
+      const sep = clean.indexOf(':', 5)
+      if (sep > 5 && sep + 1 < clean.length) return normalizeCanonicalServiceToken(clean.slice(sep + 1))
+    }
+    return normalizeCanonicalServiceToken(clean)
+  }
+  if (targetOrId.canonicalServiceId?.trim()) return targetOrId.canonicalServiceId.trim()
+  const providerId = targetOrId.model?.ref?.providerId?.trim() ?? ''
+  if (providerId.startsWith('mesh:')) {
+    const sep = providerId.indexOf(':', 5)
+    if (sep > 5 && sep + 1 < providerId.length) return normalizeCanonicalServiceToken(providerId.slice(sep + 1))
+  }
+  const serviceId = targetOrId.serviceId?.trim() ?? ''
+  if (serviceId.startsWith('mesh:')) {
+    const sep = serviceId.indexOf(':', 5)
+    if (sep > 5 && sep + 1 < serviceId.length) return normalizeCanonicalServiceToken(serviceId.slice(sep + 1))
+  }
+  return normalizeCanonicalServiceToken(serviceId || providerId)
+}
+
+/**
+ * Strip redundant `<peerDisplayName> · ` prefixes from remote Mesh service labels so
+ * dropdowns display clean logical service names alongside canonical brand icons.
+ */
+export function cleanServiceDisplayLabel(
+  serviceId: string,
+  serviceLabel: string | undefined,
+  canonicalId: string,
+): string {
+  const clean = serviceLabel?.trim() ?? ''
+  if (serviceId.startsWith('mesh:') && clean.includes(' · ')) {
+    const stripped = clean.slice(clean.indexOf(' · ') + 3).trim()
+    if (stripped) return stripped
+  }
+  return clean || canonicalId
+}
+
+/**
+ * Pick the best matching target from `pool` when switching across devices/workspaces,
+ * matching by `canonicalServiceId` + `modelId` first, then `canonicalServiceId`, then `modelId`.
+ */
+export function pickMatchingTarget(
+  pool: readonly RuntimeTarget[],
+  current?: { readonly serviceId?: string; readonly canonicalServiceId?: string; readonly modelId?: string },
+): RuntimeTarget | undefined {
+  if (!pool.length) return undefined
+  const desiredCanonical = current?.canonicalServiceId?.trim()
+    || (current?.serviceId ? resolveCanonicalServiceId(current.serviceId) : undefined)
+  if (desiredCanonical && current?.modelId) {
+    const exact = pool.find(
+      t => resolveCanonicalServiceId(t) === desiredCanonical && t.model.ref.modelId === current.modelId,
+    )
+    if (exact) return exact
+  }
+  if (desiredCanonical) {
+    const sameService = pool.filter(t => resolveCanonicalServiceId(t) === desiredCanonical)
+    if (sameService.length) return pickDefaultTarget(sameService)
+  }
+  if (current?.modelId) {
+    const sameModel = pool.find(t => t.model.ref.modelId === current.modelId)
+    if (sameModel) return sameModel
+  }
+  return pickDefaultTarget(pool)
+}
+
+export function deduplicateRuntimeServices(
+  targets: readonly RuntimeTarget[],
+): readonly { readonly id: string; readonly label: string }[] {
+  const byId = new Map<string, string>()
+  for (const rt of targets) {
+    const canonicalId = resolveCanonicalServiceId(rt)
+    if (!canonicalId || byId.has(canonicalId)) continue
+    byId.set(canonicalId, cleanServiceDisplayLabel(rt.serviceId, rt.serviceLabel, canonicalId))
+  }
+  return [...byId.entries()].map(([id, label]) => ({ id, label }))
+}
 
 export type ResolvedCreateWorkspace =
   | {
@@ -285,21 +411,12 @@ export function collectMeshPeerWorkspaces(
 export function pickTargetForMeshPeer(
   targets: readonly RuntimeTarget[],
   nodeId: string,
-  current?: { readonly serviceId?: string; readonly modelId?: string },
+  current?: { readonly serviceId?: string; readonly canonicalServiceId?: string; readonly modelId?: string },
 ): RuntimeTarget | undefined {
   const cleanNodeId = nodeId.trim()
   if (!cleanNodeId) return undefined
   const pool = targets.filter(target => parseMeshProviderNodeId(target.model.ref.providerId) === cleanNodeId)
-  if (!pool.length) return undefined
-  if (current?.serviceId && current.modelId) {
-    const exact = pool.find(t => t.serviceId === current.serviceId && t.model.ref.modelId === current.modelId)
-    if (exact) return exact
-  }
-  if (current?.modelId) {
-    const sameModel = pool.find(t => t.model.ref.modelId === current.modelId)
-    if (sameModel) return sameModel
-  }
-  return pickDefaultTarget(pool)
+  return pickMatchingTarget(pool, current)
 }
 
 export type PairedSshWorkspaceOption = {
@@ -394,31 +511,18 @@ export function collectRuntimeOptions(
 export function pickTargetForPairedSshWorkspace(
   targets: readonly RuntimeTarget[],
   option: Pick<PairedSshWorkspaceOption, 'hostId' | 'cwd'>,
-  current?: { readonly serviceId?: string; readonly modelId?: string },
+  current?: { readonly serviceId?: string; readonly canonicalServiceId?: string; readonly modelId?: string },
 ): RuntimeTarget | undefined {
   const pool = targets.filter(
     t => t.model.hostId === option.hostId && pairedSshWorkspace(t)?.cwd === option.cwd,
   )
-  if (!pool.length) return undefined
-  if (current?.serviceId && current.modelId) {
-    const exact = pool.find(t => t.serviceId === current.serviceId && t.model.ref.modelId === current.modelId)
-    if (exact) return exact
-  }
-  if (current?.serviceId) {
-    const sameService = pool.filter(t => t.serviceId === current.serviceId)
-    if (sameService.length) return pickDefaultTarget(sameService)
-  }
-  if (current?.modelId) {
-    const sameModel = pool.find(t => t.model.ref.modelId === current.modelId)
-    if (sameModel) return sameModel
-  }
-  return pickDefaultTarget(pool)
+  return pickMatchingTarget(pool, current)
 }
 
 export function pickTargetForLocalWorkspace(
   targets: readonly RuntimeTarget[],
   preferredKey?: string,
-  current?: { readonly serviceId?: string; readonly modelId?: string },
+  current?: { readonly serviceId?: string; readonly canonicalServiceId?: string; readonly modelId?: string },
 ): RuntimeTarget | undefined {
   const localPool = targets.filter(isLocalRuntimeTarget)
   if (!localPool.length) return undefined
@@ -428,15 +532,7 @@ export function pickTargetForLocalWorkspace(
     )
     if (preferred) return preferred
   }
-  if (current?.serviceId && current.modelId) {
-    const exact = localPool.find(t => t.serviceId === current.serviceId && t.model.ref.modelId === current.modelId)
-    if (exact) return exact
-  }
-  if (current?.modelId) {
-    const sameModel = localPool.find(t => t.model.ref.modelId === current.modelId)
-    if (sameModel) return sameModel
-  }
-  return pickDefaultTarget(localPool)
+  return pickMatchingTarget(localPool, current)
 }
 
 type ModelsWithRuntimeTargets =

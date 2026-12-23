@@ -146,6 +146,8 @@ const strings = {
   'turn.running.continuing': ['正在继续处理…', 'Continuing…'],
   'state.completed': ['已完成', 'Completed'],
   'state.interrupted': ['已中断', 'Interrupted'],
+  'continue.interrupted': ['继续', 'Continue'],
+  'continue.interrupted.prompt': ['继续', 'Continue'],
   'state.failed': ['失败', 'Failed'],
   'unknown': [
     '操作未确认',

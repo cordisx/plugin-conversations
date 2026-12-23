@@ -29,6 +29,7 @@ import type {
   NativeProjectDescriptor,
 } from './native-session-metadata.js'
 import type { RuntimeTarget } from './runtime-targets.js'
+import { normalizeServerFilterQuery } from './server-filter-query.js'
 
 export type ServerFilteredCatalogMeta = {
   readonly nativeGroups: readonly NativeGroupDescriptor[]
@@ -44,6 +45,7 @@ export type ServerFilteredCatalogMeta = {
 export function resolveSidebarCatalogMeta(input: {
   readonly sidebarFiltersActive: boolean
   readonly serverQueryProviderIds?: readonly string[]
+  readonly serverQueryNodeIds?: readonly string[]
   readonly allActiveFiltersServerBacked: boolean
   readonly nativeGroups: readonly NativeGroupDescriptor[]
   readonly nativeProjects: readonly NativeProjectDescriptor[]
@@ -60,7 +62,7 @@ export function resolveSidebarCatalogMeta(input: {
   if (
     input.serverFilterMeta
     && input.allActiveFiltersServerBacked
-    && Boolean(input.serverQueryProviderIds?.length)
+    && Boolean(input.serverQueryProviderIds?.length || input.serverQueryNodeIds?.length)
   ) {
     return input.serverFilterMeta
   }
@@ -179,16 +181,13 @@ export function resolveSidebarFilterLocale(t: Copy): SidebarFilterLocale {
   return t('sessions') === '会话' ? 'zh-CN' : 'en'
 }
 
-/** Notify an external catalog loader whenever the active server-query `providerIds` signature changes. */
+/** Notify an external catalog loader whenever the active server-query `nodeIds` / `providerIds` signature changes. */
 export function useSidebarServerQuerySync(
   serverQuery: Partial<ExtendedTasksListInput>,
   onServerQueryChange: ((query: Partial<ExtendedTasksListInput>) => void) | undefined,
 ): void {
-  const providerIds = Array.isArray(serverQuery.providerIds)
-    ? [...new Set(serverQuery.providerIds.filter(id => typeof id === 'string' && id.trim().length > 0))]
-      .sort((a, b) => a.localeCompare(b))
-    : []
-  const sig = providerIds.join('\0')
+  const normalized = normalizeServerFilterQuery(serverQuery)
+  const sig = normalized.sig
   const hadFilterRef = useRef(false)
   const callbackRef = useRef(onServerQueryChange)
   callbackRef.current = onServerQueryChange
@@ -196,7 +195,7 @@ export function useSidebarServerQuerySync(
     const callback = callbackRef.current
     if (!callback || (sig.length === 0 && !hadFilterRef.current)) return
     hadFilterRef.current = sig.length > 0
-    callback(sig.length > 0 ? { ...serverQuery, providerIds } : {})
+    callback(sig.length > 0 ? { ...serverQuery, ...normalized.listPatch } : {})
   }, [sig])
 }
 
@@ -317,9 +316,7 @@ export function useSidebarFilters({
 
   const filteredSessions = evaluateSidebarFilters(sessions, visibleContributions, effectiveValues, context)
   const serverQuery = mergeSidebarFilterServerQueries(visibleContributions, effectiveValues, context)
-  const filterSignature = `${hasActiveFilters ? '1' : '0'}::${
-    [...(serverQuery.providerIds ?? [])].sort((a, b) => a.localeCompare(b)).join('\0')
-  }`
+  const filterSignature = `${hasActiveFilters ? '1' : '0'}::${normalizeServerFilterQuery(serverQuery).sig}`
 
   const commitValues = (next: Readonly<Record<string, unknown>>) => {
     valuesRef.current = next

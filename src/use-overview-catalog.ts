@@ -33,6 +33,7 @@ import {
   writeCachedCatalogSnapshot,
 } from './session-cache.js'
 import type { ServerFilteredCatalogMeta } from './use-sidebar-filters.js'
+import { type NormalizedServerFilterQuery, normalizeServerFilterQuery } from './server-filter-query.js'
 import { key } from './session.js'
 import { type SidebarCatalogChangeSignal, useLiveSidebarStatusStream } from './live-session-stream.js'
 
@@ -73,7 +74,7 @@ export type RefreshRuntimeCatalogOptions = {
 
 type ServerFilterOverlay = {
   readonly sig: string
-  readonly providerIds: readonly string[]
+  readonly filterPatch: Partial<ExtendedTasksListInput>
   readonly sessions: readonly CordisXSessionSummary[]
   readonly nextCursor?: string
   readonly meta?: ServerFilteredCatalogMeta
@@ -149,7 +150,7 @@ export function useOverviewCatalog({
   const refreshSeq = useRef(0)
   const serverFilterSeqRef = useRef(0)
   const lastServerFilterSigRef = useRef('')
-  const activeServerFilterProviderIdsRef = useRef<readonly string[]>([])
+  const activeServerFilterRef = useRef<NormalizedServerFilterQuery>(normalizeServerFilterQuery(undefined))
   const pendingServerFilterQueryRef = useRef<Partial<ExtendedTasksListInput> | undefined>(undefined)
   const runtimeCatalogSeqRef = useRef(0)
   const runtimeCatalogInFlightRef = useRef<
@@ -193,7 +194,7 @@ export function useOverviewCatalog({
     hostIdRef.current = hostId
     serverFilterSeqRef.current += 1
     lastServerFilterSigRef.current = ''
-    activeServerFilterProviderIdsRef.current = []
+    activeServerFilterRef.current = normalizeServerFilterQuery(undefined)
     pendingServerFilterQueryRef.current = undefined
     setActiveServerFilterSig('')
     serverFilterOverlayRef.current = undefined
@@ -307,7 +308,7 @@ export function useOverviewCatalog({
     }
     if (!append) {
       if (!silentMerge) {
-        if (activeServerFilterProviderIdsRef.current.length > 0) {
+        if (activeServerFilterRef.current.hasFilter) {
           for (const cursorKey of sectionCursorsRef.current.keys()) {
             if (cursorKey.startsWith('::')) sectionCursorsRef.current.delete(cursorKey)
           }
@@ -588,7 +589,7 @@ export function useOverviewCatalog({
       }
       if (!append && ungroupedSectionCursor) {
         sectionCursorsRef.current.set(`::${CUSTOM_UNGROUPED_SECTION_ID}`, ungroupedSectionCursor)
-        if (ungroupedSectionCursor.exhausted && activeServerFilterProviderIdsRef.current.length === 0) {
+        if (ungroupedSectionCursor.exhausted && !activeServerFilterRef.current.hasFilter) {
           setExhaustedSections(
             prev => (prev.has(CUSTOM_UNGROUPED_SECTION_ID) ? prev : new Set([...prev, CUSTOM_UNGROUPED_SECTION_ID])),
           )
@@ -603,8 +604,8 @@ export function useOverviewCatalog({
   const loadMorePage = async () => {
     if (loadingMoreRef.current || !caps.includes('tasks.catalog.read')) return
 
-    const activeProviderIds = activeServerFilterProviderIdsRef.current
-    if (activeProviderIds.length > 0) {
+    const activeFilter = activeServerFilterRef.current
+    if (activeFilter.hasFilter) {
       const requestedSig = lastServerFilterSigRef.current
       const overlay = serverFilterOverlayRef.current
       const overlayCursor = overlay && overlay.sig === requestedSig ? overlay.nextCursor : undefined
@@ -616,7 +617,7 @@ export function useOverviewCatalog({
         const list = await listTasksPaginated(platform, {
           limit: CATALOG_PAGE_LIMIT,
           cursor: overlayCursor,
-          providerIds: activeProviderIds,
+          ...activeFilter.listPatch,
         })
         if (
           !liveRef.current
@@ -642,7 +643,7 @@ export function useOverviewCatalog({
           const nextCursor = list.value.sessions.length === 0 ? undefined : list.value.nextCursor
           const nextOverlay: ServerFilterOverlay = {
             sig: requestedSig,
-            providerIds: activeProviderIds,
+            filterPatch: activeFilter.listPatch,
             sessions: mergedSessions,
             nextCursor,
             ...(currentOverlay?.sig === requestedSig && currentOverlay.meta ? { meta: currentOverlay.meta } : {}),
@@ -699,7 +700,7 @@ export function useOverviewCatalog({
   const loadSectionSessions = async (sectionId: string, filter: NativeSectionFilter) => {
     if (!caps.includes('tasks.catalog.read')) return
     const sig = lastServerFilterSigRef.current
-    const activeProviderIds = activeServerFilterProviderIdsRef.current
+    const activeFilter = activeServerFilterRef.current
     const sectionCursorKey = `${sig}::${sectionId}`
     if (sectionInFlightRef.current.has(sectionCursorKey)) return
     const existing = sectionCursorsRef.current.get(sectionCursorKey)
@@ -722,7 +723,7 @@ export function useOverviewCatalog({
         limit: CATALOG_PAGE_LIMIT,
         includePinned: false,
         ...filterParams,
-        ...(activeProviderIds.length > 0 ? { providerIds: activeProviderIds } : {}),
+        ...activeFilter.listPatch,
         ...(existing?.cursor ? { cursor: existing.cursor } : {}),
       }
       let list
@@ -751,13 +752,13 @@ export function useOverviewCatalog({
       )
       const knownKeys = new Set<string>([
         ...sessionsRef.current.map(s => key(s.ref)),
-        ...(activeProviderIds.length > 0
+        ...(activeFilter.hasFilter
           ? (serverFilterOverlayRef.current?.sessions ?? []).map(s => key(s.ref))
           : []),
       ])
       const newKeyCount = freshCatalog.reduce((count, s) => (knownKeys.has(key(s.ref)) ? count : count + 1), 0)
 
-      if (activeProviderIds.length > 0) {
+      if (activeFilter.hasFilter) {
         if (freshCatalog.length > 0) {
           const currentOverlay = serverFilterOverlayRef.current
           const mergedSessions = [
@@ -767,7 +768,7 @@ export function useOverviewCatalog({
           ]
           const nextOverlay: ServerFilterOverlay = {
             sig,
-            providerIds: activeProviderIds,
+            filterPatch: activeFilter.listPatch,
             sessions: mergedSessions,
             nextCursor: currentOverlay?.sig === sig ? currentOverlay.nextCursor : undefined,
             ...(currentOverlay?.sig === sig && currentOverlay.meta ? { meta: currentOverlay.meta } : {}),
@@ -862,11 +863,8 @@ export function useOverviewCatalog({
 
   const canCatalogRead = caps.includes('tasks.catalog.read')
   const syncServerFilterQuery = (query: Partial<ExtendedTasksListInput>) => {
-    const providerIds = Array.isArray(query.providerIds)
-      ? [...new Set(query.providerIds.filter(id => typeof id === 'string' && id.trim().length > 0))]
-        .sort((a, b) => a.localeCompare(b))
-      : []
-    const sig = providerIds.join('\0')
+    const normalized = normalizeServerFilterQuery(query)
+    const { sig } = normalized
     if (sig === lastServerFilterSigRef.current) return
     sectionCursorsRef.current.clear()
     setExhaustedSections(old => (old.size === 0 ? old : new Set()))
@@ -875,7 +873,7 @@ export function useOverviewCatalog({
       pendingServerFilterQueryRef.current = undefined
       serverFilterSeqRef.current += 1
       lastServerFilterSigRef.current = ''
-      activeServerFilterProviderIdsRef.current = []
+      activeServerFilterRef.current = normalizeServerFilterQuery(undefined)
       setActiveServerFilterSig('')
       serverFilterOverlayRef.current = undefined
       setServerFilterOverlay(undefined)
@@ -884,12 +882,12 @@ export function useOverviewCatalog({
       return
     }
     if (!canCatalogRead) {
-      pendingServerFilterQueryRef.current = { ...query, providerIds }
+      pendingServerFilterQueryRef.current = { ...query, ...normalized.listPatch }
       return
     }
     pendingServerFilterQueryRef.current = undefined
     lastServerFilterSigRef.current = sig
-    activeServerFilterProviderIdsRef.current = providerIds
+    activeServerFilterRef.current = normalized
     setActiveServerFilterSig(sig)
     serverFilterOverlayRef.current = undefined
     setServerFilterOverlay(undefined)
@@ -898,7 +896,7 @@ export function useOverviewCatalog({
     const startHostId = hostIdRef.current
     setLoadingServerFilter(true)
     const catalogToken = archiveGuardRef.current.captureSnapshot()
-    void listTasksPaginated(platform, { limit: CATALOG_PAGE_LIMIT, providerIds })
+    void listTasksPaginated(platform, { limit: CATALOG_PAGE_LIMIT, ...normalized.listPatch })
       .then(list => {
         if (!liveRef.current || hostIdRef.current !== startHostId || serverFilterSeqRef.current !== seq) return
         if (!list.ok) return
@@ -916,7 +914,7 @@ export function useOverviewCatalog({
         }
         const nextOverlay: ServerFilterOverlay = {
           sig,
-          providerIds,
+          filterPatch: normalized.listPatch,
           sessions: freshCatalog,
           nextCursor: list.value.sessions.length === 0 ? undefined : list.value.nextCursor,
           meta,

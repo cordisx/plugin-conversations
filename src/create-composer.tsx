@@ -41,10 +41,12 @@ import {
 } from './reasoning-effort.js'
 import {
   collectRuntimeOptions,
+  deduplicateRuntimeServices,
   findTargetForModel,
   isAbsoluteCwd,
   isLocalRuntimeTarget,
   pickDefaultTarget,
+  resolveCanonicalServiceId,
   type RuntimeTarget,
 } from './runtime-targets.js'
 import type { Draft } from './session.js'
@@ -241,19 +243,19 @@ export function CreateComposer({
   const runtimeScopedTargets = activeRuntimeId
     ? effectiveTargets.filter(rt => rt.runtimeId === activeRuntimeId)
     : effectiveTargets
-  const services = hasRuntimeCatalog
-    ? [...new Map(runtimeScopedTargets.map(rt => [rt.serviceId, rt.serviceLabel])).entries()].map(([id, label]) => ({
-      id,
-      label,
-    }))
-    : []
-  const activeServiceId = matchedTarget?.serviceId ?? pickDefaultTarget(runtimeScopedTargets)?.serviceId
+  const services = hasRuntimeCatalog ? deduplicateRuntimeServices(runtimeScopedTargets) : []
+  const activeServiceId = matchedTarget
+    ? resolveCanonicalServiceId(matchedTarget)
+    : (() => {
+      const def = pickDefaultTarget(runtimeScopedTargets)
+      return def ? resolveCanonicalServiceId(def) : undefined
+    })()
   const activeProviderKey = hasRuntimeCatalog ? (activeServiceId ?? '') : providerFilter
   const providers = [...new Set(effectiveModels.map(m => m.ref.providerId))]
   const filteredModels = hasRuntimeCatalog
     ? (activeServiceId
       ? runtimeScopedTargets
-        .filter(rt => rt.serviceId === activeServiceId)
+        .filter(rt => resolveCanonicalServiceId(rt) === activeServiceId)
         .map(rt => rt.model)
       : runtimeScopedTargets.map(rt => rt.model))
     : (providerFilter ? effectiveModels.filter(m => m.ref.providerId === providerFilter) : effectiveModels)

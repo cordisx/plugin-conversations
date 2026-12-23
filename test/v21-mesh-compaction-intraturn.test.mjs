@@ -210,7 +210,7 @@ async function loadUseOverviewCatalogHook() {
 // (a) Mesh device filter `toServerQuery` & catalog fetch on device selection
 // ---------------------------------------------------------------------------
 
-test('mesh:device fallback toServerQuery resolves local, node, and group providerIds cleanly', () => {
+test('mesh:device fallback toServerQuery resolves local, node, and group nodeIds cleanly', () => {
   const models = [
     {
       ref: { providerId: 'openai', modelId: 'gpt-5.4' },
@@ -254,18 +254,20 @@ test('mesh:device fallback toServerQuery resolves local, node, and group provide
 
   assert.deepEqual(contrib.toServerQuery([], ctx), {})
   assert.deepEqual(contrib.toServerQuery(['local'], ctx), {
-    providerIds: ['claude-code-local', 'openai'],
+    nodeIds: ['local'],
   })
   assert.deepEqual(contrib.toServerQuery(['node:node-gear'], ctx), {
-    providerIds: ['mesh:node-gear:codex', 'mesh:node-gear:openai'],
+    nodeIds: ['node-gear'],
   })
   assert.deepEqual(contrib.toServerQuery(['group:gpu'], ctx), {
-    providerIds: ['mesh:node-gear:codex', 'mesh:node-gear:openai'],
+    nodeIds: ['node-gear'],
   })
   assert.deepEqual(contrib.toServerQuery(['node:node-lab', 'local'], ctx), {
-    providerIds: ['claude-code-local', 'mesh:node-lab:openai', 'openai'],
+    nodeIds: ['local', 'node-lab'],
   })
-  assert.deepEqual(contrib.toServerQuery(['node:missing-node'], ctx), {})
+  assert.deepEqual(contrib.toServerQuery(['node:missing-node'], ctx), {
+    nodeIds: ['missing-node'],
+  })
 })
 
 test('useOverviewCatalog syncServerFilterQuery fetches, deduplicates, merges, and cancels stale requests', async () => {

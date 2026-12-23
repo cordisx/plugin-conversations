@@ -11,8 +11,11 @@ import {
 import { ComposerPopover, hasHostPopover } from './host-popover.js'
 import { parseMeshProviderId } from './mesh-peer-meta.js'
 import {
+  cleanServiceDisplayLabel,
+  deduplicateRuntimeServices,
   findTargetForModel,
   pickDefaultTarget,
+  resolveCanonicalServiceId,
   resolveSessionRuntime,
   type RuntimeTarget,
   scopeRuntimeTargetsToSession,
@@ -277,20 +280,23 @@ export function ChatToolbar({
   const runtimeScopedTargets = activeRuntimeId
     ? scopedRuntimeTargets.filter(rt => rt.runtimeId === activeRuntimeId)
     : scopedRuntimeTargets
-  const services = hasRuntimeCatalog
-    ? [...new Map(runtimeScopedTargets.map(rt => [rt.serviceId, rt.serviceLabel])).entries()].map(([id, label]) => ({
-      id,
-      label,
-    }))
-    : []
+  const services = hasRuntimeCatalog ? deduplicateRuntimeServices(runtimeScopedTargets) : []
   const fallbackServiceTarget = !matchedTarget && selection?.providerId
     ? runtimeScopedTargets.find(
-      rt => rt.serviceId === selection.providerId || rt.model.ref.providerId === selection.providerId,
+      rt =>
+        resolveCanonicalServiceId(rt) === resolveCanonicalServiceId(selection.providerId)
+        || rt.serviceId === selection.providerId
+        || rt.model.ref.providerId === selection.providerId,
     )
     : undefined
-  const activeServiceId = matchedTarget?.serviceId
-    ?? fallbackServiceTarget?.serviceId
-    ?? pickDefaultTarget(runtimeScopedTargets)?.serviceId
+  const activeServiceId = matchedTarget
+    ? resolveCanonicalServiceId(matchedTarget)
+    : fallbackServiceTarget
+    ? resolveCanonicalServiceId(fallbackServiceTarget)
+    : (() => {
+      const def = pickDefaultTarget(runtimeScopedTargets)
+      return def ? resolveCanonicalServiceId(def) : undefined
+    })()
   const currentProvider = selection?.providerId ?? ''
   const baseProviders = [...new Set(models.map(m => m.ref.providerId))]
   const providers = currentProvider && !baseProviders.includes(currentProvider)
@@ -300,7 +306,7 @@ export function ChatToolbar({
   const currentProviderModels = hasRuntimeCatalog
     ? (activeServiceId
       ? runtimeScopedTargets
-        .filter(rt => rt.serviceId === activeServiceId)
+        .filter(rt => resolveCanonicalServiceId(rt) === activeServiceId)
         .map(rt => rt.model)
       : runtimeScopedTargets.map(rt => rt.model))
     : (currentProvider ? models.filter(m => m.ref.providerId === currentProvider) : models)
@@ -433,11 +439,27 @@ export function ChatToolbar({
   const activeServiceEntry = activeServiceId ? services.find(s => s.id === activeServiceId) : undefined
   const providerLabelText = hasRuntimeCatalog
     ? (matchedTarget
-      ? resolveServiceDisplayLabel(matchedTarget.serviceId, matchedTarget.serviceLabel, providerIcons)
+      ? resolveServiceDisplayLabel(
+        resolveCanonicalServiceId(matchedTarget),
+        cleanServiceDisplayLabel(
+          matchedTarget.serviceId,
+          matchedTarget.serviceLabel,
+          resolveCanonicalServiceId(matchedTarget),
+        ),
+        providerIcons,
+      )
       : fallbackServiceTarget
-      ? resolveServiceDisplayLabel(fallbackServiceTarget.serviceId, fallbackServiceTarget.serviceLabel, providerIcons)
+      ? resolveServiceDisplayLabel(
+        resolveCanonicalServiceId(fallbackServiceTarget),
+        cleanServiceDisplayLabel(
+          fallbackServiceTarget.serviceId,
+          fallbackServiceTarget.serviceLabel,
+          resolveCanonicalServiceId(fallbackServiceTarget),
+        ),
+        providerIcons,
+      )
       : currentProvider
-      ? resolveServiceDisplayLabel(currentProvider, undefined, providerIcons)
+      ? resolveServiceDisplayLabel(resolveCanonicalServiceId(currentProvider), undefined, providerIcons)
       : activeServiceEntry
       ? resolveServiceDisplayLabel(activeServiceEntry.id, activeServiceEntry.label, providerIcons)
       : t('choose'))
@@ -562,7 +584,7 @@ export function ChatToolbar({
           onSelect={selectedId => {
             if (hasRuntimeCatalog) {
               const nextTarget = pickDefaultTarget(
-                runtimeScopedTargets.filter(item => item.serviceId === selectedId),
+                runtimeScopedTargets.filter(item => resolveCanonicalServiceId(item) === selectedId),
               )
               if (nextTarget && (selectedId !== activeServiceId || !matchedTarget)) {
                 onSelectionChange(buildTargetSelection(nextTarget.model, false))

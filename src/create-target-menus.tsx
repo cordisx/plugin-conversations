@@ -13,7 +13,12 @@ import {
   ReasoningEffortSection,
   resolveCreateFastPolicy,
 } from './reasoning-effort.js'
-import { pickDefaultTarget, type RuntimeTarget } from './runtime-targets.js'
+import {
+  cleanServiceDisplayLabel,
+  pickDefaultTarget,
+  resolveCanonicalServiceId,
+  type RuntimeTarget,
+} from './runtime-targets.js'
 import { SearchableMenu, type SearchableMenuItem } from './searchable-menu.js'
 
 export type CreateOpenMenu = 'plus' | 'runtime' | 'provider' | 'model' | 'workspace' | 'permission' | null
@@ -109,7 +114,13 @@ export function CreateTargetMenus({
     ? (activeServiceId
       ? resolveServiceDisplayLabel(
         activeServiceId,
-        matchedTarget?.serviceLabel ?? activeServiceEntry?.label,
+        matchedTarget
+          ? cleanServiceDisplayLabel(
+            matchedTarget.serviceId,
+            matchedTarget.serviceLabel,
+            resolveCanonicalServiceId(matchedTarget),
+          )
+          : activeServiceEntry?.label,
         providerIcons,
       )
       : t('choose'))
@@ -192,7 +203,7 @@ export function CreateTargetMenus({
           if (hasRuntimeCatalog) {
             if (selectedId !== activeServiceId) {
               const nextTarget = pickDefaultTarget(
-                runtimeScopedTargets.filter(item => item.serviceId === selectedId),
+                runtimeScopedTargets.filter(item => resolveCanonicalServiceId(item) === selectedId),
               )
               if (nextTarget) {
                 setChosen(selectionKey(nextTarget.model))

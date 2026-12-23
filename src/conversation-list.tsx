@@ -296,8 +296,9 @@ export function ConversationList({
   const catalogMeta = resolveSidebarCatalogMeta({
     sidebarFiltersActive: sidebarFilters.hasActiveFilters,
     serverQueryProviderIds: sidebarFilters.serverQuery.providerIds,
-    allActiveFiltersServerBacked: sidebarFilters.activeItems.every(
-      item => typeof item.contribution.toServerQuery === 'function',
+    serverQueryNodeIds: sidebarFilters.serverQuery.nodeIds,
+    allActiveFiltersServerBacked: sidebarFilters.activeItems.every(i =>
+      typeof i.contribution.toServerQuery === 'function'
     ),
     nativeGroups,
     nativeProjects,
