@@ -114,4 +114,6 @@ void test('workbenchStrings include 4-direction split menu labels and SplitPaneH
   assert.match(overviewSource, /HostSplitWorkbench && !narrow && !workbench\.workbenchNarrow/)
   const listSource = await readFile(new URL('../src/conversation-list.tsx', import.meta.url), 'utf8')
   assert.match(listSource, /onOpenInSplit && selectedKey !== canonical/)
+  const viteSource = await readFile(new URL('../vite.config.ts', import.meta.url), 'utf8')
+  assert.match(viteSource, /'SplitWorkbench'/)
 })
