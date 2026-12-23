@@ -112,7 +112,7 @@ export function computeChatComposerGuards(input: {
     && chat?.state === 'active'
     && input.hasSelectedModel && !book?.data.creationUnverified && !hasFiles && !hasPathAttachments
     && input.quoteCount === 0 && input.annotationCount === 0 && !hasReviewComments
-  const resolvedLastTurnState = input.lastTurnState ?? chat?.turns.at(-1)?.state
+  const resolvedLastTurnState = input.lastTurnState ?? chat?.turns?.at(-1)?.state
   const canContinueInterrupted = resolvedLastTurnState === 'interrupted'
     && !input.busy && !input.meshPeerOffline && !input.running && !hasOutstanding
     && !hasOutgoingContent && chat?.state === 'active' && input.hasSelectedModel

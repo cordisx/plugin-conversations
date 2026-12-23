@@ -110,14 +110,13 @@ export function ChatPane(
   const [book, setBook] = useState<Notebook>(), [noteOpen, setNoteOpen] = useState(false)
   const [reselectNotice, setReselectNotice] = useState(false), [busy, setBusy] = useState(false)
   const [draft, setDraft] = useState<Draft>({ text: '', note: '' }), [error, showError] = useState(initialNotice ?? '')
-  const [fastOp, setFastOp] = useState<FastOpState | undefined>(undefined)
-  const [, render] = useState(0), actions = useRef(new SessionActions()), alive = useRef(false)
+  const [fastOp, setFastOp] = useState<FastOpState | undefined>(undefined), [, render] = useState(0)
+  const actions = useRef(new SessionActions()), alive = useRef(false)
   const [feedback, setTransientFeedback] = useTransientFeedback(() => alive.current)
-  const logRef = useRef<HTMLDivElement>(null), stickBottom = useRef(true)
+  const logRef = useRef<HTMLDivElement>(null), stickBottom = useRef(true), noteRef = useRef<HTMLTextAreaElement>(null)
   const composerBoxRef = useRef<HTMLDivElement>(null), draftRef = useRef(draft)
   draftRef.current = draft
   const editorRef = useRef<MarkdownEditorHandle>(null), textareaRef = useRef<HTMLTextAreaElement>(null)
-  const noteRef = useRef<HTMLTextAreaElement>(null)
   const status = platform.status(), caps = status.supportedCapabilities
   const observeAcceptedRef = useRef<(accepted: CordisXSessionProjection) => void>(undefined)
   const history = useChatHistory({
@@ -396,20 +395,18 @@ export function ChatPane(
       if (!book) return
       if (book.data.creationUnverified) throw Error('unverified.session')
       if (book.data.receipt) throw Error('outstanding')
+      const useDraft = overrideText === undefined
       if (
-        overrideText === undefined
-        && (composerFiles.reading || composerFiles.stagedUploading || composerFiles.pasteRejectionBlocked)
+        useDraft && (composerFiles.reading || composerFiles.stagedUploading || composerFiles.pasteRejectionBlocked)
       ) return
       if (history.hasNewerTurns) history.returnToLatestWindow()
-      setReselectNotice(false)
-      recall.resetRecall()
-      editAsDraft.clearAll()
-      const hasFiles = overrideText === undefined && composerFiles.files.length > 0
-      const hasStaged = overrideText === undefined && composerFiles.readyStagedAttachments.length > 0
-      const quotesSnapshot = overrideText === undefined ? [...composerQuotes.quotes] : []
-      const annotationsSnapshot = overrideText === undefined ? [...messageAnnotations.annotations] : []
-      const reviewSnapshot = overrideText === undefined ? [...(uiReviewComments?.getItems() ?? [])] : []
-      const fileRefsSnapshot = overrideText === undefined ? [...workspaceMentions.references] : []
+      setReselectNotice(false), recall.resetRecall(), editAsDraft.clearAll()
+      const hasFiles = useDraft && composerFiles.files.length > 0
+      const hasStaged = useDraft && composerFiles.readyStagedAttachments.length > 0
+      const quotesSnapshot = useDraft ? [...composerQuotes.quotes] : []
+      const annotationsSnapshot = useDraft ? [...messageAnnotations.annotations] : []
+      const reviewSnapshot = useDraft ? [...(uiReviewComments?.getItems() ?? [])] : []
+      const fileRefsSnapshot = useDraft ? [...workspaceMentions.references] : []
       const composed = composeOutgoingDraftForSend({
         draft: overrideText !== undefined ? { text: overrideText, note: '' } : draft,
         quotes: quotesSnapshot,
@@ -511,7 +508,7 @@ export function ChatPane(
     lastTurnState: displayedChat?.turns.at(-1)?.state,
   })
   const { hasFiles, hasOutgoingContent, hasOutstanding, submitDisabled, steerDisabled, canSendMcpDirect } = guards
-  const canContinueInterrupted = guards.canContinueInterrupted
+  const canContinue = guards.canContinueInterrupted, continuePrompt = t('continue.interrupted.prompt')
   const attachHint = composerFiles.stagingMode === 'path-based' ? t('attach.hint.path.files') : undefined
   const unsupportedQuestion = !!(
     questions?.unsupported || (!!questions?.requests.length && !caps.includes('turns.control'))
@@ -550,11 +547,11 @@ export function ChatPane(
       composerSkills.handleCombinedKeyDown(e, readSel) || composerQuotes.handleBackspaceKeyDown(e, readSel)
       || recall.handleRecallKeyDown(e, readSel)
     ) return
-    const submitAction = () =>
-      canContinueInterrupted
-        ? void send('send', undefined, t('continue.interrupted.prompt'))
-        : void send(run ? 'queue' : 'send')
-    triggerSubmitShortcut(e, caps.includes('turns.submit') && (!submitDisabled || canContinueInterrupted), submitAction)
+    triggerSubmitShortcut(
+      e,
+      caps.includes('turns.submit') && (!submitDisabled || canContinue),
+      () => canContinue ? void send('send', undefined, continuePrompt) : void send(run ? 'queue' : 'send'),
+    )
   }
   const scrollSig = streamScrollSignature(displayedChat), historyNoticesSig = historyNoticesSignature(historyNotices)
   useLayoutEffect(() => {
@@ -976,12 +973,12 @@ export function ChatPane(
                                   busy={busy}
                                   submitDisabled={submitDisabled}
                                   steerDisabled={steerDisabled}
-                                  canContinue={canContinueInterrupted}
+                                  canContinue={canContinue}
                                   onSend={() => void send('send')}
                                   onSteer={() => void send('steer', run?.id)}
                                   onQueue={() => void send('queue')}
                                   onStop={turnControls.onStop}
-                                  onContinue={() => void send('send', undefined, t('continue.interrupted.prompt'))}
+                                  onContinue={() => void send('send', undefined, continuePrompt)}
                                 />
                               </ChatToolbar>
                             </div>
