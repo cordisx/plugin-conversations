@@ -52,7 +52,29 @@ const definiteCreationFailure = new Set([
 ])
 
 export function isDefiniteCreationFailure(error: unknown): boolean {
+  if (error instanceof CreateFirstMessageFailureError) return error.definite
   return error instanceof Error && definiteCreationFailure.has(error.message)
+}
+
+export class CreateFirstMessageFailureError extends Error {
+  readonly definite: boolean
+  readonly createdSession?: CordisXSessionSummary['ref']
+  readonly creationStatus?: 'confirmed' | 'unconfirmed'
+
+  constructor(
+    code: string,
+    options: {
+      readonly definite: boolean
+      readonly createdSession?: CordisXSessionSummary['ref']
+      readonly creationStatus?: 'confirmed' | 'unconfirmed'
+    },
+  ) {
+    super(code)
+    this.name = 'CreateFirstMessageFailureError'
+    this.definite = options.definite
+    this.createdSession = options.createdSession
+    this.creationStatus = options.creationStatus
+  }
 }
 
 /**
@@ -73,6 +95,7 @@ export async function createFirstMessage({
   stagedAttachments,
   fileReferences,
   live,
+  isolated = false,
 }: {
   platform: CordisXPlatform
   journal: Notebook
@@ -85,6 +108,8 @@ export async function createFirstMessage({
   stagedAttachments?: readonly CordisXStagedAttachment[]
   fileReferences?: readonly HostFileReferencePayload[]
   live: () => boolean
+  /** When true, never touch `journal.data.receipt` or `journal.data.draft` so multiple creations never block New Chat. */
+  isolated?: boolean
 }): Promise<CreateFirstMessageResult> {
   const draftEditVersion = journal.currentDraftEditVersion()
   const composerFiles = files ?? []
@@ -113,33 +138,48 @@ export async function createFirstMessage({
     outgoing(draft, { allowEmptyText: hasFileRefs })
   }
 
-  // Persist only text/note draft metadata — never persist base64 file bytes to durable documents.
-  await journal.saveDraft(draft, 'system')
   const id = crypto.randomUUID()
-  await journal.change(d => {
-    if (d.receipt) throw Error('create.pending')
-    d.receipt = { id, state: 'dispatching', action: 'send', turn: '', draft }
-  })
-  if (!live()) {
+  if (!isolated) {
+    // Persist only text/note draft metadata — never persist base64 file bytes to durable documents.
+    await journal.saveDraft(draft, 'system')
     await journal.change(d => {
-      if (d.receipt?.id === id) d.receipt = null
+      if (d.receipt) throw Error('create.pending')
+      d.receipt = { id, state: 'dispatching', action: 'send', turn: '', draft }
     })
+  }
+  if (!live()) {
+    if (!isolated) {
+      await journal.change(d => {
+        if (d.receipt?.id === id) d.receipt = null
+      })
+    }
     return { status: 'cancelled' }
   }
 
   const tasks = platform.tasks as unknown as PlatformTasksCreateCompat
   const trimmedCwd = cwd?.trim()
-  const result = await tasks.create({
-    model: model.ref,
-    ...(trimmedCwd ? { cwd: trimmedCwd } : {}),
-    ...(settings ? { settings } : {}),
-  })
+  let result: Awaited<ReturnType<PlatformTasksCreateCompat['create']>>
+  try {
+    result = await tasks.create({
+      model: model.ref,
+      ...(trimmedCwd ? { cwd: trimmedCwd } : {}),
+      ...(settings ? { settings } : {}),
+    })
+  } catch (err) {
+    if (isolated) {
+      const code = err instanceof Error && err.message ? err.message : 'network-error'
+      throw new CreateFirstMessageFailureError(code, { definite: false })
+    }
+    throw err
+  }
   if (!result.ok) {
-    if (definiteCreationFailure.has(result.error.code)) {
+    const isDefinite = definiteCreationFailure.has(result.error.code)
+    if (!isolated && isDefinite) {
       await journal.change(d => {
         if (d.receipt?.id === id) d.receipt = null
       })
     }
+    if (isolated) throw new CreateFirstMessageFailureError(result.error.code, { definite: isDefinite })
     throw Error(result.error.code)
   }
   const rawSession = result.value.session
@@ -149,23 +189,32 @@ export async function createFirstMessage({
     || (!sessionModelHydrating && rawSession.model.modelId !== model.ref.modelId)
     || rawSession.hostId !== model.hostId
   ) {
-    await journal.change(d => {
-      if (d.receipt?.id !== id) throw Error('receipt.conflict')
-      d.receipt.createdSession = rawSession.ref
-      d.receipt.creationStatus = 'unconfirmed'
+    if (!isolated) {
+      await journal.change(d => {
+        if (d.receipt?.id !== id) throw Error('receipt.conflict')
+        d.receipt.createdSession = rawSession.ref
+        d.receipt.creationStatus = 'unconfirmed'
+      })
+      throw Error('wrong.model')
+    }
+    throw new CreateFirstMessageFailureError('wrong.model', {
+      definite: false,
+      createdSession: rawSession.ref,
+      creationStatus: 'unconfirmed',
     })
-    throw Error('wrong.model')
   }
   const session: CordisXSessionSummary = sessionModelHydrating
     ? { ...rawSession, model: { ...model.ref } }
     : rawSession
   const confirmed = !settings || ('settingsStatus' in result.value && result.value.settingsStatus === 'applied')
   const unexpectedInitialTurn = result.value.status !== 'created' || !!result.value.initialTurn
-  await journal.change(d => {
-    if (d.receipt?.id !== id) throw Error('receipt.conflict')
-    d.receipt.createdSession = session.ref
-    d.receipt.creationStatus = confirmed ? 'confirmed' : 'unconfirmed'
-  })
+  if (!isolated) {
+    await journal.change(d => {
+      if (d.receipt?.id !== id) throw Error('receipt.conflict')
+      d.receipt.createdSession = session.ref
+      d.receipt.creationStatus = confirmed ? 'confirmed' : 'unconfirmed'
+    })
+  }
 
   const destination = await Notebook.open(journal.docs, session.ref)
   registerCreatedSessionTarget({
@@ -191,8 +240,26 @@ export async function createFirstMessage({
       && destination.currentDraftEditVersion() === initialDestinationVersion
     ? initialDestinationVersion
     : undefined
-  if (!confirmed) throw Error('settings.unconfirmed')
-  if (unexpectedInitialTurn) throw Error('create.pending')
+  if (!confirmed) {
+    if (isolated) {
+      throw new CreateFirstMessageFailureError('settings.unconfirmed', {
+        definite: false,
+        createdSession: session.ref,
+        creationStatus: 'unconfirmed',
+      })
+    }
+    throw Error('settings.unconfirmed')
+  }
+  if (unexpectedInitialTurn) {
+    if (isolated) {
+      throw new CreateFirstMessageFailureError('create.pending', {
+        definite: false,
+        createdSession: session.ref,
+        creationStatus: 'unconfirmed',
+      })
+    }
+    throw Error('create.pending')
+  }
   const pendingFileMigration = hasComposerFiles
     ? await buildPendingCreateFileMigration({
       operationId: id,
@@ -201,20 +268,32 @@ export async function createFirstMessage({
       unmovedFiles: composerFiles,
     })
     : undefined
-  await journal.change(d => {
-    if (d.receipt?.id !== id) throw Error('receipt.conflict')
-    d.receipt = null
-    if (live() && journal.currentDraftEditVersion() === draftEditVersion && sameDraft(d.draft, draft)) {
-      d.draft = { text: '', note: '' }
-    }
+  if (isolated) {
     if (pendingFileMigration) {
-      const existing = d.pendingCreateFileMigrations ?? []
-      d.pendingCreateFileMigrations = [
-        ...existing.filter(item => item.operationId !== id),
-        pendingFileMigration,
-      ]
+      await journal.change(d => {
+        const existing = d.pendingCreateFileMigrations ?? []
+        d.pendingCreateFileMigrations = [
+          ...existing.filter(item => item.operationId !== id),
+          pendingFileMigration,
+        ]
+      })
     }
-  })
+  } else {
+    await journal.change(d => {
+      if (d.receipt?.id !== id) throw Error('receipt.conflict')
+      d.receipt = null
+      if (live() && journal.currentDraftEditVersion() === draftEditVersion && sameDraft(d.draft, draft)) {
+        d.draft = { text: '', note: '' }
+      }
+      if (pendingFileMigration) {
+        const existing = d.pendingCreateFileMigrations ?? []
+        d.pendingCreateFileMigrations = [
+          ...existing.filter(item => item.operationId !== id),
+          pendingFileMigration,
+        ]
+      }
+    })
+  }
 
   if (!live()) {
     return {

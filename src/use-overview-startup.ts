@@ -52,6 +52,7 @@ type Params = {
   readonly setError: Dispatch<SetStateAction<string>>
   readonly setPending: Dispatch<SetStateAction<boolean>>
   readonly setPendingCreateMigrations: Dispatch<SetStateAction<readonly PendingCreateFileMigrationRecord[]>>
+  readonly onMigrateLegacyReceipt?: (journal: Notebook) => Promise<void>
   readonly setCreateDraft: Dispatch<SetStateAction<Draft>>
   readonly setCwd: Dispatch<SetStateAction<string>>
   readonly select: Dispatch<SetStateAction<Ref | undefined>>
@@ -87,6 +88,7 @@ export function useOverviewStartup({
   setError,
   setPending,
   setPendingCreateMigrations,
+  onMigrateLegacyReceipt,
   setCreateDraft,
   setCwd,
   select,
@@ -138,7 +140,8 @@ export function useOverviewStartup({
           })
         }
         if (!liveRef.current) return
-        setPending(!!openedJournal.data.receipt)
+        const hasLegacyReceipt = !!openedJournal.data.receipt
+        setPending(hasLegacyReceipt && !onMigrateLegacyReceipt)
         setPendingCreateMigrations(readPendingCreateFileMigrations(openedJournal.data))
         if (
           !latestRef.current.createDraft.text && !latestRef.current.createDraft.note
@@ -157,6 +160,10 @@ export function useOverviewStartup({
         }
         const fetched = await refreshCatalog()
         if (!liveRef.current) return
+        if (hasLegacyReceipt && onMigrateLegacyReceipt) {
+          await onMigrateLegacyReceipt(openedJournal)
+          if (!liveRef.current) return
+        }
         const hydrateDefaultCwd = () => {
           const inheritedCwd = pickInitialLocalCwd(
             fetched?.sessions ?? [],

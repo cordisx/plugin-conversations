@@ -65,6 +65,10 @@ export function resolveSessionControlCapabilities(input: {
     hasOutstanding = false,
   } = input
 
+  if (session.ref.remoteSessionId.startsWith('__optimistic__:')) {
+    return { canFork: false, canArchive: false, canRestore: false, canDelete: true, canRenameNative: false }
+  }
+
   if (!supportedCapabilities.includes('tasks.control')) {
     return { canFork: false, canArchive: false, canRestore: false, canDelete: false, canRenameNative: false }
   }

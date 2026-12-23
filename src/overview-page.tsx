@@ -22,7 +22,6 @@ import {
   type ViewMode,
 } from './session.js'
 import { defaults } from './create-settings.js'
-import { parseMeshProviderId } from './mesh-peer-meta.js'
 import { modelSelectionKey } from './model-display.js'
 import {
   CREATE_DRAFT_FILE_SCOPE,
@@ -69,14 +68,19 @@ import { writeCachedCatalogSnapshot } from './session-cache.js'
 import { useOverviewCatalog } from './use-overview-catalog.js'
 import { useOverviewStartup } from './use-overview-startup.js'
 import { ConversationList } from './conversation-list.js'
-import { createOverviewPendingHandlers, CreationNotices } from './creation-notices.js'
+import { CreationNotices } from './creation-notices.js'
+import {
+  buildOverviewComposerUpdaters,
+  buildOverviewPendingHandlers,
+  createOverviewCreateSubmit,
+  createOverviewOpenCreate,
+} from './overview-pending-wiring.js'
 import {
   buildSidebarOptimisticOverlay,
-  executeOptimisticCreate,
   type FailedCreateAttempt,
   isOptimisticSessionRef,
-  type OptimisticCreateSession,
 } from './optimistic-create-state.js'
+import { useOptimisticConversations } from './use-optimistic-conversations.js'
 import { resolveCreateHydrationDefaults } from './create-hydration.js'
 import { OverviewEmptyPane } from './overview-empty-pane.js'
 import { type OverviewRightDockActionsHandle, OverviewRightDockShell } from './overview-right-dock-shell.js'
@@ -91,13 +95,7 @@ import {
   buildOverviewListOrgHandlers,
   useOverviewSessionLifecycle,
 } from './overview-session-lifecycle.js'
-import {
-  type CreateChatIntent,
-  normalizeCreateChatIntent,
-  resolveWorkspaceIntentSelection,
-} from './sidebar-group-actions.js'
-import { getWorkspaceGitMetaSnapshot } from './workspace-git-client.js'
-import { pushToast } from './toast-notifications.js'
+import type { CreateChatIntent } from './sidebar-group-actions.js'
 import { NEW_CHAT_REVIEW_CONVERSATION_KEY } from './ui-review-comments.js'
 import { useUiReviewComments } from './use-ui-review-comments.js'
 import './conversation.css'
@@ -109,8 +107,10 @@ import {
   ChatPaneLoadingSkeleton,
   GuestReadOnlyOverviewPage,
   LazyChatPane,
+  LazyOptimisticCreateChatPane,
   LazyOverviewCreatePane,
   loadChatPane,
+  loadOptimisticCreateChatPane,
   loadOverviewCreatePane,
 } from './overview-lazy-panes.js'
 
@@ -266,7 +266,6 @@ function OwnerOverviewPage({
     [recentLiveTurn, setRecentLiveTurn] = useState<InitialLiveTurnHandoff>(),
     [pendingFileHandoffs, setPendingFileHandoffs] = useState<PendingFileHandoffStore>({}),
     [creating, createMode] = useState(initialView.creating),
-    [optimisticCreate, setOptimisticCreate] = useState<OptimisticCreateSession>(),
     [createDraft, setCreateDraft] = useState<Draft>({ text: '', note: '' }),
     [createQuotes, setCreateQuotes] = useState<readonly QuoteChip[]>([]),
     [createFileRefs, setCreateFileRefs] = useState<readonly WorkspaceFileReference[]>([]),
@@ -278,7 +277,6 @@ function OwnerOverviewPage({
     select(nextView.selected)
     createMode(nextView.creating)
     setMobileList(nextView.mobileList)
-    if (route.view.kind === 'session' && optimisticCreate) setOptimisticCreate(undefined)
   }
 
   const canCreate = caps.includes('tasks.create')
@@ -438,6 +436,31 @@ function OwnerOverviewPage({
     }
   }, [routeKey])
 
+  const optimistic = useOptimisticConversations({
+    t,
+    platform,
+    hostId: status.hostId,
+    caps,
+    models,
+    runtimeTargets,
+    providerIcons,
+    getJournal: () => journal.current,
+    getSelectedRef: () => latestRef.current.selected,
+    isCreatingView: () => latestRef.current.creating,
+    isLive: () => live.current,
+    setSessions,
+    mutateOrg,
+    updatePendingFileHandoffs,
+    setPendingCreateMigrations,
+    setRecentLiveTurn,
+    refreshCatalog: () => catalog.refresh(false, { forceRuntimeCatalog: true }),
+    select,
+    createMode,
+    setMobileList,
+    activateSession,
+    userInteractedRef,
+  })
+
   useOverviewStartup({
     t,
     platform,
@@ -457,6 +480,7 @@ function OwnerOverviewPage({
     setError,
     setPending,
     setPendingCreateMigrations,
+    onMigrateLegacyReceipt: book => optimistic.migrateLegacyReceipt(book, latestRef.current.models),
     setCreateDraft,
     setCwd,
     select,
@@ -465,112 +489,61 @@ function OwnerOverviewPage({
     persistViewState,
   })
 
-  const editCreateDraft = (next: Draft) => {
-    latestRef.current = { ...latestRef.current, createDraft: next }
-    setCreateDraft(next)
-    if (journal.current) void journal.current.saveDraft(next).catch(e => live.current && setError(diagnostic(e, t)))
-  }
-  const updateCreateQuotes = (next: readonly QuoteChip[]) => {
-    latestRef.current = { ...latestRef.current, createQuotes: next }
-    setCreateQuotes(next)
-  }
-  const updateMeshCwdForNode = (nodeId: string, nextCwd: string) => {
-    setMeshCwdByNode(prev => {
-      const next = { ...prev, [nodeId]: nextCwd }
-      latestRef.current = { ...latestRef.current, meshCwdByNode: next }
-      return next
-    })
-  }
-  const create = () => {
+  const { editCreateDraft, updateCreateQuotes, updateMeshCwdForNode } = buildOverviewComposerUpdaters({
+    t,
+    latestRef,
+    journalRef: journal,
+    liveRef: live,
+    setCreateDraft,
+    setCreateQuotes,
+    setMeshCwdByNode,
+    setError,
+  })
+  const resetCreateErrors = () => {
     setCreateError('')
     setFailedCreateAttempt(undefined)
-    const activeMeshNodeId = parseMeshProviderId(selectedModel?.ref.providerId)?.nodeId
-    const activeMeshCwd = activeMeshNodeId ? (latestRef.current.meshCwdByNode[activeMeshNodeId] ?? '') : undefined
-    return work(() =>
-      executeOptimisticCreate({
-        t,
-        platform,
-        hostId: status.hostId,
-        caps,
-        models,
-        runtimeTargets,
-        chosen,
-        cwd,
-        meshCwd: activeMeshCwd,
-        choices,
-        createDraft: latestRef.current.createDraft,
-        createQuotes: latestRef.current.createQuotes,
-        createFileRefs,
-        createReviewComments: uiReviewComments.getItems(NEW_CHAT_REVIEW_CONVERSATION_KEY),
-        createFiles,
-        pending,
-        pendingCreateMigrations,
-        getJournal: () => journal.current,
-        getCreateIntent: () => createIntentRef.current,
-        setCreateIntent: next => {
-          createIntentRef.current = next
-        },
-        getLatestView: () => latestRef.current,
-        isLive: () => live.current,
-        setError: setCreateError,
-        onCreateError,
-        onCreateAttemptFailed: (attempt, message) => {
-          setFailedCreateAttempt(attempt)
-          setCreateError(message)
-        },
-        setPending,
-        setPendingCreateMigrations,
-        setOptimisticCreate,
-        setCreateDraft,
-        setCreateQuotes,
-        setCreateFileRefs,
-        onClearSentReviewComments: sentIds => uiReviewComments.clearSent(NEW_CHAT_REVIEW_CONVERSATION_KEY, sentIds),
-        onReviewImageWarning: () => {
-          void pushToast({ tone: 'info', message: t('right.dock.review.image.failed') })
-        },
-        clearCreateComposer: () => {
-          setCreateDraft({ text: '', note: '' })
-          setCreateQuotes([])
-          setCreateFileRefs([])
-        },
-        setSessions,
-        mutateOrg,
-        updatePendingFileHandoffs,
-        setRecentLiveTurn,
-        activateSession,
-      })
-    )
   }
+  const create = createOverviewCreateSubmit({
+    t,
+    selectedModel,
+    chosen,
+    cwd,
+    meshCwdByNode: latestRef.current.meshCwdByNode,
+    choices,
+    getLatestCreateDraft: () => latestRef.current.createDraft,
+    getLatestCreateQuotes: () => latestRef.current.createQuotes,
+    createFileRefs,
+    uiReviewComments,
+    createFiles,
+    pendingCreateMigrations,
+    createIntentRef,
+    journalRef: journal,
+    resetCreateErrors,
+    setCreateError,
+    onCreateError,
+    clearDraftState: () => {
+      setCreateDraft({ text: '', note: '' })
+      setCreateQuotes([])
+      setCreateFileRefs([])
+    },
+    startCreate: optimistic.startCreate,
+  })
 
-  const openCreate = (rawIntent?: CreateChatIntent) => {
-    userInteractedRef.current = true
-    const intent = normalizeCreateChatIntent(rawIntent)
-    createIntentRef.current = intent
-    const ws = resolveWorkspaceIntentSelection({
-      intent,
-      runtimeTargets: latestRef.current.runtimeTargets,
-      models: latestRef.current.models,
-      sessions: latestRef.current.sessions,
-      chosen: latestRef.current.chosen,
-      gitMetaByKey: getWorkspaceGitMetaSnapshot(),
-    })
-    if (ws.cwd !== undefined) {
-      latestRef.current = { ...latestRef.current, cwd: ws.cwd }
-      setCwd(ws.cwd)
-    }
-    if (ws.meshNodeId && ws.meshCwd !== undefined) {
-      updateMeshCwdForNode(ws.meshNodeId, ws.meshCwd)
-    }
-    if (ws.providerId) setProviderFilter(ws.providerId)
-    if (ws.chosen) {
-      latestRef.current = { ...latestRef.current, chosen: ws.chosen }
-      chooseModel(ws.chosen)
-    }
-    if (navigateTo({ kind: 'create' })) return
-    hydrateCreateMode(true)
-    createMode(true)
-    setMobileList(false)
-  }
+  const openCreate = createOverviewOpenCreate({
+    userInteractedRef,
+    createIntentRef,
+    latestRef,
+    setCwd,
+    updateMeshCwdForNode,
+    setProviderFilter,
+    chooseModel,
+    clearPendingSelected: optimistic.clearPendingSelected,
+    select,
+    createMode,
+    setMobileList,
+    navigateToCreate: () => navigateTo({ kind: 'create' }),
+    hydrateCreateMode,
+  })
 
   const startNewChatWithQuotes = (quotes: readonly QuoteChip[]) => {
     updateCreateQuotes(quotes)
@@ -673,33 +646,23 @@ function OwnerOverviewPage({
     />
   )
 
-  const { handleAckPendingCreation, handleOpenPendingMigration } = createOverviewPendingHandlers({
+  const { handleAckPendingCreation, handleOpenPendingMigration } = buildOverviewPendingHandlers({
     platform,
     documents,
     work,
-    getJournal: () => journal.current,
+    journalRef: journal,
     refresh: () => catalog.refresh(),
-    live: () => live.current,
-    onRecoveredSession: destination => {
-      setCreateError('')
-      setFailedCreateAttempt(undefined)
-      activateSession(destination)
-    },
-    onRecoveredDraft: recovered => {
-      userInteractedRef.current = true
-      setCreateDraft(recovered)
-      if (!navigateTo({ kind: 'create' })) {
-        createMode(true)
-        setMobileList(false)
-      }
-    },
-    onClearedPending: () => {
-      setPending(false)
-      setCreateError('')
-      setFailedCreateAttempt(undefined)
-    },
-    onDetachMovedCreateFiles: ids => createFiles.detachLocalFiles(ids),
-    onUpdatePendingCreateMigrations: setPendingCreateMigrations,
+    liveRef: live,
+    userInteractedRef,
+    resetCreateErrors,
+    activateSession,
+    setCreateDraft,
+    navigateToCreate: () => navigateTo({ kind: 'create' }),
+    createMode,
+    setMobileList,
+    setPending,
+    createFiles,
+    setPendingCreateMigrations,
   })
 
   const findSessionSummary = (ref: Ref) => effectiveSessions.find(s => key(s.ref) === key(ref))
@@ -712,12 +675,13 @@ function OwnerOverviewPage({
   const chatOrgHandlers = buildOverviewChatOrgHandlers(orgHandlerInput)
   const listOrgHandlers = buildOverviewListOrgHandlers(orgHandlerInput)
   const sidebarOverlay = buildSidebarOptimisticOverlay({
-    optimistic: optimisticCreate,
+    optimisticSessions: optimistic.optimisticSessions,
     sessions: chainIndex.sessions,
     org: chainIndex.org,
     selected: resolvedSelected,
     creating: effectiveCreating && (!narrow || showingDetail),
   })
+  const activeOptimistic = !effectiveCreating ? optimistic.findByRef(resolvedSelected) : undefined
 
   const middlePane = (
     <ConversationList
@@ -766,8 +730,12 @@ function OwnerOverviewPage({
       onRefreshList={() => void work(() => catalog.refresh(false, { forceRuntimeCatalog: true }))}
       onOpenCreate={openCreate}
       onSelectSession={ref => {
-        if (isOptimisticSessionRef(ref)) return
-        setOptimisticCreate(undefined)
+        if (isOptimisticSessionRef(ref)) {
+          createIntentRef.current = undefined
+          optimistic.selectOptimistic(ref)
+          return
+        }
+        optimistic.clearPendingSelected()
         activateSession(ref)
       }}
       onOpenInRightDock={session => rightDockActionsRef.current.openSessionInRightDock?.(session)}
@@ -775,7 +743,10 @@ function OwnerOverviewPage({
       onArchiveOrRestore={lifecycle.archiveOrRestoreFromList}
       onRenameSessionNative={lifecycle.renameSessionFromList}
       onForkSession={lifecycle.forkSessionFromList}
-      onDeleteSession={lifecycle.deleteSessionFromList}
+      onDeleteSession={session =>
+        isOptimisticSessionRef(session.ref)
+          ? Promise.resolve(optimistic.discardOptimisticByRef(session.ref))
+          : lifecycle.deleteSessionFromList(session)}
       onMenuError={err => {
         if (live.current) setError(diagnostic(err, t))
       }}
@@ -797,8 +768,12 @@ function OwnerOverviewPage({
   })
 
   useEffect(() => {
-    if (effectiveCreating) void loadOverviewCreatePane()
-    else if (resolvedSelected) void loadChatPane()
+    if (effectiveCreating) {
+      void loadOverviewCreatePane()
+      void loadOptimisticCreateChatPane()
+    } else if (resolvedSelected && !isOptimisticSessionRef(resolvedSelected)) {
+      void loadChatPane()
+    }
   }, [effectiveCreating, resolvedSelected])
 
   const sharedCatalogProps = {
@@ -876,7 +851,6 @@ function OwnerOverviewPage({
                   busy={busy}
                   pending={pending}
                   canCreateAndSend={caps.includes('tasks.create') && caps.includes('turns.submit')}
-                  optimisticSession={optimisticCreate}
                   createError={createError}
                   failedAttempt={failedCreateAttempt}
                   pendingDraft={pending ? journal.current?.data.receipt?.draft : undefined}
@@ -896,7 +870,22 @@ function OwnerOverviewPage({
                 />
               </Suspense>
             )
-            : resolvedSelected
+            : activeOptimistic
+            ? (
+              <Suspense fallback={<ChatPaneLoadingSkeleton />}>
+                <LazyOptimisticCreateChatPane
+                  {...optimistic.paneProps(activeOptimistic, {
+                    showExpandListButton,
+                    listOpen: !showingDetail,
+                    busy,
+                    onExpandList: expandList,
+                    onReturnToList: returnToList,
+                    rightDock,
+                  })}
+                />
+              </Suspense>
+            )
+            : resolvedSelected && !isOptimisticSessionRef(resolvedSelected)
             ? (
               <Suspense fallback={<ChatPaneLoadingSkeleton label={t('chat.loading')} />}>
                 <LazyChatPane
