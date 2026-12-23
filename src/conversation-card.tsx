@@ -38,6 +38,7 @@ type Props = {
   readonly runtime?: { readonly runtimeId: string; readonly runtimeLabel: string }
   readonly meshPeer?: MeshPeerDescriptor
   readonly isSelected: boolean
+  readonly isOpenInSplit?: boolean
   readonly isPinned: boolean
   readonly tags: readonly string[]
   readonly isSwipedOpen: boolean
@@ -50,6 +51,7 @@ type Props = {
   readonly canMoveDown: boolean
   readonly busy: boolean
   readonly onSelect: () => void
+  readonly onOpenInSplit?: () => void
   readonly onTogglePin: () => void
   readonly onArchiveOrRestore: () => void
   readonly onSwipeOpenChange: (open: boolean) => void
@@ -74,6 +76,7 @@ export function ConversationCard({
   runtime,
   meshPeer,
   isSelected,
+  isOpenInSplit = false,
   isPinned,
   tags,
   isSwipedOpen,
@@ -86,6 +89,7 @@ export function ConversationCard({
   canMoveDown,
   busy,
   onSelect,
+  onOpenInSplit,
   onTogglePin,
   onArchiveOrRestore,
   onSwipeOpenChange,
@@ -221,11 +225,16 @@ export function ConversationCard({
     controllerRef.current?.handlePointerDown(event)
   }
 
-  const handleRowClick = () => {
+  const handleRowClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
     archiveConfirmRef.current?.disarm()
     if (Date.now() < suppressClickUntilRef.current) return
     if (isSwipedOpen) {
       onSwipeOpenChange(false)
+      return
+    }
+    if ((event.metaKey || event.ctrlKey) && onOpenInSplit) {
+      event.preventDefault()
+      onOpenInSplit()
       return
     }
     onSelect()
@@ -286,6 +295,7 @@ export function ConversationCard({
     <div
       className='cx-conversation-item'
       data-selected={isSelected ? 'true' : undefined}
+      data-pane-state={isSelected ? 'focused' : isOpenInSplit ? 'open' : undefined}
       data-swiped={activeSwipeOffset > 0 ? 'true' : undefined}
       data-swiping={dragSwipeOffset !== null ? 'true' : undefined}
       data-menu-open={isMenuOpen ? 'true' : undefined}
@@ -317,6 +327,7 @@ export function ConversationCard({
           ref={rowBtnRef}
           type='button'
           className='cx-conversation-row'
+          data-pane-state={isSelected ? 'focused' : isOpenInSplit ? 'open' : undefined}
           draggable={false}
           aria-pressed={isSelected}
           aria-current={isSelected ? 'page' : undefined}

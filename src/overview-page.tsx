@@ -1,5 +1,6 @@
 import { type Copy, diagnostic } from './locales.js'
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
+import { GuestReadOnlyOverviewPage } from './overview-lazy-panes.js'
 import type { Context } from '@deepseek-ai/cordis'
 import type { CordisXPlatform, CordisXSessionProjection } from 'cordisx/contracts'
 import {
@@ -41,7 +42,10 @@ import type { QuoteChip } from './quote-attachment.js'
 import type { WorkspaceFileReference } from './workspace-mentions.js'
 import { ArchivedMutationTracker, filterLocallyArchivedSessions, mergeSessionLists } from './archived-sessions.js'
 import type { ModelProvidersFacade } from './brand-icons.js'
-import { resolveWorkspaceColumns, type WebChatHeaderBridge } from './host-workspace.js'
+import { resolveSplitWorkbench, resolveWorkspaceColumns, type WebChatHeaderBridge } from './host-workspace.js'
+import { WORKBENCH_CREATE_PREFIX } from './conversations-workbench-model.js'
+import { OverviewSplitWorkbench } from './overview-split-workbench.js'
+import { useConversationsWorkbench } from './use-conversations-workbench.js'
 import {
   getLayeredConversationsPrefsSnapshot,
   guardLayeredOrgMutation,
@@ -78,9 +82,8 @@ import {
   type OptimisticCreateSession,
 } from './optimistic-create-state.js'
 import { resolveCreateHydrationDefaults } from './create-hydration.js'
-import { OverviewEmptyPane } from './overview-empty-pane.js'
-import { type OverviewRightDockActionsHandle, OverviewRightDockShell } from './overview-right-dock-shell.js'
 import { OverviewWorkspaceLayout } from './overview-workspace-layout.js'
+import { type OverviewRightDockActionsHandle } from './overview-right-dock-shell.js'
 import { SideArchiveDialog } from './side-archive-dialog.js'
 import { linkSideConversation } from './side-conversation-relations.js'
 import { useProviderIcons, useWebChatHeaderBridge } from './overview-header-bridge.js'
@@ -105,14 +108,7 @@ import './conversation-list.css'
 import './conversation-menus.css'
 import './mesh-peer.css'
 
-import {
-  ChatPaneLoadingSkeleton,
-  GuestReadOnlyOverviewPage,
-  LazyChatPane,
-  LazyOverviewCreatePane,
-  loadChatPane,
-  loadOverviewCreatePane,
-} from './overview-lazy-panes.js'
+import { loadChatPane, loadOverviewCreatePane } from './overview-lazy-panes.js'
 
 type Props = {
   t: Copy
@@ -643,11 +639,40 @@ function OwnerOverviewPage({
 
   const showingDetail = !mobileList
   const HostWorkspaceColumns = resolveWorkspaceColumns()
+  const HostSplitWorkbench = resolveSplitWorkbench()
   const useHostColumns = HostWorkspaceColumns !== undefined
   const useHostHeaderActions = embedded && hasHostHeaderActions && useHostColumns && headerBridge !== undefined
   const showExpandListButton = !narrow && org.listCollapsed
   const expandList = () => mutateOrg(state => setListCollapsed(state, false))
   const collapseList = () => mutateOrg(state => setListCollapsed(state, true))
+
+  const selectedKey = resolvedSelected ? key(resolvedSelected) : undefined
+  const workbench = useConversationsWorkbench({
+    hostId: status.hostId,
+    initialItemKey: !effectiveCreating && selectedKey ? selectedKey : WORKBENCH_CREATE_PREFIX,
+    enabled: Boolean(HostSplitWorkbench) && !narrow,
+    onFocusedSessionChange: nextKey => {
+      if (!nextKey) return
+      const matched = latestRef.current.sessions.find(s => key(s.ref) === nextKey)
+      if (matched) {
+        activateSession(matched.ref)
+        return
+      }
+      const sep = nextKey.indexOf('::')
+      if (sep > 0) activateSession({ providerId: nextKey.slice(0, sep), remoteSessionId: nextKey.slice(sep + 2) })
+    },
+    onFocusedCreateChange: () => {
+      openCreate()
+    },
+  })
+  const focusedRouteKey = !effectiveCreating && selectedKey ? selectedKey : WORKBENCH_CREATE_PREFIX
+  useEffect(() => {
+    workbench.syncExternalFocus(focusedRouteKey)
+  }, [focusedRouteKey])
+  useEffect(() => {
+    const archivedKeys = new Set(Object.keys(org.archivedSessions))
+    if (archivedKeys.size > 0) workbench.pruneSessions(archivedKeys)
+  }, [org.archivedSessions])
 
   useWebChatHeaderBridge({
     enabled: useHostHeaderActions,
@@ -736,6 +761,7 @@ function OwnerOverviewPage({
       runtimeTargets={runtimeTargets}
       org={sidebarOverlay.org}
       selected={sidebarOverlay.selected}
+      openSessionKeys={workbench.openSessionKeys}
       creating={sidebarOverlay.creating}
       filter={search.filter}
       busy={busy}
@@ -768,9 +794,30 @@ function OwnerOverviewPage({
       onSelectSession={ref => {
         if (isOptimisticSessionRef(ref)) return
         setOptimisticCreate(undefined)
+        workbench.selectSession(ref)
         activateSession(ref)
       }}
       onOpenInRightDock={session => rightDockActionsRef.current.openSessionInRightDock?.(session)}
+      onOpenInSplit={HostSplitWorkbench && !narrow && !workbench.workbenchNarrow
+        ? (session, zone = 'right') => {
+          setOptimisticCreate(undefined)
+          workbench.selectSession(session.ref, { split: true, splitZone: zone })
+          activateSession(session.ref)
+        }
+        : undefined}
+      onWorkbenchExternalDragMove={HostSplitWorkbench && !narrow && !workbench.workbenchNarrow
+        ? workbench.setExternalDrag
+        : undefined}
+      onWorkbenchExternalDragCommit={HostSplitWorkbench && !narrow && !workbench.workbenchNarrow
+        ? input => {
+          const committed = workbench.commitExternalDrag(input)
+          if (committed) {
+            setOptimisticCreate(undefined)
+            activateSession(input.session.ref)
+          }
+          return committed
+        }
+        : undefined}
       resolveSessionLink={effectiveResolveSessionLink}
       onArchiveOrRestore={lifecycle.archiveOrRestoreFromList}
       onRenameSessionNative={lifecycle.renameSessionFromList}
@@ -783,7 +830,6 @@ function OwnerOverviewPage({
     />
   )
 
-  const selectedKey = resolvedSelected ? key(resolvedSelected) : undefined
   const selectedFileBatches = selectedKey ? pendingFileHandoffs[selectedKey] : undefined
   const selectedMemoryFiles = selectedKey ? selectSessionPendingFiles(pendingFileHandoffs, selectedKey) : undefined
   const fileHandoffCallbacks = createPendingFileHandoffCallbacks({
@@ -811,156 +857,102 @@ function OwnerOverviewPage({
   const mainPane = (
     <main className='cx-chat-main'>
       {useHostColumns && ((narrow && showingDetail) || (!narrow && org.listCollapsed)) ? notices : null}
-      <OverviewRightDockShell
+      <OverviewSplitWorkbench
         t={t}
         platform={platform}
         documents={documents}
         hostId={status.hostId}
-        activeConversationId={!effectiveCreating && selectedKey ? selectedKey : null}
-        activeSessionRef={!effectiveCreating ? resolvedSelected : undefined}
-        activeSessionProjection={!effectiveCreating && resolvedSelected ? activeSessionProjection : undefined}
-        activeDraftCwd={cwd}
-        activeDraftModel={selectedModel?.ref}
-        creating={effectiveCreating}
+        HostSplitWorkbench={HostSplitWorkbench}
+        layout={workbench.layout}
+        onLayoutChange={workbench.setLayout}
+        externalDrag={workbench.externalDrag}
+        onWorkbenchNarrowChange={workbench.setWorkbenchNarrow}
         narrow={narrow}
+        showingDetail={showingDetail}
         listCollapsed={org.listCollapsed}
-        onToggleListSidebar={() => (org.listCollapsed ? expandList() : collapseList())}
+        showExpandListButton={showExpandListButton}
+        unavailable={status.mode === 'unavailable'}
+        catalogLoaded={catalog.catalogLoaded}
+        canCreate={canCreate}
+        canCreateAndSend={caps.includes('tasks.create') && caps.includes('turns.submit')}
+        busy={busy}
+        pending={pending}
         sessions={chainIndex.sessions}
         {...sharedCatalogProps}
         org={chainIndex.org}
         uiReviewComments={uiReviewComments}
-        canCreateAndSend={caps.includes('tasks.create') && caps.includes('turns.submit')}
+        archiveGuard={archiveGuardRef.current}
+        activeSessionProjection={!effectiveCreating && resolvedSelected ? activeSessionProjection : undefined}
+        onActiveSessionProjectionChange={(ref, projection) => {
+          setActiveSessionProjection(
+            prev => (projection ?? (prev && key(prev.ref) === key(ref) ? undefined : prev)),
+          )
+          if (projection) lifecycle.handleObservedChatSummary(projection)
+        }}
+        continuedNotice={continuedNotice}
+        recentLiveTurn={recentLiveTurn}
+        pendingFileHandoffs={pendingFileHandoffs}
+        fileHandoffCallbacks={fileHandoffCallbacks}
+        chatSyncSeq={chatSyncSeq}
         resolveSessionLink={effectiveResolveSessionLink}
-        onOpenCreate={() => openCreate()}
-        onSendCreate={create}
-        onOpenSessionInMain={ref => activateSession(ref)}
+        chatOrgHandlers={chatOrgHandlers}
+        sharedSessionHandlers={lifecycle.sharedSessionHandlers}
+        onContinuedSession={buildContinuedSessionHandler({
+          resolvedSelected,
+          observeContinuationLinks,
+          setSessions,
+          setRecentLiveTurn,
+          activateSession,
+        })}
+        onOpenLinkedSession={openLinkedSession}
+        onObserveContinuationLinks={observeContinuationLinks}
+        knownContinuationLinks={knownContinuationLinks}
+        onStartNewChatWithQuotes={startNewChatWithQuotes}
         onUpdateSessionSummary={lifecycle.handleObservedChatSummary}
         onCreatedSideSession={summary =>
           setSessions(old => [summary, ...old.filter(v => key(v.ref) !== key(summary.ref))])}
         onLinkSideConversation={(childRef, parentKey, relation) =>
           mutateOrg(state => linkSideConversation(state, childRef, parentKey, relation))}
-        {...lifecycle.sharedSessionHandlers}
-        actionsRef={rightDockActionsRef}
-      >
-        {rightDock =>
-          effectiveCreating
-            ? (
-              <Suspense fallback={<ChatPaneLoadingSkeleton />}>
-                <LazyOverviewCreatePane
-                  t={t}
-                  platform={platform}
-                  showExpandListButton={showExpandListButton}
-                  listOpen={!showingDetail}
-                  sessions={sessions}
-                  {...sharedCatalogProps}
-                  providerFilter={providerFilter}
-                  setProviderFilter={setProviderFilter}
-                  chosen={chosen}
-                  setChosen={chooseModel}
-                  selectedModel={selectedModel}
-                  choices={choices}
-                  setChoices={setChoices}
-                  cwd={cwd}
-                  setCwd={setCwd}
-                  meshCwdByNode={meshCwdByNode}
-                  onMeshCwdChange={updateMeshCwdForNode}
-                  draft={createDraft}
-                  onDraftChange={editCreateDraft}
-                  quotes={createQuotes}
-                  onQuotesChange={updateCreateQuotes}
-                  fileReferences={createFileRefs}
-                  onFileReferencesChange={setCreateFileRefs}
-                  pendingReviewCommentCount={uiReviewComments.getItems(NEW_CHAT_REVIEW_CONVERSATION_KEY).length}
-                  uiReviewComments={uiReviewComments.getChatBinding(NEW_CHAT_REVIEW_CONVERSATION_KEY)}
-                  filesController={createFiles}
-                  busy={busy}
-                  pending={pending}
-                  canCreateAndSend={caps.includes('tasks.create') && caps.includes('turns.submit')}
-                  optimisticSession={optimisticCreate}
-                  createError={createError}
-                  failedAttempt={failedCreateAttempt}
-                  pendingDraft={pending ? journal.current?.data.receipt?.draft : undefined}
-                  pendingCreateMigrations={pendingCreateMigrations}
-                  onDismissCreateError={() => {
-                    setCreateError('')
-                    setFailedCreateAttempt(undefined)
-                  }}
-                  onRefreshPendingCreation={() =>
-                    void work(() => catalog.refresh(false, { forceRuntimeCatalog: true }))}
-                  onAckPendingCreation={handleAckPendingCreation}
-                  onOpenPendingMigration={handleOpenPendingMigration}
-                  onExpandList={expandList}
-                  onReturnToList={returnToList}
-                  onSend={() => void create()}
-                  rightDock={rightDock}
-                />
-              </Suspense>
-            )
-            : resolvedSelected
-            ? (
-              <Suspense fallback={<ChatPaneLoadingSkeleton label={t('chat.loading')} />}>
-                <LazyChatPane
-                  t={t}
-                  key={key(resolvedSelected)}
-                  target={resolvedSelected}
-                  narrow={narrow}
-                  listOpen={!showingDetail}
-                  initialNotice={continuedNotice && continuedNotice.targetKey === selectedKey
-                    ? continuedNotice.text
-                    : undefined}
-                  initialLiveTurn={recentLiveTurn?.targetKey === selectedKey ? recentLiveTurn : undefined}
-                  initialMemoryFiles={selectedMemoryFiles}
-                  pendingFileBatches={selectedFileBatches}
-                  fileHandoffCallbacks={fileHandoffCallbacks}
-                  externalSyncSeq={chatSyncSeq}
-                  onBack={returnToList}
-                  onExpandList={showExpandListButton ? expandList : undefined}
-                  resolveSessionLink={effectiveResolveSessionLink}
-                  org={chainIndex.org}
-                  {...chatOrgHandlers}
-                  archiveGuard={archiveGuardRef.current}
-                  {...lifecycle.sharedSessionHandlers}
-                  onContinuedSession={buildContinuedSessionHandler({
-                    resolvedSelected,
-                    observeContinuationLinks,
-                    setSessions,
-                    setRecentLiveTurn,
-                    activateSession,
-                  })}
-                  onOpenLinkedSession={openLinkedSession}
-                  onObserveContinuationLinks={observeContinuationLinks}
-                  knownContinuationLinks={knownContinuationLinks}
-                  onStartNewChatWithQuotes={startNewChatWithQuotes}
-                  updateSummary={lifecycle.handleObservedChatSummary}
-                  onLiveProjectionChange={(ref, projection) => {
-                    setActiveSessionProjection(
-                      prev => (projection ?? (prev && key(prev.ref) === key(ref) ? undefined : prev)),
-                    )
-                    if (projection) lifecycle.handleObservedChatSummary(projection)
-                  }}
-                  catalogSessions={sessions}
-                  {...sharedCatalogProps}
-                  platform={platform}
-                  documents={documents}
-                  rightDock={rightDock}
-                  uiReviewComments={selectedKey ? uiReviewComments.getChatBinding(selectedKey) : undefined}
-                />
-              </Suspense>
-            )
-            : (
-              <OverviewEmptyPane
-                t={t}
-                showExpandListButton={narrow ? true : showExpandListButton}
-                unavailable={status.mode === 'unavailable'}
-                catalogLoaded={catalog.catalogLoaded}
-                hasSessions={sessions.length > 0}
-                canCreate={canCreate}
-                busy={busy}
-                onExpandList={narrow ? returnToList : expandList}
-                onOpenCreate={() => openCreate()}
-              />
-            )}
-      </OverviewRightDockShell>
+        onExpandList={expandList}
+        onCollapseList={collapseList}
+        onReturnToList={returnToList}
+        onOpenCreate={() => openCreate()}
+        onSendCreate={create}
+        onOpenSessionInMain={ref => activateSession(ref)}
+        rightDockActionsRef={rightDockActionsRef}
+        providerFilter={providerFilter}
+        setProviderFilter={setProviderFilter}
+        chosen={chosen}
+        setChosen={chooseModel}
+        selectedModel={selectedModel}
+        choices={choices}
+        setChoices={setChoices}
+        cwd={cwd}
+        setCwd={setCwd}
+        meshCwdByNode={meshCwdByNode}
+        onMeshCwdChange={updateMeshCwdForNode}
+        createDraft={createDraft}
+        onCreateDraftChange={editCreateDraft}
+        createQuotes={createQuotes}
+        onCreateQuotesChange={updateCreateQuotes}
+        createFileRefs={createFileRefs}
+        onCreateFileRefsChange={setCreateFileRefs}
+        createFiles={createFiles}
+        optimisticCreate={optimisticCreate}
+        createError={createError}
+        failedCreateAttempt={failedCreateAttempt}
+        pendingDraft={pending ? journal.current?.data.receipt?.draft : undefined}
+        pendingCreateMigrations={pendingCreateMigrations}
+        onDismissCreateError={() => {
+          setCreateError('')
+          setFailedCreateAttempt(undefined)
+        }}
+        onRefreshPendingCreation={() => void work(() => catalog.refresh(false, { forceRuntimeCatalog: true }))}
+        onAckPendingCreation={handleAckPendingCreation}
+        onOpenPendingMigration={handleOpenPendingMigration}
+        fallbackSelectedRef={resolvedSelected}
+        fallbackCreating={effectiveCreating}
+      />
     </main>
   )
 

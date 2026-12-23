@@ -304,10 +304,10 @@ test('CreateComposer renders ComposerUiReviewBar as an inside-composer attachmen
 })
 
 test('ChatPane, OverviewCreatePane, OverviewPage, and OverviewRightDockShell keep unified review store wiring', async () => {
-  const [chatPaneSrc, createPaneSrc, overviewPageSrc, rightDockShellSrc] = await Promise.all([
+  const [chatPaneSrc, createPaneSrc, overviewWorkbenchSrc, rightDockShellSrc] = await Promise.all([
     readFile(new URL('../src/chat-pane.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/overview-create-pane.tsx', import.meta.url), 'utf8'),
-    readFile(new URL('../src/overview-page.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/overview-split-workbench.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/overview-right-dock-shell.tsx', import.meta.url), 'utf8'),
   ])
 
@@ -322,15 +322,15 @@ test('ChatPane, OverviewCreatePane, OverviewPage, and OverviewRightDockShell kee
     'ChatPane must render ComposerUiReviewBar inside .cx-composer-box right after ComposerStagedAttachments',
   )
 
-  // OverviewPage passes the unified getChatBinding to both OverviewCreatePane and LazyChatPane,
+  // OverviewSplitWorkbench passes the unified getChatBinding to both OverviewCreatePane and LazyChatPane,
   // while OverviewRightDockShell keeps passing reviewComments to ConversationPaneDock without a redundant added toast.
   assert.match(
-    overviewPageSrc,
+    overviewWorkbenchSrc,
     /uiReviewComments=\{uiReviewComments\.getChatBinding\(NEW_CHAT_REVIEW_CONVERSATION_KEY\)\}/u,
   )
   assert.match(
-    overviewPageSrc,
-    /uiReviewComments=\{selectedKey \? uiReviewComments\.getChatBinding\(selectedKey\) : undefined\}/u,
+    overviewWorkbenchSrc,
+    /uiReviewComments=\{paneKey \? uiReviewComments\.getChatBinding\(paneKey\) : undefined\}/u,
   )
   assert.match(createPaneSrc, /uiReviewComments=\{uiReviewComments\}/u)
   assert.doesNotMatch(rightDockShellSrc, /right\.dock\.review\.added/u)

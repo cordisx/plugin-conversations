@@ -10,8 +10,9 @@ import { filterLocallyArchivedSessions, isLocalArchivedRecord } from './archived
 import { SelectedCheck } from './brand-icons.js'
 import { listLinkedChannelTasksForParent } from './channel-task.js'
 import { CoordinatorTasksHeaderPopover } from './channel-task-ui.js'
-import type { ChatPaneRightDockBinding } from './chat-pane-types.js'
+import type { ChatPaneRightDockBinding, ChatPaneSplitActions } from './chat-pane-types.js'
 import { RightDockToggleIcon } from './conversation-pane-runtime-context.js'
+import { SplitPaneHeaderActions } from './split-pane-icons.js'
 import { resolveSessionArchiveSupport } from './local-archive.js'
 import { type Copy, diagnostic } from './locales.js'
 import type { MeshPeerDescriptor } from './mesh-peer-meta.js'
@@ -85,6 +86,7 @@ type Props = {
     ChatPaneRightDockBinding,
     'rightDockOpen' | 'rightDockHasTabs' | 'onToggleRightDock' | 'onOpenSessionInRightDock'
   >
+  readonly splitPaneActions?: ChatPaneSplitActions
   readonly channelTasks?: {
     readonly sessions: readonly CordisXSessionSummary[]
     readonly runtimeTargets?: readonly RuntimeTarget[]
@@ -137,6 +139,7 @@ export function ChatHeader({
   rightDockHasTabs,
   onToggleRightDock,
   rightDock,
+  splitPaneActions,
   channelTasks,
 }: Props) {
   const effectiveRightDockOpen = rightDockOpen ?? rightDock?.rightDockOpen ?? false
@@ -315,7 +318,10 @@ export function ChatHeader({
               </Button>
             </span>
           )}
-          <div className='cx-header-identity'>
+          <div
+            className='cx-header-identity'
+            {...(splitPaneActions?.isMultiPane ? splitPaneActions.dragHandleProps : {})}
+          >
             {chat && (
               <SessionRuntimeStatusIcon
                 t={t}
@@ -375,6 +381,7 @@ export function ChatHeader({
           </div>
         </div>
         {(chat
+          || (!readOnly && splitPaneActions?.isMultiPane)
           || (!readOnly && effectiveToggleRightDock && !effectiveRightDockOpen)
           || (!readOnly && linkedChannelTasks.length > 0 && openTaskInRightDock)
           || (readOnly && onOpenInteractiveChat)) && (
@@ -500,6 +507,7 @@ export function ChatHeader({
                 <Icon name='host:open' className='cx-btn-icon' aria-hidden='true' />
               </Button>
             )}
+            {!readOnly && splitPaneActions?.isMultiPane && <SplitPaneHeaderActions t={t} actions={splitPaneActions} />}
             {chat && !readOnly && (
               <SessionHeaderMenu
                 t={t}
