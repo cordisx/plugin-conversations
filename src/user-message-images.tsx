@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'cordisx/react'
 import { Icon } from 'cordisx/ui'
+import { HostResourceViewer } from './host-resource-viewer.js'
 import type { CodexCommentImagePreview } from './codex-structured-comments.js'
 import './user-message-images.css'
 
@@ -263,7 +264,7 @@ export function UserMessageImages({
   readonly imagesOnlyBubble?: boolean
 }) {
   const [slots, setSlots] = useState<Readonly<Record<string, ResolvedSlot>>>(() => resolveInitialSlots(descriptors))
-  const [lightbox, setLightbox] = useState<{ readonly src: string; readonly alt: string } | undefined>(undefined)
+  const [viewerIndex, setViewerIndex] = useState<number | undefined>(undefined)
 
   const descriptorSignature = descriptors
     .map(d => `${d.id}:${d.directSrc ? 'direct' : d.bridgeRequest ? buildRequestKey(d.bridgeRequest) : 'none'}`)
@@ -290,18 +291,6 @@ export function UserMessageImages({
       cancelled = true
     }
   }, [descriptorSignature])
-
-  useEffect(() => {
-    if (!lightbox) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        setLightbox(undefined)
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [lightbox])
 
   const readyImages: { readonly id: string; readonly src: string; readonly alt: string }[] = []
   let loadingCount = 0
@@ -343,7 +332,7 @@ export function UserMessageImages({
         data-layout={isSingle ? 'single' : 'grid'}
         aria-label={galleryLabel}
       >
-        {readyImages.map(image => (
+        {readyImages.map((image, idx) => (
           <button
             key={image.id}
             type='button'
@@ -352,7 +341,7 @@ export function UserMessageImages({
             title={image.alt}
             onClick={event => {
               event.stopPropagation()
-              setLightbox({ src: image.src, alt: image.alt })
+              setViewerIndex(idx)
             }}
           >
             <img
@@ -376,38 +365,20 @@ export function UserMessageImages({
           />
         ))}
       </div>
-      {lightbox && (
-        <div
-          className='cx-user-image-lightbox'
-          role='dialog'
-          aria-modal='true'
-          aria-label={lightbox.alt}
-          onClick={event => {
-            event.stopPropagation()
-            setLightbox(undefined)
-          }}
-        >
-          <button
-            type='button'
-            className='cx-user-image-lightbox-close'
-            aria-label={closeLabel}
-            onClick={event => {
-              event.stopPropagation()
-              setLightbox(undefined)
-            }}
-          >
-            <svg viewBox='0 0 16 16' width='16' height='16' fill='none' aria-hidden='true'>
-              <path d='M4 4l8 8M12 4l-8 8' stroke='currentColor' strokeWidth='1.6' strokeLinecap='round' />
-            </svg>
-          </button>
-          <img
-            className='cx-user-image-lightbox-img'
-            src={lightbox.src}
-            alt={lightbox.alt}
-            onClick={event => event.stopPropagation()}
-          />
-        </div>
-      )}
+      <HostResourceViewer
+        open={viewerIndex !== undefined && readyImages.length > 0}
+        items={readyImages.map(image => ({
+          kind: 'image' as const,
+          id: image.id,
+          src: image.src,
+          alt: image.alt,
+          title: image.alt,
+        }))}
+        activeIndex={viewerIndex ?? 0}
+        onActiveIndexChange={setViewerIndex}
+        onClose={() => setViewerIndex(undefined)}
+        labels={{ close: closeLabel, dialogLabel: galleryLabel }}
+      />
     </>
   )
 }
