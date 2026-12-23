@@ -2,7 +2,9 @@ import type { CordisXSessionSummary } from 'cordisx/contracts'
 import { type RefObject, useEffect, useRef, useState } from 'cordisx/react'
 import { computeDropTarget, type DropCardMetric, type DropSectionMetric, type DropTarget } from './card-gestures.js'
 import { attachListDragController } from './card-gesture-controller.js'
+import type { WorkbenchExternalDrag } from './conversations-workbench-model.js'
 import { readNativeSessionMetadata } from './native-session-metadata.js'
+import { displayTitle } from './prefix.js'
 import { type ConversationSection, hasNativeBucketMetadata } from './organization.js'
 import { key, type Ref } from './session.js'
 
@@ -30,6 +32,13 @@ type Params = {
   readonly archivedOpen: boolean
   readonly onBeforeStartDrag: () => void
   readonly onMoveSession: (input: MoveSessionInput) => void
+  readonly onExternalDragMove?: (drag: WorkbenchExternalDrag | null) => void
+  readonly onExternalDragCommit?: (input: {
+    readonly session: CordisXSessionSummary
+    readonly sessionKey: string
+    readonly clientX: number
+    readonly clientY: number
+  }) => boolean
 }
 
 export function useConversationListDrag({
@@ -38,9 +47,12 @@ export function useConversationListDrag({
   archivedOpen,
   onBeforeStartDrag,
   onMoveSession,
+  onExternalDragMove,
+  onExternalDragCommit,
 }: Params) {
   const [activeDrag, setActiveDrag] = useState<ActiveDrag | null>(null)
   const activeDragRef = useRef<ActiveDrag | null>(null)
+  const externalPointRef = useRef<{ readonly clientX: number; readonly clientY: number } | null>(null)
   const dragCleanupRef = useRef<(() => void) | null>(null)
   activeDragRef.current = activeDrag
 
@@ -85,10 +97,23 @@ export function useConversationListDrag({
     dragCleanupRef.current?.()
     dragCleanupRef.current = null
     const current = activeDragRef.current
+    const extPoint = externalPointRef.current
+    externalPointRef.current = null
+    onExternalDragMove?.(null)
     if (!current) return
     activeDragRef.current = null
     setActiveDrag(null)
-    if (!commit || !current.dropTarget) return
+    if (!commit) return
+    if (extPoint && onExternalDragCommit) {
+      const committed = onExternalDragCommit({
+        session: current.session,
+        sessionKey: current.sessionKey,
+        clientX: extPoint.clientX,
+        clientY: extPoint.clientY,
+      })
+      if (committed) return
+    }
+    if (!current.dropTarget) return
     const targetSection = sectionsRef.current.find(s => s.id === current.dropTarget!.sectionId)
       ?? sectionsRef.current.flatMap(s => s.children ?? []).find(s => s.id === current.dropTarget!.sectionId)
     if (!targetSection) return
@@ -125,10 +150,32 @@ export function useConversationListDrag({
       win: window,
       scrollContainer: listScrollRef.current,
       pointerId,
-      onMove: clientY => {
+      onMove: (clientY, clientX) => {
         const container = listScrollRef.current
-        if (container) {
-          const rect = container.getBoundingClientRect()
+        const rect = container?.getBoundingClientRect()
+        const outsideToRight = Boolean(
+          onExternalDragMove
+            && rect
+            && typeof clientX === 'number'
+            && clientX > rect.right + 12,
+        )
+        if (outsideToRight && typeof clientX === 'number') {
+          externalPointRef.current = { clientX, clientY }
+          const current = activeDragRef.current
+          if (current) {
+            const label = displayTitle(current.session.title, current.session.ref.remoteSessionId)
+            onExternalDragMove?.({ itemKey: current.sessionKey, label, clientX, clientY })
+            const updated = { ...current, dropTarget: null }
+            activeDragRef.current = updated
+            setActiveDrag(updated)
+          }
+          return
+        }
+        if (externalPointRef.current) {
+          externalPointRef.current = null
+          onExternalDragMove?.(null)
+        }
+        if (container && rect) {
           if (clientY < rect.top + 36) container.scrollTop -= 12
           else if (clientY > rect.bottom - 36) container.scrollTop += 12
         }

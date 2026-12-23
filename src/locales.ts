@@ -22,6 +22,7 @@ import { traceStrings } from './locales-trace.js'
 import { workspaceStrings } from './locales-workspace.js'
 import { workspacePickerStrings } from './locales-workspace-picker.js'
 
+import { workbenchStrings } from './workbench-locales.js'
 const strings = {
   ...attachmentStrings,
   ...channelTaskStrings,
@@ -965,6 +966,7 @@ const strings = {
     '当前暂不能以附件继续；草稿和文件已保留。',
     'Cannot continue with attachments right now; draft and files are kept.',
   ],
+  ...workbenchStrings,
 } as const
 export type CopyKey = keyof typeof strings
 export type CopyParams = Readonly<Record<string, string | number | boolean | null>>

@@ -61,6 +61,7 @@ import { displayTitle } from './prefix.js'
 import { resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
 import { resolveSessionControlCapabilities } from './session-menu-actions.js'
 import { key, type Ref } from './session.js'
+import type { ConversationListProps as Props } from './conversation-list-props.js'
 import { useConversationListDrag } from './use-conversation-list-drag.js'
 import {
   resolveSidebarCatalogMeta,
@@ -75,91 +76,6 @@ type OpenCardMenu = {
   readonly orderedSectionKeys: readonly string[]
   readonly anchor: CardMenuAnchor
   readonly initialMode?: 'menu' | 'tags'
-}
-
-type Props = {
-  readonly t: Copy
-  readonly hostId?: string
-  readonly notices?: ReactNode
-  readonly sessions: readonly CordisXSessionSummary[]
-  readonly activeSessionProjection?: CordisXSessionProjection
-  readonly archivedCatalogSessions?: readonly CordisXSessionSummary[]
-  readonly nativeGroups?: readonly NativeGroupDescriptor[]
-  readonly nativeProjects?: readonly NativeProjectDescriptor[]
-  readonly ungroupedCount?: number
-  readonly serverFilterMeta?: ServerFilteredCatalogMeta
-  readonly ancestorsByHeadKey?: ReadonlyMap<string, readonly CordisXSessionSummary[]>
-  readonly models: readonly CordisXModelDescriptor[]
-  readonly runtimeTargets: readonly RuntimeTarget[]
-  readonly org: OrganizationState
-  readonly selected?: Ref
-  readonly creating: boolean
-  readonly filter: string
-  readonly meshNodeFilter?: MeshNodeFilter
-  readonly onMeshNodeFilterChange?: (next: MeshNodeFilter) => void
-  readonly sidebarFilterRegistry?: ConversationsSidebarFilterRegistryService
-  readonly defaultFilterTrayOpen?: boolean
-  readonly busy: boolean
-  readonly catalogLoaded?: boolean
-  readonly loadingMore?: boolean
-  readonly loadingServerFilter?: boolean
-  readonly loadingSections?: ReadonlySet<string>
-  readonly exhaustedSections?: ReadonlySet<string>
-  readonly unavailable: boolean
-  readonly hasMore: boolean
-  readonly canCreate: boolean
-  readonly canTaskControl: boolean
-  readonly archivedOpen: boolean
-  readonly onArchivedOpenChange: (open: boolean) => void
-  readonly headerActionsHosted?: boolean
-  readonly moreMenuToggleSeq?: number
-  readonly searchOpen?: boolean
-  readonly onSearchOpenChange?: (open: boolean) => void
-  readonly showInlineCollapse?: boolean
-  readonly onCollapseList?: () => void
-  readonly onFilterChange: (next: string) => void
-  readonly onSearchSubmit: () => void
-  readonly onLoadMore: () => void
-  readonly onLoadSection?: (sectionId: string, filter: NativeSectionFilter) => void
-  readonly onServerQueryChange?: (query: Partial<ExtendedTasksListInput>) => void
-  readonly onClearLoadMoreFailure?: () => void
-  readonly onRefreshList?: () => void
-  readonly onOpenCreate: (intent?: CreateChatIntent) => void
-  readonly onSelectSession: (ref: Ref) => void
-  readonly onOpenInRightDock?: (session: CordisXSessionSummary) => void
-  readonly resolveSessionLink?: (ref: Ref) => Promise<string | undefined>
-  readonly onArchiveOrRestore: (session: CordisXSessionSummary) => void
-  readonly onRenameSessionNative?: (session: CordisXSessionSummary, title: string) => void
-  readonly onForkSession?: (session: CordisXSessionSummary) => void
-  readonly onDeleteSession?: (session: CordisXSessionSummary) => Promise<void>
-  readonly onSetSessionCustomTitle?: (ref: Ref, title: string) => void
-  readonly onMenuError?: (error: unknown) => void
-  readonly onGroupModeChange: (mode: GroupMode) => void
-  readonly onCreateGroup?: (name: string) => void
-  readonly onCreateGroupAndMove: (name: string, ref: Ref) => void
-  readonly onRenameGroup: (groupId: string, name: string) => void
-  readonly onDeleteGroup: (groupId: string) => void
-  readonly onToggleProjectPin?: (sectionId: string) => void
-  readonly onToggleSectionCollapsed: (sectionId: string) => void
-  readonly onSetAllSectionsCollapsed?: (sectionIds: readonly string[], collapsed: boolean) => void
-  readonly onTogglePin: (ref: Ref, nativePinned: boolean) => void
-  readonly onSetSessionGroup: (ref: Ref, groupId: string | null, hasNativeBucket: boolean) => void
-  readonly onSetSessionTags: (ref: Ref, tags: readonly string[]) => void
-  readonly onMoveSession: (input: {
-    readonly ref: Ref
-    readonly sourceSectionId: string
-    readonly targetSectionId: string
-    readonly targetIndex: number
-    readonly visibleKeysInTarget: readonly string[]
-    readonly nativePinned: boolean
-    readonly hasNativeBucket: boolean
-  }) => void
-  readonly onMoveSessionByDelta: (input: {
-    readonly ref: Ref
-    readonly sectionId: string
-    readonly orderedSectionKeys: readonly string[]
-    readonly delta: -1 | 1
-  }) => void
 }
 
 export function ConversationList({
@@ -178,6 +94,7 @@ export function ConversationList({
   runtimeTargets,
   org,
   selected,
+  openSessionKeys,
   creating,
   filter,
   meshNodeFilter: controlledMeshNodeFilter,
@@ -212,6 +129,9 @@ export function ConversationList({
   onOpenCreate,
   onSelectSession,
   onOpenInRightDock,
+  onOpenInSplit,
+  onWorkbenchExternalDragMove,
+  onWorkbenchExternalDragCommit,
   resolveSessionLink,
   onArchiveOrRestore,
   onRenameSessionNative,
@@ -371,6 +291,8 @@ export function ConversationList({
       setOpenCardMenu(null)
     },
     onMoveSession,
+    onExternalDragMove: onWorkbenchExternalDragMove,
+    onExternalDragCommit: onWorkbenchExternalDragCommit,
   })
 
   const submitRename = (groupId: string) => {
@@ -492,6 +414,7 @@ export function ConversationList({
                 runtime={runtime}
                 meshPeer={meshPeer}
                 isSelected={selectedKey === canonical}
+                isOpenInSplit={Boolean(openSessionKeys?.has(canonical))}
                 isPinned={pinned}
                 tags={meta?.tags ?? []}
                 isSwipedOpen={swipedCardId === cardInstanceId}
@@ -510,6 +433,12 @@ export function ConversationList({
                   setSwipedCardId(null)
                   onSelectSession(session.ref)
                 }}
+                onOpenInSplit={onOpenInSplit
+                  ? () => {
+                    setSwipedCardId(null)
+                    onOpenInSplit(session)
+                  }
+                  : undefined}
                 onTogglePin={() => onTogglePin(session.ref, nativePinned)}
                 onArchiveOrRestore={() => onArchiveOrRestore(session)}
                 onSwipeOpenChange={open => setSwipedCardId(open ? cardInstanceId : null)}
@@ -904,6 +833,7 @@ export function ConversationList({
               if (restoreFocus) requestAnimationFrame(() => restore?.())
             }}
             onOpenInRightDock={onOpenInRightDock ? () => onOpenInRightDock(openCardMenu.session) : undefined}
+            onOpenInSplit={onOpenInSplit ? () => onOpenInSplit(openCardMenu.session) : undefined}
             onTogglePin={() => onTogglePin(openCardMenu.session.ref, nativePinned)}
             onSetCustomTitle={onSetSessionCustomTitle
               ? title => onSetSessionCustomTitle(openCardMenu.session.ref, title)

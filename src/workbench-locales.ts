@@ -1,0 +1,15 @@
+export const workbenchStrings = {
+  'card.open.split': ['在分屏中打开', 'Open in split pane'],
+  'pane.split.right': ['向右分屏', 'Split right'],
+  'pane.split.down': ['向下分屏', 'Split down'],
+  'pane.maximize': ['最大化此窗格', 'Maximize pane'],
+  'pane.restore': ['还原分屏布局', 'Restore split layout'],
+  'pane.close': ['关闭此窗格', 'Close pane'],
+  'pane.resize': ['调整分屏大小', 'Resize split pane'],
+  'pane.drop.left': ['在左侧分屏', 'Split left'],
+  'pane.drop.right': ['在右侧分屏', 'Split right'],
+  'pane.drop.top': ['在上方分屏', 'Split top'],
+  'pane.drop.bottom': ['在下方分屏', 'Split bottom'],
+  'pane.drop.center': ['在此窗格打开', 'Open in this pane'],
+  'pane.new.title': ['新对话', 'New chat'],
+} as const

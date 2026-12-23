@@ -44,6 +44,7 @@ type Props = {
   readonly resolveSessionLink?: (ref: Ref) => Promise<string | undefined>
   readonly onClose: (restoreFocus: boolean) => void
   readonly onOpenInRightDock?: () => void
+  readonly onOpenInSplit?: () => void
   readonly onTogglePin: () => void
   readonly onSetCustomTitle?: (title: string) => void
   readonly onSetGroup: (groupId: string | null) => void
@@ -78,6 +79,7 @@ export function ConversationCardMenu({
   resolveSessionLink,
   onClose,
   onOpenInRightDock,
+  onOpenInSplit,
   onTogglePin,
   onSetCustomTitle,
   onSetGroup,
@@ -275,6 +277,21 @@ export function ConversationCardMenu({
         {mode === 'menu' && (
           <>
             <div className='cx-menu-section-label'>{t('session.menu.view.section')}</div>
+            {onOpenInSplit && (
+              <button
+                type='button'
+                role='menuitem'
+                className='cx-card-menu-item'
+                data-card-menu-action='open-in-split'
+                onClick={() => {
+                  onOpenInSplit()
+                  onClose(false)
+                }}
+              >
+                <Icon name='host:columns' className='cx-menu-icon' aria-hidden='true' />
+                <span className='cx-card-menu-label'>{t('card.open.split')}</span>
+              </button>
+            )}
             {onOpenInRightDock && (
               <button
                 type='button'

@@ -581,10 +581,20 @@
   background: var(--cx-hover, color-mix(in srgb, currentColor 7%, transparent));
 }
 
+.cx-conversation-row[data-pane-state="open"] {
+  background: color-mix(in srgb, var(--cx-focus, currentColor) 8%, transparent);
+  box-shadow: inset 2px 0 0
+    var(--cx-focus, color-mix(in srgb, currentColor 55%, transparent));
+}
+
 .cx-conversation-row[aria-pressed="true"],
 .cx-conversation-row[aria-current="page"] {
   background: var(--cx-hover, color-mix(in srgb, currentColor 9%, transparent));
   color: var(--cx-text, inherit);
+}
+
+.cx-conversation-row[data-pane-state="focused"] {
+  box-shadow: inset 2px 0 0 var(--cx-focus, currentColor);
 }
 
 .cx-conversation-row[aria-pressed="true"] .cx-row-title,

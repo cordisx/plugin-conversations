@@ -21,6 +21,7 @@ import type {
   ConversationPaneReviewComment,
   ConversationPaneReviewCommentsController,
 } from './conversation-pane-contract.js'
+import { shouldUseRightDockPaneCover } from './conversations-workbench-model.js'
 import { RightDockExitFullscreenIcon, RightDockFullscreenIcon, RightDockPlusIcon } from './conversation-pane-icons.js'
 import {
   ConversationPaneNewPage,
@@ -238,10 +239,14 @@ export function ConversationPaneDock({
     || mobileMediaMatch
     || (typeof viewportWidthPx === 'number' && viewportWidthPx <= RIGHT_DOCK_MOBILE_BREAKPOINT_PX)
   const effectiveFullscreen = Boolean(fullscreen) && !isMobileOverlay
-  const effectiveSlideOver = !isMobileOverlay && !effectiveFullscreen && (
-    (typeof viewportWidthPx === 'number' && viewportWidthPx < RIGHT_DOCK_NARROW_BREAKPOINT_PX)
-    || (typeof containerWidthPx === 'number' && containerWidthPx > 0
-      && containerWidthPx < RIGHT_DOCK_MIN_WIDTH_PX + RIGHT_DOCK_MIN_CHAT_WIDTH_PX)
+  const isPaneCover = shouldUseRightDockPaneCover(
+    containerWidthPx,
+    RIGHT_DOCK_MIN_WIDTH_PX + RIGHT_DOCK_MIN_CHAT_WIDTH_PX,
+    isMobileOverlay,
+    effectiveFullscreen,
+  )
+  const effectiveSlideOver = !isMobileOverlay && !effectiveFullscreen && !isPaneCover && (
+    typeof viewportWidthPx === 'number' && viewportWidthPx < RIGHT_DOCK_NARROW_BREAKPOINT_PX
   )
 
   const clampedWidthPx = useMemo(
@@ -277,7 +282,7 @@ export function ConversationPaneDock({
         setLauncherRequested(false)
         return
       }
-      if (effectiveSlideOver || isMobileOverlay) {
+      if (effectiveSlideOver || isPaneCover || isMobileOverlay) {
         controller.setOpen(false)
         return
       }
@@ -546,9 +551,10 @@ export function ConversationPaneDock({
     )
   }
 
-  const dockStyle: CSSProperties | undefined = isMobileOverlay || effectiveSlideOver || effectiveFullscreen
-    ? undefined
-    : ({ '--cx-right-dock-width': `${clampedWidthPx}px` } as CSSProperties)
+  const dockStyle: CSSProperties | undefined =
+    isMobileOverlay || isPaneCover || effectiveSlideOver || effectiveFullscreen
+      ? undefined
+      : ({ '--cx-right-dock-width': `${clampedWidthPx}px` } as CSSProperties)
 
   return (
     <>
@@ -562,7 +568,7 @@ export function ConversationPaneDock({
           onClick={() => controller.setOpen(false)}
         />
       )}
-      {!isMobileOverlay && !effectiveSlideOver && !effectiveFullscreen && (
+      {!isMobileOverlay && !isPaneCover && !effectiveSlideOver && !effectiveFullscreen && (
         <div
           className='cx-right-dock-resizer'
           role='separator'
@@ -588,6 +594,7 @@ export function ConversationPaneDock({
         aria-hidden={!controller.open ? true : undefined}
         data-dock-open={controller.open ? 'true' : 'false'}
         data-mobile-overlay={isMobileOverlay ? 'true' : undefined}
+        data-pane-cover={isPaneCover ? 'true' : undefined}
         data-narrow={effectiveSlideOver ? 'true' : undefined}
         data-slide-over={effectiveSlideOver ? 'true' : undefined}
         data-fullscreen={controller.open && effectiveFullscreen ? 'true' : undefined}
@@ -608,7 +615,7 @@ export function ConversationPaneDock({
               showSidebarToggle={showSidebarToggle}
               sidebarCollapsed={sidebarCollapsed}
               onToggleSidebar={onToggleSidebar}
-              mobileOverlay={isMobileOverlay}
+              mobileOverlay={isMobileOverlay || isPaneCover}
               onMobileBack={() => controller.setOpen(false)}
               newPageActive={isNewPageActive}
             />
