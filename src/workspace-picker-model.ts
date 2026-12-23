@@ -2,7 +2,7 @@ import type { MeshPeerDescriptor } from './mesh-peer-meta.js'
 import {
   isAbsoluteCwd,
   type PairedSshWorkspaceOption,
-  pickDefaultTarget,
+  pickMatchingTarget,
   type RuntimeTarget,
   workspaceDisplayName,
 } from './runtime-targets.js'
@@ -212,7 +212,7 @@ export function collectCloudWorkspaces(targets: readonly RuntimeTarget[]): reado
 export function pickTargetForCloudWorkspace(
   targets: readonly RuntimeTarget[],
   option: Pick<CloudWorkspaceOption, 'hostId' | 'cwd'>,
-  current?: { readonly serviceId?: string; readonly modelId?: string },
+  current?: { readonly serviceId?: string; readonly canonicalServiceId?: string; readonly modelId?: string },
 ): RuntimeTarget | undefined {
   const pool = targets.filter(target => {
     if (!isCloudRuntimeTarget(target) || target.model.hostId !== option.hostId) return false
@@ -220,20 +220,7 @@ export function pickTargetForCloudWorkspace(
     const ws = asRecord(target.workspace)
     return readTrimmedString(ws, ['cwd', 'path']) === option.cwd
   })
-  if (!pool.length) return undefined
-  if (current?.serviceId && current.modelId) {
-    const exact = pool.find(t => t.serviceId === current.serviceId && t.model.ref.modelId === current.modelId)
-    if (exact) return exact
-  }
-  if (current?.serviceId) {
-    const sameService = pool.filter(t => t.serviceId === current.serviceId)
-    if (sameService.length) return pickDefaultTarget(sameService)
-  }
-  if (current?.modelId) {
-    const sameModel = pool.find(t => t.model.ref.modelId === current.modelId)
-    if (sameModel) return sameModel
-  }
-  return pickDefaultTarget(pool)
+  return pickMatchingTarget(pool, current)
 }
 
 export function tokenizeWorkspaceQuery(query: string): readonly string[] {

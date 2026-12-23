@@ -215,7 +215,7 @@ test('useSidebarFilters persists mesh:device per hostId, clears on inactive/rese
   h1.current.setFilterValue('mesh:device', ['local'])
   h1.rerender()
   assert.equal(h1.current.hasActiveFilters, true)
-  assert.deepEqual(h1.current.serverQuery.providerIds, ['openai'])
+  assert.deepEqual(h1.current.serverQuery.nodeIds, ['local'])
   const storageKey = mod.buildSidebarFiltersStorageKey('host-a')
   assert.deepEqual(JSON.parse(store.getItem(storageKey)), { 'mesh:device': ['local'] })
 
@@ -226,7 +226,7 @@ test('useSidebarFilters persists mesh:device per hostId, clears on inactive/rese
   h2.mount(runHarness, { hostId: 'host-a', onQuery: q => syncedQueries.push(q) })
   assert.equal(h2.current.hasActiveFilters, true)
   assert.deepEqual(h2.current.activeItems[0].value, ['local'])
-  assert.deepEqual(syncedQueries, [{ providerIds: ['openai'] }])
+  assert.deepEqual(syncedQueries, [{ nodeIds: ['local'] }])
 
   // Setting back to inactive value [] removes persisted entry.
   h2.current.setFilterValue('mesh:device', [])

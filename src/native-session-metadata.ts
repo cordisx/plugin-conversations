@@ -76,6 +76,7 @@ export type PaginatedSessionProjection = CordisXSessionProjection & {
 }
 
 export type ExtendedTasksListInput = CordisXTasksListInput & {
+  readonly nodeIds?: readonly string[]
   readonly includeArchived?: boolean
   readonly includePinned?: boolean
   readonly groupName?: string

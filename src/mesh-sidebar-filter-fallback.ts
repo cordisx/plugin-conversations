@@ -139,55 +139,21 @@ export function createFallbackMeshDeviceFilterContribution(
     toServerQuery: (value, ctx) => {
       if (!Array.isArray(value) || value.length === 0) return {}
       const catalog = resolveCatalog(ctx, precomputedCatalog)
-      const candidateProviderIds = new Set<string>()
-      for (const target of ctx.runtimeTargets) {
-        const pid = target.model.ref.providerId?.trim()
-        if (pid) candidateProviderIds.add(pid)
-      }
-      for (const model of ctx.models) {
-        const pid = model.ref.providerId?.trim()
-        if (pid) candidateProviderIds.add(pid)
-      }
-      for (const session of ctx.sessions) {
-        const pid = (session.ref.providerId || session.model?.providerId || '').trim()
-        if (pid) candidateProviderIds.add(pid)
-      }
-
-      const selectedNodes = new Set<string>()
-      const selectedGroups = new Set<string>()
-      let includeLocal = false
+      const nodeIds = new Set<string>()
       for (const selected of value) {
         if (selected === 'local') {
-          includeLocal = true
+          nodeIds.add('local')
         } else if (selected.startsWith('node:') && selected.length > 5) {
-          selectedNodes.add(selected.slice(5))
+          nodeIds.add(selected.slice(5))
         } else if (selected.startsWith('group:') && selected.length > 6) {
-          selectedGroups.add(selected.slice(6))
-        }
-      }
-
-      const matched: string[] = []
-      for (const providerId of candidateProviderIds) {
-        const parsed = parseMeshProviderId(providerId)
-        if (!parsed) {
-          if (includeLocal) matched.push(providerId)
-          continue
-        }
-        if (selectedNodes.has(parsed.nodeId)) {
-          matched.push(providerId)
-          continue
-        }
-        if (selectedGroups.size > 0) {
-          const peer = catalog.byNodeId.get(parsed.nodeId)
-          if (peer && peer.groups.some(group => selectedGroups.has(group))) {
-            matched.push(providerId)
+          const groupName = selected.slice(6)
+          for (const peer of catalog.peers) {
+            if (peer.groups.includes(groupName)) nodeIds.add(peer.nodeId)
           }
         }
       }
-
-      if (matched.length === 0) return {}
-      matched.sort((a, b) => a.localeCompare(b))
-      return { providerIds: matched }
+      if (nodeIds.size === 0) return {}
+      return { nodeIds: [...nodeIds].sort((a, b) => a.localeCompare(b)) }
     },
   }
 }
