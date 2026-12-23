@@ -1,4 +1,5 @@
 import type { CordisXSessionProjection, CordisXTaskContentItem, CordisXTurnProjection } from 'cordisx/contracts'
+import { stripInlineCodexImageTags } from './codex-structured-comments.js'
 import { parseUserAttachmentSummary } from './history-activity.js'
 import { isSystemNoticeEnvelope, parseMessageEnvelope } from './message-envelope.js'
 import type { Draft, Receipt } from './session.js'
@@ -42,7 +43,7 @@ export function normalizeTurnPromptText(raw: string | undefined): string {
   const parsed = parseMessageEnvelope(raw)
   if (isSystemNoticeEnvelope(parsed)) return ''
   const body = parsed.version === 'plain' ? parsed.raw : parsed.body
-  return body.replace(/\r\n/gu, '\n').trim()
+  return stripInlineCodexImageTags(body.replace(/\r\n/gu, '\n')).text.trim()
 }
 
 function readItemInputId(item: unknown): string | undefined {
@@ -182,9 +183,11 @@ function extractTurnUserSignature(turn: CordisXTurnProjection): {
   let imageCount = 0
   for (const item of turn.items) {
     if (item.kind !== 'user-message') continue
-    const normalized = normalizeTurnPromptText(item.text)
+    const itemText = item.text ?? ''
+    const inlineImages = stripInlineCodexImageTags(itemText).imageCount
+    const normalized = normalizeTurnPromptText(itemText)
     if (normalized) parts.push(normalized)
-    imageCount += parseUserAttachmentSummary(item)?.images ?? 0
+    imageCount += Math.max(parseUserAttachmentSummary(item)?.images ?? 0, inlineImages)
   }
   return { prompt: parts.join('\n'), imageCount }
 }
