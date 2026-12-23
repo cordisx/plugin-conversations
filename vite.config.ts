@@ -12,6 +12,10 @@ const PUBLIC_HOST_UI_COMPAT_EXPORTS = [
   'ReasoningSlider',
   'SessionExecutionPolicyControl',
   'SchemaForm',
+  'PanZoomCanvas',
+  'ResourceViewer',
+  'ResourceViewerProvider',
+  'useResourceViewer',
   'LoadingState',
 ] as const
 
