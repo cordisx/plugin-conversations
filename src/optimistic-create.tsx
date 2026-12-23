@@ -171,6 +171,12 @@ export function OptimisticCreateChatPane({
           <div className='cx-log-inner'>
             <section className='cx-turn' data-optimistic-turn='true'>
               <article className='cx-chat-message' data-role='user-message' aria-label={t('user')}>
+                {optimistic.attachmentNames.length > 0 && (
+                  <div className='cx-user-attachment-summary'>
+                    <Icon name='file' className='cx-attachment-summary-icon' aria-hidden='true' />
+                    <span>{optimistic.attachmentNames.join(', ')}</span>
+                  </div>
+                )}
                 {(optimistic.messageText.trim() || optimistic.note.trim()) && (
                   <div className='cx-message-selectable'>
                     <MessageContent
@@ -178,12 +184,6 @@ export function OptimisticCreateChatPane({
                       literal
                       t={t}
                     />
-                  </div>
-                )}
-                {optimistic.attachmentNames.length > 0 && (
-                  <div className='cx-user-attachment-summary'>
-                    <Icon name='file' className='cx-attachment-summary-icon' aria-hidden='true' />
-                    <span>{optimistic.attachmentNames.join(', ')}</span>
                   </div>
                 )}
               </article>

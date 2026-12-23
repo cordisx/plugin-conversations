@@ -826,6 +826,7 @@ const strings = {
   ],
   'message.images.one': ['1 张图片', '1 image'],
   'message.images.many': ['张图片', 'images'],
+  'message.images.lightbox.close': ['关闭预览', 'Close preview'],
   'message.images.only.a11y': [
     '仅发送图片，历史仅显示数量，无原图或本地路径预览',
     'Image-only message; history shows image count only with no image preview or local path',

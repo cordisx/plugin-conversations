@@ -103,6 +103,14 @@ export function useMessageAnnotations(input: {
     persist(remaining, book, false)
   }
 
+  const restoreAnnotations = (snapshot: readonly DraftAnnotation[]) => {
+    if (snapshot.length === 0) return
+    const current = annotationsRef.current
+    const missing = snapshot.filter(item => !current.some(existing => sameAnnotation(existing, item)))
+    if (missing.length === 0) return
+    persist([...missing, ...current], book, false)
+  }
+
   const openForTarget = (target: MessageCommentTarget) => {
     setPendingTarget(target)
     setPopoverOpen(true)
@@ -127,6 +135,7 @@ export function useMessageAnnotations(input: {
     updateAnnotation,
     deleteAnnotation,
     clearSentAnnotations,
+    restoreAnnotations,
     openForTarget,
     openAddGeneral,
   }

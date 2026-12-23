@@ -303,10 +303,22 @@ export function useChatHistoryNotices(input: {
     })
   }
 
+  const isActiveDispatching = receipt?.state === 'dispatching' && input.busy === true
+  const dispatchingTurnAlreadyVisible = Boolean(
+    receipt?.state === 'dispatching'
+      && input.displayedChat
+      && (() => {
+        const prevIds = receipt.previousTurns ? new Set(receipt.previousTurns) : undefined
+        if (!prevIds) return false
+        return input.displayedChat.turns.some(item => !prevIds.has(item.id))
+      })(),
+  )
+  const effectiveReceipt = isActiveDispatching || dispatchingTurnAlreadyVisible ? undefined : receipt
+
   return buildChatHistoryNotices({
     t: input.t,
     error: input.error,
-    receipt,
+    receipt: effectiveReceipt,
     stalledPlainReceiptId,
     hasMemoryFiles: input.hasMemoryFiles,
     receiptTurnState,

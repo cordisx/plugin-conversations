@@ -1,4 +1,5 @@
 import type { CordisXTaskContentItem } from 'cordisx/contracts'
+import { parseCordisxUserAnnotations } from './cordisx-user-annotations-parser.js'
 import { parseUserAttachmentSummary } from './history-activity.js'
 import { isSystemNoticeEnvelope, parseMessageEnvelope } from './message-envelope.js'
 
@@ -174,24 +175,26 @@ export function formatCommentPageUrlLabel(rawUrl: string | undefined): string | 
 }
 
 const INLINE_CODEX_IMAGE_TAG_RE = /<image\b([^>]*)>(?:[ \t\r\n]*<\/image>)?/giu
+const STRAY_CODEX_IMAGE_CLOSE_RE = /(?:^|\n)[ \t]*<\/image>[ \t]*(?=\n|$)/giu
 const CODEX_IMAGE_ATTR_RE = /\b(?:name|path|url|src)\s*=/iu
 const CODE_SEGMENT_RE = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/gu
 
 /**
- * Strip Codex-injected `<image name=[Image #1] path="..."> </image>` (and unclosed/self-closing
- * `<image name=[Image #1] path="...">`) tags outside Markdown code blocks and inline code spans,
+ * Strip Codex-injected `<image name=[Image #1] path="..."> </image>`, unclosed `<image ...>`,
+ * and standalone closing `</image>` tags outside Markdown code blocks and inline code spans,
  * preserving literal examples inside code verbatim.
  */
 export function stripInlineCodexImageTags(raw: string): {
   readonly text: string
   readonly imageCount: number
 } {
-  if (!raw || !/<image\b/iu.test(raw)) return { text: raw, imageCount: 0 }
+  if (!raw || !/<\/?image\b/iu.test(raw)) return { text: raw, imageCount: 0 }
   let imageCount = 0
+  let strippedClose = false
   const parts = raw.split(CODE_SEGMENT_RE)
   const rebuilt = parts.map((segment, index) => {
     if (index % 2 === 1) return segment
-    return segment.replace(INLINE_CODEX_IMAGE_TAG_RE, (match, attrs: string) => {
+    const afterOpen = segment.replace(INLINE_CODEX_IMAGE_TAG_RE, (match, attrs: string) => {
       const hasClose = /<\/image>\s*$/iu.test(match)
       if (!CODEX_IMAGE_ATTR_RE.test(attrs)) {
         if (!hasClose) return match
@@ -201,8 +204,12 @@ export function stripInlineCodexImageTags(raw: string): {
       imageCount += 1
       return '\u0000IMG\u0000'
     })
+    return afterOpen.replace(STRAY_CODEX_IMAGE_CLOSE_RE, () => {
+      strippedClose = true
+      return '\u0000IMG\u0000'
+    })
   }).join('')
-  if (imageCount === 0) return { text: raw, imageCount: 0 }
+  if (imageCount === 0 && !strippedClose) return { text: raw, imageCount: 0 }
   const cleaned = rebuilt
     .replace(/[ \t]+\u0000IMG\u0000[ \t]+/gu, ' ')
     .replace(/[ \t]*\u0000IMG\u0000[ \t]*/gu, '')
@@ -709,6 +716,16 @@ export function parseCodexStructuredUserMessage(rawText: string | undefined): Co
       comments: review.comments,
       mentionedFiles: files,
       requestText: review.requestText,
+      rawText: normalized,
+    }
+  }
+
+  const userAnnotations = parseCordisxUserAnnotations(remainder)
+  if (userAnnotations) {
+    return {
+      comments: userAnnotations.comments,
+      mentionedFiles: files,
+      requestText: userAnnotations.requestText,
       rawText: normalized,
     }
   }

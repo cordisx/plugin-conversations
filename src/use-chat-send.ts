@@ -88,6 +88,7 @@ export async function dispatchComposedChatSend(input: {
     latestSelectionRef,
     composerFiles,
     composerQuotes,
+    messageAnnotations,
     fileReceiptReconciliation,
     liveTurn,
     fileHandoffCallbacks,
@@ -253,6 +254,7 @@ export async function dispatchComposedChatSend(input: {
   const uploadedReviewAttachments = preparedReview?.uploadedStagedAttachments ?? []
   const combinedStagedSnapshot = [...composerStagedSnapshot, ...uploadedReviewAttachments]
   let submitted = false
+  let optimisticallyClearedMeta = false
   try {
     await sendSessionTextTurn({
       t,
@@ -282,6 +284,12 @@ export async function dispatchComposedChatSend(input: {
             : current
         )
       },
+      onDispatchStart: () => {
+        if (annotationsSnapshot.length > 0) {
+          optimisticallyClearedMeta = true
+          messageAnnotations.clearSentAnnotations(annotationsSnapshot)
+        }
+      },
       onSubmitted: () => {
         submitted = true
         if (composerStagedSnapshot.length > 0) {
@@ -304,10 +312,18 @@ export async function dispatchComposedChatSend(input: {
     if (!submitted && uploadedReviewAttachments.length > 0) {
       void cleanupUnusedUploadedReviewAttachments(platform, uploadedReviewAttachments)
     }
+    if (!submitted && optimisticallyClearedMeta) {
+      messageAnnotations.restoreAnnotations(annotationsSnapshot)
+    }
     await restoreUnsentDraft()
   } catch (err) {
     if (!submitted && uploadedReviewAttachments.length > 0) {
       void cleanupUnusedUploadedReviewAttachments(platform, uploadedReviewAttachments)
+    }
+    const errCode = err instanceof Error ? err.message : String(err ?? '')
+    const isUncertain = errCode === 'receipt.result-unknown' || book.data.receipt?.state === 'dispatching'
+    if (!submitted && optimisticallyClearedMeta && !isUncertain) {
+      messageAnnotations.restoreAnnotations(annotationsSnapshot)
     }
     await restoreUnsentDraft()
     throw err

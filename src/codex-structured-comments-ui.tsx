@@ -55,10 +55,12 @@ export function CodexStructuredCommentBadges({
   parsed,
   t,
   imagePreviews = [],
+  hideThumbnails = false,
 }: {
   readonly parsed: CodexStructuredUserMessage
   readonly t: Copy
   readonly imagePreviews?: readonly CodexCommentImagePreview[]
+  readonly hideThumbnails?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [pinnedOpen, setPinnedOpen] = useState(false)
@@ -96,7 +98,7 @@ export function CodexStructuredCommentBadges({
 
   return (
     <div className='cx-codex-structured-wrap'>
-      {imagePreviews.length > 0 && (
+      {!hideThumbnails && imagePreviews.length > 0 && (
         <div className='cx-codex-thumbs-wrap' aria-label={t('codex.comments.screenshots')}>
           <div className='cx-codex-thumbs-row'>
             {imagePreviews.map(preview => {

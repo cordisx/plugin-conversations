@@ -487,6 +487,7 @@ export async function sendSessionTextTurn(input: {
   readonly read: () => Promise<CordisXSessionProjection>
   readonly live: () => boolean
   readonly onDraftSync: (draft: Draft) => void
+  readonly onDispatchStart?: () => void
   readonly onSubmitted?: () => void
   readonly onError: (message: string) => void
   readonly onContinuedSession?: (destination: CordisXSessionProjection, notice?: string) => void
@@ -509,6 +510,7 @@ export async function sendSessionTextTurn(input: {
     read,
     live,
     onDraftSync,
+    onDispatchStart,
     onSubmitted,
     onError,
     onContinuedSession,
@@ -648,6 +650,7 @@ export async function sendSessionTextTurn(input: {
     })
     if (book.currentDraftEditVersion() === draftEditVersion) onSubmitted?.()
   } else {
+    onDispatchStart?.()
     await dispatch(
       platform,
       book,
@@ -660,7 +663,7 @@ export async function sendSessionTextTurn(input: {
       hasStaged ? stagedAttachments : undefined,
       hasFileRefs ? fileReferences : undefined,
     )
-    if (book.currentDraftEditVersion() === draftEditVersion) onSubmitted?.()
+    onSubmitted?.()
   }
   if (live()) {
     if (book.currentDraftEditVersion() === draftEditVersion) onDraftSync(book.data.draft)
