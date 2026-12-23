@@ -670,7 +670,6 @@ export function ComposerAnnotationsBar({
                               <strong>
                                 {item.target.role === 'user-message' ? t('user') : t('assistant')}
                               </strong>
-                              <code>{item.target.turnId}</code>
                               {item.target.startOffset !== undefined && item.target.endOffset !== undefined
                                 ? <code>[{item.target.startOffset}..{item.target.endOffset}]</code>
                                 : item.target.occurrenceIndex !== undefined && item.target.occurrenceCount !== undefined

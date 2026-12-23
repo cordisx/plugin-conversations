@@ -29,6 +29,7 @@ import { resolveLastTurnMessageItemId } from './trace-analytics.js'
 import { TurnActivitySegment } from './turn-activity-segment.js'
 import { TurnRunningIndicator } from './turn-running-indicator.js'
 import type { FoldedTurnSegment } from './turn-process-folding.js'
+import { extractUserMessageImageDescriptors, UserMessageImages } from './user-message-images.js'
 import {
   hasFollowingTurnActivity,
   type MultiSelectJoinState,
@@ -287,6 +288,9 @@ export const ChatTurnItem = memo(function ChatTurnItem({
           const imageSummaryA11y = imageCountLabel
             ? `${imageCountLabel} · ${hasTextBody ? t('message.images.with.text.a11y') : t('message.images.only.a11y')}`
             : undefined
+          const userImageDescriptors = item.kind === 'user-message'
+            ? extractUserMessageImageDescriptors(item, codexImagePreviews, t('message.images.one'))
+            : []
           const roleLabel = item.kind === 'user-message' ? t('user') : t('assistant')
           const articleLabel = imageCountLabel ? `${roleLabel} · ${imageCountLabel}` : roleLabel
           const draftCandidate = extractHistoricalDraftCandidate({ chat: segmentChat, turn, item })
@@ -375,44 +379,34 @@ export const ChatTurnItem = memo(function ChatTurnItem({
                   onCopyRedacted={onCopyMessage}
                 />
               )}
-              {!hasTextBody && imageCountLabel && imageSummaryA11y
+              {!hasTextBody && (userImageDescriptors.length > 0 || (imageCountLabel && imageSummaryA11y))
                 ? (
-                  <div className='cx-chat-bubble cx-chat-bubble-images-only'>
-                    <div
-                      className='cx-user-attachment-summary'
-                      role='note'
-                      tabIndex={0}
-                      aria-label={imageSummaryA11y}
-                      title={imageSummaryA11y}
-                    >
-                      <Icon name='file' className='cx-attachment-summary-icon' aria-hidden='true' />
-                      <span>{imageCountLabel}</span>
-                    </div>
-                  </div>
+                  <UserMessageImages
+                    descriptors={userImageDescriptors}
+                    fallbackLabel={imageCountLabel}
+                    fallbackA11y={imageSummaryA11y}
+                    galleryLabel={imageSummaryA11y ?? imageCountLabel ?? t('message.images.one')}
+                    closeLabel={t('message.images.lightbox.close')}
+                    imagesOnlyBubble
+                  />
                 )
                 : (
                   <>
-                    {imageCountLabel && imageSummaryA11y && codexStructured
-                      && codexImagePreviews.length === 0 && (
-                      <div
-                        className='cx-user-attachment-summary'
-                        role='note'
-                        tabIndex={0}
-                        aria-label={imageSummaryA11y}
-                        title={imageSummaryA11y}
-                      >
-                        <Icon
-                          name='file'
-                          className='cx-attachment-summary-icon'
-                          aria-hidden='true'
-                        />
-                        <span>{imageCountLabel}</span>
-                      </div>
+                    {item.kind === 'user-message'
+                      && (userImageDescriptors.length > 0 || (imageCountLabel && imageSummaryA11y)) && (
+                      <UserMessageImages
+                        descriptors={userImageDescriptors}
+                        fallbackLabel={imageCountLabel}
+                        fallbackA11y={imageSummaryA11y}
+                        galleryLabel={imageSummaryA11y ?? imageCountLabel ?? t('message.images.one')}
+                        closeLabel={t('message.images.lightbox.close')}
+                      />
                     )}
                     {codexStructured && (
                       <CodexStructuredCommentBadges
                         parsed={codexStructured}
                         imagePreviews={codexImagePreviews}
+                        hideThumbnails
                         t={t}
                       />
                     )}
@@ -454,22 +448,6 @@ export const ChatTurnItem = memo(function ChatTurnItem({
                         </div>
                       )
                     })()}
-                    {imageCountLabel && imageSummaryA11y && !codexStructured && (
-                      <div
-                        className='cx-user-attachment-summary'
-                        role='note'
-                        tabIndex={0}
-                        aria-label={imageSummaryA11y}
-                        title={imageSummaryA11y}
-                      >
-                        <Icon
-                          name='file'
-                          className='cx-attachment-summary-icon'
-                          aria-hidden='true'
-                        />
-                        <span>{imageCountLabel}</span>
-                      </div>
-                    )}
                   </>
                 )}
               {showInlineBar && (

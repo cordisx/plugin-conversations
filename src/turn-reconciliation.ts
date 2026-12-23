@@ -328,6 +328,154 @@ function mergeDuplicateTurns(
   return nextRec as unknown as CordisXTurnProjection
 }
 
+function mergeImageAttachmentArrays(
+  firstRaw: unknown,
+  secondRaw: unknown,
+): readonly Record<string, unknown>[] | undefined {
+  const first = Array.isArray(firstRaw)
+    ? firstRaw.filter(v => v && typeof v === 'object') as Record<string, unknown>[]
+    : []
+  const second = Array.isArray(secondRaw)
+    ? secondRaw.filter(v => v && typeof v === 'object') as Record<string, unknown>[]
+    : []
+  if (first.length === 0 && second.length === 0) return undefined
+  if (first.length === 0) return second
+  if (second.length === 0) return first
+  const merged = first.map(entry => ({ ...entry }))
+  const byStaged = new Map<string, number>()
+  const byId = new Map<string, number>()
+  for (let i = 0; i < merged.length; i += 1) {
+    const entry = merged[i]!
+    if (typeof entry.id === 'string') byId.set(entry.id, i)
+    if (typeof entry.stagedId === 'string') {
+      byStaged.set(`${typeof entry.stagedProfileId === 'string' ? entry.stagedProfileId : ''}/${entry.stagedId}`, i)
+    }
+  }
+  for (const inc of second) {
+    const stagedKey = typeof inc.stagedId === 'string'
+      ? `${typeof inc.stagedProfileId === 'string' ? inc.stagedProfileId : ''}/${inc.stagedId}`
+      : undefined
+    let matchIdx = (stagedKey ? byStaged.get(stagedKey) : undefined)
+      ?? (typeof inc.id === 'string' ? byId.get(inc.id) : undefined)
+    if (matchIdx === undefined) {
+      const pairIdx = merged.findIndex(cur =>
+        (Boolean(cur.stagedId) && !cur.rolloutImage && !inc.stagedId && Boolean(inc.rolloutImage))
+        || (!cur.stagedId && Boolean(cur.rolloutImage) && Boolean(inc.stagedId) && !inc.rolloutImage)
+      )
+      if (pairIdx >= 0) matchIdx = pairIdx
+    }
+    if (matchIdx !== undefined) {
+      const cur = merged[matchIdx]!
+      const combined = {
+        ...cur,
+        ...(inc.stagedId && !cur.stagedId ? { stagedId: inc.stagedId, stagedProfileId: inc.stagedProfileId } : {}),
+        ...(inc.rolloutImage && !cur.rolloutImage ? { rolloutImage: inc.rolloutImage } : {}),
+        ...(inc.alt && !cur.alt ? { alt: inc.alt } : {}),
+        ...(inc.mediaType && !cur.mediaType ? { mediaType: inc.mediaType } : {}),
+        ...(inc.dataUrl && !cur.dataUrl ? { dataUrl: inc.dataUrl } : {}),
+      }
+      merged[matchIdx] = combined
+      if (typeof combined.stagedId === 'string') {
+        byStaged.set(
+          `${typeof combined.stagedProfileId === 'string' ? combined.stagedProfileId : ''}/${combined.stagedId}`,
+          matchIdx,
+        )
+      }
+      continue
+    }
+    const idx = merged.length
+    merged.push({ ...inc })
+    if (typeof inc.id === 'string') byId.set(inc.id, idx)
+    if (stagedKey) byStaged.set(stagedKey, idx)
+  }
+  return merged
+}
+
+const SYNTHETIC_USER_ITEM_ID_RE = /^(?:msg|user)-\d+$/u
+
+function mergeUserMessageItems(
+  first: CordisXTaskContentItem,
+  second: CordisXTaskContentItem,
+): CordisXTaskContentItem {
+  const firstRec = first as unknown as Record<string, unknown>
+  const secondRec = second as unknown as Record<string, unknown>
+  const firstImgTags = stripInlineCodexImageTags(first.text ?? '').imageCount
+  const secondImgTags = stripInlineCodexImageTags(second.text ?? '').imageCount
+  const firstClean = firstImgTags === 0 && Boolean(first.text?.trim())
+  const secondClean = secondImgTags === 0 && Boolean(second.text?.trim())
+  const preferSecondText = !firstClean && secondClean
+  const chosenId = SYNTHETIC_USER_ITEM_ID_RE.test(first.id) && !SYNTHETIC_USER_ITEM_ID_RE.test(second.id)
+    ? second.id
+    : first.id
+  const chosenText = preferSecondText
+    ? second.text
+    : (first.text && first.text.trim() ? first.text : second.text)
+  const mergedImageAttachments = mergeImageAttachmentArrays(firstRec.imageAttachments, secondRec.imageAttachments)
+  const mergedImageCount = Math.max(
+    parseUserAttachmentSummary(first)?.images ?? 0,
+    parseUserAttachmentSummary(second)?.images ?? 0,
+    firstImgTags,
+    secondImgTags,
+    mergedImageAttachments?.length ?? 0,
+  )
+  const next: Record<string, unknown> = {
+    ...firstRec,
+    id: chosenId,
+    ...(chosenText !== undefined ? { text: chosenText } : {}),
+    ...(firstRec.inputAssociation === undefined && secondRec.inputAssociation !== undefined
+      ? { inputAssociation: secondRec.inputAssociation }
+      : {}),
+    ...(firstRec.startedAt === undefined && secondRec.startedAt !== undefined
+      ? { startedAt: secondRec.startedAt }
+      : {}),
+    ...(mergedImageCount > 0 ? { attachmentSummary: { images: mergedImageCount } } : {}),
+    ...(mergedImageAttachments && mergedImageAttachments.length > 0
+      ? { imageAttachments: mergedImageAttachments }
+      : {}),
+  }
+  return next as unknown as CordisXTaskContentItem
+}
+
+/**
+ * Collapse adjacent duplicate `user-message` items within a single turn (e.g. legacy Codex rollout
+ * projections that emitted both `response_item` with `<image ...>` and `item_completed.UserMessage`
+ * with the same prompt text).
+ */
+export function dedupeIntraTurnUserMessages(turn: CordisXTurnProjection): CordisXTurnProjection {
+  if (turn.items.length <= 1) return turn
+  let changed = false
+  const out: CordisXTaskContentItem[] = []
+  for (const item of turn.items) {
+    const prev = out.at(-1)
+    if (prev && prev.kind === 'user-message' && item.kind === 'user-message') {
+      const prevNorm = normalizeTurnPromptText(prev.text)
+      const curNorm = normalizeTurnPromptText(item.text)
+      if (prevNorm.length > 0 && prevNorm === curNorm) {
+        out[out.length - 1] = mergeUserMessageItems(prev, item)
+        changed = true
+        continue
+      }
+      if (!prevNorm && !curNorm) {
+        const prevImages = Math.max(
+          parseUserAttachmentSummary(prev)?.images ?? 0,
+          stripInlineCodexImageTags(prev.text ?? '').imageCount,
+        )
+        const curImages = Math.max(
+          parseUserAttachmentSummary(item)?.images ?? 0,
+          stripInlineCodexImageTags(item.text ?? '').imageCount,
+        )
+        if (prevImages > 0 && prevImages === curImages) {
+          out[out.length - 1] = mergeUserMessageItems(prev, item)
+          changed = true
+          continue
+        }
+      }
+    }
+    out.push(item)
+  }
+  return changed ? { ...turn, items: out } : turn
+}
+
 function compatibleAssistantTexts(a: string, b: string): boolean {
   if (!a || !b) return true
   return a === b || a.startsWith(b) || b.startsWith(a)
@@ -336,8 +484,9 @@ function compatibleAssistantTexts(a: string, b: string): boolean {
 /**
  * Deduplicate Host-returned turns by exact ID and collapse phantom duplicate echoes:
  * 1. Exact duplicate turn IDs (keeping the richer turn).
- * 2. Ghost user-only echoes repeating the immediately adjacent turn's prompt.
- * 3. Split/duplicate full turns produced by raw-transcript offset scanners (e.g. a real UUID turn
+ * 2. Intra-turn duplicate `user-message` echoes (preserving clean text and image refs).
+ * 3. Ghost user-only echoes repeating the immediately adjacent turn's prompt.
+ * 4. Split/duplicate full turns produced by raw-transcript offset scanners (e.g. a real UUID turn
  *    followed by a synthetic `turn-<offset>` turn with identical prompt/reply and overlapping
  *    timestamps) or WebSocket `stream-turn:*` overlays colliding with canonical turns.
  * Legitimate repeated prompts at distinct times or with `in-progress`/`failed`/`interrupted`/question
@@ -347,16 +496,22 @@ export function reconcileHostTurns(
   turns: readonly CordisXTurnProjection[],
   pendingQuestions?: readonly unknown[],
 ): readonly CordisXTurnProjection[] {
-  if (turns.length <= 1) return turns
+  if (turns.length === 0) return turns
+  if (turns.length === 1) {
+    const deduped = dedupeIntraTurnUserMessages(turns[0]!)
+    return deduped === turns[0] ? turns : [deduped]
+  }
 
-  // Pass 1: deduplicate identical turn IDs while preserving chronological order.
+  // Pass 1: deduplicate identical turn IDs while preserving chronological order, and collapse intra-turn echoes.
   const idIndex = new Map<string, number>()
   const uniqueById: CordisXTurnProjection[] = []
   let changed = false
-  for (const turn of turns) {
+  for (const rawTurn of turns) {
+    const turn = dedupeIntraTurnUserMessages(rawTurn)
+    if (turn !== rawTurn) changed = true
     const existingIdx = idIndex.get(turn.id)
     if (existingIdx !== undefined) {
-      uniqueById[existingIdx] = preferRicherTurn(uniqueById[existingIdx]!, turn)
+      uniqueById[existingIdx] = dedupeIntraTurnUserMessages(preferRicherTurn(uniqueById[existingIdx]!, turn))
       changed = true
     } else {
       idIndex.set(turn.id, uniqueById.length)
@@ -374,7 +529,7 @@ export function reconcileHostTurns(
       const curSig = extractTurnUserSignature(cur)
       const sameUserPrompt = prevSig.prompt.length > 0
         && prevSig.prompt === curSig.prompt
-        && prevSig.imageCount === curSig.imageCount
+        && (prevSig.imageCount === curSig.imageCount || prevSig.imageCount === 0 || curSig.imageCount === 0)
       const prevAsst = extractTurnAssistantSignature(prev)
       const curAsst = extractTurnAssistantSignature(cur)
       const sameAssistantReply = prevAsst.length > 0 && prevAsst === curAsst
@@ -391,6 +546,9 @@ export function reconcileHostTurns(
           && (cur.state === 'completed' || cur.state === 'unknown')
           && !questionTurns.has(cur.id)
         ) {
+          if (curSig.imageCount > prevSig.imageCount) {
+            result[result.length - 1] = mergeDuplicateTurns(prev, cur)
+          }
           changed = true
           continue
         }
@@ -401,7 +559,9 @@ export function reconcileHostTurns(
           && !questionTurns.has(prev.id)
           && hasNonUserContent(cur)
         ) {
-          result[result.length - 1] = cur
+          result[result.length - 1] = prevSig.imageCount > curSig.imageCount
+            ? mergeDuplicateTurns(cur, prev)
+            : cur
           changed = true
           continue
         }

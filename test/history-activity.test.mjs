@@ -483,14 +483,16 @@ test('buildSessionTimeline and extractUserMessageHistory handle image-only, text
   assert.deepEqual(extractUserMessageHistory(chat), ['Explain this chart'])
 })
 
-test('history UI renders structured activities and user image count summaries accessibly without fake previews or speculative fields', async () => {
-  const [contentSource, turnListSource, turnItemSource, timelineSource, actionBarSource] = await Promise.all([
-    readFile(new URL('../src/message-content.tsx', import.meta.url), 'utf8'),
-    readFile(new URL('../src/chat-turn-list.tsx', import.meta.url), 'utf8'),
-    readFile(new URL('../src/chat-turn-item.tsx', import.meta.url), 'utf8'),
-    readFile(new URL('../src/session-timeline.tsx', import.meta.url), 'utf8'),
-    readFile(new URL('../src/message-action-bar.tsx', import.meta.url), 'utf8'),
-  ])
+test('history UI renders structured activities and user image attachments accessibly via UserMessageImages', async () => {
+  const [contentSource, turnListSource, turnItemSource, userImagesSource, timelineSource, actionBarSource] =
+    await Promise.all([
+      readFile(new URL('../src/message-content.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../src/chat-turn-list.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../src/chat-turn-item.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../src/user-message-images.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../src/session-timeline.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../src/message-action-bar.tsx', import.meta.url), 'utf8'),
+    ])
   const turnViewSource = `${turnListSource}\n${turnItemSource}`
 
   assert.match(contentSource, /resolveActivityProjection/u)
@@ -500,11 +502,14 @@ test('history UI renders structured activities and user image count summaries ac
   assert.match(contentSource, /aria-label=\{accessibleName\}/u)
 
   assert.match(turnViewSource, /parseUserAttachmentSummary/u)
-  assert.match(turnViewSource, /cx-user-attachment-summary/u)
-  assert.match(turnViewSource, /tabIndex=\{0\}/u)
+  assert.match(turnViewSource, /UserMessageImages/u)
   assert.match(turnViewSource, /message\.images\.one/u)
   assert.match(turnViewSource, /message\.images\.many/u)
   assert.doesNotMatch(turnViewSource, /<img\b|data:image/u)
+
+  assert.match(userImagesSource, /isSafeUserImageSrc/u)
+  assert.match(userImagesSource, /cx-user-attachment-summary/u)
+  assert.match(userImagesSource, /tabIndex=\{0\}/u)
 
   assert.match(timelineSource, /entry\.imageCount/u)
   // Empty-text image-only messages do not render text-only Copy/Quote/Comment actions.

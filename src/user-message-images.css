@@ -1,0 +1,130 @@
+/* Original user-attached image gallery rendered above the user bubble, plus click-to-zoom lightbox. */
+
+.cx-user-images {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: flex-end;
+  align-self: flex-end;
+  gap: 6px;
+  max-width: 100%;
+  margin-bottom: 2px;
+}
+
+.cx-user-image-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 14%, transparent));
+  border-radius: 12px;
+  background: var(--cx-surface-raised, var(--cx-surface, Canvas));
+  overflow: hidden;
+  cursor: zoom-in;
+  line-height: 0;
+  max-width: 100%;
+  transition: border-color 120ms ease, opacity 120ms ease;
+}
+
+.cx-user-image-btn:hover {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-text, currentColor) 32%,
+    var(--cx-border, transparent)
+  );
+}
+
+.cx-user-image-btn:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 2px;
+}
+
+.cx-user-images[data-layout="single"] .cx-user-image-img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: min(280px, 100%);
+  max-height: 220px;
+  object-fit: contain;
+}
+
+.cx-user-images[data-layout="grid"] .cx-user-image-btn {
+  border-radius: 10px;
+}
+
+.cx-user-images[data-layout="grid"] .cx-user-image-img {
+  display: block;
+  width: 120px;
+  height: 96px;
+  object-fit: cover;
+}
+
+.cx-user-image-skeleton {
+  display: block;
+  width: 140px;
+  height: 96px;
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 12%, transparent));
+  border-radius: 12px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  animation: cx-user-image-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes cx-user-image-pulse {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+.cx-user-image-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: color-mix(in srgb, #000 72%, transparent);
+  cursor: zoom-out;
+}
+
+.cx-user-image-lightbox-img {
+  display: block;
+  max-width: min(92vw, 1200px);
+  max-height: 86vh;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, #fff 18%, transparent);
+  background: var(--cx-surface-raised, var(--cx-surface, #111));
+  object-fit: contain;
+  cursor: default;
+}
+
+.cx-user-image-lightbox-close {
+  position: fixed;
+  top: 18px;
+  right: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, #fff 24%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, #000 60%, transparent);
+  color: #fff;
+  cursor: pointer;
+}
+
+.cx-user-image-lightbox-close:hover {
+  background: color-mix(in srgb, #000 82%, transparent);
+}
+
+.cx-user-image-lightbox-close:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}

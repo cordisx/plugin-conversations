@@ -1,8 +1,7 @@
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'cordisx/react'
-import { Button } from 'cordisx/ui'
+import { SendArrow } from './brand-icons.js'
 import type { Copy } from './locales.js'
 import { CloseSmallIcon, CommentIcon, CopyIcon, QuoteIcon } from './message-action-icons.js'
-import { sliceWellFormedUtf16 } from './message-annotations.js'
 import type { MessageCommentTarget } from './message-interactions.js'
 import {
   computeFloatingSelectionPosition,
@@ -223,9 +222,8 @@ export function FloatingSelectionBar({
     dismissBar(true)
   }
 
-  const previewExcerpt = selection.excerpt.length > 96
-    ? `${sliceWellFormedUtf16(selection.excerpt, 95).trimEnd()}…`
-    : selection.excerpt
+  const isMac = typeof navigator !== 'undefined' && /mac|iphone|ipad/iu.test(navigator.platform || navigator.userAgent)
+  const shortcutHint = isMac ? '⌘↵' : 'Ctrl+↵'
 
   return (
     <div
@@ -308,33 +306,20 @@ export function FloatingSelectionBar({
         )
         : (
           <div className='cx-floating-annotation-form'>
-            <div className='cx-floating-annotation-head'>
-              <span className='cx-floating-annotation-quote' title={selection.excerpt}>
-                “{previewExcerpt}”
-              </span>
-              <button
-                type='button'
-                className='cx-floating-sel-btn cx-floating-sel-icon'
-                aria-label={t('cancel')}
-                title={t('cancel')}
-                onClick={() => {
-                  setAnnotating(false)
-                  setCommentError('')
-                }}
-              >
-                <CloseSmallIcon />
-              </button>
-            </div>
             <textarea
               ref={inputRef}
-              className='cx-chat-input cx-floating-annotation-input'
+              className='cx-floating-annotation-input'
+              rows={2}
               aria-label={t('message.comment.selection')}
               placeholder={t('note.placeholder')}
               disabled={disabled}
               maxLength={2000}
               value={commentText}
               onChange={event => {
-                setCommentText(event.currentTarget.value)
+                const el = event.currentTarget
+                setCommentText(el.value)
+                el.style.height = 'auto'
+                el.style.height = `${Math.min(el.scrollHeight, 144)}px`
                 if (commentError) setCommentError('')
               }}
               onKeyDown={event => {
@@ -345,23 +330,29 @@ export function FloatingSelectionBar({
               }}
             />
             {commentError && <p className='cx-annotation-error' role='alert'>{commentError}</p>}
-            <div className='cx-floating-annotation-actions'>
-              <Button
-                variant='ghost'
-                onClick={() => {
-                  setAnnotating(false)
-                  setCommentError('')
-                }}
-              >
-                {t('cancel')}
-              </Button>
-              <Button
-                variant='primary'
-                disabled={disabled || commentText.trim().length === 0}
-                onClick={submitQuickAnnotation}
-              >
-                {t('annotations.save')}
-              </Button>
+            <div className='cx-floating-annotation-bar'>
+              <span className='cx-floating-annotation-hint' aria-hidden='true'>{shortcutHint} · Esc</span>
+              <div className='cx-floating-annotation-actions'>
+                <button
+                  type='button'
+                  className='cx-floating-annotation-cancel'
+                  onClick={() => {
+                    setAnnotating(false)
+                    setCommentError('')
+                  }}
+                >
+                  {t('cancel')}
+                </button>
+                <button
+                  type='button'
+                  className='cx-floating-annotation-submit'
+                  disabled={disabled || commentText.trim().length === 0}
+                  onClick={submitQuickAnnotation}
+                >
+                  <SendArrow />
+                  <span>{t('annotations.save')}</span>
+                </button>
+              </div>
             </div>
           </div>
         )}
