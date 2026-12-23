@@ -76,8 +76,80 @@ export type ResolvedSidebarFilterItem = {
   readonly options: readonly SidebarFilterOption[]
 }
 
+export const SIDEBAR_FILTERS_STORAGE_KEY_PREFIX = 'cordisx.conversations.sidebar-filters.v1'
+const MAX_PERSISTED_SIDEBAR_FILTER_KEYS = 32
+const MAX_PERSISTED_SIDEBAR_FILTER_BYTES = 16 * 1024
+
+export function buildSidebarFiltersStorageKey(hostId: string): string {
+  return `${SIDEBAR_FILTERS_STORAGE_KEY_PREFIX}:${hostId.trim()}`
+}
+
+function getDefaultSidebarFilterStorage(): Storage | undefined {
+  try {
+    return typeof globalThis !== 'undefined' && 'localStorage' in globalThis
+      ? globalThis.localStorage
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export function readPersistedSidebarFilterValues(
+  storageKey: string | undefined,
+  storage?: Pick<Storage, 'getItem'>,
+): Readonly<Record<string, unknown>> {
+  if (!storageKey) return {}
+  const store = storage ?? getDefaultSidebarFilterStorage()
+  if (!store) return {}
+  try {
+    const raw = store.getItem(storageKey)
+    if (!raw || raw.length > MAX_PERSISTED_SIDEBAR_FILTER_BYTES) return {}
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const entries = Object.entries(parsed as Record<string, unknown>)
+    if (entries.length > MAX_PERSISTED_SIDEBAR_FILTER_KEYS) return {}
+    const out: Record<string, unknown> = {}
+    for (const [id, value] of entries) {
+      if (id.trim().length > 0 && value !== undefined) out[id] = value
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+export function writePersistedSidebarFilterValues(
+  storageKey: string | undefined,
+  values: Readonly<Record<string, unknown>>,
+  storage?: Pick<Storage, 'setItem' | 'removeItem'>,
+): void {
+  if (!storageKey) return
+  const store = storage ?? getDefaultSidebarFilterStorage()
+  if (!store) return
+  try {
+    const cleaned: Record<string, unknown> = {}
+    for (const [id, value] of Object.entries(values)) {
+      if (id.trim().length > 0 && value !== undefined) cleaned[id] = value
+    }
+    const keys = Object.keys(cleaned)
+    if (keys.length === 0) {
+      store.removeItem(storageKey)
+      return
+    }
+    if (keys.length > MAX_PERSISTED_SIDEBAR_FILTER_KEYS) return
+    const serialized = JSON.stringify(cleaned)
+    if (serialized.length > MAX_PERSISTED_SIDEBAR_FILTER_BYTES) return
+    store.setItem(storageKey, serialized)
+  } catch {
+    /* localStorage may be unavailable or full. */
+  }
+}
+
 export type UseSidebarFiltersInput = {
   readonly t: Copy
+  readonly hostId?: string
+  readonly storageKey?: string
+  readonly storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
   readonly sessions: readonly CordisXSessionSummary[]
   readonly models: readonly CordisXModelDescriptor[]
   readonly runtimeTargets: readonly RuntimeTarget[]
@@ -130,6 +202,9 @@ export function useSidebarServerQuerySync(
 
 export function useSidebarFilters({
   t,
+  hostId,
+  storageKey,
+  storage,
   sessions,
   models,
   runtimeTargets,
@@ -140,8 +215,29 @@ export function useSidebarFilters({
   onMeshNodeFilterChange,
 }: UseSidebarFiltersInput): UseSidebarFiltersResult {
   const effectiveRegistry = registry ?? getDefaultConversationSidebarFilterRegistry()
+  const resolvedStorageKey = storageKey ?? (hostId?.trim() ? buildSidebarFiltersStorageKey(hostId) : undefined)
+  const loadInitialValues = (key: string | undefined): Readonly<Record<string, unknown>> => {
+    const persisted = readPersistedSidebarFilterValues(key, storage)
+    if (controlledMeshNodeFilter !== undefined && Object.hasOwn(persisted, MESH_DEVICE_SIDEBAR_FILTER_ID)) {
+      const next = { ...persisted }
+      delete next[MESH_DEVICE_SIDEBAR_FILTER_ID]
+      return next
+    }
+    return persisted
+  }
   const [, setRevision] = useState(0)
-  const [values, setValues] = useState<Readonly<Record<string, unknown>>>({})
+  const [values, setValues] = useState<Readonly<Record<string, unknown>>>(() => loadInitialValues(resolvedStorageKey))
+  const valuesRef = useRef<Readonly<Record<string, unknown>>>(values)
+  valuesRef.current = values
+  const prevStorageKeyRef = useRef<string | undefined>(resolvedStorageKey)
+
+  useEffect(() => {
+    if (prevStorageKeyRef.current === resolvedStorageKey) return
+    prevStorageKeyRef.current = resolvedStorageKey
+    const restored = loadInitialValues(resolvedStorageKey)
+    valuesRef.current = restored
+    setValues(restored)
+  }, [resolvedStorageKey])
 
   // Subscribe to registry add/remove events.
   useEffect(() => effectiveRegistry.subscribe(() => setRevision(r => r + 1)), [effectiveRegistry])
@@ -225,8 +321,21 @@ export function useSidebarFilters({
     [...(serverQuery.providerIds ?? [])].sort((a, b) => a.localeCompare(b)).join('\0')
   }`
 
+  const commitValues = (next: Readonly<Record<string, unknown>>) => {
+    valuesRef.current = next
+    setValues(next)
+    writePersistedSidebarFilterValues(resolvedStorageKey, next, storage)
+  }
+
   const setFilterValue = (id: string, nextValue: unknown) => {
-    setValues(current => ({ ...current, [id]: nextValue }))
+    const target = contributions.find(item => item.id === id)
+    const next = { ...valuesRef.current }
+    if (target && !isSidebarFilterValueActive(target, nextValue)) {
+      delete next[id]
+    } else {
+      next[id] = nextValue
+    }
+    commitValues(next)
     if (id === MESH_DEVICE_SIDEBAR_FILTER_ID && onMeshNodeFilterChange) {
       onMeshNodeFilterChange(sidebarValuesToMeshNodeFilter(nextValue))
     }
@@ -235,18 +344,16 @@ export function useSidebarFilters({
   const resetFilter = (id: string) => {
     const target = contributions.find(item => item.id === id)
     if (!target) return
-    setValues(current => {
-      const next = { ...current }
-      delete next[id]
-      return next
-    })
+    const next = { ...valuesRef.current }
+    delete next[id]
+    commitValues(next)
     if (id === MESH_DEVICE_SIDEBAR_FILTER_ID && onMeshNodeFilterChange) {
       onMeshNodeFilterChange({ kind: 'all' })
     }
   }
 
   const resetAllFilters = () => {
-    setValues({})
+    commitValues({})
     onMeshNodeFilterChange?.({ kind: 'all' })
   }
 

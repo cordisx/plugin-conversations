@@ -722,6 +722,7 @@ function OwnerOverviewPage({
   const middlePane = (
     <ConversationList
       t={t}
+      hostId={status.hostId}
       notices={useHostColumns && (!narrow || !showingDetail) ? notices : null}
       sessions={sidebarOverlay.sessions}
       activeSessionProjection={!effectiveCreating && resolvedSelected ? activeSessionProjection : undefined}
