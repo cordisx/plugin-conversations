@@ -79,6 +79,7 @@ type OpenCardMenu = {
 
 type Props = {
   readonly t: Copy
+  readonly hostId?: string
   readonly notices?: ReactNode
   readonly sessions: readonly CordisXSessionSummary[]
   readonly activeSessionProjection?: CordisXSessionProjection
@@ -163,6 +164,7 @@ type Props = {
 
 export function ConversationList({
   t,
+  hostId,
   notices,
   sessions,
   activeSessionProjection,
@@ -259,6 +261,7 @@ export function ConversationList({
   const baseMeshCatalog = buildMeshNodeCatalog({ targets: runtimeTargets, models, sessions })
   const sidebarFilters = useSidebarFilters({
     t,
+    hostId,
     sessions,
     models,
     runtimeTargets,
@@ -275,7 +278,6 @@ export function ConversationList({
     sessions,
     filterItems: sidebarFilters.visibleItems,
   })
-  const sidebarFiltersActive = sidebarFilters.hasActiveFilters
   const activeFilteredSessions = sidebarFilters.filteredSessions
   useSidebarServerQuerySync(sidebarFilters.serverQuery, onServerQueryChange)
   const trimmedFilter = filter.trim()
@@ -292,7 +294,7 @@ export function ConversationList({
   })
 
   const catalogMeta = resolveSidebarCatalogMeta({
-    sidebarFiltersActive,
+    sidebarFiltersActive: sidebarFilters.hasActiveFilters,
     serverQueryProviderIds: sidebarFilters.serverQuery.providerIds,
     allActiveFiltersServerBacked: sidebarFilters.activeItems.every(
       item => typeof item.contribution.toServerQuery === 'function',
@@ -331,15 +333,14 @@ export function ConversationList({
   }
 
   const handleHideGroup = (groupLabel: string) => {
-    const next = toggleGroupRuleForMode(displayRulesConfig, groupLabel)
-    updateDisplayRulesConfig(next)
+    updateDisplayRulesConfig(toggleGroupRuleForMode(displayRulesConfig, groupLabel))
     setRulesBypass(false)
   }
 
   const allTags = collectAllTags(org)
   const archivedRecords = Object.values(org.archivedSessions)
   const archivedKeys = new Set([
-    ...archivedRecords.map(rec => key(rec.ref)),
+    ...archivedRecords.map(r => key(r.ref)),
     ...archivedCatalogSessions.map(s => key(s.ref)),
   ])
   const selectedKey = !creating && selected ? key(selected) : undefined
@@ -698,7 +699,7 @@ export function ConversationList({
                     ? t('no.connection')
                     : filter.trim()
                     ? t('list.empty.search')
-                    : sidebarFiltersActive
+                    : sidebarFilters.hasActiveFilters
                     ? t('sidebar.filter.empty.results')
                     : t('empty')}
                 </p>
@@ -716,7 +717,7 @@ export function ConversationList({
                     expandedLimits,
                     hasMore,
                     searchActive,
-                    sidebarFiltersActive,
+                    sidebarFiltersActive: sidebarFilters.hasActiveFilters,
                     completeMetadata: hasCompleteProjectMeta,
                   })
                   : undefined
@@ -734,7 +735,7 @@ export function ConversationList({
                     expandedLimits,
                     hasMore,
                     searchActive,
-                    sidebarFiltersActive,
+                    sidebarFiltersActive: sidebarFilters.hasActiveFilters,
                     expectedTotal: section.expectedCount,
                     serverExhausted: exhaustedSections?.has(section.id),
                   })
@@ -792,7 +793,7 @@ export function ConversationList({
                             expandedLimits,
                             hasMore,
                             searchActive,
-                            sidebarFiltersActive,
+                            sidebarFiltersActive: sidebarFilters.hasActiveFilters,
                             expectedTotal: child.expectedCount,
                             serverExhausted: exhaustedSections?.has(child.id),
                           })

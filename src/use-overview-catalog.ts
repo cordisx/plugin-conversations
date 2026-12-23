@@ -150,6 +150,7 @@ export function useOverviewCatalog({
   const serverFilterSeqRef = useRef(0)
   const lastServerFilterSigRef = useRef('')
   const activeServerFilterProviderIdsRef = useRef<readonly string[]>([])
+  const pendingServerFilterQueryRef = useRef<Partial<ExtendedTasksListInput> | undefined>(undefined)
   const runtimeCatalogSeqRef = useRef(0)
   const runtimeCatalogInFlightRef = useRef<
     { readonly hostId: string; readonly seq: number; readonly promise: Promise<void> } | undefined
@@ -193,6 +194,7 @@ export function useOverviewCatalog({
     serverFilterSeqRef.current += 1
     lastServerFilterSigRef.current = ''
     activeServerFilterProviderIdsRef.current = []
+    pendingServerFilterQueryRef.current = undefined
     setActiveServerFilterSig('')
     serverFilterOverlayRef.current = undefined
     setServerFilterOverlay(undefined)
@@ -870,6 +872,7 @@ export function useOverviewCatalog({
     setExhaustedSections(old => (old.size === 0 ? old : new Set()))
     failedMoreCursorRef.current = undefined
     if (!sig) {
+      pendingServerFilterQueryRef.current = undefined
       serverFilterSeqRef.current += 1
       lastServerFilterSigRef.current = ''
       activeServerFilterProviderIdsRef.current = []
@@ -880,7 +883,11 @@ export function useOverviewCatalog({
       setLoadingServerFilter(false)
       return
     }
-    if (!canCatalogRead) return
+    if (!canCatalogRead) {
+      pendingServerFilterQueryRef.current = { ...query, providerIds }
+      return
+    }
+    pendingServerFilterQueryRef.current = undefined
     lastServerFilterSigRef.current = sig
     activeServerFilterProviderIdsRef.current = providerIds
     setActiveServerFilterSig(sig)
@@ -934,6 +941,13 @@ export function useOverviewCatalog({
         }
       })
   }
+
+  useEffect(() => {
+    if (!canCatalogRead || !pendingServerFilterQueryRef.current) return
+    const pending = pendingServerFilterQueryRef.current
+    pendingServerFilterQueryRef.current = undefined
+    syncServerFilterQuery(pending)
+  }, [canCatalogRead])
 
   const hasServerFilterQuery = activeServerFilterSig.length > 0
   const serverFilterHasMore = Boolean(
