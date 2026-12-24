@@ -1,0 +1,145 @@
+.cx-hidden-subgroup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+}
+
+.cx-hidden-subgroup-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: 8px;
+}
+
+.cx-hidden-subgroup-header:hover,
+.cx-hidden-subgroup-header:focus-within {
+  background: var(
+    --cx-surface-hover,
+    color-mix(in srgb, currentColor 6%, transparent)
+  );
+}
+
+.cx-hidden-subgroup-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--cx-sidebar-icon-gap, 8px);
+  height: var(--cx-sidebar-row-height, 34px);
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cx-muted, inherit);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  text-align: start;
+  opacity: 0.78;
+}
+
+.cx-hidden-subgroup-toggle:hover,
+.cx-hidden-subgroup-toggle[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.cx-hidden-subgroup-icon {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+}
+
+.cx-hidden-subgroup-heading {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cx-hidden-subgroup-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-hidden-subgroup-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-inline-end: 4px;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+.cx-hidden-subgroup-header:hover .cx-hidden-subgroup-actions,
+.cx-hidden-subgroup-header:focus-within .cx-hidden-subgroup-actions {
+  opacity: 1;
+}
+
+.cx-hidden-subgroup-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cx-muted, inherit);
+  cursor: pointer;
+}
+
+.cx-hidden-subgroup-action-btn:hover {
+  background: var(
+    --cx-surface-active,
+    color-mix(in srgb, currentColor 10%, transparent)
+  );
+  color: var(--cx-fg, inherit);
+}
+
+.cx-hidden-subgroup-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-inline-start: 14px;
+  opacity: 0.74;
+}
+
+.cx-hidden-subgroup-items:hover,
+.cx-hidden-subgroup-items:focus-within {
+  opacity: 0.96;
+}
+
+.cx-section-hide-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cx-section-hide-preset-btn {
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+.cx-section-hide-static-match {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding-inline: 2px;
+  font-size: 12px;
+  color: var(--cx-muted, inherit);
+}
+
+.cx-rules-item-pattern-static {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--cx-muted, inherit);
+}

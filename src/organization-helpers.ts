@@ -108,6 +108,78 @@ export function isPinnedSectionLabel(name: string): boolean {
   return lower === 'pinned' || lower === '置顶' || lower === 'starred'
 }
 
+export function collectAllTags(state: OrganizationState): readonly string[] {
+  const seen = new Map<string, string>()
+  for (const entry of Object.values(state.sessions)) {
+    for (const tag of entry.tags ?? []) {
+      const lower = tag.toLocaleLowerCase()
+      if (!seen.has(lower)) seen.set(lower, tag)
+    }
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b))
+}
+
+export function customGroupSectionId(groupId: string): string {
+  return `custom:${groupId}`
+}
+
+export function nativeGroupSectionId(groupKey: string): string {
+  return `native-group:${groupKey}`
+}
+
+export function projectSectionId(projectKey: string): string {
+  return `project:${projectKey}`
+}
+
+export function modelSectionId(providerId: string, modelId: string): string {
+  return `model:${JSON.stringify([providerId, modelId])}`
+}
+
+export function runtimeSectionId(runtimeId: string): string {
+  return `runtime:${runtimeId}`
+}
+
+export function tagSectionId(tag: string): string {
+  return `tag:${tag}`
+}
+
+export function removeFromBucketOrder(
+  order: Readonly<Record<string, readonly string[]>>,
+  bucketId: string,
+  canonical: string,
+): Record<string, readonly string[]> {
+  const current = order[bucketId]
+  if (!current?.includes(canonical)) return { ...order }
+  const next = { ...order }
+  const filtered = current.filter(item => item !== canonical)
+  if (filtered.length > 0) next[bucketId] = filtered
+  else delete next[bucketId]
+  return next
+}
+
+export function insertIntoBucketOrder(
+  order: Readonly<Record<string, readonly string[]>>,
+  bucketId: string,
+  canonical: string,
+  visibleKeys: readonly string[],
+  targetIndex: number,
+): Record<string, readonly string[]> {
+  const existing = (order[bucketId] ?? []).filter(item => item !== canonical)
+  const visibleWithoutSelf = visibleKeys.filter(item => item !== canonical)
+  const clampedIndex = Math.max(0, Math.min(targetIndex, visibleWithoutSelf.length))
+  const nextVisible = [
+    ...visibleWithoutSelf.slice(0, clampedIndex),
+    canonical,
+    ...visibleWithoutSelf.slice(clampedIndex),
+  ]
+  const visibleSet = new Set(nextVisible)
+  const preservedHidden = existing.filter(item => !visibleSet.has(item))
+  return {
+    ...order,
+    [bucketId]: [...nextVisible, ...preservedHidden],
+  }
+}
+
 export function matchesSessionSearch(
   session: CordisXSessionSummary,
   query: string,

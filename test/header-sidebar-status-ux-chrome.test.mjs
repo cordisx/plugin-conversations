@@ -72,6 +72,7 @@ export const SearchField = ({ className, value, onChange, ...rest }) => (
 )
 export const Select = ({ value, ...rest }) => <div data-select={value} {...rest} />
 export const SelectionRail = ({ value, ...rest }) => <div data-rail={value} {...rest} />
+export const Text = ({ as: Tag = 'span', children, ...rest }) => <Tag {...rest}>{children}</Tag>
 export const Dialog = ({ open, children }) => (open ? <div role='dialog'>{children}</div> : null)
 export const Popover = ({ open, trigger, content, role, 'aria-label': ariaLabel, className }) => (
   <div className='cx-menu-anchor'>
@@ -449,7 +450,7 @@ function startStaticServer(dir) {
         const data = await readFile(full)
         const ct = rel.endsWith('.html')
           ? 'text/html; charset=utf-8'
-          : rel.endsWith('.js')
+          : (rel.endsWith('.js') || rel.endsWith('.mjs'))
           ? 'application/javascript; charset=utf-8'
           : rel.endsWith('.css')
           ? 'text/css; charset=utf-8'

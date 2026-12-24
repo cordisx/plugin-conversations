@@ -33,6 +33,7 @@ type Props = {
   readonly currentGroupId: string | null
   readonly hasActiveNativeBucket?: boolean
   readonly isPinned: boolean
+  readonly isHiddenInSection?: boolean
   readonly isNestedChannelTask?: boolean
   readonly tags: readonly string[]
   readonly allTags: readonly string[]
@@ -47,6 +48,8 @@ type Props = {
   readonly onOpenInRightDock?: () => void
   readonly onOpenInSplit?: (zone: 'left' | 'right' | 'top' | 'bottom') => void
   readonly onTogglePin: () => void
+  readonly onHideSession?: () => void
+  readonly onUnhideSession?: () => void
   readonly onSetCustomTitle?: (title: string) => void
   readonly onSetGroup: (groupId: string | null) => void
   readonly onCreateGroupAndMove: (name: string) => void
@@ -68,6 +71,7 @@ export function ConversationCardMenu({
   currentGroupId,
   hasActiveNativeBucket = false,
   isPinned,
+  isHiddenInSection = false,
   isNestedChannelTask = false,
   tags,
   allTags,
@@ -82,6 +86,8 @@ export function ConversationCardMenu({
   onOpenInRightDock,
   onOpenInSplit,
   onTogglePin,
+  onHideSession,
+  onUnhideSession,
   onSetCustomTitle,
   onSetGroup,
   onCreateGroupAndMove,
@@ -392,6 +398,27 @@ export function ConversationCardMenu({
                   aria-hidden='true'
                 />
                 <span>{localArchiveAction === 'restore' ? t('card.restore') : t('card.archive')}</span>
+              </button>
+            )}
+
+            {(isHiddenInSection ? onUnhideSession : onHideSession) && (
+              <button
+                type='button'
+                role='menuitem'
+                className='cx-card-menu-item'
+                data-card-menu-action={isHiddenInSection ? 'unhide-session' : 'hide-session'}
+                onClick={() => {
+                  if (isHiddenInSection) onUnhideSession?.()
+                  else onHideSession?.()
+                  onClose(true)
+                }}
+              >
+                <Icon
+                  name={isHiddenInSection ? 'host:restore' : 'host:close'}
+                  className='cx-menu-icon'
+                  aria-hidden='true'
+                />
+                <span>{isHiddenInSection ? t('card.unhide') : t('card.hide')}</span>
               </button>
             )}
 

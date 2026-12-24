@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'cordisx/react'
+import { lazy, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'cordisx/react'
 import type { CordisXModelDescriptor, CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/contracts'
 import { Icon } from 'cordisx/ui'
 import { filterLocallyArchivedSessions } from './archived-sessions.js'
@@ -6,9 +6,9 @@ import { ArchivedList } from './archived-list.js'
 import { buildChannelTaskHierarchy } from './channel-task.js'
 import { CoordinatorCardShell, resolveCoordinatorCardProps } from './channel-task-ui.js'
 import { ConversationCard } from './conversation-card.js'
-import { type CardMenuAnchor, ConversationCardMenu } from './conversation-card-menu.js'
+import type { OpenCardMenu } from './conversation-list-card-menu-host.js'
 import { DeleteSessionDialog } from './delete-session-dialog.js'
-import { DisplayRulesActiveBar, DisplayRulesDialog } from './display-rules-dialog.js'
+import { DisplayRulesActiveBar } from './display-rules-active-bar.js'
 import { HostLoadingState } from './host-loading-state.js'
 import { ListToolbar } from './list-toolbar.js'
 import { resolveSessionArchiveSupport } from './local-archive.js'
@@ -46,17 +46,30 @@ import {
   readNativeSessionMetadata,
 } from './native-session-metadata.js'
 import {
+  applySectionHidingToSections,
+  collectRuleMatchedSessionKeys,
+  getSectionHideRules,
+  hiddenSubgroupSectionId,
+} from './organization-hidden-rules.js'
+import {
   buildConversationSections,
   collectAllTags,
   type ConversationSection,
-  type GroupMode,
-  hasNativeBucketMetadata,
   isProjectPinned,
+  isSectionCollapsed,
   isSessionPinned,
   matchesSessionSearch,
-  type NativeSectionFilter,
-  type OrganizationState,
 } from './organization.js'
+const LazyCardMenuHost = lazy(async () => ({
+  default: (await import('./conversation-list-card-menu-host.js')).ConversationListCardMenuHost,
+}))
+const LazyDisplayRulesDialog = lazy(async () => ({
+  default: (await import('./display-rules-dialog.js')).DisplayRulesDialog,
+}))
+const LazySectionHideRulesDialog = lazy(async () => ({
+  default: (await import('./section-hide-rules-dialog.js')).SectionHideRulesDialog,
+}))
+import { SidebarHiddenSubgroup } from './sidebar-hidden-subgroup.js'
 import { displayTitle } from './prefix.js'
 import { resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
 import { resolveSessionControlCapabilities } from './session-menu-actions.js'
@@ -69,14 +82,6 @@ import {
   useSidebarFilters,
   useSidebarServerQuerySync,
 } from './use-sidebar-filters.js'
-
-type OpenCardMenu = {
-  readonly session: CordisXSessionSummary
-  readonly sectionId: string
-  readonly orderedSectionKeys: readonly string[]
-  readonly anchor: CardMenuAnchor
-  readonly initialMode?: 'menu' | 'tags'
-}
 
 export function ConversationList({
   t,
@@ -148,6 +153,10 @@ export function ConversationList({
   onToggleSectionCollapsed,
   onSetAllSectionsCollapsed,
   onTogglePin,
+  onHideSession,
+  onUnhideSession,
+  onUnhideAllInSection,
+  onSetSectionHideRules,
   onSetSessionGroup,
   onSetSessionTags,
   onMoveSession,
@@ -169,6 +178,9 @@ export function ConversationList({
   )
   const [rulesBypass, setRulesBypass] = useState(false)
   const [rulesDialogOpen, setRulesDialogOpen] = useState(false)
+  const [hideRulesSection, setHideRulesSection] = useState<{ readonly id: string; readonly label: string } | null>(
+    null,
+  )
   const [pendingDeleteSession, setPendingDeleteSession] = useState<CordisXSessionSummary | null>(null)
   const [collapsedCoordinators, setCollapsedCoordinators] = useState<Readonly<Record<string, boolean>>>({})
 
@@ -243,7 +255,12 @@ export function ConversationList({
     org,
     runtimeTargets,
   })
-  const sections = rulesResult.sections
+  const sections = applySectionHidingToSections({
+    sections: rulesResult.sections,
+    org,
+    runtimeTargets,
+    meshCatalog,
+  })
   const sectionsRef = useRef(sections)
   sectionsRef.current = sections
 
@@ -303,7 +320,9 @@ export function ConversationList({
   }
 
   const totalVisibleSessions = sections.reduce(
-    (sum, s) => sum + s.items.length + (s.children?.reduce((childSum, c) => childSum + c.items.length, 0) ?? 0),
+    (sum, s) =>
+      sum + s.items.length + (s.hiddenItems?.length ?? 0)
+      + (s.children?.reduce((childSum, c) => childSum + c.items.length + (c.hiddenItems?.length ?? 0), 0) ?? 0),
     0,
   )
   const hasMetadataBackedSections = sections.some(
@@ -359,11 +378,26 @@ export function ConversationList({
     visibleItems: readonly CordisXSessionSummary[],
     orderedKeys: readonly string[],
     showExpandMore: boolean,
+    isHiddenList = false,
   ) => {
-    const loadingThisSection = isTargetLoading(section.id)
-    const showEmptyHint = visibleItems.length === 0 && !showExpandMore && !loadingThisSection
+    const loadingThisSection = !isHiddenList && isTargetLoading(section.id)
+    const hiddenItems = !isHiddenList ? (section.hiddenItems ?? []) : []
+    const showEmptyHint = !isHiddenList && visibleItems.length === 0 && hiddenItems.length === 0 && !showExpandMore
+      && !loadingThisSection
+    const triggerUnhideAll = () =>
+      onUnhideAllInSection?.(
+        section.id,
+        hiddenItems,
+        collectRuleMatchedSessionKeys({
+          org,
+          sectionId: section.id,
+          sessions: hiddenItems,
+          runtimeTargets,
+          meshCatalog,
+        }),
+      )
     return (
-      <div className='cx-group-items'>
+      <div className={isHiddenList ? 'cx-hidden-subgroup-list' : 'cx-group-items'}>
         {showEmptyHint
           ? (
             <p className='cx-group-empty-drop'>
@@ -410,7 +444,7 @@ export function ConversationList({
                 sessionProjection={activeProjectionKey === canonical ? activeSessionProjection : undefined}
                 customTitle={meta?.customTitle}
                 sectionId={section.id}
-                cardIndex={index}
+                cardIndex={isHiddenList ? -1 : index}
                 runtime={runtime}
                 meshPeer={meshPeer}
                 isSelected={selectedKey === canonical}
@@ -424,7 +458,7 @@ export function ConversationList({
                   && activeDrag.sourceSectionId === section.id}
                 dropIndicator={dropIndicator}
                 canTaskControl={canArchiveOrRestoreCard}
-                canDrag={true}
+                canDrag={!isHiddenList}
                 canMoveUp={index > 0}
                 canMoveDown={index < visibleItems.length - 1}
                 busy={busy}
@@ -443,7 +477,13 @@ export function ConversationList({
                 onArchiveOrRestore={() => onArchiveOrRestore(session)}
                 onSwipeOpenChange={open => setSwipedCardId(open ? cardInstanceId : null)}
                 onOpenMenu={anchor =>
-                  setOpenCardMenu({ session, sectionId: section.id, orderedSectionKeys: orderedKeys, anchor })}
+                  setOpenCardMenu({
+                    session,
+                    sectionId: section.id,
+                    isHiddenInSection: isHiddenList,
+                    orderedSectionKeys: orderedKeys,
+                    anchor,
+                  })}
                 onStartDrag={({ pointerId, y }) => startCardDrag(session, canonical, section.id, pointerId, y)}
                 onMoveDelta={delta =>
                   onMoveSessionByDelta({
@@ -480,7 +520,13 @@ export function ConversationList({
                   },
                   onOpenInRightDock,
                   onOpenMenu: (child, anchor) =>
-                    setOpenCardMenu({ session: child, sectionId: section.id, orderedSectionKeys: orderedKeys, anchor }),
+                    setOpenCardMenu({
+                      session: child,
+                      sectionId: section.id,
+                      isHiddenInSection: isHiddenList,
+                      orderedSectionKeys: orderedKeys,
+                      anchor,
+                    }),
                 }}
               />
             )
@@ -493,6 +539,19 @@ export function ConversationList({
             loading={loadingThisSection}
             onClick={() => handleExpandGroup(section, section.items.length)}
           />
+        )}
+        {!isHiddenList && hiddenItems.length > 0 && (
+          <SidebarHiddenSubgroup
+            t={t}
+            parentSectionId={section.id}
+            collapsed={!searchActive && isSectionCollapsed(org, hiddenSubgroupSectionId(section.id))}
+            hiddenCount={hiddenItems.length}
+            onToggleCollapsed={onToggleSectionCollapsed}
+            onOpenRules={() => setHideRulesSection({ id: section.id, label: section.label })}
+            onUnhideAll={triggerUnhideAll}
+          >
+            {renderSectionItems(section, hiddenItems, hiddenItems.map(item => key(item.ref)), false, true)}
+          </SidebarHiddenSubgroup>
         )}
       </div>
     )
@@ -775,7 +834,7 @@ export function ConversationList({
                     )}
 
                     {!sectionCollapsed && !isProjectRoot && itemSlice
-                      && (!isPinnedWithProjects || section.items.length > 0)
+                      && (!isPinnedWithProjects || section.items.length > 0 || (section.hiddenItems?.length ?? 0) > 0)
                       && renderSectionItems(section, itemSlice.visible, orderedKeys, itemSlice.showExpandMore)}
                   </section>
                 )
@@ -783,86 +842,44 @@ export function ConversationList({
           </div>
         )}
 
-      {openCardMenu && (() => {
-        const canonical = key(openCardMenu.session.ref)
-        const meta = org.sessions[canonical]
-        const nativePinned = readNativeSessionMetadata(openCardMenu.session).pinned
-        const pinned = isSessionPinned(org, openCardMenu.session)
-        const nativeBucket = hasNativeBucketMetadata(openCardMenu.session)
-        const hasActiveNativeBucket = nativeBucket && !meta?.groupId && !meta?.unassignedGroup
-        const idx = openCardMenu.orderedSectionKeys.indexOf(canonical)
-        const menuControlCaps = resolveSessionControlCapabilities({
-          supportedCapabilities: canTaskControl ? ['tasks.control'] : [],
-          session: openCardMenu.session,
-        })
-        const menuArchiveSupport = resolveSessionArchiveSupport({
-          session: openCardMenu.session,
-          controlCaps: menuControlCaps,
-          archivedRecord: org.archivedSessions[canonical],
-        })
-        const localArchiveAction = menuArchiveSupport.mode === 'local'
-          ? (menuArchiveSupport.canRestore
-            ? 'restore' as const
-            : menuArchiveSupport.canArchive
-            ? 'archive' as const
-            : undefined)
-          : undefined
-        return (
-          <ConversationCardMenu
+      {openCardMenu && (
+        <Suspense fallback={null}>
+          <LazyCardMenuHost
             t={t}
-            session={openCardMenu.session}
-            anchor={openCardMenu.anchor}
-            customTitle={meta?.customTitle}
-            groups={org.groups}
-            currentGroupId={meta?.groupId ?? null}
-            hasActiveNativeBucket={hasActiveNativeBucket}
-            isPinned={pinned}
-            isNestedChannelTask={channelTaskHierarchy.parentKeyByChildKey.has(canonical)}
-            tags={meta?.tags ?? []}
+            openCardMenu={openCardMenu}
+            org={org}
             allTags={allTags}
-            canMoveUp={idx > 0}
-            canMoveDown={idx >= 0 && idx < openCardMenu.orderedSectionKeys.length - 1}
-            capabilities={menuControlCaps}
-            localArchiveAction={localArchiveAction}
+            selectedKey={selectedKey}
+            canTaskControl={canTaskControl}
             busy={busy}
-            initialMode={openCardMenu.initialMode}
+            runtimeTargets={runtimeTargets}
+            meshCatalog={meshCatalog}
+            nestedChannelTaskParentKeys={channelTaskHierarchy.parentKeyByChildKey}
             resolveSessionLink={resolveSessionLink}
             onClose={restoreFocus => {
               const restore = openCardMenu.anchor.restoreFocus
               setOpenCardMenu(null)
               if (restoreFocus) requestAnimationFrame(() => restore?.())
             }}
-            onOpenInRightDock={onOpenInRightDock ? () => onOpenInRightDock(openCardMenu.session) : undefined}
-            onOpenInSplit={onOpenInSplit && selectedKey !== canonical
-              ? zone => onOpenInSplit(openCardMenu.session, zone)
-              : undefined}
-            onTogglePin={() => onTogglePin(openCardMenu.session.ref, nativePinned)}
-            onSetCustomTitle={onSetSessionCustomTitle
-              ? title => onSetSessionCustomTitle(openCardMenu.session.ref, title)
-              : undefined}
-            onSetGroup={groupId => onSetSessionGroup(openCardMenu.session.ref, groupId, nativeBucket)}
-            onCreateGroupAndMove={name => {
-              onCreateGroupAndMove(name, openCardMenu.session.ref)
-              if (org.groupMode !== 'custom') onGroupModeChange('custom')
-            }}
-            onSetTags={nextTags => onSetSessionTags(openCardMenu.session.ref, nextTags)}
-            onMoveDelta={delta =>
-              onMoveSessionByDelta({
-                ref: openCardMenu.session.ref,
-                sectionId: openCardMenu.sectionId,
-                orderedSectionKeys: openCardMenu.orderedSectionKeys,
-                delta,
-              })}
-            onRenameNative={onRenameSessionNative
-              ? title => onRenameSessionNative(openCardMenu.session, title)
-              : undefined}
-            onFork={onForkSession ? () => onForkSession(openCardMenu.session) : undefined}
-            onArchiveOrRestore={() => onArchiveOrRestore(openCardMenu.session)}
-            onRequestDelete={onDeleteSession ? () => setPendingDeleteSession(openCardMenu.session) : undefined}
-            onError={onMenuError}
+            onOpenInRightDock={onOpenInRightDock}
+            onOpenInSplit={onOpenInSplit}
+            onTogglePin={onTogglePin}
+            onHideSession={onHideSession}
+            onUnhideSession={onUnhideSession}
+            onSetSessionCustomTitle={onSetSessionCustomTitle}
+            onSetSessionGroup={onSetSessionGroup}
+            onCreateGroupAndMove={onCreateGroupAndMove}
+            onGroupModeChange={onGroupModeChange}
+            onSetSessionTags={onSetSessionTags}
+            onMoveSessionByDelta={onMoveSessionByDelta}
+            onRenameSessionNative={onRenameSessionNative}
+            onForkSession={onForkSession}
+            onArchiveOrRestore={onArchiveOrRestore}
+            onRequestDelete={onDeleteSession ? setPendingDeleteSession : undefined}
+            onMenuError={onMenuError}
           />
-        )
-      })()}
+        </Suspense>
+      )}
 
       {sidebarContextMenu && (
         <SidebarContextMenu
@@ -891,6 +908,26 @@ export function ConversationList({
           isProjectPinned={sectionId => isProjectPinned(org, sectionId)}
           onToggleProjectPin={onToggleProjectPin}
           onHideGroup={handleHideGroup}
+          onOpenSectionHideRules={onSetSectionHideRules
+            ? sec => setHideRulesSection({ id: sec.id, label: sec.label })
+            : undefined}
+          onUnhideAllInSection={onUnhideAllInSection
+            ? sec => {
+              const hiddenItems = sec.hiddenItems ?? []
+              if (hiddenItems.length === 0) return
+              onUnhideAllInSection(
+                sec.id,
+                hiddenItems,
+                collectRuleMatchedSessionKeys({
+                  org,
+                  sectionId: sec.id,
+                  sessions: hiddenItems,
+                  runtimeTargets,
+                  meshCatalog,
+                }),
+              )
+            }
+            : undefined}
           rulesMode={displayRulesConfig.mode}
           isGroupWhitelisted={label => isGroupInWhitelist(displayRulesConfig, label)}
           onExpandAllSections={onSetAllSectionsCollapsed
@@ -904,13 +941,31 @@ export function ConversationList({
         />
       )}
 
-      <DisplayRulesDialog
-        t={t}
-        open={rulesDialogOpen}
-        config={displayRulesConfig}
-        onChangeConfig={updateDisplayRulesConfig}
-        onClose={() => setRulesDialogOpen(false)}
-      />
+      {rulesDialogOpen && (
+        <Suspense fallback={null}>
+          <LazyDisplayRulesDialog
+            t={t}
+            open={true}
+            config={displayRulesConfig}
+            onChangeConfig={updateDisplayRulesConfig}
+            onClose={() => setRulesDialogOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {hideRulesSection !== null && (
+        <Suspense fallback={null}>
+          <LazySectionHideRulesDialog
+            t={t}
+            open={true}
+            section={hideRulesSection}
+            rules={getSectionHideRules(org, hideRulesSection.id)}
+            remotePeers={meshCatalog.peers}
+            onChangeRules={(sectionId, next) => onSetSectionHideRules?.(sectionId, next)}
+            onClose={() => setHideRulesSection(null)}
+          />
+        </Suspense>
+      )}
 
       {pendingDeleteSession && (
         <DeleteSessionDialog

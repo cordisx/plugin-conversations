@@ -37,6 +37,8 @@ type Props = {
   readonly isProjectPinned?: (sectionId: string) => boolean
   readonly onToggleProjectPin?: (sectionId: string) => void
   readonly onHideGroup: (groupLabel: string) => void
+  readonly onOpenSectionHideRules?: (section: ConversationSection) => void
+  readonly onUnhideAllInSection?: (section: ConversationSection) => void
   readonly rulesMode?: 'blacklist' | 'whitelist'
   readonly isGroupWhitelisted?: (groupLabel: string) => boolean
   readonly onExpandAllSections?: () => void
@@ -59,6 +61,8 @@ export function SidebarContextMenu({
   isProjectPinned,
   onToggleProjectPin,
   onHideGroup,
+  onOpenSectionHideRules,
+  onUnhideAllInSection,
   rulesMode = 'blacklist',
   isGroupWhitelisted,
   onExpandAllSections,
@@ -384,6 +388,38 @@ export function SidebarContextMenu({
                 >
                   <Icon name='host:delete' className='cx-menu-icon' aria-hidden='true' />
                   <span className='cx-card-menu-label'>{t('group.delete')}</span>
+                </button>
+              )}
+              {onOpenSectionHideRules && state.section.kind !== 'project-root' && (
+                <button
+                  type='button'
+                  role='menuitem'
+                  className='cx-card-menu-item'
+                  data-context-action='section-hide-rules'
+                  onClick={() => {
+                    const target = state.section
+                    onClose()
+                    onOpenSectionHideRules(target)
+                  }}
+                >
+                  <Icon name='host:settings' className='cx-menu-icon' aria-hidden='true' />
+                  <span className='cx-card-menu-label'>{t('group.hide.rules')}</span>
+                </button>
+              )}
+              {onUnhideAllInSection && (state.section.hiddenItems?.length ?? 0) > 0 && (
+                <button
+                  type='button'
+                  role='menuitem'
+                  className='cx-card-menu-item'
+                  data-context-action='unhide-all-in-section'
+                  onClick={() => {
+                    const target = state.section
+                    onClose()
+                    onUnhideAllInSection(target)
+                  }}
+                >
+                  <Icon name='host:restore' className='cx-menu-icon' aria-hidden='true' />
+                  <span className='cx-card-menu-label'>{t('group.hidden.unhide.all')}</span>
                 </button>
               )}
               <button

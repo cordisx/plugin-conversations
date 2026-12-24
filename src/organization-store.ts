@@ -13,6 +13,7 @@ import {
   type SessionOrgRecord,
   type UserGroup,
 } from './organization.js'
+import { isHiddenSubgroupSectionId, normalizeSectionHideRulesMap } from './organization-hidden-rules.js'
 import { normalizeSupportedControlActions } from './session-menu-actions.js'
 import { key, normalizeSessionRef, type PersistedSessionRef } from './session.js'
 import { isValidSideParentLink } from './side-conversation-relations.js'
@@ -61,6 +62,7 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
     'archivedSessions',
     'order',
     'collapsedSections',
+    'sectionHideRules',
   ])
   const rootExtras: UnknownBag = {}
   for (const [k, v] of Object.entries(value)) {
@@ -111,6 +113,7 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
           && k !== 'pinned'
           && k !== 'tags'
           && k !== 'customTitle'
+          && k !== 'hidden'
           && k !== 'sideParent'
         ) {
           extras[k] = structuredClone(v)
@@ -140,6 +143,7 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
         ...(typeof rawEntry.pinned === 'boolean' ? { pinned: rawEntry.pinned } : {}),
         ...(tags.length > 0 ? { tags } : {}),
         ...(customTitle ? { customTitle } : {}),
+        ...(typeof rawEntry.hidden === 'boolean' ? { hidden: rawEntry.hidden } : {}),
         ...(sideParent ? { sideParent } : {}),
       }
     }
@@ -241,6 +245,8 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
     }
   }
 
+  const sectionHideRules = normalizeSectionHideRulesMap(value.sectionHideRules)
+
   return {
     state: {
       groupMode,
@@ -252,6 +258,7 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
       archivedSessions,
       order,
       collapsedSections,
+      ...(Object.keys(sectionHideRules).length > 0 ? { sectionHideRules } : {}),
     },
     rootExtras,
     groupExtras,
@@ -285,6 +292,7 @@ function serializeSnapshot(
         || typeof entry.pinned === 'boolean'
         || (entry.tags && entry.tags.length > 0)
         || entry.customTitle
+        || typeof entry.hidden === 'boolean'
         || entry.sideParent,
     )
     if (!hasKnownData && (!entryExtras || Object.keys(entryExtras).length === 0)) continue
@@ -296,6 +304,7 @@ function serializeSnapshot(
       ...(typeof entry.pinned === 'boolean' ? { pinned: entry.pinned } : {}),
       ...(entry.tags && entry.tags.length > 0 ? { tags: [...entry.tags] } : {}),
       ...(entry.customTitle ? { customTitle: entry.customTitle } : {}),
+      ...(typeof entry.hidden === 'boolean' ? { hidden: entry.hidden } : {}),
       ...(entry.sideParent ? { sideParent: { ...entry.sideParent } } : {}),
     }
   }
@@ -333,7 +342,15 @@ function serializeSnapshot(
   const defaultCollapsed = state.defaultCollapsed === true
   const collapsedSections: Record<string, boolean> = {}
   for (const [sectionKey, collapsed] of Object.entries(state.collapsedSections)) {
-    if (collapsed !== defaultCollapsed) collapsedSections[sectionKey] = collapsed
+    const sectionDefault = isHiddenSubgroupSectionId(sectionKey) ? true : defaultCollapsed
+    if (collapsed !== sectionDefault) collapsedSections[sectionKey] = collapsed
+  }
+
+  const sectionHideRules: Record<string, unknown> = {}
+  if (state.sectionHideRules) {
+    for (const [sectionKey, list] of Object.entries(state.sectionHideRules)) {
+      if (list.length > 0) sectionHideRules[sectionKey] = list.map(rule => ({ ...rule }))
+    }
   }
 
   return {
@@ -347,6 +364,7 @@ function serializeSnapshot(
     ...(Object.keys(archivedSessions).length > 0 ? { archivedSessions } : {}),
     order,
     collapsedSections,
+    ...(Object.keys(sectionHideRules).length > 0 ? { sectionHideRules } : {}),
   }
 }
 
