@@ -9,6 +9,7 @@ import type {
   NativeGroupDescriptor,
   NativeProjectDescriptor,
 } from './native-session-metadata.js'
+import type { SidebarRulesState } from './organization-hidden-rules.js'
 import type { GroupMode, NativeSectionFilter, OrganizationState } from './organization.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import type { Ref } from './session.js'
@@ -93,6 +94,14 @@ export type ConversationListProps = {
   readonly onToggleSectionCollapsed: (sectionId: string) => void
   readonly onSetAllSectionsCollapsed?: (sectionIds: readonly string[], collapsed: boolean) => void
   readonly onTogglePin: (ref: Ref, nativePinned: boolean) => void
+  readonly onHideSession?: (ref: Ref) => void
+  readonly onUnhideSession?: (ref: Ref, sectionId: string, matchedByRule: boolean) => void
+  readonly onUnhideAllInSection?: (
+    sectionId: string,
+    hiddenSessions: readonly CordisXSessionSummary[],
+    ruleMatchedKeys: ReadonlySet<string>,
+  ) => void
+  readonly onSetSidebarRules?: (next: SidebarRulesState) => void
   readonly onSetSessionGroup: (ref: Ref, groupId: string | null, hasNativeBucket: boolean) => void
   readonly onSetSessionTags: (ref: Ref, tags: readonly string[]) => void
   readonly onMoveSession: (input: {

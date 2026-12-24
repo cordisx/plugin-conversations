@@ -457,7 +457,8 @@ test('Source wiring contract: turn-end actions, context menus, promoted header s
     interactionsCss,
     cardSrc,
     listSrc,
-    rulesDialogSrc,
+    rulesDialogFileSrc,
+    rulesControlsSrc,
     tracePanelSrc,
   ] = await Promise.all([
     readFile(new URL('../src/chat-turn-list.tsx', import.meta.url), 'utf8'),
@@ -469,9 +470,11 @@ test('Source wiring contract: turn-end actions, context menus, promoted header s
     readFile(new URL('../src/conversation-card.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/conversation-list.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/display-rules-dialog.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/display-rules-controls.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/trace-analytics-panel.tsx', import.meta.url), 'utf8'),
   ])
   const turnViewSrc = `${turnListSrc}\n${turnItemSrc}`
+  const rulesDialogSrc = `${rulesDialogFileSrc}\n${rulesControlsSrc}`
 
   // Deliverable 1 & 2 (updated: every user message + last turn assistant message renders inline action bar)
   assert.match(turnViewSrc, /showInlineBar && \(\s*<MessageActionBar/u)

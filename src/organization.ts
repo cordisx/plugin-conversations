@@ -8,34 +8,55 @@ import {
   readNativeSessionMetadata,
 } from './native-session-metadata.js'
 import {
+  collectAllTags,
+  customGroupSectionId,
   hasNativeBucketMetadata,
+  insertIntoBucketOrder,
   isPinnedSectionLabel,
   isProjectPinned,
   isSessionPinned,
   matchesSessionSearch,
+  modelSectionId,
+  nativeGroupSectionId,
   normalizeCustomTitle,
   normalizeGroupName,
   normalizePinnedProjectKey,
   normalizeTag,
   normalizeTags,
+  projectSectionId,
+  removeFromBucketOrder,
+  runtimeSectionId,
   sortByManualOrder,
+  tagSectionId,
   toggleProjectPin,
 } from './organization-helpers.js'
+import {
+  hiddenSubgroupSectionId,
+  isHiddenSubgroupSectionId,
+  type SidebarRulesState,
+} from './organization-hidden-rules.js'
 import { resolveSessionRuntime, type RuntimeTarget, workspaceDisplayName } from './runtime-targets.js'
 import { key, normalizeSessionRef, type PersistedSessionRef, type Ref } from './session.js'
 import type { SideConversationParentLink } from './side-conversation-relations.js'
 
 export {
+  collectAllTags,
+  customGroupSectionId,
   hasNativeBucketMetadata,
   isProjectPinned,
   isSessionPinned,
   matchesSessionSearch,
+  modelSectionId,
+  nativeGroupSectionId,
   normalizeCustomTitle,
   normalizeGroupName,
   normalizePinnedProjectKey,
   normalizeTag,
   normalizeTags,
+  projectSectionId,
+  runtimeSectionId,
   type SideConversationParentLink,
+  tagSectionId,
   toggleProjectPin,
 }
 
@@ -66,6 +87,8 @@ export type SessionOrgRecord = {
   readonly tags?: readonly string[]
   /** Plugin-held display title for this view only; never mutates the native session title. */
   readonly customTitle?: string
+  /** Optional local sidebar hide override (`true`=hidden, `false`=force visible overriding group rules). */
+  readonly hidden?: boolean
   /** Optional parent conversation relation for side conversations / attached right-dock tabs. */
   readonly sideParent?: SideConversationParentLink
 }
@@ -80,6 +103,7 @@ export type OrganizationState = {
   readonly archivedSessions: Readonly<Record<string, ArchivedSessionRecord>>
   readonly order: Readonly<Record<string, readonly string[]>>
   readonly collapsedSections: Readonly<Record<string, boolean>>
+  readonly sidebarRules?: SidebarRulesState
 }
 
 export type NativeSectionFilter =
@@ -108,6 +132,7 @@ export type ConversationSection = {
   readonly tagName?: string
   readonly collapsed: boolean
   readonly items: readonly CordisXSessionSummary[]
+  readonly hiddenItems?: readonly CordisXSessionSummary[]
   readonly children?: readonly ConversationSection[]
   readonly emptyDroppable: boolean
   readonly expectedCount?: number
@@ -126,30 +151,6 @@ export function emptyOrganizationState(): OrganizationState {
   }
 }
 
-export function customGroupSectionId(groupId: string): string {
-  return `custom:${groupId}`
-}
-
-export function nativeGroupSectionId(groupKey: string): string {
-  return `native-group:${groupKey}`
-}
-
-export function projectSectionId(projectKey: string): string {
-  return `project:${projectKey}`
-}
-
-export function modelSectionId(providerId: string, modelId: string): string {
-  return `model:${JSON.stringify([providerId, modelId])}`
-}
-
-export function runtimeSectionId(runtimeId: string): string {
-  return `runtime:${runtimeId}`
-}
-
-export function tagSectionId(tag: string): string {
-  return `tag:${tag}`
-}
-
 export function setGroupMode(state: OrganizationState, groupMode: GroupMode): OrganizationState {
   if (state.groupMode === groupMode) return state
   return { ...state, groupMode }
@@ -161,7 +162,11 @@ export function setListCollapsed(state: OrganizationState, listCollapsed: boolea
 }
 
 export function isSectionCollapsed(state: OrganizationState, sectionId: string): boolean {
-  if (sectionId.startsWith('custom:') && sectionId !== CUSTOM_UNGROUPED_SECTION_ID) {
+  if (
+    sectionId.startsWith('custom:')
+    && sectionId !== CUSTOM_UNGROUPED_SECTION_ID
+    && !isHiddenSubgroupSectionId(sectionId)
+  ) {
     const groupId = sectionId.slice('custom:'.length)
     const group = state.groups.find(g => g.id === groupId)
     if (group?.collapsed !== undefined) return group.collapsed === true
@@ -169,7 +174,7 @@ export function isSectionCollapsed(state: OrganizationState, sectionId: string):
   }
   const explicit = state.collapsedSections[sectionId]
   if (explicit !== undefined) return explicit === true
-  return state.defaultCollapsed === true
+  return isHiddenSubgroupSectionId(sectionId) ? true : state.defaultCollapsed === true
 }
 
 export function setAllSectionsCollapsed(
@@ -225,16 +230,38 @@ export function deleteGroup(state: OrganizationState, groupId: string): Organiza
       sessions[k] = entry
     }
   }
+  const removedSectionId = customGroupSectionId(groupId)
   const order = { ...state.order }
-  delete order[customGroupSectionId(groupId)]
+  delete order[removedSectionId]
   const collapsedSections = { ...state.collapsedSections }
-  delete collapsedSections[customGroupSectionId(groupId)]
-  return { ...state, groups, sessions, order, collapsedSections }
+  delete collapsedSections[removedSectionId]
+  delete collapsedSections[hiddenSubgroupSectionId(removedSectionId)]
+  const nextSidebarRules = state.sidebarRules
+    ? {
+      mode: state.sidebarRules.mode,
+      rules: state.sidebarRules.rules.filter(r => r.scope !== removedSectionId),
+    }
+    : undefined
+  const keepSidebarRules = nextSidebarRules
+    && (nextSidebarRules.rules.length > 0 || nextSidebarRules.mode === 'whitelist')
+  const { sidebarRules: _removedRules, ...stateRest } = state
+  return {
+    ...stateRest,
+    groups,
+    sessions,
+    order,
+    collapsedSections,
+    ...(keepSidebarRules ? { sidebarRules: nextSidebarRules } : {}),
+  }
 }
 
 export function toggleSectionCollapsed(state: OrganizationState, sectionId: string): OrganizationState {
-  const defaultVal = state.defaultCollapsed === true
-  if (sectionId.startsWith('custom:') && sectionId !== CUSTOM_UNGROUPED_SECTION_ID) {
+  const defaultVal = isHiddenSubgroupSectionId(sectionId) ? true : state.defaultCollapsed === true
+  if (
+    sectionId.startsWith('custom:')
+    && sectionId !== CUSTOM_UNGROUPED_SECTION_ID
+    && !isHiddenSubgroupSectionId(sectionId)
+  ) {
     const groupId = sectionId.slice('custom:'.length)
     const groups = state.groups.map(group => {
       if (group.id !== groupId) return group
@@ -261,43 +288,6 @@ function upsertSession(
   return {
     ...state.sessions,
     [canonical]: update({ ...existing, ref: normalizedRef }),
-  }
-}
-
-function removeFromBucketOrder(
-  order: Readonly<Record<string, readonly string[]>>,
-  bucketId: string,
-  canonical: string,
-): Record<string, readonly string[]> {
-  const current = order[bucketId]
-  if (!current?.includes(canonical)) return { ...order }
-  const next = { ...order }
-  const filtered = current.filter(item => item !== canonical)
-  if (filtered.length > 0) next[bucketId] = filtered
-  else delete next[bucketId]
-  return next
-}
-
-function insertIntoBucketOrder(
-  order: Readonly<Record<string, readonly string[]>>,
-  bucketId: string,
-  canonical: string,
-  visibleKeys: readonly string[],
-  targetIndex: number,
-): Record<string, readonly string[]> {
-  const existing = (order[bucketId] ?? []).filter(item => item !== canonical)
-  const visibleWithoutSelf = visibleKeys.filter(item => item !== canonical)
-  const clampedIndex = Math.max(0, Math.min(targetIndex, visibleWithoutSelf.length))
-  const nextVisible = [
-    ...visibleWithoutSelf.slice(0, clampedIndex),
-    canonical,
-    ...visibleWithoutSelf.slice(clampedIndex),
-  ]
-  const visibleSet = new Set(nextVisible)
-  const preservedHidden = existing.filter(item => !visibleSet.has(item))
-  return {
-    ...order,
-    [bucketId]: [...nextVisible, ...preservedHidden],
   }
 }
 
@@ -519,17 +509,6 @@ export function moveSessionByDelta(
       [input.sectionId]: [...reordered, ...preservedHidden],
     },
   }
-}
-
-export function collectAllTags(state: OrganizationState): readonly string[] {
-  const seen = new Map<string, string>()
-  for (const entry of Object.values(state.sessions)) {
-    for (const tag of entry.tags ?? []) {
-      const lower = tag.toLocaleLowerCase()
-      if (!seen.has(lower)) seen.set(lower, tag)
-    }
-  }
-  return [...seen.values()].sort((a, b) => a.localeCompare(b))
 }
 
 export function buildConversationSections(input: {

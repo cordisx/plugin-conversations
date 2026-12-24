@@ -172,8 +172,38 @@
   cursor: pointer;
 }
 
-.cx-card-menu-item:hover:not(:disabled) {
+.cx-card-menu-item:hover:not(:disabled),
+.cx-card-menu-item[data-submenu-open="true"]:not(:disabled) {
   background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+}
+
+.cx-card-menu-flyout {
+  z-index: 2147483615;
+  overflow: visible;
+}
+
+.cx-card-menu-flyout-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+}
+
+.cx-card-menu-flyout::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 14px;
+}
+
+.cx-card-menu-flyout[data-flyout-side="right"]::before {
+  left: -12px;
+}
+
+.cx-card-menu-flyout[data-flyout-side="left"]::before {
+  right: -12px;
 }
 
 .cx-card-menu-item:disabled {

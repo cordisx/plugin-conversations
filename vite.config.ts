@@ -18,6 +18,9 @@ const PUBLIC_HOST_UI_COMPAT_EXPORTS = [
   'ResourceViewerProvider',
   'useResourceViewer',
   'LoadingState',
+  'IconButton',
+  'Input',
+  'Switch',
 ] as const
 
 const baseConfig: ReturnType<typeof cordisXPluginViteConfig> = cordisXPluginViteConfig({

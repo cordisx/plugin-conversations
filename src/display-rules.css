@@ -1,48 +1,4 @@
-/* Sidebar display/filter rules active chip bar and Host Dialog body layout. */
-
-.cx-rules-active-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 5px var(--cx-column-inset, 12px);
-  border-bottom: 1px solid
-    color-mix(in srgb, var(--cx-border, currentColor) 38%, transparent);
-  background: color-mix(
-    in srgb,
-    var(--cx-primary, currentColor) 5%,
-    transparent
-  );
-  font-size: 11.5px;
-  line-height: 1.35;
-  flex-shrink: 0;
-}
-
-.cx-rules-active-bar[data-bypass="true"] {
-  background: color-mix(in srgb, currentColor 3.5%, transparent);
-}
-
-.cx-rules-active-summary {
-  color: var(--cx-muted, inherit);
-  font-weight: 500;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cx-rules-active-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.cx-rules-chip-btn {
-  min-height: 22px;
-  padding: 0 7px;
-  font-size: 11px;
-}
+/* Sidebar display/filter rules Host Dialog body layout. */
 
 /* Header icon + title matching SideArchiveDialog Host Dialog chrome */
 
@@ -319,6 +275,58 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+
+.cx-rules-add-selects-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cx-rules-add-inline-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.cx-rules-add-inline-row-4 {
+  display: grid;
+  grid-template-columns:
+    minmax(0, 0.8fr) minmax(0, 1.05fr) minmax(0, 1.25fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.cx-rules-scope-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cx-rules-scope-label {
+  flex-shrink: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--cx-muted, inherit);
+}
+
+.cx-rules-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cx-rules-target-icon {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--cx-muted, inherit);
+  flex-shrink: 0;
 }
 
 .cx-rules-add-input-row {

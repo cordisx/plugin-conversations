@@ -24,6 +24,13 @@ import type { ConversationView } from './conversation-route.js'
 import type { Copy } from './locales.js'
 import { readNativeSessionMetadata } from './native-session-metadata.js'
 import {
+  hideSession,
+  setSidebarRulesState,
+  type SidebarRulesState,
+  unhideAllInSection,
+  unhideSession,
+} from './organization-hidden-rules.js'
+import {
   createGroup,
   deleteGroup,
   hasNativeBucketMetadata,
@@ -425,6 +432,15 @@ export function buildOverviewListOrgHandlers(input: {
       input.mutateOrg(state =>
         toggleSessionPin(state, ref, nativePinned || input.getInheritedPinnedHeadKeys().has(key(ref)))
       ),
+    onHideSession: (ref: Ref) => input.mutateOrg(state => hideSession(state, ref)),
+    onUnhideSession: (ref: Ref, _sectionId: string, matchedByRule: boolean) =>
+      input.mutateOrg(state => unhideSession(state, ref, matchedByRule)),
+    onUnhideAllInSection: (
+      _sectionId: string,
+      hiddenSessions: readonly CordisXSessionSummary[],
+      ruleMatchedKeys: ReadonlySet<string>,
+    ) => input.mutateOrg(state => unhideAllInSection(state, hiddenSessions, ruleMatchedKeys)),
+    onSetSidebarRules: (next: SidebarRulesState) => input.mutateOrg(state => setSidebarRulesState(state, next)),
     onSetSessionGroup: (ref: Ref, groupId: string | null, hasNativeBucket: boolean) =>
       input.mutateOrg(state =>
         setSessionGroup(

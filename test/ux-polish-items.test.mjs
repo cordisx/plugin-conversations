@@ -466,12 +466,13 @@ test('Addendum #196: display rules validate safely, persist to localStorage, and
 })
 
 test('Addendum #196: target-aware sidebar context menus, expand/collapse all, and DisplayRulesDialog wiring', async () => {
-  const [listSrc, cardSrc, ctxSrc, moreSrc, rulesDialogSrc] = await Promise.all([
+  const [listSrc, cardSrc, ctxSrc, moreSrc, rulesDialogSrc, rulesActiveBarSrc] = await Promise.all([
     readFile(new URL('../src/conversation-list.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/conversation-card.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/sidebar-context-menu.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/sidebar-more-menu.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/display-rules-dialog.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/display-rules-active-bar.tsx', import.meta.url), 'utf8'),
   ])
 
   // Session card stops propagation so right-click never collides with blank-area or group menus.
@@ -493,5 +494,5 @@ test('Addendum #196: target-aware sidebar context menus, expand/collapse all, an
   assert.match(moreSrc, /data-more-action='collapse-all'/u)
   assert.match(moreSrc, /data-more-action='display-rules'/u)
   assert.match(rulesDialogSrc, /data-display-rules-dialog='true'/u)
-  assert.match(rulesDialogSrc, /data-rules-bar='true'/u)
+  assert.match(rulesActiveBarSrc, /data-rules-bar='true'/u)
 })

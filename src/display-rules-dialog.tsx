@@ -1,14 +1,34 @@
-import { type ComponentType, type ReactNode, useEffect, useMemo, useState } from 'cordisx/react'
+import { useEffect, useMemo, useState } from 'cordisx/react'
 import * as cordisxUi from 'cordisx/ui'
+import type { SelectOption } from 'cordisx/ui'
+import { DisplayRulesActiveBar } from './display-rules-active-bar.js'
+import {
+  resolveHostDialog,
+  RuleDeleteButton,
+  RuleEnableToggle,
+  RulePatternInput,
+  SIDEBAR_TARGET_ICON,
+} from './display-rules-controls.js'
 import type { Copy } from './locales.js'
+import type { MeshPeerDescriptor } from './mesh-peer-meta.js'
+import {
+  createSidebarRuleId,
+  GLOBAL_RULES_SCOPE,
+  isDevicePresenceMatch,
+  isHiddenSubgroupSectionId,
+  MAX_SIDEBAR_RULE_PATTERN_LENGTH,
+  MAX_SIDEBAR_RULES,
+  type SidebarRule,
+  type SidebarRuleAction,
+  type SidebarRuleMatch,
+  type SidebarRuleMode,
+  type SidebarRulesState,
+  type SidebarRuleTarget,
+  validateSidebarRule,
+} from './organization-hidden-rules.js'
 import {
   createRuleId,
-  type DisplayRuleMatch,
-  type DisplayRulesMode,
-  type DisplayRuleTarget,
   MAX_DISPLAY_RULE_PATTERN_LENGTH,
-  MAX_DISPLAY_RULES,
-  type SidebarDisplayRule,
   type SidebarDisplayRulesConfig,
   validateDisplayRulePattern,
 } from './sidebar-display-rules.js'
@@ -24,154 +44,32 @@ import {
 } from './turn-folding-rules.js'
 import './display-rules.css'
 
-const { Button, Icon, SearchField, Select, StatusBadge, Text } = cordisxUi
+const { Button, Icon, Select, StatusBadge, Text } = cordisxUi
+export { DisplayRulesActiveBar }
 
-type HostDialogComponent = ComponentType<{
-  readonly open: boolean
-  readonly title: ReactNode
-  readonly description?: ReactNode
-  readonly tone?: 'neutral' | 'danger'
-  readonly width?: 'small' | 'medium'
-  readonly children?: ReactNode
-  readonly actions?: ReactNode
-  readonly onClose: (reason: string) => void
-}>
-
-function resolveHostDialog(): HostDialogComponent | undefined {
-  const candidate = Reflect.get(cordisxUi, 'Dialog')
-  return typeof candidate === 'function' ? candidate as HostDialogComponent : undefined
-}
-
-function SlidersIcon({ className }: { readonly className: string }) {
-  return (
-    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-      <path
-        d='M2.5 4.25H13.5M2.5 8H13.5M2.5 11.75H13.5'
-        stroke='currentColor'
-        strokeWidth='1.35'
-        strokeLinecap='round'
-      />
-      <circle
-        cx='5.5'
-        cy='4.25'
-        r='1.5'
-        fill='var(--cx-surface-raised, Canvas)'
-        stroke='currentColor'
-        strokeWidth='1.35'
-      />
-      <circle
-        cx='10.5'
-        cy='8'
-        r='1.5'
-        fill='var(--cx-surface-raised, Canvas)'
-        stroke='currentColor'
-        strokeWidth='1.35'
-      />
-      <circle
-        cx='6.5'
-        cy='11.75'
-        r='1.5'
-        fill='var(--cx-surface-raised, Canvas)'
-        stroke='currentColor'
-        strokeWidth='1.35'
-      />
-    </svg>
-  )
-}
-
-function SidebarFilterTabIcon({ className }: { readonly className: string }) {
-  return (
-    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-      <path
-        d='M2.5 3.5H13.5L9.5 8.2V12.25L6.5 13.5V8.2L2.5 3.5Z'
-        stroke='currentColor'
-        strokeWidth='1.35'
-        strokeLinecap='round'
-        strokeLinejoin='round'
-      />
-    </svg>
-  )
-}
-
-function FoldingTabIcon({ className }: { readonly className: string }) {
-  return (
-    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-      <path
-        d='M3 5.25L8 2.75L13 5.25L8 7.75L3 5.25Z'
-        stroke='currentColor'
-        strokeWidth='1.35'
-        strokeLinejoin='round'
-      />
-      <path
-        d='M3 8.5L8 11L13 8.5M3 11.25L8 13.75L13 11.25'
-        stroke='currentColor'
-        strokeWidth='1.35'
-        strokeLinecap='round'
-        strokeLinejoin='round'
-      />
-    </svg>
-  )
-}
-
-function BlacklistModeIcon({ className }: { readonly className: string }) {
-  return (
-    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-      <circle cx='8' cy='8' r='5.75' stroke='currentColor' strokeWidth='1.35' />
-      <path d='M4.2 4.2L11.8 11.8' stroke='currentColor' strokeWidth='1.35' strokeLinecap='round' />
-    </svg>
-  )
-}
-
-function WhitelistModeIcon({ className }: { readonly className: string }) {
-  return (
-    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-      <circle cx='8' cy='8' r='5.75' stroke='currentColor' strokeWidth='1.35' />
-      <path
-        d='M5.5 8.1L7.25 9.85L10.75 6.35'
-        stroke='currentColor'
-        strokeWidth='1.35'
-        strokeLinecap='round'
-        strokeLinejoin='round'
-      />
-    </svg>
-  )
-}
-
-function PlusIcon({ className }: { readonly className: string }) {
-  return (
-    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-      <path d='M8 3.25V12.75M3.25 8H12.75' stroke='currentColor' strokeWidth='1.5' strokeLinecap='round' />
-    </svg>
-  )
-}
-
-function CheckIcon({ className }: { readonly className: string }) {
-  return (
-    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-      <path
-        d='M3.5 8.4L6.6 11.5L12.75 5.25'
-        stroke='currentColor'
-        strokeWidth='1.5'
-        strokeLinecap='round'
-        strokeLinejoin='round'
-      />
-    </svg>
-  )
-}
-
-const TARGET_OPTION_KEYS: readonly { readonly value: DisplayRuleTarget; readonly labelKey: Parameters<Copy>[0] }[] = [
+const GLOBAL_TARGETS: readonly { readonly value: SidebarRuleTarget; readonly labelKey: Parameters<Copy>[0] }[] = [
   { value: 'group', labelKey: 'rules.target.group' },
+  { value: 'device', labelKey: 'rules.target.device' },
   { value: 'title', labelKey: 'rules.target.title' },
   { value: 'cwd', labelKey: 'rules.target.cwd' },
   { value: 'runtime', labelKey: 'rules.target.runtime' },
   { value: 'provider', labelKey: 'rules.target.provider' },
+  { value: 'model', labelKey: 'rules.target.model' },
 ]
 
-const MATCH_OPTION_KEYS: readonly { readonly value: DisplayRuleMatch; readonly labelKey: Parameters<Copy>[0] }[] = [
+const SCOPED_TARGETS = GLOBAL_TARGETS.filter(opt => opt.value !== 'group')
+
+const TEXT_MATCHES: readonly { readonly value: SidebarRuleMatch; readonly labelKey: Parameters<Copy>[0] }[] = [
   { value: 'contains', labelKey: 'rules.match.contains' },
   { value: 'prefix', labelKey: 'rules.match.prefix' },
   { value: 'exact', labelKey: 'rules.match.exact' },
   { value: 'regex', labelKey: 'rules.match.regex' },
+]
+
+const DEVICE_MATCHES: readonly { readonly value: SidebarRuleMatch; readonly labelKey: Parameters<Copy>[0] }[] = [
+  { value: 'remote', labelKey: 'rules.match.remote' },
+  { value: 'local', labelKey: 'rules.match.local' },
+  ...TEXT_MATCHES,
 ]
 
 const FOLDING_FIELD_KEYS: readonly {
@@ -183,80 +81,74 @@ const FOLDING_FIELD_KEYS: readonly {
   { value: 'summary', labelKey: 'rules.folding.field.summary' },
 ]
 
-export function DisplayRulesActiveBar({
-  t,
-  mode = 'blacklist',
-  totalHiddenCount,
-  activeRuleCount,
-  bypass,
-  onToggleBypass,
-  onOpenManage,
-}: {
-  readonly t: Copy
-  readonly mode?: DisplayRulesMode
-  readonly totalHiddenCount: number
-  readonly activeRuleCount: number
-  readonly bypass: boolean
-  readonly onToggleBypass: () => void
-  readonly onOpenManage: () => void
-}) {
-  if (activeRuleCount === 0 || (!bypass && totalHiddenCount === 0)) return null
+function legacyConfigToState(config: SidebarDisplayRulesConfig): SidebarRulesState {
+  return {
+    mode: config.mode,
+    rules: config.rules.map(rule => ({
+      id: rule.id,
+      enabled: rule.enabled,
+      scope: GLOBAL_RULES_SCOPE,
+      target: rule.target,
+      match: rule.match,
+      pattern: rule.pattern,
+      action: config.mode === 'whitelist' ? 'only' : 'hide',
+    })),
+  }
+}
 
-  return (
-    <div
-      className='cx-rules-active-bar'
-      role='status'
-      data-rules-bar='true'
-      data-rules-mode={mode}
-      data-bypass={bypass ? 'true' : undefined}
-    >
-      <span className='cx-rules-active-summary'>
-        {bypass
-          ? t('rules.banner.bypassed')
-          : `${t('rules.banner.hidden.prefix')} ${totalHiddenCount} ${t('rules.banner.hidden.suffix')}`}
-      </span>
-      <span className='cx-rules-active-actions'>
-        <Button
-          variant='ghost'
-          className='cx-rules-chip-btn'
-          data-rules-action='manage'
-          onClick={onOpenManage}
-        >
-          {t('rules.banner.manage')}
-        </Button>
-        <Button
-          variant='ghost'
-          className='cx-rules-chip-btn'
-          data-rules-action='toggle-bypass'
-          onClick={onToggleBypass}
-        >
-          {bypass ? t('rules.banner.restore') : t('rules.banner.show.all')}
-        </Button>
-      </span>
-    </div>
-  )
+function stateToLegacyConfig(state: SidebarRulesState): SidebarDisplayRulesConfig {
+  return {
+    mode: state.mode,
+    rules: state.rules
+      .filter(r =>
+        r.target !== 'device' && r.target !== 'model'
+        && (r.match === 'contains' || r.match === 'prefix' || r.match === 'exact' || r.match === 'regex')
+      )
+      .map(r => ({
+        id: r.id,
+        enabled: r.enabled,
+        target: r.target as 'group' | 'title' | 'cwd' | 'runtime' | 'provider',
+        action: state.mode === 'whitelist' ? 'only' : 'hide',
+        match: r.match as 'contains' | 'prefix' | 'exact' | 'regex',
+        pattern: r.pattern,
+      })),
+  }
 }
 
 export function DisplayRulesDialog({
   t,
   open,
+  rulesState,
+  onChangeRulesState,
   config,
   onChangeConfig,
+  sections = [],
+  initialScope = GLOBAL_RULES_SCOPE,
+  remotePeers = [],
   initialTab = 'sidebar',
   onClose,
 }: {
   readonly t: Copy
   readonly open: boolean
+  readonly rulesState?: SidebarRulesState
+  readonly onChangeRulesState?: (next: SidebarRulesState) => void
   readonly config?: SidebarDisplayRulesConfig
   readonly onChangeConfig?: (next: SidebarDisplayRulesConfig) => void
+  readonly sections?: readonly { readonly id: string; readonly label: string }[]
+  readonly initialScope?: string
+  readonly remotePeers?: readonly MeshPeerDescriptor[]
   readonly initialTab?: 'sidebar' | 'folding'
   readonly onClose: () => void
 }) {
-  const hasSidebarTab = Boolean(config && onChangeConfig)
+  const hasUnified = Boolean(rulesState && onChangeRulesState)
+  const hasSidebarTab = hasUnified || Boolean(config && onChangeConfig)
   const HostDialog = resolveHostDialog()
+
   const [activeTab, setActiveTab] = useState<'sidebar' | 'folding'>(hasSidebarTab ? initialTab : 'folding')
-  const [target, setTarget] = useState<DisplayRuleTarget>('group')
-  const [match, setMatch] = useState<DisplayRuleMatch>('contains')
+  const [selectedScope, setSelectedScope] = useState<string>(initialScope || GLOBAL_RULES_SCOPE)
+  const [target, setTarget] = useState<SidebarRuleTarget>(initialScope === GLOBAL_RULES_SCOPE ? 'group' : 'device')
+  const [match, setMatch] = useState<SidebarRuleMatch>(initialScope === GLOBAL_RULES_SCOPE ? 'contains' : 'remote')
+  const [action, setAction] = useState<SidebarRuleAction>(initialScope === GLOBAL_RULES_SCOPE ? 'hide' : 'subgroup')
   const [pattern, setPattern] = useState('')
   const [draftError, setDraftError] = useState<string | undefined>(undefined)
 
@@ -270,11 +162,17 @@ export function DisplayRulesDialog({
 
   useEffect(() => {
     if (!open) return
+    const nextScope = initialScope || GLOBAL_RULES_SCOPE
     setActiveTab(hasSidebarTab ? initialTab : 'folding')
+    setSelectedScope(nextScope)
+    setTarget(nextScope === GLOBAL_RULES_SCOPE ? 'group' : 'device')
+    setMatch(nextScope === GLOBAL_RULES_SCOPE ? 'contains' : 'remote')
+    setAction(nextScope === GLOBAL_RULES_SCOPE ? 'hide' : 'subgroup')
+    setPattern('')
     setDraftError(undefined)
     setFoldingError(undefined)
     setFoldingRules(readTurnFoldingRules())
-  }, [open, hasSidebarTab, initialTab])
+  }, [open, hasSidebarTab, initialTab, initialScope])
 
   useEffect(() => {
     if (!open || HostDialog || typeof window === 'undefined') return
@@ -287,12 +185,70 @@ export function DisplayRulesDialog({
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [open, HostDialog, onClose])
 
+  const effectiveState: SidebarRulesState = rulesState
+    ?? (config ? legacyConfigToState(config) : { mode: 'blacklist', rules: [] })
+  const commitState = (next: SidebarRulesState) => {
+    if (onChangeRulesState) onChangeRulesState(next)
+    else if (onChangeConfig) onChangeConfig(stateToLegacyConfig(next))
+  }
+
+  const isGlobal = selectedScope === GLOBAL_RULES_SCOPE
+  const mode = effectiveState.mode
+  const scopedRules = effectiveState.rules.filter(r => r.scope === selectedScope)
+
+  const scopeOptions = useMemo(() => {
+    const countFor = (id: string) => effectiveState.rules.filter(r => r.scope === id).length
+    const globalCount = countFor(GLOBAL_RULES_SCOPE)
+    const items: SelectOption[] = [{
+      value: GLOBAL_RULES_SCOPE,
+      label: globalCount > 0 ? `${t('rules.scope.global')} (${globalCount})` : t('rules.scope.global'),
+      prefixIcon: <Icon name='host:layers' className='cx-rules-btn-icon' aria-hidden='true' />,
+    } as SelectOption]
+    const seen = new Set<string>([GLOBAL_RULES_SCOPE])
+    for (const sec of sections) {
+      if (!sec.id || seen.has(sec.id) || isHiddenSubgroupSectionId(sec.id)) continue
+      seen.add(sec.id)
+      const c = countFor(sec.id)
+      items.push({
+        value: sec.id,
+        label: c > 0 ? `${sec.label} (${c})` : sec.label,
+        prefixIcon: <Icon name='host:folder' className='cx-rules-btn-icon' aria-hidden='true' />,
+      } as SelectOption)
+    }
+    if (!seen.has(selectedScope)) {
+      const c = countFor(selectedScope)
+      items.push({
+        value: selectedScope,
+        label: c > 0 ? `${selectedScope} (${c})` : selectedScope,
+      })
+    }
+    return items
+  }, [effectiveState.rules, sections, selectedScope, t])
+
+  const targetList = isGlobal ? GLOBAL_TARGETS : SCOPED_TARGETS
   const targetOptions = useMemo(
-    () => TARGET_OPTION_KEYS.map(opt => ({ value: opt.value, label: t(opt.labelKey) })),
-    [t],
+    () =>
+      targetList.map(opt => ({
+        value: opt.value,
+        label: t(opt.labelKey),
+        prefixIcon: <Icon name={SIDEBAR_TARGET_ICON[opt.value]} className='cx-rules-btn-icon' aria-hidden='true' />,
+      })) as readonly SelectOption[],
+    [targetList, t],
   )
   const matchOptions = useMemo(
-    () => MATCH_OPTION_KEYS.map(opt => ({ value: opt.value, label: t(opt.labelKey) })),
+    () =>
+      (target === 'device' ? DEVICE_MATCHES : TEXT_MATCHES).map(opt => ({ value: opt.value, label: t(opt.labelKey) })),
+    [target, t],
+  )
+  const textMatchOptions = useMemo(
+    () => TEXT_MATCHES.map(opt => ({ value: opt.value, label: t(opt.labelKey) })),
+    [t],
+  )
+  const actionOptions = useMemo(
+    () => [
+      { value: 'subgroup', label: t('rules.action.subgroup') },
+      { value: 'hide', label: t('rules.action.hide') },
+    ],
     [t],
   )
   const foldingFieldOptions = useMemo(
@@ -300,7 +256,7 @@ export function DisplayRulesDialog({
     [t],
   )
   const modeOptions = useMemo<
-    readonly { readonly value: DisplayRulesMode; readonly label: string; readonly description: string }[]
+    readonly { readonly value: SidebarRuleMode; readonly label: string; readonly description: string }[]
   >(
     () => [
       { value: 'blacklist', label: t('rules.mode.blacklist'), description: t('rules.mode.blacklist.desc') },
@@ -311,51 +267,111 @@ export function DisplayRulesDialog({
 
   if (!open) return null
 
-  const mode = config?.mode ?? 'blacklist'
-  const rules = config?.rules ?? []
-  const sidebarValidation = validateDisplayRulePattern(match, pattern)
+  const effectiveDraftAction: SidebarRuleAction = isGlobal && mode === 'whitelist'
+    ? 'only'
+    : target === 'group'
+    ? 'hide'
+    : action
+  const needsPattern = !isDevicePresenceMatch(match)
+  const sidebarValidation = validateSidebarRule({
+    scope: selectedScope,
+    target,
+    match,
+    pattern: needsPattern ? pattern : '',
+    action: effectiveDraftAction,
+  })
   const foldingValidation = validateDisplayRulePattern(foldingMatch, foldingPattern)
 
-  const formatValidationError = (reason?: 'empty' | 'too-long' | 'invalid-regex') =>
+  const formatValidationError = (reason?: string) =>
     reason === 'invalid-regex'
       ? t('rules.pattern.invalid')
       : reason === 'too-long'
       ? t('rules.pattern.too.long')
+      : reason === 'protected-group'
+      ? t('rules.pattern.protected.group')
       : t('rules.pattern.empty')
 
-  const handleModeChange = (nextMode: DisplayRulesMode) => {
-    if (!onChangeConfig || nextMode === mode) return
-    const nextAction = nextMode === 'whitelist' ? 'only' : 'hide'
-    onChangeConfig({ mode: nextMode, rules: rules.map(rule => ({ ...rule, action: nextAction })) })
+  const liveValidationError = draftError
+    ?? (needsPattern && pattern.trim().length > 0 && !sidebarValidation.valid
+      ? formatValidationError(sidebarValidation.reason)
+      : undefined)
+
+  const handleModeChange = (nextMode: SidebarRuleMode) => {
+    if (nextMode === mode) return
+    const nextFilterAction: SidebarRuleAction = nextMode === 'whitelist' ? 'only' : 'hide'
+    commitState({
+      mode: nextMode,
+      rules: effectiveState.rules.map(rule =>
+        rule.scope === GLOBAL_RULES_SCOPE && (rule.action === 'hide' || rule.action === 'only')
+          ? { ...rule, action: nextFilterAction }
+          : rule
+      ),
+    })
   }
 
-  const addNewSidebarRule = () => {
-    if (!onChangeConfig) return
-    const check = validateDisplayRulePattern(match, pattern)
+  const addSidebarRule = (
+    nextTarget: SidebarRuleTarget,
+    nextMatch: SidebarRuleMatch,
+    nextPattern: string,
+    nextAction: SidebarRuleAction,
+  ) => {
+    if (effectiveState.rules.length >= MAX_SIDEBAR_RULES) return
+    const cleanPattern = isDevicePresenceMatch(nextMatch) ? '' : nextPattern.trim()
+    const check = validateSidebarRule({
+      scope: selectedScope,
+      target: nextTarget,
+      match: nextMatch,
+      pattern: cleanPattern,
+      action: nextAction,
+    })
     if (!check.valid) {
       setDraftError(formatValidationError(check.reason))
       return
     }
-    if (rules.length >= MAX_DISPLAY_RULES) return
-    const nextRule: SidebarDisplayRule = {
-      id: createRuleId(),
-      enabled: true,
-      target,
-      action: mode === 'whitelist' ? 'only' : 'hide',
-      match,
-      pattern: pattern.trim(),
+    const duplicate = effectiveState.rules.find(
+      r =>
+        r.scope === selectedScope
+        && r.target === nextTarget
+        && r.match === nextMatch
+        && r.action === nextAction
+        && r.pattern.toLowerCase() === cleanPattern.toLowerCase(),
+    )
+    if (duplicate) {
+      commitState({
+        mode,
+        rules: effectiveState.rules.map(r => (r.id === duplicate.id ? { ...r, enabled: true } : r)),
+      })
+      setPattern('')
+      setDraftError(undefined)
+      return
     }
-    onChangeConfig({ mode, rules: [...rules, nextRule] })
+    const nextRule: SidebarRule = {
+      id: createSidebarRuleId(),
+      enabled: true,
+      scope: selectedScope,
+      target: nextTarget,
+      match: nextMatch,
+      pattern: cleanPattern,
+      action: nextAction,
+    }
+    commitState({ mode, rules: [...effectiveState.rules, nextRule] })
     setPattern('')
     setDraftError(undefined)
   }
 
-  const updateSidebarRule = (id: string, patch: Partial<SidebarDisplayRule>) => {
-    onChangeConfig?.({ mode, rules: rules.map(rule => (rule.id === id ? { ...rule, ...patch } : rule)) })
+  const updateSidebarRule = (id: string, patch: Partial<SidebarRule>) => {
+    commitState({
+      mode,
+      rules: effectiveState.rules.map(rule => (rule.id === id ? { ...rule, ...patch } : rule)),
+    })
   }
 
   const removeSidebarRule = (id: string) => {
-    onChangeConfig?.({ mode, rules: rules.filter(rule => rule.id !== id) })
+    commitState({ mode, rules: effectiveState.rules.filter(rule => rule.id !== id) })
+  }
+
+  const clearCurrentScope = () => {
+    commitState({ mode, rules: effectiveState.rules.filter(rule => rule.scope !== selectedScope) })
   }
 
   const persistFoldingRules = (next: readonly TurnFoldingRule[]) => {
@@ -371,41 +387,90 @@ export function DisplayRulesDialog({
     }
     if (foldingRules.length >= MAX_TURN_FOLDING_RULES) return
     const clean = foldingPattern.trim()
-    const nextRule: TurnFoldingRule = {
+    persistFoldingRules([...foldingRules, {
       id: createRuleId(),
       enabled: true,
       label: clean,
       field: foldingField,
       match: foldingMatch,
       pattern: clean,
-    }
-    persistFoldingRules([...foldingRules, nextRule])
+    }])
     setFoldingPattern('')
     setFoldingError(undefined)
   }
 
-  const updateFoldingRule = (id: string, patch: Partial<TurnFoldingRule>) => {
-    persistFoldingRules(foldingRules.map(rule => (rule.id === id ? { ...rule, ...patch } : rule)))
-  }
-
-  const removeFoldingRule = (id: string) => {
-    persistFoldingRules(foldingRules.filter(rule => rule.id !== id))
-  }
-
-  const targetLabel = (value: DisplayRuleTarget) => {
-    const found = TARGET_OPTION_KEYS.find(o => o.value === value)
+  const targetLabel = (value: SidebarRuleTarget) => {
+    const found = GLOBAL_TARGETS.find(o => o.value === value)
     return found ? t(found.labelKey) : value
   }
-  const matchLabel = (value: DisplayRuleMatch) => {
-    const found = MATCH_OPTION_KEYS.find(o => o.value === value)
+  const matchLabel = (value: SidebarRuleMatch) => {
+    const found = DEVICE_MATCHES.find(o => o.value === value)
     return found ? t(found.labelKey) : value
   }
+  const actionLabel = (value: SidebarRuleAction) =>
+    value === 'subgroup'
+      ? t('rules.action.subgroup')
+      : value === 'only'
+      ? t('rules.action.only')
+      : t('rules.action.hide')
   const fieldLabel = (value: TurnFoldingRuleField) => {
     const found = FOLDING_FIELD_KEYS.find(o => o.value === value)
     return found ? t(found.labelKey) : value
   }
 
+  const showPresets = hasUnified && !(isGlobal && mode === 'whitelist')
+  const hasRemotePreset = scopedRules.some(r => r.enabled && r.target === 'device' && r.match === 'remote')
+  const availablePeerPresets = remotePeers.slice(0, 6).filter(
+    peer =>
+      !scopedRules.some(r => r.enabled && r.target === 'device' && r.match === 'exact' && r.pattern === peer.nodeId),
+  )
+  const hasAnyPreset = showPresets && (!hasRemotePreset || availablePeerPresets.length > 0)
+  const showActionSelect = hasUnified && target !== 'group' && !(isGlobal && mode === 'whitelist')
   const isFoldingTab = activeTab === 'folding' || !hasSidebarTab
+
+  const targetSelectNode = (
+    <Select
+      aria-label={t('rules.target.group')}
+      density='compact'
+      value={target}
+      options={targetOptions}
+      {...({
+        prefixIcon: <Icon name={SIDEBAR_TARGET_ICON[target]} className='cx-rules-btn-icon' aria-hidden='true' />,
+      } as Record<string, unknown>)}
+      onChange={next => {
+        const nextTarget = next as SidebarRuleTarget
+        setTarget(nextTarget)
+        if (nextTarget !== 'device' && isDevicePresenceMatch(match)) setMatch('contains')
+        if (nextTarget === 'group') setAction('hide')
+        setDraftError(undefined)
+      }}
+    />
+  )
+  const matchSelectNode = (
+    <Select
+      aria-label={t('rules.match.contains')}
+      density='compact'
+      value={match}
+      options={matchOptions}
+      onChange={next => {
+        setMatch(next as SidebarRuleMatch)
+        setDraftError(undefined)
+      }}
+    />
+  )
+  const addBtnNode = (
+    <Button
+      type='submit'
+      variant='primary'
+      className='cx-rules-add-btn'
+      disabled={!sidebarValidation.valid || effectiveState.rules.length >= MAX_SIDEBAR_RULES}
+    >
+      <span className='cx-rules-btn-content'>
+        <Icon name='host:new' className='cx-rules-btn-icon' aria-hidden='true' />
+        <span>{t('rules.add')}</span>
+      </span>
+    </Button>
+  )
 
   const body = (
     <div
@@ -413,14 +478,10 @@ export function DisplayRulesDialog({
       data-display-rules-dialog='true'
       data-rules-tab={isFoldingTab ? 'folding' : 'sidebar'}
       data-rules-mode={mode}
+      data-rules-scope={selectedScope}
     >
       {hasSidebarTab && (
-        <div
-          className='cx-rules-tabs'
-          role='tablist'
-          aria-label={t('rules.title')}
-          data-rules-tablist='true'
-        >
+        <div className='cx-rules-tabs' role='tablist' aria-label={t('rules.title')} data-rules-tablist='true'>
           <button
             type='button'
             role='tab'
@@ -428,11 +489,14 @@ export function DisplayRulesDialog({
             aria-selected={!isFoldingTab}
             data-active={!isFoldingTab ? 'true' : undefined}
             data-rules-tab-trigger='sidebar'
-            onClick={() => setActiveTab('sidebar')}
+            onClick={() =>
+              setActiveTab('sidebar')}
           >
-            <SidebarFilterTabIcon className='cx-rules-tab-icon' />
+            <Icon name='host:filter' className='cx-rules-tab-icon' aria-hidden='true' />
             <span className='cx-rules-tab-label'>{t('rules.tab.sidebar')}</span>
-            {rules.length > 0 && <span className='cx-rules-tab-count'>{rules.length}</span>}
+            {effectiveState.rules.length > 0 && (
+              <span className='cx-rules-tab-count'>{effectiveState.rules.length}</span>
+            )}
           </button>
           <button
             type='button'
@@ -441,9 +505,10 @@ export function DisplayRulesDialog({
             aria-selected={isFoldingTab}
             data-active={isFoldingTab ? 'true' : undefined}
             data-rules-tab-trigger='folding'
-            onClick={() => setActiveTab('folding')}
+            onClick={() =>
+              setActiveTab('folding')}
           >
-            <FoldingTabIcon className='cx-rules-tab-icon' />
+            <Icon name='host:layers' className='cx-rules-tab-icon' aria-hidden='true' />
             <span className='cx-rules-tab-label'>{t('rules.tab.folding')}</span>
             {foldingRules.length > 0 && <span className='cx-rules-tab-count'>{foldingRules.length}</span>}
           </button>
@@ -453,107 +518,178 @@ export function DisplayRulesDialog({
       {!isFoldingTab
         ? (
           <div className='cx-rules-panel' role='tabpanel' aria-label={t('rules.tab.sidebar')}>
-            <div
-              className='cx-rules-mode-grid'
-              role='radiogroup'
-              aria-label={t('rules.mode.label')}
-              data-rules-mode-grid='true'
-            >
-              {modeOptions.map(opt => {
-                const selected = mode === opt.value
-                return (
-                  <button
-                    key={opt.value}
-                    type='button'
-                    role='radio'
-                    aria-checked={selected}
-                    className='cx-rules-mode-card'
-                    data-active={selected ? 'true' : undefined}
-                    data-rules-mode-option={opt.value}
-                    onClick={() => handleModeChange(opt.value)}
-                  >
-                    <span className='cx-rules-mode-card-head'>
-                      <span className='cx-rules-mode-card-icon-wrap' aria-hidden='true'>
-                        {opt.value === 'whitelist'
-                          ? <WhitelistModeIcon className='cx-rules-mode-card-icon' />
-                          : <BlacklistModeIcon className='cx-rules-mode-card-icon' />}
+            {hasUnified && (
+              <div className='cx-rules-scope-row'>
+                <span className='cx-rules-scope-label'>{t('rules.scope.label')}</span>
+                <Select
+                  aria-label={t('rules.scope.label')}
+                  density='compact'
+                  value={selectedScope}
+                  options={scopeOptions}
+                  {...({
+                    prefixIcon: (
+                      <Icon
+                        name={isGlobal ? 'host:layers' : 'host:folder'}
+                        className='cx-rules-btn-icon'
+                        aria-hidden='true'
+                      />
+                    ),
+                  } as Record<string, unknown>)}
+                  onChange={next => {
+                    const nextScope = String(next)
+                    setSelectedScope(nextScope)
+                    if (nextScope !== GLOBAL_RULES_SCOPE && target === 'group') setTarget('device')
+                    if (nextScope !== GLOBAL_RULES_SCOPE) setAction('subgroup')
+                    setDraftError(undefined)
+                  }}
+                />
+              </div>
+            )}
+
+            {isGlobal && (
+              <div
+                className='cx-rules-mode-grid'
+                role='radiogroup'
+                aria-label={t('rules.mode.label')}
+                data-rules-mode-grid='true'
+              >
+                {modeOptions.map(opt => {
+                  const selected = mode === opt.value
+                  return (
+                    <button
+                      key={opt.value}
+                      type='button'
+                      role='radio'
+                      aria-checked={selected}
+                      className='cx-rules-mode-card'
+                      data-active={selected ? 'true' : undefined}
+                      data-rules-mode-option={opt.value}
+                      onClick={() => handleModeChange(opt.value)}
+                    >
+                      <span className='cx-rules-mode-card-head'>
+                        <span className='cx-rules-mode-card-icon-wrap' aria-hidden='true'>
+                          <Icon
+                            name={opt.value === 'whitelist' ? 'success' : 'host:eye-off'}
+                            className='cx-rules-mode-card-icon'
+                            aria-hidden='true'
+                          />
+                        </span>
+                        <span className='cx-rules-mode-card-title'>{opt.label}</span>
+                        <span className='cx-rules-mode-indicator' aria-hidden='true' />
                       </span>
-                      <span className='cx-rules-mode-card-title'>{opt.label}</span>
-                      <span className='cx-rules-mode-indicator' aria-hidden='true' />
+                      <span className='cx-rules-mode-card-desc'>{opt.description}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+
+            {hasAnyPreset && (
+              <div className='cx-rules-presets'>
+                {!hasRemotePreset && (
+                  <Button
+                    variant='secondary'
+                    data-hide-preset='remote'
+                    onClick={() => addSidebarRule('device', 'remote', '', 'subgroup')}
+                  >
+                    <span className='cx-rules-btn-content'>
+                      <Icon name='host:nodes' className='cx-rules-btn-icon' aria-hidden='true' />
+                      <span>{t('group.hide.rules.preset.remote')}</span>
                     </span>
-                    <span className='cx-rules-mode-card-desc'>{opt.description}</span>
-                  </button>
-                )
-              })}
-            </div>
+                  </Button>
+                )}
+                {availablePeerPresets.map(peer => (
+                  <Button
+                    key={peer.nodeId}
+                    variant='secondary'
+                    data-hide-preset={`device:${peer.nodeId}`}
+                    onClick={() => addSidebarRule('device', 'exact', peer.nodeId, 'subgroup')}
+                  >
+                    <span className='cx-rules-btn-content'>
+                      <Icon name='host:monitor' className='cx-rules-btn-icon' aria-hidden='true' />
+                      <span>{t('group.hide.rules.preset.device', { device: peer.displayName })}</span>
+                    </span>
+                  </Button>
+                ))}
+              </div>
+            )}
 
             <form
               className='cx-rules-add-form'
               onSubmit={event => {
                 event.preventDefault()
-                addNewSidebarRule()
+                addSidebarRule(target, match, pattern, effectiveDraftAction)
               }}
             >
-              <div className='cx-rules-add-selects'>
-                <Select
-                  aria-label={t('rules.target.group')}
-                  value={target}
-                  options={targetOptions}
-                  onChange={next => setTarget(next as DisplayRuleTarget)}
-                />
-                <Select
-                  aria-label={t('rules.match.contains')}
-                  value={match}
-                  options={matchOptions}
-                  onChange={next => {
-                    setMatch(next as DisplayRuleMatch)
-                    setDraftError(undefined)
-                  }}
-                />
-              </div>
-              <div className='cx-rules-add-input-row'>
-                <div className='cx-rules-pattern-field'>
-                  <SearchField
-                    aria-label={t('rules.pattern.placeholder')}
-                    placeholder={t('rules.pattern.placeholder')}
-                    maxLength={MAX_DISPLAY_RULE_PATTERN_LENGTH}
-                    value={pattern}
-                    clearable
-                    clearLabel={t('search.clear')}
-                    onChange={next => {
-                      setPattern(next)
-                      setDraftError(undefined)
-                    }}
-                  />
-                </div>
-                <Button
-                  type='submit'
-                  variant='primary'
-                  className='cx-rules-add-btn'
-                  disabled={!sidebarValidation.valid || rules.length >= MAX_DISPLAY_RULES}
-                >
-                  <span className='cx-rules-btn-content'>
-                    <PlusIcon className='cx-rules-btn-icon' />
-                    <span>{t('rules.add')}</span>
-                  </span>
-                </Button>
-              </div>
-              {draftError && <Text as='p' tone='danger' role='alert' className='cx-rules-error'>{draftError}</Text>}
+              {needsPattern
+                ? (
+                  <>
+                    <div className={showActionSelect ? 'cx-rules-add-selects-3' : 'cx-rules-add-selects'}>
+                      {targetSelectNode}
+                      {matchSelectNode}
+                      {showActionSelect && (
+                        <Select
+                          aria-label={t('rules.action.subgroup')}
+                          density='compact'
+                          value={action}
+                          options={actionOptions}
+                          onChange={next => setAction(next as SidebarRuleAction)}
+                        />
+                      )}
+                    </div>
+                    <div className='cx-rules-add-input-row'>
+                      <div className='cx-rules-pattern-field'>
+                        <RulePatternInput
+                          t={t}
+                          value={pattern}
+                          ariaLabel={t('rules.pattern.placeholder')}
+                          placeholder={t('rules.pattern.placeholder')}
+                          maxLength={MAX_SIDEBAR_RULE_PATTERN_LENGTH}
+                          onChange={next => {
+                            setPattern(next)
+                            setDraftError(undefined)
+                          }}
+                        />
+                      </div>
+                      {addBtnNode}
+                    </div>
+                  </>
+                )
+                : (
+                  <div className={showActionSelect ? 'cx-rules-add-inline-row-4' : 'cx-rules-add-inline-row'}>
+                    {targetSelectNode}
+                    {matchSelectNode}
+                    {showActionSelect && (
+                      <Select
+                        aria-label={t('rules.action.subgroup')}
+                        density='compact'
+                        value={action}
+                        options={actionOptions}
+                        onChange={next => setAction(next as SidebarRuleAction)}
+                      />
+                    )}
+                    {addBtnNode}
+                  </div>
+                )}
+              {liveValidationError && (
+                <Text as='p' tone='danger' role='alert' className='cx-rules-error'>{liveValidationError}</Text>
+              )}
             </form>
 
-            {rules.length === 0
+            {scopedRules.length === 0
               ? (
                 <div className='cx-rules-empty' data-rules-empty='sidebar'>
                   <span className='cx-rules-empty-icon-wrap' aria-hidden='true'>
-                    <SidebarFilterTabIcon className='cx-rules-empty-icon' />
+                    <Icon name='host:filter' className='cx-rules-empty-icon' aria-hidden='true' />
                   </span>
                   <p className='cx-rules-empty-desc'>{t('rules.empty')}</p>
                 </div>
               )
               : (
                 <div className='cx-rules-list-card' role='list' aria-label={t('rules.title')}>
-                  {rules.map(rule => {
-                    const ruleCheck = validateDisplayRulePattern(rule.match, rule.pattern)
+                  {scopedRules.map(rule => {
+                    const ruleCheck = validateSidebarRule(rule)
+                    const staticRule = isDevicePresenceMatch(rule.match)
                     return (
                       <div
                         key={rule.id}
@@ -563,46 +699,40 @@ export function DisplayRulesDialog({
                         data-rule-enabled={rule.enabled ? 'true' : 'false'}
                         data-rule-invalid={!ruleCheck.valid ? 'true' : undefined}
                       >
-                        <Button
-                          variant={rule.enabled ? 'secondary' : 'ghost'}
-                          presentation='icon'
-                          className='cx-rules-toggle-btn'
-                          aria-label={t('rules.enable')}
-                          aria-pressed={rule.enabled}
-                          title={t('rules.enable')}
-                          onClick={() => updateSidebarRule(rule.id, { enabled: !rule.enabled })}
-                        >
-                          <Icon
-                            name={rule.enabled ? 'success' : 'host:close'}
-                            className='cx-rules-btn-icon'
-                            aria-hidden='true'
-                          />
-                        </Button>
+                        <RuleEnableToggle
+                          t={t}
+                          checked={rule.enabled}
+                          onChange={checked => updateSidebarRule(rule.id, { enabled: checked })}
+                        />
+                        <Icon
+                          name={SIDEBAR_TARGET_ICON[rule.target]}
+                          className='cx-rules-target-icon'
+                          aria-hidden='true'
+                        />
                         <div className='cx-rules-item-badges'>
-                          <StatusBadge tone={mode === 'whitelist' ? 'info' : 'neutral'}>
+                          <StatusBadge tone={rule.action === 'only' ? 'info' : 'neutral'}>
                             {targetLabel(rule.target)}
                           </StatusBadge>
-                          <StatusBadge tone='neutral'>{matchLabel(rule.match)}</StatusBadge>
+                          <StatusBadge tone={staticRule ? 'info' : 'neutral'}>{matchLabel(rule.match)}</StatusBadge>
+                          {hasUnified && rule.action === 'subgroup' && (
+                            <StatusBadge tone='neutral'>{actionLabel(rule.action)}</StatusBadge>
+                          )}
                         </div>
                         <div className='cx-rules-item-pattern'>
-                          <SearchField
-                            aria-label={t('rules.pattern.placeholder')}
-                            aria-invalid={!ruleCheck.valid}
-                            maxLength={MAX_DISPLAY_RULE_PATTERN_LENGTH}
-                            value={rule.pattern}
-                            onChange={next => updateSidebarRule(rule.id, { pattern: next })}
-                          />
+                          {staticRule
+                            ? null
+                            : (
+                              <RulePatternInput
+                                t={t}
+                                value={rule.pattern}
+                                ariaLabel={t('rules.pattern.placeholder')}
+                                maxLength={MAX_SIDEBAR_RULE_PATTERN_LENGTH}
+                                invalid={!ruleCheck.valid}
+                                onChange={next => updateSidebarRule(rule.id, { pattern: next })}
+                              />
+                            )}
                         </div>
-                        <Button
-                          variant='ghost'
-                          presentation='icon'
-                          className='cx-rules-delete-btn'
-                          aria-label={t('rules.delete')}
-                          title={t('rules.delete')}
-                          onClick={() => removeSidebarRule(rule.id)}
-                        >
-                          <Icon name='host:delete' className='cx-rules-btn-icon' aria-hidden='true' />
-                        </Button>
+                        <RuleDeleteButton t={t} onClick={() => removeSidebarRule(rule.id)} />
                       </div>
                     )
                   })}
@@ -622,14 +752,16 @@ export function DisplayRulesDialog({
               <div className='cx-rules-add-selects'>
                 <Select
                   aria-label={t('rules.folding.field.tool-name')}
+                  density='compact'
                   value={foldingField}
                   options={foldingFieldOptions}
                   onChange={next => setFoldingField(next as TurnFoldingRuleField)}
                 />
                 <Select
                   aria-label={t('rules.match.contains')}
+                  density='compact'
                   value={foldingMatch}
-                  options={matchOptions}
+                  options={textMatchOptions}
                   onChange={next => {
                     setFoldingMatch(next as TurnFoldingRuleMatch)
                     setFoldingError(undefined)
@@ -638,13 +770,12 @@ export function DisplayRulesDialog({
               </div>
               <div className='cx-rules-add-input-row'>
                 <div className='cx-rules-pattern-field'>
-                  <SearchField
-                    aria-label={t('rules.folding.pattern.placeholder')}
+                  <RulePatternInput
+                    t={t}
+                    value={foldingPattern}
+                    ariaLabel={t('rules.folding.pattern.placeholder')}
                     placeholder={t('rules.folding.pattern.placeholder')}
                     maxLength={MAX_DISPLAY_RULE_PATTERN_LENGTH}
-                    value={foldingPattern}
-                    clearable
-                    clearLabel={t('search.clear')}
                     onChange={next => {
                       setFoldingPattern(next)
                       setFoldingError(undefined)
@@ -658,7 +789,7 @@ export function DisplayRulesDialog({
                   disabled={!foldingValidation.valid || foldingRules.length >= MAX_TURN_FOLDING_RULES}
                 >
                   <span className='cx-rules-btn-content'>
-                    <PlusIcon className='cx-rules-btn-icon' />
+                    <Icon name='host:new' className='cx-rules-btn-icon' aria-hidden='true' />
                     <span>{t('rules.add')}</span>
                   </span>
                 </Button>
@@ -670,7 +801,7 @@ export function DisplayRulesDialog({
               ? (
                 <div className='cx-rules-empty' data-rules-empty='folding'>
                   <span className='cx-rules-empty-icon-wrap' aria-hidden='true'>
-                    <FoldingTabIcon className='cx-rules-empty-icon' />
+                    <Icon name='host:layers' className='cx-rules-empty-icon' aria-hidden='true' />
                   </span>
                   <p className='cx-rules-empty-desc'>{t('rules.folding.empty')}</p>
                 </div>
@@ -688,45 +819,36 @@ export function DisplayRulesDialog({
                         data-rule-enabled={rule.enabled ? 'true' : 'false'}
                         data-rule-invalid={!ruleCheck.valid ? 'true' : undefined}
                       >
-                        <Button
-                          variant={rule.enabled ? 'secondary' : 'ghost'}
-                          presentation='icon'
-                          className='cx-rules-toggle-btn'
-                          aria-label={t('rules.enable')}
-                          aria-pressed={rule.enabled}
-                          title={t('rules.enable')}
-                          onClick={() => updateFoldingRule(rule.id, { enabled: !rule.enabled })}
-                        >
-                          <Icon
-                            name={rule.enabled ? 'success' : 'host:close'}
-                            className='cx-rules-btn-icon'
-                            aria-hidden='true'
-                          />
-                        </Button>
+                        <RuleEnableToggle
+                          t={t}
+                          checked={rule.enabled}
+                          onChange={checked =>
+                            persistFoldingRules(
+                              foldingRules.map(r => (r.id === rule.id ? { ...r, enabled: checked } : r)),
+                            )}
+                        />
                         <div className='cx-rules-item-badges'>
                           {rule.builtIn && <StatusBadge tone='info'>{t('rules.folding.builtin')}</StatusBadge>}
                           <StatusBadge tone='neutral'>{fieldLabel(rule.field)}</StatusBadge>
                           <StatusBadge tone='neutral'>{matchLabel(rule.match)}</StatusBadge>
                         </div>
                         <div className='cx-rules-item-pattern'>
-                          <SearchField
-                            aria-label={t('rules.folding.pattern.placeholder')}
-                            aria-invalid={!ruleCheck.valid}
-                            maxLength={MAX_DISPLAY_RULE_PATTERN_LENGTH}
+                          <RulePatternInput
+                            t={t}
                             value={rule.pattern}
-                            onChange={next => updateFoldingRule(rule.id, { pattern: next })}
+                            ariaLabel={t('rules.folding.pattern.placeholder')}
+                            maxLength={MAX_DISPLAY_RULE_PATTERN_LENGTH}
+                            invalid={!ruleCheck.valid}
+                            onChange={next =>
+                              persistFoldingRules(
+                                foldingRules.map(r => (r.id === rule.id ? { ...r, pattern: next } : r)),
+                              )}
                           />
                         </div>
-                        <Button
-                          variant='ghost'
-                          presentation='icon'
-                          className='cx-rules-delete-btn'
-                          aria-label={t('rules.delete')}
-                          title={t('rules.delete')}
-                          onClick={() => removeFoldingRule(rule.id)}
-                        >
-                          <Icon name='host:delete' className='cx-rules-btn-icon' aria-hidden='true' />
-                        </Button>
+                        <RuleDeleteButton
+                          t={t}
+                          onClick={() => persistFoldingRules(foldingRules.filter(r => r.id !== rule.id))}
+                        />
                       </div>
                     )
                   })}
@@ -748,17 +870,14 @@ export function DisplayRulesDialog({
             </span>
           </Button>
         )
-        : rules.length > 0 && onChangeConfig && (
-          <Button
-            variant='ghost'
-            onClick={() => onChangeConfig({ mode, rules: [] })}
-          >
+        : scopedRules.length > 0 && (
+          <Button variant='ghost' onClick={clearCurrentScope}>
             {t('rules.clear.all')}
           </Button>
         )}
       <Button variant='primary' onClick={onClose}>
         <span className='cx-rules-btn-content'>
-          <CheckIcon className='cx-rules-btn-icon' />
+          <Icon name='success' className='cx-rules-btn-icon' aria-hidden='true' />
           <span>{t('rules.done')}</span>
         </span>
       </Button>
@@ -770,7 +889,7 @@ export function DisplayRulesDialog({
   const titleNode = (
     <span className='cx-rules-dialog-title'>
       <span className='cx-rules-dialog-title-icon' aria-hidden='true'>
-        <SlidersIcon className='cx-rules-dialog-title-svg' />
+        <Icon name='host:settings' className='cx-rules-dialog-title-svg' aria-hidden='true' />
       </span>
       <span className='cx-rules-dialog-title-text'>{dialogTitle}</span>
     </span>
@@ -793,12 +912,7 @@ export function DisplayRulesDialog({
   }
 
   return (
-    <div
-      className='cx-fallback-dialog-backdrop'
-      role='dialog'
-      aria-modal='true'
-      aria-label={dialogTitle}
-    >
+    <div className='cx-fallback-dialog-backdrop' role='dialog' aria-modal='true' aria-label={dialogTitle}>
       <div className='cx-fallback-dialog cx-rules-fallback-dialog'>
         <div className='cx-rules-fallback-header'>
           <h2 className='cx-rules-fallback-title'>{titleNode}</h2>
