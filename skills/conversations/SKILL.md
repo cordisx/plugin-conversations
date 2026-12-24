@@ -62,6 +62,22 @@ cordisx conversations unpin-project cordisxmono --json
 # Set or clear a local display alias (never mutates native title)
 cordisx conversations rename "openai::id1" "Release Prep" --json
 cordisx conversations rename "openai::id1" --clear --json
+
+# Collapse / expand a single section or all groups
+cordisx conversations collapse __pinned__ --json
+cordisx conversations expand custom:grp-123 --json
+cordisx conversations collapse-all --json
+cordisx conversations expand-all --json
+
+# Reorder sessions inside a section (explicit list or directional move)
+cordisx conversations reorder --section custom:grp-123 "openai::id2" "openai::id1" --json
+cordisx conversations reorder --section custom:grp-123 "openai::id2" --up --json
+cordisx conversations reorder --section custom:grp-123 "openai::id2" --top --json
+
+# Local sidebar archive / restore (localOnly: true; does not mutate native runtime)
+cordisx conversations archive "openai::id1" --title "Done chat" --json
+cordisx conversations archived list --json
+cordisx conversations restore "openai::id1" --json
 ```
 
 ## Precedence Rules
@@ -136,4 +152,4 @@ cordisx conversations rules clear --all --json
 
 - All mutations use `OwnerDocumentStore` CAS retries against `conversations-org-v1` and preserve unknown fields, so they are safe alongside a running CordisX service.
 - Pass `--profile <id>` to target a non-default CordisX profile.
-- Never archive, unpin, or delete a session natively when the user only asked to organize or hide it in the sidebar.
+- Never archive, unpin, or delete a session **natively** on the runtime when the user only asked to organize or hide it in the sidebar. `cordisx conversations archive` only writes a local sidebar archive record (`localOnly: true`); destructive native operations (native delete/archive/rename/fork) always require explicit user request/confirmation.
