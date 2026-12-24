@@ -433,7 +433,7 @@ export function SidebarContextMenu({
                 }}
               >
                 <Icon
-                  name={rulesMode === 'whitelist' ? 'host:layers' : 'host:close'}
+                  name={rulesMode === 'whitelist' ? 'host:layers' : 'host:eye-off'}
                   className='cx-menu-icon'
                   aria-hidden='true'
                 />
