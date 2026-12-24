@@ -54,6 +54,7 @@ const React = await import('cordisx/react')
 const { renderToStaticMarkup } = await import('react-dom/server')
 const { ConversationList } = await import('../src/conversation-list.tsx')
 const { DisplayRulesDialog } = await import('../src/display-rules-dialog.tsx')
+const { SidebarContextMenu } = await import('../src/sidebar-context-menu.tsx')
 const { messages } = await import('../src/locales.ts')
 const {
   buildConversationSections,
@@ -73,6 +74,8 @@ const {
   hiddenSubgroupSectionId,
   hideSession,
   isHiddenSubgroupSectionId,
+  isNonHideableGroupName,
+  isNonHideableSection,
   isSessionHiddenInSection,
   matchesSidebarRuleSession,
   migrateLegacyDisplayRules,
@@ -542,4 +545,267 @@ test('plugin package ships Host-managed conversations skill following plugin-ski
   assert.match(skillMd, /cordisx conversations rules add/u)
   assert.match(skillMd, /__global__/u)
   assert.match(skillMd, /__pinned__/u)
+})
+
+test('protected default groups and hidden subgroup cannot be hidden as groups', () => {
+  const t = makeT(0)
+  // Section & name helpers
+  assert.equal(isNonHideableSection({ id: PINNED_SECTION_ID, kind: 'pinned' }), true)
+  assert.equal(isNonHideableSection({ id: '__projects_root__', kind: 'project-root' }), true)
+  assert.equal(isNonHideableSection({ id: 'custom:', kind: 'ungrouped' }), true)
+  assert.equal(isNonHideableSection({ id: 'tag:', kind: 'untagged' }), true)
+  assert.equal(isNonHideableSection({ id: 'project:', kind: 'project' }), true)
+  assert.equal(isNonHideableSection({ id: 'runtime:', kind: 'runtime' }), true)
+  assert.equal(isNonHideableSection({ id: '__pinned__::__hidden__', kind: 'custom' }), true)
+  assert.equal(isNonHideableSection({ id: 'native-group:tmp', kind: 'native-group' }), false)
+  assert.equal(isNonHideableSection({ id: 'project:cordisxmono', kind: 'project' }), false)
+
+  for (
+    const name of ['置顶', 'Pinned', '项目', 'Project', '最近', 'Recent', '已隐藏', 'Hidden', '__pinned__::__hidden__']
+  ) {
+    assert.equal(isNonHideableGroupName(name), true, `Expected "${name}" to be protected`)
+  }
+  assert.equal(isNonHideableGroupName('tmp'), false)
+  assert.equal(isNonHideableGroupName('cordisx'), false)
+
+  // Validation & normalization
+  assert.deepEqual(
+    validateSidebarRule({
+      scope: GLOBAL_RULES_SCOPE,
+      target: 'group',
+      match: 'exact',
+      pattern: '置顶',
+      action: 'hide',
+    }),
+    { valid: false, reason: 'protected-group' },
+  )
+  assert.deepEqual(
+    validateSidebarRule({
+      scope: '__pinned__::__hidden__',
+      target: 'title',
+      match: 'contains',
+      pattern: 'x',
+      action: 'subgroup',
+    }),
+    { valid: false, reason: 'protected-group' },
+  )
+  const normalized = normalizeSidebarRulesState({
+    mode: 'blacklist',
+    rules: [
+      {
+        id: 'p1',
+        enabled: true,
+        scope: GLOBAL_RULES_SCOPE,
+        target: 'group',
+        match: 'exact',
+        pattern: '置顶',
+        action: 'hide',
+      },
+      {
+        id: 'p2',
+        enabled: true,
+        scope: '__pinned__::__hidden__',
+        target: 'title',
+        match: 'contains',
+        pattern: 'x',
+        action: 'subgroup',
+      },
+      {
+        id: 'ok',
+        enabled: true,
+        scope: GLOBAL_RULES_SCOPE,
+        target: 'group',
+        match: 'exact',
+        pattern: 'tmp',
+        action: 'hide',
+      },
+    ],
+  })
+  assert.deepEqual(normalized.rules.map(r => r.id), ['ok'])
+
+  // toggleGroupRuleInOrg is a no-op for protected names
+  const emptyOrg = emptyOrganizationState()
+  for (const name of ['置顶', '项目', '最近', '已隐藏']) {
+    assert.equal(toggleGroupRuleInOrg(emptyOrg, name), emptyOrg)
+  }
+
+  // applyUnifiedSidebarRules keeps pinned/project-root/ungrouped even under regex .* blacklist or whitelist
+  const pinnedSess = makeSession('p1', { pinned: true, title: 'Pinned chat' })
+  const remotePinned = makeSession('p2', { pinned: true, providerId: 'mesh:yijie-mac:openai', title: 'Remote pinned' })
+  const recentSess = makeSession('r1', { title: 'Recent chat' })
+  const tmpSess = makeSession('t1', { groupName: 'tmp', title: 'Temp chat' })
+  const projSess = makeSession('pr1', { projectName: 'miniapp-mono', cwd: '/repo/miniapp-mono', title: 'Proj chat' })
+  const sections = buildConversationSections({
+    sessions: [pinnedSess, remotePinned, recentSess, tmpSess, projSess],
+    org: emptyOrg,
+    models: [],
+    runtimeTargets: [],
+    t,
+  })
+
+  const blacklistProtectedOrg = {
+    ...emptyOrg,
+    sidebarRules: {
+      mode: 'blacklist',
+      rules: [
+        {
+          id: 'hide-pinned',
+          enabled: true,
+          scope: GLOBAL_RULES_SCOPE,
+          target: 'group',
+          match: 'contains',
+          pattern: '置顶',
+          action: 'hide',
+        },
+        {
+          id: 'hide-proj',
+          enabled: true,
+          scope: GLOBAL_RULES_SCOPE,
+          target: 'group',
+          match: 'contains',
+          pattern: '项',
+          action: 'hide',
+        },
+        {
+          id: 'hide-recent',
+          enabled: true,
+          scope: GLOBAL_RULES_SCOPE,
+          target: 'group',
+          match: 'contains',
+          pattern: '最近',
+          action: 'hide',
+        },
+        {
+          id: 'hide-tmp',
+          enabled: true,
+          scope: GLOBAL_RULES_SCOPE,
+          target: 'group',
+          match: 'exact',
+          pattern: 'tmp',
+          action: 'hide',
+        },
+        {
+          id: 'sub',
+          enabled: true,
+          scope: PINNED_SECTION_ID,
+          target: 'device',
+          match: 'remote',
+          pattern: '',
+          action: 'subgroup',
+        },
+      ],
+    },
+  }
+  const blRes = applyUnifiedSidebarRules({ sections, org: blacklistProtectedOrg, runtimeTargets: [] })
+  assert.equal(Boolean(blRes.sections.find(s => s.id === PINNED_SECTION_ID)), true)
+  assert.equal(Boolean(blRes.sections.find(s => s.id === '__projects_root__')), true)
+  assert.equal(Boolean(blRes.sections.find(s => s.id === 'custom:')), true)
+  assert.equal(blRes.sections.find(s => s.id === 'native-group:tmp'), undefined)
+  // Per-session subgroup rule inside 置顶 still works
+  assert.deepEqual(blRes.sections.find(s => s.id === PINNED_SECTION_ID).hiddenItems.map(i => i.ref.remoteSessionId), [
+    'p2',
+  ])
+
+  // Even a wildcard regex group blacklist cannot hide pinned or recent (only non-default groups/projects)
+  const blacklistAllOrg = {
+    ...emptyOrg,
+    sidebarRules: {
+      mode: 'blacklist',
+      rules: [
+        {
+          id: 'all',
+          enabled: true,
+          scope: GLOBAL_RULES_SCOPE,
+          target: 'group',
+          match: 'regex',
+          pattern: '.*',
+          action: 'hide',
+        },
+      ],
+    },
+  }
+  const blAllRes = applyUnifiedSidebarRules({ sections, org: blacklistAllOrg, runtimeTargets: [] })
+  assert.equal(Boolean(blAllRes.sections.find(s => s.id === PINNED_SECTION_ID)), true)
+  assert.equal(Boolean(blAllRes.sections.find(s => s.id === 'custom:')), true)
+  assert.equal(blAllRes.sections.find(s => s.id === 'native-group:tmp'), undefined)
+
+  const whitelistOrg = {
+    ...emptyOrg,
+    sidebarRules: {
+      mode: 'whitelist',
+      rules: [
+        {
+          id: 'only-none',
+          enabled: true,
+          scope: GLOBAL_RULES_SCOPE,
+          target: 'group',
+          match: 'exact',
+          pattern: 'other',
+          action: 'only',
+        },
+      ],
+    },
+  }
+  const wlRes = applyUnifiedSidebarRules({ sections, org: whitelistOrg, runtimeTargets: [] })
+  assert.equal(Boolean(wlRes.sections.find(s => s.id === PINNED_SECTION_ID)), true)
+  assert.equal(Boolean(wlRes.sections.find(s => s.id === 'custom:')), true)
+  assert.equal(wlRes.sections.find(s => s.id === 'native-group:tmp'), undefined)
+
+  // SidebarContextMenu omits hide-group for protected sections and keeps it for normal groups
+  const noop = () => {}
+  const protectedMenuHtml = renderToStaticMarkup(
+    React.createElement(SidebarContextMenu, {
+      t,
+      state: {
+        kind: 'group',
+        x: 0,
+        y: 0,
+        section: {
+          id: PINNED_SECTION_ID,
+          kind: 'pinned',
+          label: '置顶',
+          collapsed: false,
+          items: [],
+          emptyDroppable: false,
+        },
+      },
+      canCreate: true,
+      busy: false,
+      onClose: noop,
+      onOpenCreate: noop,
+      onToggleSectionCollapsed: noop,
+      onHideGroup: noop,
+      onOpenDisplayRules: noop,
+    }),
+  )
+  assert.doesNotMatch(protectedMenuHtml, /data-context-action="hide-group"/u)
+  assert.doesNotMatch(protectedMenuHtml, /data-context-action="group-visibility-submenu"/u)
+  assert.match(protectedMenuHtml, /data-context-action="display-rules"/u)
+
+  const normalMenuHtml = renderToStaticMarkup(
+    React.createElement(SidebarContextMenu, {
+      t,
+      state: {
+        kind: 'group',
+        x: 0,
+        y: 0,
+        section: {
+          id: 'native-group:tmp',
+          kind: 'native-group',
+          label: 'tmp',
+          collapsed: false,
+          items: [],
+          emptyDroppable: false,
+        },
+      },
+      canCreate: true,
+      busy: false,
+      onClose: noop,
+      onOpenCreate: noop,
+      onToggleSectionCollapsed: noop,
+      onHideGroup: noop,
+      onOpenDisplayRules: noop,
+    }),
+  )
+  assert.match(normalMenuHtml, /data-context-action="group-visibility-submenu"/u)
 })

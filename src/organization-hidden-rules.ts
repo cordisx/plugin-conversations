@@ -39,6 +39,41 @@ const VALID_TARGETS = new Set<string>(['group', 'device', 'title', 'cwd', 'runti
 const VALID_MATCHES = new Set<string>(['contains', 'prefix', 'exact', 'regex', 'remote', 'local'])
 const VALID_ACTIONS = new Set<string>(['subgroup', 'hide', 'only'])
 const DEVICE_ONLY_MATCHES = new Set<string>(['remote', 'local'])
+const NON_HIDEABLE_SECTION_KINDS = new Set<string>(['pinned', 'project-root', 'ungrouped', 'untagged'])
+const NON_HIDEABLE_SECTION_IDS = new Set<string>([
+  '__pinned__',
+  '__projects_root__',
+  'custom:',
+  'tag:',
+  'project:',
+  'runtime:',
+])
+const NON_HIDEABLE_GROUP_NAMES = new Set<string>([
+  '置顶',
+  'pinned',
+  '__pinned__',
+  '项目',
+  'project',
+  '__projects_root__',
+  '最近',
+  'recent',
+  '未分组',
+  'no group',
+  'custom:',
+  '无标签',
+  'untagged',
+  'tag:',
+  '其他项目',
+  'other project',
+  'project:',
+  '其他运行时',
+  'other runtime',
+  'runtime:',
+  '其他模型',
+  'other model',
+  '已隐藏',
+  'hidden',
+])
 
 export function emptySidebarRulesState(): SidebarRulesState {
   return { mode: 'blacklist', rules: [] }
@@ -50,6 +85,18 @@ export function hiddenSubgroupSectionId(sectionId: string): string {
 
 export function isHiddenSubgroupSectionId(sectionId: string): boolean {
   return sectionId.endsWith(HIDDEN_SUBGROUP_SUFFIX) && sectionId.length > HIDDEN_SUBGROUP_SUFFIX.length
+}
+
+export function isNonHideableSection(section: Pick<ConversationSection, 'id' | 'kind'>): boolean {
+  return NON_HIDEABLE_SECTION_KINDS.has(section.kind)
+    || NON_HIDEABLE_SECTION_IDS.has(section.id)
+    || isHiddenSubgroupSectionId(section.id)
+}
+
+export function isNonHideableGroupName(name: string): boolean {
+  const trimmed = name.trim()
+  if (!trimmed) return false
+  return isHiddenSubgroupSectionId(trimmed) || NON_HIDEABLE_GROUP_NAMES.has(trimmed.toLowerCase())
 }
 
 export function parentSectionIdFromHiddenSubgroup(sectionId: string): string | undefined {
@@ -73,16 +120,27 @@ export function validateSidebarRule(
   rule: Pick<SidebarRule, 'scope' | 'target' | 'match' | 'pattern' | 'action'>,
 ): {
   readonly valid: boolean
-  readonly reason?: 'empty' | 'too-long' | 'invalid-regex' | 'invalid-match' | 'invalid-target' | 'invalid-action'
+  readonly reason?:
+    | 'empty'
+    | 'too-long'
+    | 'invalid-regex'
+    | 'invalid-match'
+    | 'invalid-target'
+    | 'invalid-action'
+    | 'protected-group'
 } {
   if (!VALID_TARGETS.has(rule.target)) return { valid: false, reason: 'invalid-target' }
   if (!VALID_MATCHES.has(rule.match)) return { valid: false, reason: 'invalid-match' }
   if (!VALID_ACTIONS.has(rule.action)) return { valid: false, reason: 'invalid-action' }
   const cleanScope = rule.scope.trim()
   if (!cleanScope) return { valid: false, reason: 'invalid-target' }
+  if (isHiddenSubgroupSectionId(cleanScope)) return { valid: false, reason: 'protected-group' }
   if (rule.target === 'group') {
     if (cleanScope !== GLOBAL_RULES_SCOPE) return { valid: false, reason: 'invalid-target' }
     if (rule.action === 'subgroup') return { valid: false, reason: 'invalid-action' }
+    if (rule.match === 'exact' && isNonHideableGroupName(rule.pattern)) {
+      return { valid: false, reason: 'protected-group' }
+    }
   }
   if (DEVICE_ONLY_MATCHES.has(rule.match)) {
     return rule.target === 'device' ? { valid: true } : { valid: false, reason: 'invalid-match' }
@@ -114,12 +172,14 @@ export function normalizeSidebarRule(raw: unknown): SidebarRule | undefined {
   const rawAction = typeof record.action === 'string' && VALID_ACTIONS.has(record.action)
     ? (record.action as SidebarRuleAction)
     : (target === 'group' ? 'hide' : 'subgroup')
+  if (isHiddenSubgroupSectionId(scope)) return undefined
   if (target === 'group' && (scope !== GLOBAL_RULES_SCOPE || rawAction === 'subgroup')) return undefined
   if (DEVICE_ONLY_MATCHES.has(match) && target !== 'device') return undefined
   const pattern = typeof record.pattern === 'string'
     ? (DEVICE_ONLY_MATCHES.has(match) ? '' : record.pattern.trim().slice(0, MAX_SIDEBAR_RULE_PATTERN_LENGTH))
     : ''
   if (!DEVICE_ONLY_MATCHES.has(match) && !pattern) return undefined
+  if (target === 'group' && match === 'exact' && isNonHideableGroupName(pattern)) return undefined
   return {
     id: record.id.trim().slice(0, MAX_SIDEBAR_RULE_ID_LENGTH),
     enabled: record.enabled,
@@ -288,7 +348,7 @@ export function setRulesForScope(
 
 export function toggleGroupRuleInOrg(org: OrganizationState, groupLabel: string): OrganizationState {
   const clean = groupLabel.trim().slice(0, MAX_SIDEBAR_RULE_PATTERN_LENGTH)
-  if (!clean) return org
+  if (!clean || isNonHideableGroupName(clean)) return org
   const current = getSidebarRulesState(org)
   const action: SidebarRuleAction = current.mode === 'whitelist' ? 'only' : 'hide'
   const lower = clean.toLowerCase()
@@ -531,9 +591,12 @@ export function applyUnifiedSidebarRules(input: {
       section: ConversationSection,
       groupMatchLabel = section.label,
     ): ConversationSection | undefined => {
-      const allowedGroup = groupOnlyRules.length === 0
+      const protectedSection = isNonHideableSection(section)
+      const allowedGroup = protectedSection
+        || groupOnlyRules.length === 0
         || groupOnlyRules.some(r => matchesPattern(r.match, r.pattern, groupMatchLabel))
-      const blockedGroup = groupHideRules.some(r => matchesPattern(r.match, r.pattern, groupMatchLabel))
+      const blockedGroup = !protectedSection
+        && groupHideRules.some(r => matchesPattern(r.match, r.pattern, groupMatchLabel))
       if (!allowedGroup || blockedGroup) {
         hiddenGroupCount += 1
         hiddenSessionCount += section.items.length
@@ -561,7 +624,8 @@ export function applyUnifiedSidebarRules(input: {
     const nextSections: ConversationSection[] = []
     for (const section of sections) {
       if (section.children && section.children.length > 0) {
-        if (groupHideRules.some(r => matchesPattern(r.match, r.pattern, section.label))) {
+        const protectedSection = isNonHideableSection(section)
+        if (!protectedSection && groupHideRules.some(r => matchesPattern(r.match, r.pattern, section.label))) {
           hiddenGroupCount += 1 + section.children.length
           hiddenSessionCount += countSectionSessions(section)
           continue

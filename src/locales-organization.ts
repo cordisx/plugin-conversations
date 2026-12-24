@@ -168,6 +168,10 @@ export const organizationStrings = {
   'rules.pattern.invalid': ['正则表达式语法无效', 'Invalid regular expression'],
   'rules.pattern.empty': ['请输入匹配值', 'Enter a pattern'],
   'rules.pattern.too.long': ['匹配值不能超过 200 个字符', 'Pattern must be at most 200 characters'],
+  'rules.pattern.protected.group': [
+    '默认分组和「已隐藏」分组不支持隐藏',
+    'Default groups and the Hidden subgroup cannot be hidden',
+  ],
   'rules.delete': ['删除规则', 'Delete rule'],
   'rules.enable': ['启用规则', 'Enable rule'],
   'rules.banner.hidden.prefix': ['已按规则隐藏', 'Hidden by rules:'],

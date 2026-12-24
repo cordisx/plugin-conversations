@@ -85,6 +85,7 @@ cordisx conversations rules clear --all --json
 - `--target`: `group` (`--global` only, `hide`/`only` only) | `device` | `title` | `cwd` | `runtime` | `provider` | `model`.
 - `--match`: `remote` | `local` (`--target device` only, no `--pattern`) | `contains` | `prefix` | `exact` | `regex`.
 - `--action`: `subgroup` (move to `已隐藏`) | `hide` (filter out completely) | `only` (global whitelist match).
+- Protected groups: built-in default groups (`置顶`/`Pinned`, `项目`/`Project` root, `最近`/`Recent`, `无标签`/`Untagged`, and unassigned fallback buckets such as `project:`/`runtime:`) and the `已隐藏`/`Hidden` subgroup (`*::__hidden__`) cannot be hidden as groups or targeted as hidden-subgroup scopes. Individual sessions inside `置顶` or `最近` can still be hidden into `已隐藏`.
 
 ## Notes
 

@@ -3,6 +3,7 @@ import { Button, Icon } from 'cordisx/ui'
 import { ContextMenuSubmenu } from './context-menu-submenu.js'
 import type { Copy } from './locales.js'
 import { type ConversationSection, PROJECT_UNASSIGNED_SECTION_ID } from './organization.js'
+import { isNonHideableSection } from './organization-hidden-rules.js'
 import { OverlayPortal } from './overlay-portal.js'
 import { nextMenuItemIndex } from './sidebar-more-menu.js'
 
@@ -397,6 +398,28 @@ export function SidebarContextMenu({
               )
               : null
 
+            const canHideGroup = !isNonHideableSection(state.section)
+            const hasUnhideAll = Boolean(onUnhideAllInSection && (state.section.hiddenItems?.length ?? 0) > 0)
+            const visibilityActionCount = Number(canHideGroup) + Number(hasUnhideAll) + 1
+
+            const displayRulesItem = (
+              <button
+                type='button'
+                role='menuitem'
+                className='cx-card-menu-item'
+                data-context-action='display-rules'
+                onMouseEnter={visibilityActionCount >= 2 ? undefined : () => setActiveSubmenu(null)}
+                onClick={() => {
+                  const targetScope = state.section.kind !== 'project-root' ? state.section.id : undefined
+                  onClose()
+                  onOpenDisplayRules(targetScope)
+                }}
+              >
+                <Icon name='host:filter' className='cx-menu-icon' aria-hidden='true' />
+                <span className='cx-card-menu-label'>{t('rules.manage.unified')}</span>
+              </button>
+            )
+
             return (
               <>
                 {state.section.kind === 'project'
@@ -471,72 +494,65 @@ export function SidebarContextMenu({
                     </ContextMenuSubmenu>
                   )
                   : toggleGroupItem}
-                <ContextMenuSubmenu
-                  id='group-visibility'
-                  activeId={activeSubmenu}
-                  onActiveChange={setActiveSubmenu}
-                  menuContainer={panelRef.current}
-                  icon='host:eye-off'
-                  label={t('group.visibility.menu')}
-                  actionAttr='data-context-action'
-                  actionValue='group-visibility-submenu'
-                  sourceEl={triggerEl}
-                >
-                  <button
-                    type='button'
-                    role='menuitem'
-                    className='cx-card-menu-item'
-                    data-context-action='hide-group'
-                    onClick={() => {
-                      onClose()
-                      onHideGroup(state.section.label)
-                    }}
-                  >
-                    <Icon
-                      name={rulesMode === 'whitelist' ? 'host:layers' : 'host:eye-off'}
-                      className='cx-menu-icon'
-                      aria-hidden='true'
-                    />
-                    <span className='cx-card-menu-label'>
-                      {rulesMode === 'whitelist'
-                        ? (isGroupWhitelisted?.(state.section.label)
-                          ? t('rules.whitelist.remove.group')
-                          : t('rules.whitelist.add.group'))
-                        : t('group.hide.one')}
-                    </span>
-                  </button>
-                  {onUnhideAllInSection && (state.section.hiddenItems?.length ?? 0) > 0 && (
-                    <button
-                      type='button'
-                      role='menuitem'
-                      className='cx-card-menu-item'
-                      data-context-action='unhide-all-in-section'
-                      onClick={() => {
-                        const target = state.section
-                        onClose()
-                        onUnhideAllInSection(target)
-                      }}
+                {visibilityActionCount >= 2
+                  ? (
+                    <ContextMenuSubmenu
+                      id='group-visibility'
+                      activeId={activeSubmenu}
+                      onActiveChange={setActiveSubmenu}
+                      menuContainer={panelRef.current}
+                      icon='host:eye-off'
+                      label={t('group.visibility.menu')}
+                      actionAttr='data-context-action'
+                      actionValue='group-visibility-submenu'
+                      sourceEl={triggerEl}
                     >
-                      <Icon name='host:eye' className='cx-menu-icon' aria-hidden='true' />
-                      <span className='cx-card-menu-label'>{t('group.hidden.unhide.all')}</span>
-                    </button>
-                  )}
-                  <div className='cx-card-menu-sep' role='separator' />
-                  <button
-                    type='button'
-                    role='menuitem'
-                    className='cx-card-menu-item'
-                    data-context-action='display-rules'
-                    onClick={() => {
-                      const targetScope = state.section.kind !== 'project-root' ? state.section.id : undefined
-                      onClose()
-                      onOpenDisplayRules(targetScope)
-                    }}
-                  >
-                    <Icon name='host:filter' className='cx-menu-icon' aria-hidden='true' />
-                    <span className='cx-card-menu-label'>{t('rules.manage.unified')}</span>
-                  </button>
-                </ContextMenuSubmenu>
+                      {canHideGroup && (
+                        <button
+                          type='button'
+                          role='menuitem'
+                          className='cx-card-menu-item'
+                          data-context-action='hide-group'
+                          onClick={() => {
+                            onClose()
+                            onHideGroup(state.section.label)
+                          }}
+                        >
+                          <Icon
+                            name={rulesMode === 'whitelist' ? 'host:layers' : 'host:eye-off'}
+                            className='cx-menu-icon'
+                            aria-hidden='true'
+                          />
+                          <span className='cx-card-menu-label'>
+                            {rulesMode === 'whitelist'
+                              ? (isGroupWhitelisted?.(state.section.label)
+                                ? t('rules.whitelist.remove.group')
+                                : t('rules.whitelist.add.group'))
+                              : t('group.hide.one')}
+                          </span>
+                        </button>
+                      )}
+                      {hasUnhideAll && onUnhideAllInSection && (
+                        <button
+                          type='button'
+                          role='menuitem'
+                          className='cx-card-menu-item'
+                          data-context-action='unhide-all-in-section'
+                          onClick={() => {
+                            const target = state.section
+                            onClose()
+                            onUnhideAllInSection(target)
+                          }}
+                        >
+                          <Icon name='host:eye' className='cx-menu-icon' aria-hidden='true' />
+                          <span className='cx-card-menu-label'>{t('group.hidden.unhide.all')}</span>
+                        </button>
+                      )}
+                      <div className='cx-card-menu-sep' role='separator' />
+                      {displayRulesItem}
+                    </ContextMenuSubmenu>
+                  )
+                  : displayRulesItem}
                 {manageActionCount >= 2
                   ? (
                     <>

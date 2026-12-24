@@ -15,6 +15,7 @@ import {
   createSidebarRuleId,
   GLOBAL_RULES_SCOPE,
   isDevicePresenceMatch,
+  isHiddenSubgroupSectionId,
   MAX_SIDEBAR_RULE_PATTERN_LENGTH,
   MAX_SIDEBAR_RULES,
   type SidebarRule,
@@ -205,7 +206,7 @@ export function DisplayRulesDialog({
     } as SelectOption]
     const seen = new Set<string>([GLOBAL_RULES_SCOPE])
     for (const sec of sections) {
-      if (!sec.id || seen.has(sec.id)) continue
+      if (!sec.id || seen.has(sec.id) || isHiddenSubgroupSectionId(sec.id)) continue
       seen.add(sec.id)
       const c = countFor(sec.id)
       items.push({
@@ -286,7 +287,14 @@ export function DisplayRulesDialog({
       ? t('rules.pattern.invalid')
       : reason === 'too-long'
       ? t('rules.pattern.too.long')
+      : reason === 'protected-group'
+      ? t('rules.pattern.protected.group')
       : t('rules.pattern.empty')
+
+  const liveValidationError = draftError
+    ?? (needsPattern && pattern.trim().length > 0 && !sidebarValidation.valid
+      ? formatValidationError(sidebarValidation.reason)
+      : undefined)
 
   const handleModeChange = (nextMode: SidebarRuleMode) => {
     if (nextMode === mode) return
@@ -663,7 +671,9 @@ export function DisplayRulesDialog({
                     {addBtnNode}
                   </div>
                 )}
-              {draftError && <Text as='p' tone='danger' role='alert' className='cx-rules-error'>{draftError}</Text>}
+              {liveValidationError && (
+                <Text as='p' tone='danger' role='alert' className='cx-rules-error'>{liveValidationError}</Text>
+              )}
             </form>
 
             {scopedRules.length === 0
