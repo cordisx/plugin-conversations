@@ -36,6 +36,8 @@ export function ContextMenuSubmenu({
 }: SubmenuProps) {
   const triggerRef = useRef<HTMLButtonElement>(null)
   const closeTimerRef = useRef<number | undefined>(undefined)
+  const activeIdRef = useRef(activeId)
+  activeIdRef.current = activeId
   const [focusOnOpen, setFocusOnOpen] = useState(false)
   const isOpen = !disabled && activeId === id
 
@@ -50,17 +52,20 @@ export function ContextMenuSubmenu({
     clearCloseTimer()
     closeTimerRef.current = window.setTimeout(() => {
       closeTimerRef.current = undefined
-      if (activeId === id) onActiveChange(null)
+      if (activeIdRef.current === id) onActiveChange(null)
     }, SUBMENU_CLOSE_DELAY_MS)
   }
 
   useEffect(() => {
-    return () => clearCloseTimer()
-  }, [])
+    if (!isOpen) {
+      clearCloseTimer()
+      setFocusOnOpen(false)
+    }
+  }, [isOpen])
 
   useEffect(() => {
-    if (!isOpen) setFocusOnOpen(false)
-  }, [isOpen])
+    return () => clearCloseTimer()
+  }, [])
 
   const openSubmenu = (focusFirst: boolean) => {
     if (disabled) return
