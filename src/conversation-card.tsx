@@ -38,6 +38,7 @@ type Props = {
   readonly runtime?: { readonly runtimeId: string; readonly runtimeLabel: string }
   readonly meshPeer?: MeshPeerDescriptor
   readonly isSelected: boolean
+  readonly isMultiSelected?: boolean
   readonly isOpenInSplit?: boolean
   readonly isPinned: boolean
   readonly tags: readonly string[]
@@ -51,6 +52,7 @@ type Props = {
   readonly canMoveDown: boolean
   readonly busy: boolean
   readonly onSelect: () => void
+  readonly onMultiSelectClick?: (mode: 'toggle' | 'range') => void
   readonly onOpenInSplit?: () => void
   readonly onTogglePin: () => void
   readonly onArchiveOrRestore: () => void
@@ -76,6 +78,7 @@ export function ConversationCard({
   runtime,
   meshPeer,
   isSelected,
+  isMultiSelected = false,
   isOpenInSplit = false,
   isPinned,
   tags,
@@ -89,6 +92,7 @@ export function ConversationCard({
   canMoveDown,
   busy,
   onSelect,
+  onMultiSelectClick,
   onOpenInSplit,
   onTogglePin,
   onArchiveOrRestore,
@@ -232,6 +236,16 @@ export function ConversationCard({
       onSwipeOpenChange(false)
       return
     }
+    if ((event.metaKey || event.ctrlKey) && onMultiSelectClick) {
+      event.preventDefault()
+      onMultiSelectClick('toggle')
+      return
+    }
+    if (event.shiftKey && onMultiSelectClick) {
+      event.preventDefault()
+      onMultiSelectClick('range')
+      return
+    }
     if ((event.metaKey || event.ctrlKey) && onOpenInSplit) {
       event.preventDefault()
       onOpenInSplit()
@@ -295,6 +309,7 @@ export function ConversationCard({
     <div
       className='cx-conversation-item'
       data-selected={isSelected ? 'true' : undefined}
+      data-multi-selected={isMultiSelected ? 'true' : undefined}
       data-pane-state={isSelected ? 'focused' : isOpenInSplit ? 'open' : undefined}
       data-swiped={activeSwipeOffset > 0 ? 'true' : undefined}
       data-swiping={dragSwipeOffset !== null ? 'true' : undefined}
@@ -327,6 +342,7 @@ export function ConversationCard({
           ref={rowBtnRef}
           type='button'
           className='cx-conversation-row'
+          data-multi-selected={isMultiSelected ? 'true' : undefined}
           data-pane-state={isSelected ? 'focused' : isOpenInSplit ? 'open' : undefined}
           draggable={false}
           aria-pressed={isSelected}

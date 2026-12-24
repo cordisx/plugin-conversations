@@ -7,8 +7,14 @@ import { buildChannelTaskHierarchy } from './channel-task.js'
 import { CoordinatorCardShell, resolveCoordinatorCardProps } from './channel-task-ui.js'
 import { ConversationCard } from './conversation-card.js'
 import type { OpenCardMenu } from './conversation-list-card-menu-host.js'
-import { DeleteSessionDialog } from './delete-session-dialog.js'
-import { DisplayRulesActiveBar } from './display-rules-active-bar.js'
+import {
+  buildUnhideAllHandler,
+  DisplayRulesActiveBar,
+  FocusViewEmptyState,
+  SidebarListDialogs,
+  useFocusViewState,
+} from './display-rules-active-bar.js'
+import { SidebarBatchBar, useSidebarMultiSelect } from './sidebar-batch-bar.js'
 import { HostLoadingState } from './host-loading-state.js'
 import { ListToolbar } from './list-toolbar.js'
 import { resolveSessionArchiveSupport } from './local-archive.js'
@@ -21,7 +27,11 @@ import {
   resolveSessionMeshPeer,
 } from './mesh-peer-meta.js'
 import type { ConversationsSidebarFilterRegistryService } from './conversation-sidebar-filter-contract.js'
-import { SidebarContextMenu, type SidebarContextMenuState } from './sidebar-context-menu.js'
+import {
+  addQuickActivityRuleToState,
+  SidebarContextMenu,
+  type SidebarContextMenuState,
+} from './sidebar-context-menu.js'
 import { SidebarExpandMoreRow } from './sidebar-expand-more-row.js'
 import type { CreateChatIntent } from './sidebar-group-actions.js'
 import {
@@ -40,7 +50,6 @@ import {
 } from './native-session-metadata.js'
 import {
   applyUnifiedSidebarRules,
-  collectRuleMatchedSessionKeys,
   getSidebarRulesState,
   GLOBAL_RULES_SCOPE,
   hiddenSubgroupSectionId,
@@ -61,11 +70,7 @@ import {
 const LazyCardMenuHost = lazy(async () => ({
   default: (await import('./conversation-list-card-menu-host.js')).ConversationListCardMenuHost,
 }))
-const LazyDisplayRulesDialog = lazy(async () => ({
-  default: (await import('./display-rules-dialog.js')).DisplayRulesDialog,
-}))
 import { SidebarHiddenSubgroup } from './sidebar-hidden-subgroup.js'
-import { displayTitle } from './prefix.js'
 import { resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
 import { resolveSessionControlCapabilities } from './session-menu-actions.js'
 import { key, type Ref } from './session.js'
@@ -115,6 +120,7 @@ export function ConversationList({
   onArchivedOpenChange,
   headerActionsHosted = false,
   moreMenuToggleSeq = 0,
+  focusViewToggleSeq = 0,
   searchOpen: controlledSearchOpen,
   onSearchOpenChange,
   showInlineCollapse = false,
@@ -152,6 +158,11 @@ export function ConversationList({
   onUnhideSession,
   onUnhideAllInSection,
   onSetSidebarRules,
+  onBatchHideSessions,
+  onBatchSetSessionGroup,
+  onBatchCreateGroupAndMove,
+  onBatchAddSessionTag,
+  onBatchArchiveSessions,
   onSetSessionGroup,
   onSetSessionTags,
   onMoveSession,
@@ -254,7 +265,8 @@ export function ConversationList({
     meshCatalog,
     bypass: rulesBypass,
   })
-  const sections = rulesResult.sections
+  const { focusView, toggleFocusView, applyFocusView } = useFocusViewState(hostId, focusViewToggleSeq)
+  const sections = applyFocusView(rulesResult.sections, org, focusView && !archivedOpen)
   const sidebarRulesState = getSidebarRulesState(org)
   const sectionsRef = useRef(sections)
   sectionsRef.current = sections
@@ -270,6 +282,21 @@ export function ConversationList({
     setRulesBypass(false)
   }
 
+  const handleQuickAddActivityRule = (
+    sec: ConversationSection,
+    match: 'within_days' | 'older_than_days',
+    days: number,
+    action: 'only' | 'subgroup',
+  ) => {
+    const next = onSetSidebarRules
+      ? addQuickActivityRuleToState(getSidebarRulesState(org), sec, match, days, action)
+      : undefined
+    if (next) {
+      updateSidebarRules(next)
+      setRulesBypass(false)
+    }
+  }
+
   const allTags = collectAllTags(org)
   const archivedRecords = Object.values(org.archivedSessions)
   const archivedKeys = new Set([
@@ -277,6 +304,8 @@ export function ConversationList({
     ...archivedCatalogSessions.map(s => key(s.ref)),
   ])
   const selectedKey = !creating && selected ? key(selected) : undefined
+  const multiSelect = useSidebarMultiSelect({ sections, archivedOpen, selectedKey })
+  const handleUnhideAll = buildUnhideAllHandler({ org, runtimeTargets, meshCatalog, onUnhideAllInSection })
 
   useLayoutEffect(() => {
     if (archivedOpen) return
@@ -379,18 +408,7 @@ export function ConversationList({
     const hiddenItems = !isHiddenList ? (section.hiddenItems ?? []) : []
     const showEmptyHint = !isHiddenList && visibleItems.length === 0 && hiddenItems.length === 0 && !showExpandMore
       && !loadingThisSection
-    const triggerUnhideAll = () =>
-      onUnhideAllInSection?.(
-        section.id,
-        hiddenItems,
-        collectRuleMatchedSessionKeys({
-          org,
-          sectionId: section.id,
-          sessions: hiddenItems,
-          runtimeTargets,
-          meshCatalog,
-        }),
-      )
+    const triggerUnhideAll = () => handleUnhideAll?.(section)
     return (
       <div className={isHiddenList ? 'cx-hidden-subgroup-list' : 'cx-group-items'}>
         {showEmptyHint
@@ -443,6 +461,7 @@ export function ConversationList({
                 runtime={runtime}
                 meshPeer={meshPeer}
                 isSelected={selectedKey === canonical}
+                isMultiSelected={!isHiddenList && multiSelect.isSelected(canonical)}
                 isOpenInSplit={Boolean(openSessionKeys?.has(canonical))}
                 isPinned={pinned}
                 tags={meta?.tags ?? []}
@@ -459,9 +478,11 @@ export function ConversationList({
                 busy={busy}
                 coordinatorTasks={coord.coordinatorTasks}
                 onSelect={() => {
+                  multiSelect.clear()
                   setSwipedCardId(null)
                   onSelectSession(session.ref)
                 }}
+                onMultiSelectClick={!isHiddenList ? mode => multiSelect.handleMultiSelect(canonical, mode) : undefined}
                 onOpenInSplit={onOpenInSplit && selectedKey !== canonical
                   ? () => {
                     setSwipedCardId(null)
@@ -570,6 +591,8 @@ export function ConversationList({
         canTaskControl={canTaskControl}
         headerActionsHosted={headerActionsHosted}
         moreMenuToggleSeq={moreMenuToggleSeq}
+        focusView={focusView}
+        onToggleFocusView={toggleFocusView}
         sidebarContainerRef={sidebarRef}
         showInlineCollapse={showInlineCollapse}
         onCollapseList={onCollapseList}
@@ -678,15 +701,19 @@ export function ConversationList({
               : sections.length === 0
                   || (totalVisibleSessions === 0 && org.groups.length === 0 && !hasMetadataBackedSections)
               ? (
-                <p className='cx-list-empty'>
-                  {unavailable
-                    ? t('no.connection')
-                    : filter.trim()
-                    ? t('list.empty.search')
-                    : sidebarFilters.hasActiveFilters
-                    ? t('sidebar.filter.empty.results')
-                    : t('empty')}
-                </p>
+                focusView && !unavailable && !filter.trim() && !sidebarFilters.hasActiveFilters
+                  ? <FocusViewEmptyState t={t} onExit={toggleFocusView} />
+                  : (
+                    <p className='cx-list-empty'>
+                      {unavailable
+                        ? t('no.connection')
+                        : filter.trim()
+                        ? t('list.empty.search')
+                        : sidebarFilters.hasActiveFilters
+                        ? t('sidebar.filter.empty.results')
+                        : t('empty')}
+                    </p>
+                  )
               )
               : sections.map(section => {
                 const orderedKeys = section.items.map(item => key(item.ref))
@@ -903,25 +930,11 @@ export function ConversationList({
           isProjectPinned={sectionId => isProjectPinned(org, sectionId)}
           onToggleProjectPin={onToggleProjectPin}
           onHideGroup={handleHideGroup}
-          onUnhideAllInSection={onUnhideAllInSection
-            ? sec => {
-              const hiddenItems = sec.hiddenItems ?? []
-              if (hiddenItems.length === 0) return
-              onUnhideAllInSection(
-                sec.id,
-                hiddenItems,
-                collectRuleMatchedSessionKeys({
-                  org,
-                  sectionId: sec.id,
-                  sessions: hiddenItems,
-                  runtimeTargets,
-                  meshCatalog,
-                }),
-              )
-            }
-            : undefined}
+          onUnhideAllInSection={handleUnhideAll}
           rulesMode={sidebarRulesState.mode}
           isGroupWhitelisted={label => isGroupWhitelistedInOrg(org, label)}
+          sidebarRules={sidebarRulesState.rules}
+          onQuickAddActivityRule={onSetSidebarRules ? handleQuickAddActivityRule : undefined}
           onExpandAllSections={onSetAllSectionsCollapsed
             ? () => onSetAllSectionsCollapsed(sectionIds, false)
             : undefined}
@@ -933,39 +946,35 @@ export function ConversationList({
         />
       )}
 
-      {rulesDialogScope !== null && (
-        <Suspense fallback={null}>
-          <LazyDisplayRulesDialog
-            t={t}
-            open={true}
-            rulesState={sidebarRulesState}
-            onChangeRulesState={updateSidebarRules}
-            sections={rawSections.flatMap(sec => [
-              ...(sec.kind !== 'project-root' ? [{ id: sec.id, label: sec.label }] : []),
-              ...(sec.children?.map(child => ({ id: child.id, label: child.label })) ?? []),
-            ])}
-            initialScope={rulesDialogScope}
-            remotePeers={meshCatalog.peers}
-            onClose={() => setRulesDialogScope(null)}
-          />
-        </Suspense>
-      )}
+      <SidebarBatchBar
+        t={t}
+        selectedSessions={multiSelect.selectedSessions}
+        org={org}
+        allTags={allTags}
+        canTaskControl={canTaskControl}
+        busy={busy}
+        onClear={multiSelect.clear}
+        onBatchHideSessions={onBatchHideSessions}
+        onBatchSetSessionGroup={onBatchSetSessionGroup}
+        onBatchCreateGroupAndMove={onBatchCreateGroupAndMove}
+        onBatchAddSessionTag={onBatchAddSessionTag}
+        onBatchArchiveSessions={onBatchArchiveSessions}
+      />
 
-      {pendingDeleteSession && (
-        <DeleteSessionDialog
-          t={t}
-          open={true}
-          sessionRef={pendingDeleteSession.ref}
-          displayName={org.sessions[key(pendingDeleteSession.ref)]?.customTitle
-            || displayTitle(pendingDeleteSession.title, pendingDeleteSession.ref.remoteSessionId)}
-          nativeTitle={displayTitle(pendingDeleteSession.title, pendingDeleteSession.ref.remoteSessionId)}
-          busy={busy}
-          onClose={() => setPendingDeleteSession(null)}
-          onConfirm={async () => {
-            if (onDeleteSession) await onDeleteSession(pendingDeleteSession)
-          }}
-        />
-      )}
+      <SidebarListDialogs
+        t={t}
+        org={org}
+        rawSections={rawSections}
+        sidebarRulesState={sidebarRulesState}
+        rulesDialogScope={rulesDialogScope}
+        remotePeers={meshCatalog.peers}
+        pendingDeleteSession={pendingDeleteSession}
+        busy={busy}
+        onChangeRulesState={updateSidebarRules}
+        onCloseRulesDialog={() => setRulesDialogScope(null)}
+        onCloseDeleteDialog={() => setPendingDeleteSession(null)}
+        onDeleteSession={onDeleteSession}
+      />
     </aside>
   )
 }

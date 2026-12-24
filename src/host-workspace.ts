@@ -38,6 +38,7 @@ export type HostWorkspaceColumnsComponent = (props: HostWorkspaceColumnsProps) =
 
 export type WebChatHeaderHandlers = {
   readonly toggleSearch: () => void
+  readonly toggleFocusView?: () => void
   readonly toggleMoreMenu?: () => void
   readonly openCreate?: () => void
   readonly setGroupMode?: (mode: GroupMode) => void
@@ -176,6 +177,7 @@ export function createWebChatHeaderBridge(
   let handlers: WebChatHeaderHandlers | undefined
   let canCreate = false
   let disposeSearch: (() => void) | undefined
+  let disposeFocusView: (() => void) | undefined
   let disposeMoreMenu: (() => void) | undefined
   let disposeNewChat: (() => void) | undefined
   const secondaryDisposers = new Map<string, () => void>()
@@ -188,11 +190,33 @@ export function createWebChatHeaderBridge(
   const disposeAllCommands = () => {
     disposeSearch?.()
     disposeSearch = undefined
+    disposeFocusView?.()
+    disposeFocusView = undefined
     disposeMoreMenu?.()
     disposeMoreMenu = undefined
     disposeNewChat?.()
     disposeNewChat = undefined
     disposeSecondaryCommands()
+  }
+
+  const syncFocusViewCommand = () => {
+    if (disposed || !commands || !handlers?.toggleFocusView) {
+      disposeFocusView?.()
+      disposeFocusView = undefined
+      return
+    }
+    if (disposeFocusView !== undefined) return
+    disposeFocusView = commands.register(
+      {
+        id: 'toggle-focus-view',
+        title: { key: 'focus.view.toggle', fallback: 'Focus view' },
+        icon: 'host:fit',
+      },
+      () => {
+        if (disposed) return
+        handlers?.toggleFocusView?.()
+      },
+    )
   }
 
   const syncMoreMenuCommand = () => {
@@ -284,6 +308,7 @@ export function createWebChatHeaderBridge(
           },
         )
       }
+      syncFocusViewCommand()
       syncMoreMenuCommand()
       syncNewChatCommand()
       syncSecondaryCommands()

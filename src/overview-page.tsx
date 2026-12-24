@@ -147,7 +147,9 @@ function OwnerOverviewPage({
   const [chosen, setChosen] = useState(''), [cwd, setCwd] = useState('')
   const [meshCwdByNode, setMeshCwdByNode] = useState<Readonly<Record<string, string>>>({})
   const [choices, setChoices] = useState(defaults), [providerFilter, setProviderFilter] = useState('')
-  const [archivedOpen, setArchivedOpen] = useState(false), [moreMenuToggleSeq, setMoreMenuToggleSeq] = useState(0)
+  const [archivedOpen, setArchivedOpen] = useState(false),
+    [moreMenuToggleSeq, setMoreMenuToggleSeq] = useState(0),
+    [focusViewToggleSeq, setFocusViewToggleSeq] = useState(0)
   const [chatSyncSeq, setChatSyncSeq] = useState(0)
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [pending, setPending] = useState(false)
   const [createError, setCreateError] = useState(''),
@@ -665,6 +667,7 @@ function OwnerOverviewPage({
     canCreate,
     busy,
     toggleSearch: search.toggleHeaderSearch,
+    toggleFocusView: () => setFocusViewToggleSeq(seq => seq + 1),
     toggleMoreMenu: () => setMoreMenuToggleSeq(seq => seq + 1),
     setGroupMode: mode => {
       mutateOrg(state => setGroupMode(state, mode))
@@ -755,6 +758,7 @@ function OwnerOverviewPage({
       onArchivedOpenChange={handleArchivedOpenChange}
       headerActionsHosted={useHostHeaderActions}
       moreMenuToggleSeq={moreMenuToggleSeq}
+      focusViewToggleSeq={focusViewToggleSeq}
       searchOpen={search.searchOpen}
       onSearchOpenChange={search.setSearchOpen}
       showInlineCollapse={!narrow && (!embedded || !useHostColumns)}
@@ -807,6 +811,7 @@ function OwnerOverviewPage({
         : undefined}
       resolveSessionLink={effectiveResolveSessionLink}
       onArchiveOrRestore={lifecycle.archiveOrRestoreFromList}
+      onBatchArchiveSessions={lifecycle.batchArchiveFromList}
       onRenameSessionNative={lifecycle.renameSessionFromList}
       onForkSession={lifecycle.forkSessionFromList}
       onDeleteSession={session =>

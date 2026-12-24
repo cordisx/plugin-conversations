@@ -132,6 +132,16 @@ cordisx conversations rules add --global --target group --match exact --pattern 
 # Hide sessions matching a title regex inside Recent (最近)
 cordisx conversations rules add --section "custom:" --target title --match regex --pattern "^tmp|scratch" --action subgroup --json
 
+# Keep only sessions active in the last 7 days globally (exempts pinned sessions & running/waiting chats)
+cordisx conversations rules add --global --target activity --match within_days --pattern 7 --action only --json
+
+# Fold sessions inactive for more than 14 days into 已隐藏 globally (or inside one group)
+cordisx conversations rules add --global --target activity --match older_than_days --pattern 14 --action subgroup --json
+cordisx conversations rules add --section "custom:grp-123" --target activity --match older_than_days --pattern 7 --action subgroup --json
+
+# Keep only sessions active in the last 7 days inside one specific group (works even in blacklist mode)
+cordisx conversations rules add --section "native-group:work" --target activity --match within_days --pattern 7 --action only --json
+
 # Enable, disable, remove, or clear rules
 cordisx conversations rules disable --id <ruleId> --json
 cordisx conversations rules enable --id <ruleId> --json
@@ -143,9 +153,15 @@ cordisx conversations rules clear --all --json
 
 ## Rule Schema
 
-- `--target`: `group` (`--global` only, `hide`/`only` only) | `device` | `title` | `cwd` | `runtime` | `provider` | `model`.
-- `--match`: `remote` | `local` (`--target device` only, no `--pattern`) | `contains` | `prefix` | `exact` | `regex`.
-- `--action`: `subgroup` (move to `已隐藏`) | `hide` (filter out completely) | `only` (global whitelist match).
+- `--target`: `group` (`--global` only, `hide`/`only` only) | `device` | `title` | `cwd` | `runtime` | `provider` | `model` | `activity`.
+- `--match`:
+  - `remote` | `local` (`--target device` only, no `--pattern`).
+  - `within_days` | `older_than_days` (`--target activity` only; `--pattern <days>` must be a strict positive integer `1`–`3650`).
+  - `contains` | `prefix` | `exact` | `regex` (text targets).
+- `--action`: `subgroup` (move to `已隐藏`) | `hide` (filter out completely) | `only` (inclusion filter — allowed on global `activity` rules and any scoped rule even when global mode is `blacklist`).
+- Activity recency semantics:
+  - Uses `max(updatedAt, createdAt)` and treats currently running / awaiting-approval sessions as active (`within_days` matches, `older_than_days` never matches).
+  - Global `--target activity` rules never hide or fold sessions inside `置顶` (`__pinned__`); add a scoped rule with `--section __pinned__` to filter pinned chats explicitly.
 - Protected groups: built-in default groups (`置顶`/`Pinned`, `项目`/`Project` root, `最近`/`Recent`, `无标签`/`Untagged`, and unassigned fallback buckets such as `project:`/`runtime:`) and the `已隐藏`/`Hidden` subgroup (`*::__hidden__`) cannot be hidden as groups or targeted as hidden-subgroup scopes. Individual sessions inside `置顶` or `最近` can still be hidden into `已隐藏`.
 
 ## Notes

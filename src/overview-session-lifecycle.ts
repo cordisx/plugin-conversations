@@ -24,6 +24,13 @@ import type { ConversationView } from './conversation-route.js'
 import type { Copy } from './locales.js'
 import { readNativeSessionMetadata } from './native-session-metadata.js'
 import {
+  applyBatchAddSessionTag,
+  applyBatchCreateGroupAndMove,
+  applyBatchHideSessions,
+  applyBatchSetSessionGroup,
+  type BatchGroupMoveItem,
+} from './sidebar-multiselect.js'
+import {
   hideSession,
   setSidebarRulesState,
   type SidebarRulesState,
@@ -293,6 +300,11 @@ export function useOverviewSessionLifecycle({
   const archiveOrRestoreFromList = (session: CordisXSessionSummary) =>
     void listActionCooldownRef.current.run(() => archiveOrRestoreSession(session))
 
+  const batchArchiveFromList = (sessions: readonly CordisXSessionSummary[]) => {
+    if (sessions.length === 0) return
+    void listActionCooldownRef.current.run(() => work(() => executeBatchArchiveOrRestore(sessions, 'archive')))
+  }
+
   const renameSessionFromList = (session: CordisXSessionSummary, title: string) =>
     void listActionCooldownRef.current.run(() =>
       work(async () => {
@@ -363,6 +375,7 @@ export function useOverviewSessionLifecycle({
     confirmSideArchiveAll,
     confirmSideArchiveMainOnly,
     archiveOrRestoreFromList,
+    batchArchiveFromList,
     syncArchivedInBackground,
     handleForkedSession,
     handleDeletedSession,
@@ -433,6 +446,33 @@ export function buildOverviewListOrgHandlers(input: {
         toggleSessionPin(state, ref, nativePinned || input.getInheritedPinnedHeadKeys().has(key(ref)))
       ),
     onHideSession: (ref: Ref) => input.mutateOrg(state => hideSession(state, ref)),
+    onBatchHideSessions: (refs: readonly Ref[]) => input.mutateOrg(state => applyBatchHideSessions(state, refs)),
+    onBatchSetSessionGroup: (items: readonly BatchGroupMoveItem[], groupId: string | null) =>
+      input.mutateOrg(state => {
+        const inherited = input.getInheritedGroupHeadKeys()
+        return applyBatchSetSessionGroup(
+          state,
+          items.map(item => ({
+            ref: item.ref,
+            hasNativeBucket: item.hasNativeBucket || inherited.has(key(item.ref)),
+          })),
+          groupId,
+        )
+      }),
+    onBatchCreateGroupAndMove: (name: string, items: readonly BatchGroupMoveItem[]) =>
+      input.mutateOrg(state => {
+        const inherited = input.getInheritedGroupHeadKeys()
+        return applyBatchCreateGroupAndMove(
+          state,
+          name,
+          items.map(item => ({
+            ref: item.ref,
+            hasNativeBucket: item.hasNativeBucket || inherited.has(key(item.ref)),
+          })),
+        )
+      }),
+    onBatchAddSessionTag: (refs: readonly Ref[], tag: string) =>
+      input.mutateOrg(state => applyBatchAddSessionTag(state, refs, tag)),
     onUnhideSession: (ref: Ref, _sectionId: string, matchedByRule: boolean) =>
       input.mutateOrg(state => unhideSession(state, ref, matchedByRule)),
     onUnhideAllInSection: (

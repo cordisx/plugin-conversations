@@ -224,6 +224,12 @@ const webChatHeaderActions: readonly CordisXPageHeaderActionV4[] = [
     command: { id: 'toggle-search' },
   },
   {
+    id: 'focus-view',
+    label: { key: 'focus.view.tooltip', fallback: 'Focus view: running, pinned, and active within 3 days' },
+    icon: 'host:fit',
+    command: { id: 'toggle-focus-view' },
+  },
+  {
     id: 'more',
     label: { key: 'more.actions', fallback: 'More actions' },
     icon: 'host:more',

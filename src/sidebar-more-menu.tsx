@@ -65,6 +65,8 @@ type Props = {
   readonly archivedOpen: boolean
   readonly archivedCount: number
   readonly showArchivedAction: boolean
+  readonly focusView?: boolean
+  readonly onToggleFocusView?: () => void
   readonly onClose: (restoreFocus: boolean, closedByHeaderTrigger?: boolean) => void
   readonly onSelectGroupMode: (mode: GroupMode) => void
   readonly onToggleArchived: () => void
@@ -81,6 +83,8 @@ export function SidebarMoreMenu({
   archivedOpen,
   archivedCount,
   showArchivedAction,
+  focusView = false,
+  onToggleFocusView,
   onClose,
   onSelectGroupMode,
   onToggleArchived,
@@ -323,6 +327,29 @@ export function SidebarMoreMenu({
             <SubmenuChevron />
           </span>
         </button>
+
+        {onToggleFocusView && (
+          <button
+            type='button'
+            role='menuitemcheckbox'
+            aria-checked={focusView}
+            className='cx-composer-menu-item cx-sidebar-more-item'
+            data-more-action='focus-view'
+            onMouseEnter={scheduleCloseSubmenu}
+            onClick={() => {
+              onClose(false)
+              onToggleFocusView()
+            }}
+          >
+            <span className='cx-btn-content'>
+              <Icon name='host:fit' className='cx-menu-icon' aria-hidden='true' />
+              <span>{t('focus.view.toggle')}</span>
+            </span>
+            <span className='cx-sidebar-more-trailing'>
+              {focusView && <SelectedCheck />}
+            </span>
+          </button>
+        )}
 
         {showArchivedAction && (
           <button

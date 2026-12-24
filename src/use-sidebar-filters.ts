@@ -28,8 +28,60 @@ import type {
   NativeGroupDescriptor,
   NativeProjectDescriptor,
 } from './native-session-metadata.js'
+import { matchesSessionActivityRecency } from './organization-hidden-rules.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import { normalizeServerFilterQuery } from './server-filter-query.js'
+
+export const BUILTIN_ACTIVITY_SIDEBAR_FILTER_ID = 'builtin:activity' as const
+export const BUILTIN_ACTIVITY_FILTER_OPTIONS = [
+  { value: 'today', days: 1, labelKey: 'sidebar.filter.activity.today' },
+  { value: '3d', days: 3, labelKey: 'sidebar.filter.activity.3d' },
+  { value: '7d', days: 7, labelKey: 'sidebar.filter.activity.7d' },
+  { value: '14d', days: 14, labelKey: 'sidebar.filter.activity.14d' },
+  { value: '30d', days: 30, labelKey: 'sidebar.filter.activity.30d' },
+] as const
+
+export type BuiltinActivityFilterValue = 'all' | (typeof BUILTIN_ACTIVITY_FILTER_OPTIONS)[number]['value']
+
+export function resolveBuiltinActivityFilterDays(value: unknown): number | undefined {
+  if (typeof value !== 'string') return undefined
+  const option = BUILTIN_ACTIVITY_FILTER_OPTIONS.find(item => item.value === value)
+  return option?.days
+}
+
+/**
+ * Built-in temporary activity recency filter matching sessions whose `updatedAt`/`createdAt`
+ * falls within the selected window or that are currently running/waiting for approval.
+ */
+export function createBuiltinActivityFilterContribution(options: {
+  readonly t: Copy
+  readonly now?: () => number
+}): ConversationSidebarFilterContribution<BuiltinActivityFilterValue> {
+  const { t, now = () => Date.now() } = options
+  return {
+    id: BUILTIN_ACTIVITY_SIDEBAR_FILTER_ID,
+    label: t('sidebar.filter.activity'),
+    icon: 'host:clock',
+    order: 20,
+    control: {
+      kind: 'select',
+      placeholder: t('sidebar.filter.activity.all'),
+      allLabel: t('sidebar.filter.activity.all'),
+    },
+    defaultValue: 'all',
+    getOptions: () =>
+      BUILTIN_ACTIVITY_FILTER_OPTIONS.map(option => ({
+        value: option.value,
+        label: t(option.labelKey),
+      })),
+    isActive: value => resolveBuiltinActivityFilterDays(value) !== undefined,
+    matches: (session, value) => {
+      const days = resolveBuiltinActivityFilterDays(value)
+      if (days === undefined) return true
+      return matchesSessionActivityRecency(session, 'within_days', days, now())
+    },
+  }
+}
 
 export type ServerFilteredCatalogMeta = {
   readonly nativeGroups: readonly NativeGroupDescriptor[]
@@ -243,14 +295,20 @@ export function useSidebarFilters({
 
   const registered = effectiveRegistry.list()
   const hasExternalMeshDevice = registered.some(item => item.id === MESH_DEVICE_SIDEBAR_FILTER_ID)
-  const contributions: readonly ConversationSidebarFilterContribution[] = !hasExternalMeshDevice
-      && meshCatalog.hasMeshPeers
-    ? [
-      ...registered,
+  const hasExternalActivity = registered.some(item => item.id === BUILTIN_ACTIVITY_SIDEBAR_FILTER_ID)
+  const builtinContributions: ConversationSidebarFilterContribution[] = []
+  if (!hasExternalMeshDevice && meshCatalog.hasMeshPeers) {
+    builtinContributions.push(
       createFallbackMeshDeviceFilterContribution(meshCatalog) as unknown as ConversationSidebarFilterContribution,
-    ].sort(
-      (a, b) => (a.order ?? 100) - (b.order ?? 100),
     )
+  }
+  if (!hasExternalActivity) {
+    builtinContributions.push(
+      createBuiltinActivityFilterContribution({ t }) as unknown as ConversationSidebarFilterContribution,
+    )
+  }
+  const contributions: readonly ConversationSidebarFilterContribution[] = builtinContributions.length > 0
+    ? [...registered, ...builtinContributions].sort((a, b) => (a.order ?? 100) - (b.order ?? 100))
     : registered
 
   // Subscribe to contribution-level external state updates (e.g. Mesh peer status changes).
