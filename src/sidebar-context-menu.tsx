@@ -402,7 +402,7 @@ export function SidebarContextMenu({
                     onOpenSectionHideRules(target)
                   }}
                 >
-                  <Icon name='host:settings' className='cx-menu-icon' aria-hidden='true' />
+                  <Icon name='host:filter' className='cx-menu-icon' aria-hidden='true' />
                   <span className='cx-card-menu-label'>{t('group.hide.rules')}</span>
                 </button>
               )}
@@ -418,7 +418,7 @@ export function SidebarContextMenu({
                     onUnhideAllInSection(target)
                   }}
                 >
-                  <Icon name='host:restore' className='cx-menu-icon' aria-hidden='true' />
+                  <Icon name='host:eye' className='cx-menu-icon' aria-hidden='true' />
                   <span className='cx-card-menu-label'>{t('group.hidden.unhide.all')}</span>
                 </button>
               )}

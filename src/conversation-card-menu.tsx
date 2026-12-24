@@ -414,7 +414,7 @@ export function ConversationCardMenu({
                 }}
               >
                 <Icon
-                  name={isHiddenInSection ? 'host:restore' : 'host:close'}
+                  name={isHiddenInSection ? 'host:eye' : 'host:eye-off'}
                   className='cx-menu-icon'
                   aria-hidden='true'
                 />

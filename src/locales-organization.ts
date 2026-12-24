@@ -45,9 +45,10 @@ export const organizationStrings = {
     '匹配以下规则的会话会自动归入「{group}」下的「已隐藏」子分组，仅影响本地视图。',
     'Chats matching these rules move into the Hidden subgroup under "{group}" locally.',
   ],
+  'group.hide.rules.empty.title': ['暂无隐藏规则', 'No hide rules yet'],
   'group.hide.rules.empty': [
-    '暂无分组隐藏规则。可在上方添加规则，或直接右键会话手动隐藏。',
-    'No hide rules for this group yet. Add a rule above or hide individual chats from their menu.',
+    '可在上方添加自动隐藏规则，或直接右键会话手动隐藏。',
+    'Add an auto-hide rule above, or right-click a chat to hide it manually.',
   ],
   'group.hide.rules.preset.remote': ['隐藏所有远端设备', 'Hide all remote devices'],
   'group.hide.rules.preset.device': ['隐藏 {device}', 'Hide {device}'],

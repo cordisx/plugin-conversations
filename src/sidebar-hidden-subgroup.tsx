@@ -5,20 +5,6 @@ import type { Copy } from './locales.js'
 import { hiddenSubgroupSectionId } from './organization-hidden-rules.js'
 import './sidebar-hidden.css'
 
-export function EyeOffIcon({ className }: { readonly className: string }) {
-  return (
-    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-      <path
-        d='M2.25 2.25L13.75 13.75M6.6 6.62A2 2 0 0 0 9.38 9.4M4.1 4.48C2.8 5.45 1.88 6.72 1.5 8c1.1 3.1 3.74 5 6.5 5 1.2 0 2.34-.36 3.36-.98M6.5 3.18C7 3.06 7.5 3 8 3c2.76 0 5.4 1.9 6.5 5-.34.96-.9 1.88-1.64 2.66'
-        stroke='currentColor'
-        strokeWidth='1.3'
-        strokeLinecap='round'
-        strokeLinejoin='round'
-      />
-    </svg>
-  )
-}
-
 export function SidebarHiddenSubgroup({
   t,
   parentSectionId,
@@ -60,7 +46,7 @@ export function SidebarHiddenSubgroup({
           data-hidden-subgroup-toggle={hiddenSectionId}
           onClick={() => onToggleCollapsed(hiddenSectionId)}
         >
-          <EyeOffIcon className='cx-hidden-subgroup-icon' />
+          <Icon name='host:eye-off' className='cx-hidden-subgroup-icon' aria-hidden='true' />
           <span className='cx-hidden-subgroup-heading'>
             <span className='cx-hidden-subgroup-title'>{label}</span>
             <SectionChevron collapsed={collapsed} />
@@ -79,7 +65,7 @@ export function SidebarHiddenSubgroup({
               onUnhideAll()
             }}
           >
-            <Icon name='host:restore' className='cx-row-action-icon' aria-hidden='true' />
+            <Icon name='host:eye' className='cx-row-action-icon' aria-hidden='true' />
           </button>
           <button
             type='button'
@@ -93,7 +79,7 @@ export function SidebarHiddenSubgroup({
               onOpenRules()
             }}
           >
-            <Icon name='host:settings' className='cx-row-action-icon' aria-hidden='true' />
+            <Icon name='host:filter' className='cx-row-action-icon' aria-hidden='true' />
           </button>
         </div>
       </div>
