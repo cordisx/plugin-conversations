@@ -1,5 +1,5 @@
 import { type RefObject, useEffect, useRef, useState } from 'cordisx/react'
-import { Icon, SearchField } from 'cordisx/ui'
+import { Button, Icon, SearchField } from 'cordisx/ui'
 import type { Copy } from './locales.js'
 import type { GroupMode } from './organization.js'
 import { SidebarActiveFilterChips, SidebarFilterIcon, SidebarFilterTray } from './sidebar-filter-tray.js'
@@ -24,6 +24,8 @@ type Props = {
   readonly canTaskControl: boolean
   readonly headerActionsHosted?: boolean
   readonly moreMenuToggleSeq?: number
+  readonly focusView?: boolean
+  readonly onToggleFocusView?: () => void
   readonly sidebarContainerRef?: RefObject<HTMLElement | null>
   readonly showInlineCollapse: boolean
   readonly onCollapseList?: () => void
@@ -79,6 +81,8 @@ export function ListToolbar({
   canTaskControl,
   headerActionsHosted = false,
   moreMenuToggleSeq = 0,
+  focusView = false,
+  onToggleFocusView,
   sidebarContainerRef,
   showInlineCollapse,
   onCollapseList,
@@ -189,6 +193,21 @@ export function ListToolbar({
               <Icon name='search' className='cx-toolbar-icon' aria-hidden='true' />
             </button>
 
+            {onToggleFocusView && (
+              <button
+                type='button'
+                className='cx-sidebar-icon-btn'
+                data-focus-view-toggle='true'
+                data-filter-active={focusView ? 'true' : undefined}
+                aria-label={t('focus.view.toggle')}
+                title={t('focus.view.tooltip')}
+                aria-pressed={focusView}
+                onClick={onToggleFocusView}
+              >
+                <Icon name='host:fit' className='cx-toolbar-icon' aria-hidden='true' />
+              </button>
+            )}
+
             <button
               ref={moreBtnRef}
               type='button'
@@ -226,6 +245,8 @@ export function ListToolbar({
           archivedOpen={archivedOpen}
           archivedCount={archivedCount}
           showArchivedAction={showArchivedAction}
+          focusView={focusView}
+          onToggleFocusView={onToggleFocusView}
           onClose={(restoreFocus, closedByHeaderTrigger) => {
             if (closedByHeaderTrigger) {
               suppressedToggleUntilRef.current = Date.now() + 260
@@ -384,6 +405,23 @@ export function ListToolbar({
           >
             {t('archived.back')}
           </button>
+        </div>
+      )}
+
+      {!archivedOpen && focusView && onToggleFocusView && (
+        <div className='cx-focus-view-bar' role='status' data-focus-view-bar='true'>
+          <span className='cx-focus-view-summary'>
+            <Icon name='host:fit' className='cx-active-filter-icon' aria-hidden='true' />
+            <span className='cx-focus-view-text'>{t('focus.view.banner')}</span>
+          </span>
+          <Button
+            variant='ghost'
+            className='cx-rules-chip-btn'
+            data-focus-view-exit='true'
+            onClick={onToggleFocusView}
+          >
+            {t('focus.view.exit')}
+          </Button>
         </div>
       )}
     </>

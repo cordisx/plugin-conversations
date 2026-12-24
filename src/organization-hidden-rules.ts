@@ -4,6 +4,7 @@ import { readNativeSessionMetadata } from './native-session-metadata.js'
 import type { ConversationSection, OrganizationState, SessionOrgRecord } from './organization.js'
 import { displayTitle } from './prefix.js'
 import { resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
+import { resolveSessionIndicatorTone } from './session-status.js'
 import { key, normalizeSessionRef, type Ref } from './session.js'
 import type { SidebarDisplayRulesConfig } from './sidebar-display-rules.js'
 
@@ -13,10 +14,14 @@ export const MAX_SIDEBAR_RULES = 100
 export const MAX_SIDEBAR_RULE_PATTERN_LENGTH = 200
 export const MAX_SIDEBAR_RULE_ID_LENGTH = 80
 export const MAX_SIDEBAR_RULE_SCOPE_LENGTH = 512
+export const ACTIVITY_RULE_MATCHES = ['within_days', 'older_than_days'] as const
+export const MAX_ACTIVITY_RULE_DAYS = 3650
+const DAY_MS = 86_400_000
 
 export type SidebarRuleMode = 'blacklist' | 'whitelist'
-export type SidebarRuleTarget = 'group' | 'device' | 'title' | 'cwd' | 'runtime' | 'provider' | 'model'
-export type SidebarRuleMatch = 'contains' | 'prefix' | 'exact' | 'regex' | 'remote' | 'local'
+export type SidebarRuleTarget = 'group' | 'device' | 'title' | 'cwd' | 'runtime' | 'provider' | 'model' | 'activity'
+export type ActivityRuleMatch = (typeof ACTIVITY_RULE_MATCHES)[number]
+export type SidebarRuleMatch = 'contains' | 'prefix' | 'exact' | 'regex' | 'remote' | 'local' | ActivityRuleMatch
 export type SidebarRuleAction = 'subgroup' | 'hide' | 'only'
 
 export type SidebarRule = {
@@ -35,10 +40,19 @@ export type SidebarRulesState = {
 }
 
 const VALID_MODES = new Set<string>(['blacklist', 'whitelist'])
-const VALID_TARGETS = new Set<string>(['group', 'device', 'title', 'cwd', 'runtime', 'provider', 'model'])
-const VALID_MATCHES = new Set<string>(['contains', 'prefix', 'exact', 'regex', 'remote', 'local'])
+const VALID_TARGETS = new Set<string>(['group', 'device', 'title', 'cwd', 'runtime', 'provider', 'model', 'activity'])
+const VALID_MATCHES = new Set<string>([
+  'contains',
+  'prefix',
+  'exact',
+  'regex',
+  'remote',
+  'local',
+  ...ACTIVITY_RULE_MATCHES,
+])
 const VALID_ACTIONS = new Set<string>(['subgroup', 'hide', 'only'])
 const DEVICE_ONLY_MATCHES = new Set<string>(['remote', 'local'])
+const ACTIVITY_ONLY_MATCHES = new Set<string>(ACTIVITY_RULE_MATCHES)
 const NON_HIDEABLE_SECTION_KINDS = new Set<string>(['pinned', 'project-root', 'ungrouped', 'untagged'])
 const NON_HIDEABLE_SECTION_IDS = new Set<string>([
   '__pinned__',
@@ -108,6 +122,48 @@ export function isDevicePresenceMatch(match: SidebarRuleMatch): boolean {
   return match === 'remote' || match === 'local'
 }
 
+export function isActivityRuleMatch(match: SidebarRuleMatch): match is ActivityRuleMatch {
+  return ACTIVITY_ONLY_MATCHES.has(match)
+}
+
+export function parseActivityRuleDays(pattern: string): number | undefined {
+  const trimmed = pattern.trim()
+  if (!/^[1-9]\d*$/u.test(trimmed)) return undefined
+  const days = Number(trimmed)
+  if (!Number.isSafeInteger(days) || days < 1 || days > MAX_ACTIVITY_RULE_DAYS) return undefined
+  return days
+}
+
+function parseTimestampMs(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value !== 'string') return 0
+  const trimmed = value.trim()
+  if (!trimmed) return 0
+  const parsed = Date.parse(trimmed)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+export function isSessionRunningOrWaiting(session: CordisXSessionSummary): boolean {
+  const tone = resolveSessionIndicatorTone(session)
+  return tone === 'running' || tone === 'waiting'
+}
+
+export function matchesSessionActivityRecency(
+  session: CordisXSessionSummary,
+  match: ActivityRuleMatch,
+  days: number,
+  nowMs: number = Date.now(),
+): boolean {
+  const running = isSessionRunningOrWaiting(session)
+  const lastActivityMs = Math.max(parseTimestampMs(session.updatedAt), parseTimestampMs(session.createdAt))
+  const windowMs = days * DAY_MS
+  if (match === 'within_days') {
+    return running || (lastActivityMs > 0 && nowMs - lastActivityMs <= windowMs)
+  }
+  if (running) return false
+  return lastActivityMs <= 0 || nowMs - lastActivityMs > windowMs
+}
+
 export function createSidebarRuleId(): string {
   try {
     return crypto.randomUUID()
@@ -125,6 +181,7 @@ export function validateSidebarRule(
     | 'too-long'
     | 'invalid-regex'
     | 'invalid-match'
+    | 'invalid-days'
     | 'invalid-target'
     | 'invalid-action'
     | 'protected-group'
@@ -141,6 +198,15 @@ export function validateSidebarRule(
     if (rule.match === 'exact' && isNonHideableGroupName(rule.pattern)) {
       return { valid: false, reason: 'protected-group' }
     }
+  }
+  if (rule.target === 'activity') {
+    if (!isActivityRuleMatch(rule.match)) return { valid: false, reason: 'invalid-match' }
+    if (!rule.pattern.trim()) return { valid: false, reason: 'empty' }
+    if (parseActivityRuleDays(rule.pattern) === undefined) return { valid: false, reason: 'invalid-days' }
+    return { valid: true }
+  }
+  if (ACTIVITY_ONLY_MATCHES.has(rule.match)) {
+    return { valid: false, reason: 'invalid-match' }
   }
   if (DEVICE_ONLY_MATCHES.has(rule.match)) {
     return rule.target === 'device' ? { valid: true } : { valid: false, reason: 'invalid-match' }
@@ -174,6 +240,21 @@ export function normalizeSidebarRule(raw: unknown): SidebarRule | undefined {
     : (target === 'group' ? 'hide' : 'subgroup')
   if (isHiddenSubgroupSectionId(scope)) return undefined
   if (target === 'group' && (scope !== GLOBAL_RULES_SCOPE || rawAction === 'subgroup')) return undefined
+  if (target === 'activity') {
+    if (!isActivityRuleMatch(match)) return undefined
+    const days = parseActivityRuleDays(typeof record.pattern === 'string' ? record.pattern : '')
+    if (days === undefined) return undefined
+    return {
+      id: record.id.trim().slice(0, MAX_SIDEBAR_RULE_ID_LENGTH),
+      enabled: record.enabled,
+      scope,
+      target,
+      match,
+      pattern: String(days),
+      action: rawAction,
+    }
+  }
+  if (ACTIVITY_ONLY_MATCHES.has(match)) return undefined
   if (DEVICE_ONLY_MATCHES.has(match) && target !== 'device') return undefined
   const pattern = typeof record.pattern === 'string'
     ? (DEVICE_ONLY_MATCHES.has(match) ? '' : record.pattern.trim().slice(0, MAX_SIDEBAR_RULE_PATTERN_LENGTH))
@@ -323,7 +404,10 @@ export function setSidebarRulesMode(org: OrganizationState, mode: SidebarRuleMod
   if (current.mode === mode) return org
   const nextFilterAction: SidebarRuleAction = mode === 'whitelist' ? 'only' : 'hide'
   const rules = current.rules.map(rule => {
-    if (rule.scope === GLOBAL_RULES_SCOPE && (rule.action === 'hide' || rule.action === 'only')) {
+    if (
+      rule.scope === GLOBAL_RULES_SCOPE && rule.target !== 'activity'
+      && (rule.action === 'hide' || rule.action === 'only')
+    ) {
       return { ...rule, action: nextFilterAction }
     }
     return rule
@@ -449,9 +533,17 @@ export function matchesSidebarRuleSession(
   org: OrganizationState,
   runtimeTargets: readonly RuntimeTarget[],
   meshCatalog?: MeshNodeCatalog,
+  nowMs: number = Date.now(),
 ): boolean {
   if (!rule.enabled || rule.target === 'group') return false
   if (!validateSidebarRule(rule).valid) return false
+
+  if (rule.target === 'activity') {
+    if (!isActivityRuleMatch(rule.match)) return false
+    const days = parseActivityRuleDays(rule.pattern)
+    if (days === undefined) return false
+    return matchesSessionActivityRecency(session, rule.match, days, nowMs)
+  }
 
   if (rule.target === 'device') {
     const remote = isRemoteSession(session, meshCatalog)
@@ -482,29 +574,39 @@ export function matchesSidebarRuleSession(
   return candidates.some(candidate => matchesPattern(rule.match, rule.pattern, candidate))
 }
 
+function isPinnedSectionRef(sectionId: string, sectionKind?: ConversationSection['kind']): boolean {
+  return sectionKind === 'pinned' || sectionId === '__pinned__'
+}
+
 export function doesSectionRuleMatchSession(input: {
   readonly org: OrganizationState
   readonly sectionId: string
+  readonly sectionKind?: ConversationSection['kind']
   readonly session: CordisXSessionSummary
   readonly runtimeTargets: readonly RuntimeTarget[]
   readonly meshCatalog?: MeshNodeCatalog
+  readonly nowMs?: number
 }): boolean {
   const { rules } = getSidebarRulesState(input.org)
   if (rules.length === 0) return false
-  return rules.some(rule =>
-    rule.enabled
-    && rule.action === 'subgroup'
-    && (rule.scope === GLOBAL_RULES_SCOPE || rule.scope === input.sectionId)
-    && matchesSidebarRuleSession(rule, input.session, input.org, input.runtimeTargets, input.meshCatalog)
-  )
+  const nowMs = input.nowMs ?? Date.now()
+  const pinnedSection = isPinnedSectionRef(input.sectionId, input.sectionKind)
+  return rules.some(rule => {
+    if (!rule.enabled || rule.action !== 'subgroup') return false
+    if (rule.scope !== GLOBAL_RULES_SCOPE && rule.scope !== input.sectionId) return false
+    if (pinnedSection && rule.scope === GLOBAL_RULES_SCOPE && rule.target === 'activity') return false
+    return matchesSidebarRuleSession(rule, input.session, input.org, input.runtimeTargets, input.meshCatalog, nowMs)
+  })
 }
 
 export function collectRuleMatchedSessionKeys(input: {
   readonly org: OrganizationState
   readonly sectionId: string
+  readonly sectionKind?: ConversationSection['kind']
   readonly sessions: readonly CordisXSessionSummary[]
   readonly runtimeTargets: readonly RuntimeTarget[]
   readonly meshCatalog?: MeshNodeCatalog
+  readonly nowMs?: number
 }): ReadonlySet<string> {
   const matched = new Set<string>()
   for (const session of input.sessions) {
@@ -516,9 +618,11 @@ export function collectRuleMatchedSessionKeys(input: {
 export function isSessionHiddenInSection(input: {
   readonly org: OrganizationState
   readonly sectionId: string
+  readonly sectionKind?: ConversationSection['kind']
   readonly session: CordisXSessionSummary
   readonly runtimeTargets: readonly RuntimeTarget[]
   readonly meshCatalog?: MeshNodeCatalog
+  readonly nowMs?: number
 }): { readonly hidden: boolean; readonly reason?: 'manual' | 'rule'; readonly matchedByRule: boolean } {
   const matchedByRule = doesSectionRuleMatchSession(input)
   const flag = input.org.sessions[key(input.session.ref)]?.hidden
@@ -553,14 +657,20 @@ export function applyUnifiedSidebarRules(input: {
   readonly runtimeTargets: readonly RuntimeTarget[]
   readonly meshCatalog?: MeshNodeCatalog
   readonly bypass?: boolean
+  readonly nowMs?: number
 }): UnifiedSidebarRulesResult {
-  const { sections, org, runtimeTargets, meshCatalog, bypass = false } = input
+  const { sections, org, runtimeTargets, meshCatalog, bypass = false, nowMs = Date.now() } = input
   const state = getSidebarRulesState(org)
   const enabledValid = state.rules.filter(r => r.enabled && validateSidebarRule(r).valid)
   const filterRules = enabledValid.filter(r => r.action === 'hide' || r.action === 'only')
 
-  const effectiveAction = (rule: SidebarRule): 'hide' | 'only' =>
-    rule.scope === GLOBAL_RULES_SCOPE ? (state.mode === 'whitelist' ? 'only' : 'hide') : 'hide'
+  const effectiveAction = (rule: SidebarRule): 'hide' | 'only' => {
+    if (rule.action === 'only') return 'only'
+    if (rule.scope === GLOBAL_RULES_SCOPE && rule.target !== 'activity' && state.mode === 'whitelist') {
+      return 'only'
+    }
+    return 'hide'
+  }
 
   let afterFilter: readonly ConversationSection[] = sections
   let hiddenGroupCount = 0
@@ -574,17 +684,29 @@ export function applyUnifiedSidebarRules(input: {
       r => r.scope === GLOBAL_RULES_SCOPE && r.target === 'group' && effectiveAction(r) === 'hide',
     )
     const globalSessionOnlyRules = filterRules.filter(
-      r => r.scope === GLOBAL_RULES_SCOPE && r.target !== 'group' && effectiveAction(r) === 'only',
+      r =>
+        r.scope === GLOBAL_RULES_SCOPE && r.target !== 'group' && r.target !== 'activity'
+        && effectiveAction(r) === 'only',
+    )
+    const globalActivityOnlyRules = filterRules.filter(
+      r => r.scope === GLOBAL_RULES_SCOPE && r.target === 'activity' && effectiveAction(r) === 'only',
     )
     const globalSessionHideRules = filterRules.filter(
-      r => r.scope === GLOBAL_RULES_SCOPE && r.target !== 'group' && effectiveAction(r) === 'hide',
+      r =>
+        r.scope === GLOBAL_RULES_SCOPE && r.target !== 'group' && r.target !== 'activity'
+        && effectiveAction(r) === 'hide',
     )
+    const globalActivityHideRules = filterRules.filter(
+      r => r.scope === GLOBAL_RULES_SCOPE && r.target === 'activity' && effectiveAction(r) === 'hide',
+    )
+    const scopedOnlyRulesBySection = new Map<string, SidebarRule[]>()
     const scopedHideRulesBySection = new Map<string, SidebarRule[]>()
     for (const rule of filterRules) {
       if (rule.scope === GLOBAL_RULES_SCOPE || rule.target === 'group') continue
-      const bucket = scopedHideRulesBySection.get(rule.scope) ?? []
+      const targetMap = effectiveAction(rule) === 'only' ? scopedOnlyRulesBySection : scopedHideRulesBySection
+      const bucket = targetMap.get(rule.scope) ?? []
       bucket.push(rule)
-      scopedHideRulesBySection.set(rule.scope, bucket)
+      targetMap.set(rule.scope, bucket)
     }
 
     const filterLeaf = (
@@ -592,6 +714,7 @@ export function applyUnifiedSidebarRules(input: {
       groupMatchLabel = section.label,
     ): ConversationSection | undefined => {
       const protectedSection = isNonHideableSection(section)
+      const pinnedSection = isPinnedSectionRef(section.id, section.kind)
       const allowedGroup = protectedSection
         || groupOnlyRules.length === 0
         || groupOnlyRules.some(r => matchesPattern(r.match, r.pattern, groupMatchLabel))
@@ -602,18 +725,32 @@ export function applyUnifiedSidebarRules(input: {
         hiddenSessionCount += section.items.length
         return undefined
       }
+      const sectionOnly = scopedOnlyRulesBySection.get(section.id) ?? []
       const sectionHides = scopedHideRulesBySection.get(section.id) ?? []
-      if (globalSessionOnlyRules.length === 0 && globalSessionHideRules.length === 0 && sectionHides.length === 0) {
+      const applicableActivityOnly = pinnedSection ? [] : globalActivityOnlyRules
+      const applicableActivityHide = pinnedSection ? [] : globalActivityHideRules
+      if (
+        globalSessionOnlyRules.length === 0
+        && applicableActivityOnly.length === 0
+        && globalSessionHideRules.length === 0
+        && applicableActivityHide.length === 0
+        && sectionOnly.length === 0
+        && sectionHides.length === 0
+      ) {
         return section
       }
       const surviving = section.items.filter(session => {
-        const allowedOnly = globalSessionOnlyRules.length === 0
-          || globalSessionOnlyRules.some(r => matchesSidebarRuleSession(r, session, org, runtimeTargets, meshCatalog))
-        if (!allowedOnly) return false
-        if (globalSessionHideRules.some(r => matchesSidebarRuleSession(r, session, org, runtimeTargets, meshCatalog))) {
-          return false
-        }
-        return !sectionHides.some(r => matchesSidebarRuleSession(r, session, org, runtimeTargets, meshCatalog))
+        const matchesRule = (r: SidebarRule) =>
+          matchesSidebarRuleSession(r, session, org, runtimeTargets, meshCatalog, nowMs)
+        const allowedGlobalOther = globalSessionOnlyRules.length === 0 || globalSessionOnlyRules.some(matchesRule)
+        if (!allowedGlobalOther) return false
+        const allowedGlobalActivity = applicableActivityOnly.length === 0 || applicableActivityOnly.some(matchesRule)
+        if (!allowedGlobalActivity) return false
+        const allowedScoped = sectionOnly.length === 0 || sectionOnly.some(matchesRule)
+        if (!allowedScoped) return false
+        if (globalSessionHideRules.some(matchesRule)) return false
+        if (applicableActivityHide.some(matchesRule)) return false
+        return !sectionHides.some(matchesRule)
       })
       const removedHere = section.items.length - surviving.length
       hiddenSessionCount += removedHere
@@ -669,9 +806,11 @@ export function applyUnifiedSidebarRules(input: {
         const verdict = isSessionHiddenInSection({
           org,
           sectionId: section.id,
+          sectionKind: section.kind,
           session,
           runtimeTargets,
           meshCatalog,
+          nowMs,
         })
         if (verdict.hidden) hiddenItems.push(session)
         else visibleItems.push(session)

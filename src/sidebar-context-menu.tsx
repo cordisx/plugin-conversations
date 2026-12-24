@@ -3,7 +3,13 @@ import { Button, Icon } from 'cordisx/ui'
 import { ContextMenuSubmenu } from './context-menu-submenu.js'
 import type { Copy } from './locales.js'
 import { type ConversationSection, PROJECT_UNASSIGNED_SECTION_ID } from './organization.js'
-import { isNonHideableSection } from './organization-hidden-rules.js'
+import {
+  createSidebarRuleId,
+  isNonHideableSection,
+  MAX_SIDEBAR_RULES,
+  type SidebarRule,
+  type SidebarRulesState,
+} from './organization-hidden-rules.js'
 import { OverlayPortal } from './overlay-portal.js'
 import { nextMenuItemIndex } from './sidebar-more-menu.js'
 
@@ -42,10 +48,51 @@ type Props = {
   readonly onUnhideAllInSection?: (section: ConversationSection) => void
   readonly rulesMode?: 'blacklist' | 'whitelist'
   readonly isGroupWhitelisted?: (groupLabel: string) => boolean
+  readonly sidebarRules?: readonly SidebarRule[]
+  readonly onQuickAddActivityRule?: (
+    section: ConversationSection,
+    match: 'within_days' | 'older_than_days',
+    days: number,
+    action: 'only' | 'subgroup',
+  ) => void
   readonly onExpandAllSections?: () => void
   readonly onCollapseAllSections?: () => void
   readonly onOpenDisplayRules: (scope?: string) => void
   readonly onRefreshList?: () => void
+}
+
+export function addQuickActivityRuleToState(
+  current: SidebarRulesState,
+  section: ConversationSection,
+  match: 'within_days' | 'older_than_days',
+  days: number,
+  action: 'only' | 'subgroup',
+): SidebarRulesState | undefined {
+  if (isNonHideableSection(section)) return undefined
+  const pattern = String(days)
+  const existing = current.rules.find(
+    r =>
+      r.scope === section.id
+      && r.target === 'activity'
+      && r.match === match
+      && r.action === action
+      && r.pattern.trim() === pattern,
+  )
+  if (existing) {
+    if (existing.enabled) return undefined
+    return {
+      mode: current.mode,
+      rules: current.rules.map(r => (r.id === existing.id ? { ...r, enabled: true } : r)),
+    }
+  }
+  if (current.rules.length >= MAX_SIDEBAR_RULES) return undefined
+  return {
+    mode: current.mode,
+    rules: [
+      ...current.rules,
+      { id: createSidebarRuleId(), enabled: true, scope: section.id, target: 'activity', match, pattern, action },
+    ],
+  }
 }
 
 export function SidebarContextMenu({
@@ -65,6 +112,8 @@ export function SidebarContextMenu({
   onUnhideAllInSection,
   rulesMode = 'blacklist',
   isGroupWhitelisted,
+  sidebarRules = [],
+  onQuickAddActivityRule,
   onExpandAllSections,
   onCollapseAllSections,
   onOpenDisplayRules,
@@ -400,7 +449,27 @@ export function SidebarContextMenu({
 
             const canHideGroup = !isNonHideableSection(state.section)
             const hasUnhideAll = Boolean(onUnhideAllInSection && (state.section.hiddenItems?.length ?? 0) > 0)
-            const visibilityActionCount = Number(canHideGroup) + Number(hasUnhideAll) + 1
+            const hasQuickActivity = Boolean(canHideGroup && onQuickAddActivityRule)
+            const hasWithin7Only = hasQuickActivity && sidebarRules.some(
+              r =>
+                r.enabled
+                && r.scope === state.section.id
+                && r.target === 'activity'
+                && r.match === 'within_days'
+                && r.pattern.trim() === '7'
+                && r.action === 'only',
+            )
+            const hasOlder7Subgroup = hasQuickActivity && sidebarRules.some(
+              r =>
+                r.enabled
+                && r.scope === state.section.id
+                && r.target === 'activity'
+                && r.match === 'older_than_days'
+                && r.pattern.trim() === '7'
+                && r.action === 'subgroup',
+            )
+            const visibilityActionCount = Number(canHideGroup) + Number(hasUnhideAll)
+              + (hasQuickActivity ? 2 : 0) + 1
 
             const displayRulesItem = (
               <button
@@ -547,6 +616,51 @@ export function SidebarContextMenu({
                           <Icon name='host:eye' className='cx-menu-icon' aria-hidden='true' />
                           <span className='cx-card-menu-label'>{t('group.hidden.unhide.all')}</span>
                         </button>
+                      )}
+                      {hasQuickActivity && onQuickAddActivityRule && (
+                        <>
+                          <div className='cx-card-menu-sep' role='separator' />
+                          <button
+                            type='button'
+                            role='menuitem'
+                            className='cx-card-menu-item'
+                            data-context-action='quick-activity-within-7'
+                            data-rule-applied={hasWithin7Only ? 'true' : undefined}
+                            disabled={hasWithin7Only}
+                            onClick={() => {
+                              const sec = state.section
+                              onClose()
+                              onQuickAddActivityRule(sec, 'within_days', 7, 'only')
+                            }}
+                          >
+                            <Icon
+                              name={hasWithin7Only ? 'success' : 'host:clock'}
+                              className='cx-menu-icon'
+                              aria-hidden='true'
+                            />
+                            <span className='cx-card-menu-label'>{t('group.rules.quick.within7')}</span>
+                          </button>
+                          <button
+                            type='button'
+                            role='menuitem'
+                            className='cx-card-menu-item'
+                            data-context-action='quick-activity-older-7'
+                            data-rule-applied={hasOlder7Subgroup ? 'true' : undefined}
+                            disabled={hasOlder7Subgroup}
+                            onClick={() => {
+                              const sec = state.section
+                              onClose()
+                              onQuickAddActivityRule(sec, 'older_than_days', 7, 'subgroup')
+                            }}
+                          >
+                            <Icon
+                              name={hasOlder7Subgroup ? 'success' : 'host:history'}
+                              className='cx-menu-icon'
+                              aria-hidden='true'
+                            />
+                            <span className='cx-card-menu-label'>{t('group.rules.quick.older7')}</span>
+                          </button>
+                        </>
                       )}
                       <div className='cx-card-menu-sep' role='separator' />
                       {displayRulesItem}

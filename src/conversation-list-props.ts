@@ -14,6 +14,7 @@ import type { GroupMode, NativeSectionFilter, OrganizationState } from './organi
 import type { RuntimeTarget } from './runtime-targets.js'
 import type { Ref } from './session.js'
 import type { CreateChatIntent } from './sidebar-group-actions.js'
+import type { BatchGroupMoveItem } from './sidebar-multiselect.js'
 import type { ServerFilteredCatalogMeta } from './use-sidebar-filters.js'
 
 export type ConversationListProps = {
@@ -53,6 +54,7 @@ export type ConversationListProps = {
   readonly onArchivedOpenChange: (open: boolean) => void
   readonly headerActionsHosted?: boolean
   readonly moreMenuToggleSeq?: number
+  readonly focusViewToggleSeq?: number
   readonly searchOpen?: boolean
   readonly onSearchOpenChange?: (open: boolean) => void
   readonly showInlineCollapse?: boolean
@@ -102,6 +104,11 @@ export type ConversationListProps = {
     ruleMatchedKeys: ReadonlySet<string>,
   ) => void
   readonly onSetSidebarRules?: (next: SidebarRulesState) => void
+  readonly onBatchHideSessions?: (refs: readonly Ref[]) => void
+  readonly onBatchSetSessionGroup?: (items: readonly BatchGroupMoveItem[], groupId: string | null) => void
+  readonly onBatchCreateGroupAndMove?: (name: string, items: readonly BatchGroupMoveItem[]) => void
+  readonly onBatchAddSessionTag?: (refs: readonly Ref[], tag: string) => void
+  readonly onBatchArchiveSessions?: (sessions: readonly CordisXSessionSummary[]) => void
   readonly onSetSessionGroup: (ref: Ref, groupId: string | null, hasNativeBucket: boolean) => void
   readonly onSetSessionTags: (ref: Ref, tags: readonly string[]) => void
   readonly onMoveSession: (input: {

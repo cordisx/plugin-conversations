@@ -69,18 +69,23 @@ const {
   toggleSectionCollapsed,
 } = await import('../src/organization.ts')
 const {
+  ACTIVITY_RULE_MATCHES,
   applyUnifiedSidebarRules,
   GLOBAL_RULES_SCOPE,
   hiddenSubgroupSectionId,
   hideSession,
+  isActivityRuleMatch,
   isHiddenSubgroupSectionId,
   isNonHideableGroupName,
   isNonHideableSection,
   isSessionHiddenInSection,
+  matchesSessionActivityRecency,
   matchesSidebarRuleSession,
+  MAX_ACTIVITY_RULE_DAYS,
   migrateLegacyDisplayRules,
   normalizeSidebarRulesState,
   parentSectionIdFromHiddenSubgroup,
+  parseActivityRuleDays,
   setRulesForScope,
   setSidebarRulesMode,
   toggleGroupRuleInOrg,
@@ -88,6 +93,12 @@ const {
   unhideSession,
   validateSidebarRule,
 } = await import('../src/organization-hidden-rules.ts')
+const {
+  BUILTIN_ACTIVITY_FILTER_OPTIONS,
+  BUILTIN_ACTIVITY_SIDEBAR_FILTER_ID,
+  createBuiltinActivityFilterContribution,
+  resolveBuiltinActivityFilterDays,
+} = await import('../src/use-sidebar-filters.ts')
 const { OrganizationStore } = await import('../src/organization-store.ts')
 const { key } = await import('../src/session.ts')
 
@@ -552,6 +563,8 @@ test('plugin package ships Host-managed conversations skill following plugin-ski
   assert.match(skillMd, /cordisx conversations archive/u)
   assert.match(skillMd, /__global__/u)
   assert.match(skillMd, /__pinned__/u)
+  assert.match(skillMd, /--target activity --match within_days/u)
+  assert.match(skillMd, /--target activity --match older_than_days/u)
 })
 
 test('protected default groups and hidden subgroup cannot be hidden as groups', () => {
@@ -815,4 +828,173 @@ test('protected default groups and hidden subgroup cannot be hidden as groups', 
     }),
   )
   assert.match(normalMenuHtml, /data-context-action="group-visibility-submenu"/u)
+})
+
+test('activity recency rules, pinned exemption, scoped only, and builtin:activity filter', () => {
+  const DAY = 86_400_000
+  const nowMs = Date.parse('2026-12-25T12:00:00.000Z')
+  const ago = d => new Date(nowMs - d * DAY).toISOString()
+  const baseOrg = emptyOrganizationState()
+  const act = (id, scope, match, pattern, action) => ({
+    id,
+    enabled: true,
+    scope,
+    target: 'activity',
+    match,
+    pattern,
+    action,
+  })
+  const mk = over => ({ ...act('a', GLOBAL_RULES_SCOPE, 'within_days', '7', 'only'), ...over })
+
+  // Helpers & strict 1..3650 validation + normalization
+  assert.deepEqual(ACTIVITY_RULE_MATCHES, ['within_days', 'older_than_days'])
+  assert.equal(MAX_ACTIVITY_RULE_DAYS, 3650)
+  assert.equal(isActivityRuleMatch('within_days') && isActivityRuleMatch('older_than_days'), true)
+  assert.equal(isActivityRuleMatch('contains') || isActivityRuleMatch('remote'), false)
+  for (const [r, e] of [['1', 1], ['7', 7], [' 30 ', 30], ['3650', 3650]]) assert.equal(parseActivityRuleDays(r), e)
+  for (const b of ['', ' ', '0', '-1', '07', '1.5', '7d', 'abc', '3651', '9999']) {
+    assert.equal(parseActivityRuleDays(b), undefined)
+  }
+  assert.equal(validateSidebarRule(mk({})).valid, true)
+  assert.equal(
+    validateSidebarRule(mk({ scope: 'native-group:work', match: 'older_than_days', pattern: '14', action: 'subgroup' }))
+      .valid,
+    true,
+  )
+  for (const b of ['0', '-1', 'abc', '9999']) {
+    assert.equal(validateSidebarRule(mk({ pattern: b })).reason, 'invalid-days')
+  }
+  assert.equal(validateSidebarRule(mk({ pattern: ' ' })).reason, 'empty')
+  for (const o of [{ match: 'contains' }, { target: 'title' }, { target: 'device', match: 'older_than_days' }]) {
+    assert.equal(validateSidebarRule(mk(o)).reason, 'invalid-match')
+  }
+  const norm = normalizeSidebarRulesState({
+    mode: 'blacklist',
+    rules: [mk({ id: 'ok', pattern: ' 7 ' }), mk({ id: 'b0', pattern: '0' }), mk({ id: 'bm', target: 'title' })],
+  })
+  assert.deepEqual(norm.rules.map(r => [r.id, r.pattern]), [['ok', '7']])
+
+  // Boundary, timestamp fallback, and running/waiting protection
+  const r7 = mk({ id: 'act-7' })
+  for (
+    const [s, w, o] of [
+      [makeSession('ex', { updatedAt: ago(7) }), true, false],
+      [makeSession('ov', { updatedAt: new Date(nowMs - 7 * DAY - 1).toISOString() }), false, true],
+      [makeSession('cr', { updatedAt: ago(30), createdAt: ago(2) }), true, false],
+      [makeSession('nt', {}), false, true],
+      [makeSession('ro', { updatedAt: ago(60), status: 'running' }), true, false],
+      [makeSession('wo', { updatedAt: ago(60), pendingApproval: true }), true, false],
+      [makeSession('rn', { isRunning: true }), true, false],
+    ]
+  ) {
+    assert.equal(matchesSessionActivityRecency(s, 'within_days', 7, nowMs), w, s.ref.remoteSessionId)
+    assert.equal(matchesSessionActivityRecency(s, 'older_than_days', 7, nowMs), o, s.ref.remoteSessionId)
+    assert.equal(matchesSidebarRuleSession(r7, s, baseOrg, [], undefined, nowMs), w, s.ref.remoteSessionId)
+  }
+
+  // applyUnifiedSidebarRules: global/scoped only, pinned exemption, subgroup, bypass, mode preservation
+  const sections = buildConversationSections({
+    sessions: [
+      makeSession('p-old', { pinned: true, updatedAt: ago(30) }),
+      makeSession('p-new', { pinned: true, updatedAt: ago(1) }),
+      makeSession('w-new', { groupName: 'work', providerId: 'openai', updatedAt: ago(2) }),
+      makeSession('w-old', { groupName: 'work', providerId: 'openai', updatedAt: ago(20) }),
+      makeSession('w-run', { groupName: 'work', providerId: 'openai', updatedAt: ago(40), status: 'running' }),
+      makeSession('o-new', { groupName: 'other', providerId: 'claude', updatedAt: ago(1) }),
+      makeSession('o-old', { groupName: 'other', providerId: 'claude', updatedAt: ago(15) }),
+    ],
+    org: baseOrg,
+    models: [],
+    runtimeTargets: [],
+    t: makeT(0),
+  })
+  const run = (org, bypass) => applyUnifiedSidebarRules({ sections, org, runtimeTargets: [], nowMs, bypass })
+  const pickSec = (res, id) => {
+    const s = res.sections.find(x => x.id === id)
+    return s ? [s.items.map(i => i.ref.remoteSessionId), s.hiddenItems?.map(i => i.ref.remoteSessionId)] : undefined
+  }
+
+  const gOnly = {
+    ...baseOrg,
+    sidebarRules: { mode: 'blacklist', rules: [act('g1', GLOBAL_RULES_SCOPE, 'within_days', '7', 'only')] },
+  }
+  const r1 = run(gOnly)
+  assert.deepEqual(pickSec(r1, PINNED_SECTION_ID), [['p-old', 'p-new'], undefined])
+  assert.deepEqual(pickSec(r1, 'native-group:work'), [['w-new', 'w-run'], undefined])
+  assert.deepEqual(pickSec(r1, 'native-group:other'), [['o-new'], undefined])
+
+  const r2 = run({
+    ...baseOrg,
+    sidebarRules: { mode: 'blacklist', rules: [act('g2', GLOBAL_RULES_SCOPE, 'older_than_days', '7', 'subgroup')] },
+  })
+  assert.deepEqual(pickSec(r2, PINNED_SECTION_ID), [['p-old', 'p-new'], undefined])
+  assert.deepEqual(pickSec(r2, 'native-group:work'), [['w-new', 'w-run'], ['w-old']])
+
+  const wlRule = {
+    id: 'wl',
+    enabled: true,
+    scope: GLOBAL_RULES_SCOPE,
+    target: 'provider',
+    match: 'exact',
+    pattern: 'openai',
+    action: 'only',
+  }
+  const r3 = run({ ...baseOrg, sidebarRules: { mode: 'whitelist', rules: [wlRule, r7] } })
+  assert.equal(pickSec(r3, 'native-group:other'), undefined)
+  assert.deepEqual(pickSec(r3, 'native-group:work'), [['w-new', 'w-run'], undefined])
+
+  const r4 = run(
+    setRulesForScope(baseOrg, PINNED_SECTION_ID, [act('p1', PINNED_SECTION_ID, 'older_than_days', '7', 'subgroup')]),
+  )
+  assert.deepEqual(pickSec(r4, PINNED_SECTION_ID), [['p-new'], ['p-old']])
+
+  const sOnly = setRulesForScope(baseOrg, 'native-group:work', [
+    act('w1', 'native-group:work', 'within_days', '7', 'only'),
+  ])
+  assert.deepEqual(pickSec(run(sOnly), 'native-group:work'), [['w-new', 'w-run'], undefined])
+  assert.deepEqual(pickSec(run(sOnly), 'native-group:other'), [['o-new', 'o-old'], undefined])
+  assert.deepEqual(pickSec(run(sOnly, true), 'native-group:work'), [['w-new', 'w-old', 'w-run'], undefined])
+  assert.equal(
+    setSidebarRulesMode(setSidebarRulesMode(gOnly, 'whitelist'), 'blacklist').sidebarRules.rules[0].action,
+    'only',
+  )
+
+  // builtin:activity temporary filter (today/3d/7d/14d/30d + running protection)
+  assert.equal(BUILTIN_ACTIVITY_SIDEBAR_FILTER_ID, 'builtin:activity')
+  assert.deepEqual(BUILTIN_ACTIVITY_FILTER_OPTIONS.map(o => o.days), [1, 3, 7, 14, 30])
+  for (
+    const [v, d] of [['today', 1], ['3d', 3], ['7d', 7], ['14d', 14], ['30d', 30], ['all', undefined], ['x', undefined]]
+  ) {
+    assert.equal(resolveBuiltinActivityFilterDays(v), d)
+  }
+  const c = createBuiltinActivityFilterContribution({ t: makeT(0), now: () => nowMs })
+  assert.deepEqual([c.id, c.defaultValue, c.isActive('all'), c.isActive('7d'), c.isActive('x')], [
+    'builtin:activity',
+    'all',
+    false,
+    true,
+    false,
+  ])
+  assert.deepEqual(
+    c.getOptions({ locale: 'zh-CN', sessions: [], models: [], runtimeTargets: [], searchTerm: '' }).map(o => o.value),
+    ['today', '3d', '7d', '14d', '30d'],
+  )
+  const pool = [0.5, 2, 12, 25, 40].map(d => makeSession(`s${d}`, { updatedAt: ago(d) })).concat([
+    makeSession('s5', { createdAt: ago(5) }),
+    makeSession('sRun', { updatedAt: ago(60), status: 'running' }),
+    makeSession('sNoTs', {}),
+  ])
+  const pick = v => pool.filter(s => c.matches(s, v, {})).map(s => s.ref.remoteSessionId)
+  for (
+    const [v, exp] of [
+      ['all', ['s0.5', 's2', 's12', 's25', 's40', 's5', 'sRun', 'sNoTs']],
+      ['today', ['s0.5', 'sRun']],
+      ['3d', ['s0.5', 's2', 'sRun']],
+      ['7d', ['s0.5', 's2', 's5', 'sRun']],
+      ['14d', ['s0.5', 's2', 's12', 's5', 'sRun']],
+      ['30d', ['s0.5', 's2', 's12', 's25', 's5', 'sRun']],
+    ]
+  ) {
+    assert.deepEqual(pick(v), exp, v)
+  }
 })

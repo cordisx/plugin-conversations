@@ -3,21 +3,35 @@ import * as cordisxUi from 'cordisx/ui'
 import type { SelectOption } from 'cordisx/ui'
 import { DisplayRulesActiveBar } from './display-rules-active-bar.js'
 import {
+  ACTIVITY_MATCHES,
+  ActivityDayChips,
+  ALL_MATCH_LABELS,
+  DEVICE_MATCHES,
+  FOLDING_FIELD_KEYS,
+  GLOBAL_TARGETS,
+  legacyConfigToState,
   resolveHostDialog,
+  RuleDaysInput,
   RuleDeleteButton,
   RuleEnableToggle,
   RulePatternInput,
+  SCOPED_TARGETS,
   SIDEBAR_TARGET_ICON,
+  SidebarRulePresetsStrip,
+  stateToLegacyConfig,
+  TEXT_MATCHES,
 } from './display-rules-controls.js'
 import type { Copy } from './locales.js'
 import type { MeshPeerDescriptor } from './mesh-peer-meta.js'
 import {
   createSidebarRuleId,
   GLOBAL_RULES_SCOPE,
+  isActivityRuleMatch,
   isDevicePresenceMatch,
   isHiddenSubgroupSectionId,
   MAX_SIDEBAR_RULE_PATTERN_LENGTH,
   MAX_SIDEBAR_RULES,
+  parseActivityRuleDays,
   type SidebarRule,
   type SidebarRuleAction,
   type SidebarRuleMatch,
@@ -46,74 +60,6 @@ import './display-rules.css'
 
 const { Button, Icon, Select, StatusBadge, Text } = cordisxUi
 export { DisplayRulesActiveBar }
-
-const GLOBAL_TARGETS: readonly { readonly value: SidebarRuleTarget; readonly labelKey: Parameters<Copy>[0] }[] = [
-  { value: 'group', labelKey: 'rules.target.group' },
-  { value: 'device', labelKey: 'rules.target.device' },
-  { value: 'title', labelKey: 'rules.target.title' },
-  { value: 'cwd', labelKey: 'rules.target.cwd' },
-  { value: 'runtime', labelKey: 'rules.target.runtime' },
-  { value: 'provider', labelKey: 'rules.target.provider' },
-  { value: 'model', labelKey: 'rules.target.model' },
-]
-
-const SCOPED_TARGETS = GLOBAL_TARGETS.filter(opt => opt.value !== 'group')
-
-const TEXT_MATCHES: readonly { readonly value: SidebarRuleMatch; readonly labelKey: Parameters<Copy>[0] }[] = [
-  { value: 'contains', labelKey: 'rules.match.contains' },
-  { value: 'prefix', labelKey: 'rules.match.prefix' },
-  { value: 'exact', labelKey: 'rules.match.exact' },
-  { value: 'regex', labelKey: 'rules.match.regex' },
-]
-
-const DEVICE_MATCHES: readonly { readonly value: SidebarRuleMatch; readonly labelKey: Parameters<Copy>[0] }[] = [
-  { value: 'remote', labelKey: 'rules.match.remote' },
-  { value: 'local', labelKey: 'rules.match.local' },
-  ...TEXT_MATCHES,
-]
-
-const FOLDING_FIELD_KEYS: readonly {
-  readonly value: TurnFoldingRuleField
-  readonly labelKey: Parameters<Copy>[0]
-}[] = [
-  { value: 'toolName', labelKey: 'rules.folding.field.tool-name' },
-  { value: 'command', labelKey: 'rules.folding.field.command' },
-  { value: 'summary', labelKey: 'rules.folding.field.summary' },
-]
-
-function legacyConfigToState(config: SidebarDisplayRulesConfig): SidebarRulesState {
-  return {
-    mode: config.mode,
-    rules: config.rules.map(rule => ({
-      id: rule.id,
-      enabled: rule.enabled,
-      scope: GLOBAL_RULES_SCOPE,
-      target: rule.target,
-      match: rule.match,
-      pattern: rule.pattern,
-      action: config.mode === 'whitelist' ? 'only' : 'hide',
-    })),
-  }
-}
-
-function stateToLegacyConfig(state: SidebarRulesState): SidebarDisplayRulesConfig {
-  return {
-    mode: state.mode,
-    rules: state.rules
-      .filter(r =>
-        r.target !== 'device' && r.target !== 'model'
-        && (r.match === 'contains' || r.match === 'prefix' || r.match === 'exact' || r.match === 'regex')
-      )
-      .map(r => ({
-        id: r.id,
-        enabled: r.enabled,
-        target: r.target as 'group' | 'title' | 'cwd' | 'runtime' | 'provider',
-        action: state.mode === 'whitelist' ? 'only' : 'hide',
-        match: r.match as 'contains' | 'prefix' | 'exact' | 'regex',
-        pattern: r.pattern,
-      })),
-  }
-}
 
 export function DisplayRulesDialog({
   t,
@@ -237,7 +183,10 @@ export function DisplayRulesDialog({
   )
   const matchOptions = useMemo(
     () =>
-      (target === 'device' ? DEVICE_MATCHES : TEXT_MATCHES).map(opt => ({ value: opt.value, label: t(opt.labelKey) })),
+      (target === 'activity' ? ACTIVITY_MATCHES : target === 'device' ? DEVICE_MATCHES : TEXT_MATCHES).map(opt => ({
+        value: opt.value,
+        label: t(opt.labelKey),
+      })),
     [target, t],
   )
   const textMatchOptions = useMemo(
@@ -248,6 +197,7 @@ export function DisplayRulesDialog({
     () => [
       { value: 'subgroup', label: t('rules.action.subgroup') },
       { value: 'hide', label: t('rules.action.hide') },
+      { value: 'only', label: t('rules.action.only') },
     ],
     [t],
   )
@@ -267,12 +217,15 @@ export function DisplayRulesDialog({
 
   if (!open) return null
 
-  const effectiveDraftAction: SidebarRuleAction = isGlobal && mode === 'whitelist'
+  const effectiveDraftAction: SidebarRuleAction = target === 'group'
+    ? (isGlobal && mode === 'whitelist' ? 'only' : 'hide')
+    : target === 'activity'
+    ? action
+    : isGlobal && mode === 'whitelist'
     ? 'only'
-    : target === 'group'
-    ? 'hide'
     : action
   const needsPattern = !isDevicePresenceMatch(match)
+  const isActivityDraft = target === 'activity'
   const sidebarValidation = validateSidebarRule({
     scope: selectedScope,
     target,
@@ -282,18 +235,20 @@ export function DisplayRulesDialog({
   })
   const foldingValidation = validateDisplayRulePattern(foldingMatch, foldingPattern)
 
-  const formatValidationError = (reason?: string) =>
+  const formatValidationError = (reason?: string, ruleTarget: SidebarRuleTarget = target) =>
     reason === 'invalid-regex'
       ? t('rules.pattern.invalid')
       : reason === 'too-long'
       ? t('rules.pattern.too.long')
       : reason === 'protected-group'
       ? t('rules.pattern.protected.group')
+      : reason === 'invalid-days' || ruleTarget === 'activity'
+      ? t('rules.pattern.invalid.days')
       : t('rules.pattern.empty')
 
   const liveValidationError = draftError
     ?? (needsPattern && pattern.trim().length > 0 && !sidebarValidation.valid
-      ? formatValidationError(sidebarValidation.reason)
+      ? formatValidationError(sidebarValidation.reason, target)
       : undefined)
 
   const handleModeChange = (nextMode: SidebarRuleMode) => {
@@ -302,7 +257,9 @@ export function DisplayRulesDialog({
     commitState({
       mode: nextMode,
       rules: effectiveState.rules.map(rule =>
-        rule.scope === GLOBAL_RULES_SCOPE && (rule.action === 'hide' || rule.action === 'only')
+        rule.scope === GLOBAL_RULES_SCOPE
+          && rule.target !== 'activity'
+          && (rule.action === 'hide' || rule.action === 'only')
           ? { ...rule, action: nextFilterAction }
           : rule
       ),
@@ -325,7 +282,7 @@ export function DisplayRulesDialog({
       action: nextAction,
     })
     if (!check.valid) {
-      setDraftError(formatValidationError(check.reason))
+      setDraftError(formatValidationError(check.reason, nextTarget))
       return
     }
     const duplicate = effectiveState.rules.find(
@@ -404,7 +361,7 @@ export function DisplayRulesDialog({
     return found ? t(found.labelKey) : value
   }
   const matchLabel = (value: SidebarRuleMatch) => {
-    const found = DEVICE_MATCHES.find(o => o.value === value)
+    const found = ALL_MATCH_LABELS.find(o => o.value === value)
     return found ? t(found.labelKey) : value
   }
   const actionLabel = (value: SidebarRuleAction) =>
@@ -418,14 +375,8 @@ export function DisplayRulesDialog({
     return found ? t(found.labelKey) : value
   }
 
-  const showPresets = hasUnified && !(isGlobal && mode === 'whitelist')
-  const hasRemotePreset = scopedRules.some(r => r.enabled && r.target === 'device' && r.match === 'remote')
-  const availablePeerPresets = remotePeers.slice(0, 6).filter(
-    peer =>
-      !scopedRules.some(r => r.enabled && r.target === 'device' && r.match === 'exact' && r.pattern === peer.nodeId),
-  )
-  const hasAnyPreset = showPresets && (!hasRemotePreset || availablePeerPresets.length > 0)
-  const showActionSelect = hasUnified && target !== 'group' && !(isGlobal && mode === 'whitelist')
+  const showActionSelect = hasUnified && target !== 'group'
+    && (target === 'activity' || !(isGlobal && mode === 'whitelist'))
   const isFoldingTab = activeTab === 'folding' || !hasSidebarTab
 
   const targetSelectNode = (
@@ -440,8 +391,21 @@ export function DisplayRulesDialog({
       onChange={next => {
         const nextTarget = next as SidebarRuleTarget
         setTarget(nextTarget)
-        if (nextTarget !== 'device' && isDevicePresenceMatch(match)) setMatch('contains')
-        if (nextTarget === 'group') setAction('hide')
+        if (nextTarget === 'activity') {
+          if (!isActivityRuleMatch(match)) setMatch('older_than_days')
+          if (!parseActivityRuleDays(pattern.trim())) setPattern('7')
+        } else if (nextTarget === 'device') {
+          if (isActivityRuleMatch(match)) {
+            setMatch('remote')
+            setPattern('')
+          }
+        } else {
+          if (isDevicePresenceMatch(match) || isActivityRuleMatch(match)) {
+            setMatch('contains')
+            setPattern('')
+          }
+        }
+        if (nextTarget === 'group') setAction(isGlobal && mode === 'whitelist' ? 'only' : 'hide')
         setDraftError(undefined)
       }}
     />
@@ -584,34 +548,14 @@ export function DisplayRulesDialog({
               </div>
             )}
 
-            {hasAnyPreset && (
-              <div className='cx-rules-presets'>
-                {!hasRemotePreset && (
-                  <Button
-                    variant='secondary'
-                    data-hide-preset='remote'
-                    onClick={() => addSidebarRule('device', 'remote', '', 'subgroup')}
-                  >
-                    <span className='cx-rules-btn-content'>
-                      <Icon name='host:nodes' className='cx-rules-btn-icon' aria-hidden='true' />
-                      <span>{t('group.hide.rules.preset.remote')}</span>
-                    </span>
-                  </Button>
-                )}
-                {availablePeerPresets.map(peer => (
-                  <Button
-                    key={peer.nodeId}
-                    variant='secondary'
-                    data-hide-preset={`device:${peer.nodeId}`}
-                    onClick={() => addSidebarRule('device', 'exact', peer.nodeId, 'subgroup')}
-                  >
-                    <span className='cx-rules-btn-content'>
-                      <Icon name='host:monitor' className='cx-rules-btn-icon' aria-hidden='true' />
-                      <span>{t('group.hide.rules.preset.device', { device: peer.displayName })}</span>
-                    </span>
-                  </Button>
-                ))}
-              </div>
+            {hasUnified && (
+              <SidebarRulePresetsStrip
+                t={t}
+                scopedRules={scopedRules}
+                remotePeers={remotePeers}
+                disabled={effectiveState.rules.length >= MAX_SIDEBAR_RULES}
+                onApplyPreset={addSidebarRule}
+              />
             )}
 
             <form
@@ -621,7 +565,46 @@ export function DisplayRulesDialog({
                 addSidebarRule(target, match, pattern, effectiveDraftAction)
               }}
             >
-              {needsPattern
+              {isActivityDraft
+                ? (
+                  <>
+                    <div className='cx-rules-add-selects-3'>
+                      {targetSelectNode}
+                      {matchSelectNode}
+                      {showActionSelect && (
+                        <Select
+                          aria-label={t('rules.action.subgroup')}
+                          density='compact'
+                          value={action}
+                          options={actionOptions}
+                          onChange={next => setAction(next as SidebarRuleAction)}
+                        />
+                      )}
+                    </div>
+                    <div className='cx-rules-activity-row'>
+                      <RuleDaysInput
+                        t={t}
+                        value={pattern}
+                        ariaLabel={t('rules.activity.days.label')}
+                        invalid={Boolean(liveValidationError)}
+                        onChange={next => {
+                          setPattern(next)
+                          setDraftError(undefined)
+                        }}
+                      />
+                      <ActivityDayChips
+                        t={t}
+                        value={pattern}
+                        onSelect={days => {
+                          setPattern(days)
+                          setDraftError(undefined)
+                        }}
+                      />
+                      {addBtnNode}
+                    </div>
+                  </>
+                )
+                : needsPattern
                 ? (
                   <>
                     <div className={showActionSelect ? 'cx-rules-add-selects-3' : 'cx-rules-add-selects'}>
@@ -714,13 +697,31 @@ export function DisplayRulesDialog({
                             {targetLabel(rule.target)}
                           </StatusBadge>
                           <StatusBadge tone={staticRule ? 'info' : 'neutral'}>{matchLabel(rule.match)}</StatusBadge>
-                          {hasUnified && rule.action === 'subgroup' && (
-                            <StatusBadge tone='neutral'>{actionLabel(rule.action)}</StatusBadge>
+                          {hasUnified
+                            && (rule.action === 'subgroup' || rule.action === 'only' || rule.target === 'activity') && (
+                            <StatusBadge tone={rule.action === 'only' ? 'info' : 'neutral'}>
+                              {actionLabel(rule.action)}
+                            </StatusBadge>
                           )}
                         </div>
-                        <div className='cx-rules-item-pattern'>
+                        <div
+                          className={rule.target === 'activity'
+                            ? 'cx-rules-item-pattern cx-rules-item-pattern-days'
+                            : 'cx-rules-item-pattern'}
+                        >
                           {staticRule
                             ? null
+                            : rule.target === 'activity'
+                            ? (
+                              <RuleDaysInput
+                                t={t}
+                                value={rule.pattern}
+                                ariaLabel={t('rules.activity.days.label')}
+                                invalid={!ruleCheck.valid}
+                                commitOnValidOnly
+                                onChange={next => updateSidebarRule(rule.id, { pattern: next })}
+                              />
+                            )
                             : (
                               <RulePatternInput
                                 t={t}
