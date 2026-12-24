@@ -577,23 +577,15 @@ export function ConversationCardMenu({
                     <span>{capabilities.canRestore ? t('card.restore') : t('card.archive')}</span>
                   </button>
                 )}
-                {hasNativeSubmenu && (
-                  <ContextMenuSubmenu
-                    id='native'
-                    activeId={activeSubmenu}
-                    onActiveChange={setActiveSubmenu}
-                    menuContainer={panelRef.current}
-                    icon='host:settings'
-                    label={t('session.menu.native.section')}
-                    actionAttr='data-card-menu-action'
-                    actionValue='native-submenu'
-                  >
-                    {showRenameNative && (
+                {hasNativeSubmenu && (() => {
+                  const renameNativeItem = showRenameNative
+                    ? (
                       <button
                         type='button'
                         role='menuitem'
                         className='cx-card-menu-item'
                         disabled={busy}
+                        onMouseEnter={showFork ? undefined : clearSubmenu}
                         onClick={() => {
                           clearSubmenu()
                           setNativeTitleDraft(nativeTitle)
@@ -604,13 +596,16 @@ export function ConversationCardMenu({
                         <span className='cx-card-menu-label'>{t('session.rename.native')}</span>
                         <span className='cx-card-menu-chevron' aria-hidden='true'>›</span>
                       </button>
-                    )}
-                    {showFork && (
+                    )
+                    : null
+                  const forkItem = showFork
+                    ? (
                       <button
                         type='button'
                         role='menuitem'
                         className='cx-card-menu-item'
                         disabled={busy}
+                        onMouseEnter={showRenameNative ? undefined : clearSubmenu}
                         onClick={() => {
                           onClose(true)
                           onFork?.()
@@ -619,9 +614,31 @@ export function ConversationCardMenu({
                         <Icon name='relationship' className='cx-menu-icon' aria-hidden='true' />
                         <span className='cx-card-menu-label'>{t('session.fork')}</span>
                       </button>
-                    )}
-                  </ContextMenuSubmenu>
-                )}
+                    )
+                    : null
+                  return showRenameNative && showFork
+                    ? (
+                      <ContextMenuSubmenu
+                        id='native'
+                        activeId={activeSubmenu}
+                        onActiveChange={setActiveSubmenu}
+                        menuContainer={panelRef.current}
+                        icon='host:settings'
+                        label={t('session.menu.native.section')}
+                        actionAttr='data-card-menu-action'
+                        actionValue='native-submenu'
+                      >
+                        {renameNativeItem}
+                        {forkItem}
+                      </ContextMenuSubmenu>
+                    )
+                    : (
+                      <>
+                        {renameNativeItem}
+                        {forkItem}
+                      </>
+                    )
+                })()}
                 {showDelete && (
                   <button
                     type='button'
