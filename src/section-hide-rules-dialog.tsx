@@ -12,39 +12,39 @@ import {
   type SectionHideRuleTarget,
   validateSectionHideRule,
 } from './organization-hidden-rules.js'
-import './display-rules.css'
 import './sidebar-hidden.css'
 
-function EyeOffIcon({ className }: { readonly className: string }) {
-  return (
-    <svg className={className} viewBox='0 0 16 16' fill='none' aria-hidden='true'>
-      <path
-        d='M2.25 2.25L13.75 13.75M6.6 6.62A2 2 0 0 0 9.38 9.4M4.1 4.48C2.8 5.45 1.88 6.72 1.5 8c1.1 3.1 3.74 5 6.5 5 1.2 0 2.34-.36 3.36-.98M6.5 3.18C7 3.06 7.5 3 8 3c2.76 0 5.4 1.9 6.5 5-.34.96-.9 1.88-1.64 2.66'
-        stroke='currentColor'
-        strokeWidth='1.3'
-        strokeLinecap='round'
-        strokeLinejoin='round'
-      />
-    </svg>
-  )
-}
+const { Button, Dialog, EmptyState, Icon, SearchField, Select, Stack, StatusBadge, Text } = cordisxUi
 
-const { Button, Icon, SearchField, Select, StatusBadge, Text } = cordisxUi
-
-type HostDialogComponent = ComponentType<{
-  readonly open: boolean
-  readonly title: ReactNode
-  readonly description?: ReactNode
-  readonly tone?: 'neutral' | 'danger'
-  readonly width?: 'small' | 'medium'
-  readonly children?: ReactNode
-  readonly actions?: ReactNode
-  readonly onClose: (reason: string) => void
+type HostInputComponent = ComponentType<{
+  readonly size?: 'small' | 'medium'
+  readonly value?: string
+  readonly placeholder?: string
+  readonly maxLength?: number
+  readonly 'aria-label'?: string
+  readonly 'aria-invalid'?: boolean
+  readonly onChange?: (value: string) => void
 }>
 
-function resolveHostDialog(): HostDialogComponent | undefined {
-  const candidate = Reflect.get(cordisxUi, 'Dialog')
-  return typeof candidate === 'function' ? candidate as HostDialogComponent : undefined
+type HostSwitchComponent = ComponentType<{
+  readonly checked: boolean
+  readonly size?: 'small' | 'medium'
+  readonly 'aria-label'?: string
+  readonly title?: string
+  readonly onChange: (checked: boolean) => void
+}>
+
+type HostIconButtonComponent = ComponentType<{
+  readonly icon: ReactNode
+  readonly label: string
+  readonly tone?: 'default' | 'danger'
+  readonly size?: 'small' | 'medium'
+  readonly onClick?: () => void
+}>
+
+function resolveOptionalUi<T>(name: string): T | undefined {
+  const candidate = Reflect.get(cordisxUi, name)
+  return typeof candidate === 'function' ? (candidate as T) : undefined
 }
 
 const TARGET_OPTIONS: readonly { readonly value: SectionHideRuleTarget; readonly labelKey: Parameters<Copy>[0] }[] = [
@@ -90,7 +90,10 @@ export function SectionHideRulesDialog({
   readonly onChangeRules: (sectionId: string, next: readonly SectionHideRule[]) => void
   readonly onClose: () => void
 }) {
-  const HostDialog = resolveHostDialog()
+  const HostInput = resolveOptionalUi<HostInputComponent>('Input')
+  const HostSwitch = resolveOptionalUi<HostSwitchComponent>('Switch')
+  const HostIconButton = resolveOptionalUi<HostIconButtonComponent>('IconButton')
+
   const [target, setTarget] = useState<SectionHideRuleTarget>('device')
   const [match, setMatch] = useState<SectionHideRuleMatch>('remote')
   const [pattern, setPattern] = useState('')
@@ -103,17 +106,6 @@ export function SectionHideRulesDialog({
     setPattern('')
     setDraftError(undefined)
   }, [open, section?.id])
-
-  useEffect(() => {
-    if (!open || HostDialog || typeof window === 'undefined') return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      event.preventDefault()
-      onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, HostDialog, onClose])
 
   const targetOptions = useMemo(
     () => TARGET_OPTIONS.map(opt => ({ value: opt.value, label: t(opt.labelKey) })),
@@ -153,12 +145,14 @@ export function SectionHideRulesDialog({
         && r.pattern.toLowerCase() === cleanPattern.toLowerCase(),
     )
     if (duplicate) {
-      const updated = rules.map(r =>
-        r.target === nextTarget && r.match === nextMatch && r.pattern.toLowerCase() === cleanPattern.toLowerCase()
-          ? { ...r, enabled: true }
-          : r
+      onChangeRules(
+        section.id,
+        rules.map(r =>
+          r.target === nextTarget && r.match === nextMatch && r.pattern.toLowerCase() === cleanPattern.toLowerCase()
+            ? { ...r, enabled: true }
+            : r
+        ),
       )
-      onChangeRules(section.id, updated)
       setDraftError(undefined)
       return
     }
@@ -194,228 +188,235 @@ export function SectionHideRulesDialog({
   }
 
   const hasRemotePreset = rules.some(r => r.enabled && r.target === 'device' && r.match === 'remote')
-
-  const body = (
-    <div
-      className='cx-rules-dialog-body'
-      data-section-hide-rules-dialog='true'
-      data-section-id={section.id}
-    >
-      <div className='cx-section-hide-presets' role='group' aria-label={t('group.hide.rules.title')}>
-        {!hasRemotePreset && (
-          <Button
-            variant='secondary'
-            className='cx-section-hide-preset-btn'
-            data-hide-preset='remote'
-            onClick={() => addRule('device', 'remote', '')}
-          >
-            {t('group.hide.rules.preset.remote')}
-          </Button>
-        )}
-        {remotePeers.slice(0, 6).map(peer => {
-          const already = rules.some(
-            r => r.enabled && r.target === 'device' && r.match === 'exact' && r.pattern === peer.nodeId,
-          )
-          if (already) return null
-          return (
-            <Button
-              key={peer.nodeId}
-              variant='secondary'
-              className='cx-section-hide-preset-btn'
-              data-hide-preset={`device:${peer.nodeId}`}
-              onClick={() => addRule('device', 'exact', peer.nodeId)}
-            >
-              {t('group.hide.rules.preset.device', { device: peer.displayName })}
-            </Button>
-          )
-        })}
-      </div>
-
-      <form
-        className='cx-rules-add-form'
-        onSubmit={event => {
-          event.preventDefault()
-          addRule(target, match, pattern)
-        }}
-      >
-        <div className='cx-rules-add-selects'>
-          <Select
-            aria-label={t('rules.target.device')}
-            value={target}
-            options={targetOptions}
-            onChange={next => {
-              const nextTarget = next as SectionHideRuleTarget
-              setTarget(nextTarget)
-              if (nextTarget !== 'device' && isDevicePresenceMatch(match)) setMatch('contains')
-              setDraftError(undefined)
-            }}
-          />
-          <Select
-            aria-label={t('rules.match.contains')}
-            value={match}
-            options={matchOptions}
-            onChange={next => {
-              setMatch(next as SectionHideRuleMatch)
-              setDraftError(undefined)
-            }}
-          />
-        </div>
-        <div className='cx-rules-add-input-row'>
-          {needsPattern
-            ? (
-              <div className='cx-rules-pattern-field'>
-                <SearchField
-                  aria-label={t('rules.pattern.placeholder')}
-                  placeholder={t('rules.pattern.placeholder')}
-                  maxLength={MAX_SECTION_HIDE_RULE_PATTERN_LENGTH}
-                  value={pattern}
-                  clearable
-                  clearLabel={t('search.clear')}
-                  onChange={next => {
-                    setPattern(next)
-                    setDraftError(undefined)
-                  }}
-                />
-              </div>
-            )
-            : <span className='cx-section-hide-static-match'>{matchLabel(match)}</span>}
-          <Button
-            type='submit'
-            variant='primary'
-            className='cx-rules-add-btn'
-            disabled={!validation.valid || rules.length >= MAX_SECTION_HIDE_RULES}
-          >
-            {t('rules.add')}
-          </Button>
-        </div>
-        {draftError && <Text as='p' tone='danger' role='alert' className='cx-rules-error'>{draftError}</Text>}
-      </form>
-
-      {rules.length === 0
-        ? (
-          <div className='cx-rules-empty' data-section-hide-rules-empty='true'>
-            <span className='cx-rules-empty-icon-wrap' aria-hidden='true'>
-              <EyeOffIcon className='cx-rules-empty-icon' />
-            </span>
-            <p className='cx-rules-empty-desc'>{t('group.hide.rules.empty')}</p>
-          </div>
-        )
-        : (
-          <div className='cx-rules-list-card' role='list' aria-label={t('group.hide.rules.title')}>
-            {rules.map(rule => {
-              const check = validateSectionHideRule(rule)
-              const staticRule = isDevicePresenceMatch(rule.match)
-              return (
-                <div
-                  key={rule.id}
-                  className='cx-rules-item'
-                  role='listitem'
-                  data-hide-rule-id={rule.id}
-                  data-rule-enabled={rule.enabled ? 'true' : 'false'}
-                  data-rule-invalid={!check.valid ? 'true' : undefined}
-                >
-                  <Button
-                    variant={rule.enabled ? 'secondary' : 'ghost'}
-                    presentation='icon'
-                    className='cx-rules-toggle-btn'
-                    aria-label={t('rules.enable')}
-                    aria-pressed={rule.enabled}
-                    title={t('rules.enable')}
-                    onClick={() => updateRule(rule.id, { enabled: !rule.enabled })}
-                  >
-                    <Icon
-                      name={rule.enabled ? 'success' : 'host:close'}
-                      className='cx-rules-btn-icon'
-                      aria-hidden='true'
-                    />
-                  </Button>
-                  <div className='cx-rules-item-badges'>
-                    <StatusBadge tone='neutral'>{targetLabel(rule.target)}</StatusBadge>
-                    <StatusBadge tone={staticRule ? 'info' : 'neutral'}>{matchLabel(rule.match)}</StatusBadge>
-                  </div>
-                  {staticRule
-                    ? <span className='cx-rules-item-pattern-static'>{t('group.hidden.subgroup')}</span>
-                    : (
-                      <div className='cx-rules-item-pattern'>
-                        <SearchField
-                          aria-label={t('rules.pattern.placeholder')}
-                          aria-invalid={!check.valid}
-                          maxLength={MAX_SECTION_HIDE_RULE_PATTERN_LENGTH}
-                          value={rule.pattern}
-                          onChange={next => updateRule(rule.id, { pattern: next })}
-                        />
-                      </div>
-                    )}
-                  <Button
-                    variant='ghost'
-                    presentation='icon'
-                    className='cx-rules-delete-btn'
-                    aria-label={t('rules.delete')}
-                    title={t('rules.delete')}
-                    onClick={() => removeRule(rule.id)}
-                  >
-                    <Icon name='host:delete' className='cx-rules-btn-icon' aria-hidden='true' />
-                  </Button>
-                </div>
-              )
-            })}
-          </div>
-        )}
-    </div>
+  const availablePeerPresets = remotePeers.slice(0, 6).filter(
+    peer => !rules.some(r => r.enabled && r.target === 'device' && r.match === 'exact' && r.pattern === peer.nodeId),
   )
+  const hasPresets = !hasRemotePreset || availablePeerPresets.length > 0
 
-  const actions = (
-    <>
-      {rules.length > 0 && (
-        <Button variant='ghost' onClick={() => onChangeRules(section.id, [])}>
-          {t('rules.clear.all')}
-        </Button>
-      )}
-      <Button variant='primary' onClick={onClose}>
-        {t('rules.done')}
-      </Button>
-    </>
-  )
-
-  const titleNode = (
-    <span className='cx-rules-dialog-title'>
-      <span className='cx-rules-dialog-title-icon' aria-hidden='true'>
-        <EyeOffIcon className='cx-rules-dialog-title-svg' />
-      </span>
-      <span className='cx-rules-dialog-title-text'>{t('group.hide.rules.title')}</span>
-    </span>
-  )
-  const desc = t('group.hide.rules.desc', { group: section.label })
-
-  if (HostDialog) {
-    return (
-      <HostDialog
-        open={open}
-        tone='neutral'
-        width='medium'
-        title={titleNode}
-        description={desc}
-        actions={actions}
-        onClose={() => onClose()}
-      >
-        {body}
-      </HostDialog>
-    )
-  }
+  const renderPatternInput = (inputProps: {
+    readonly value: string
+    readonly ariaLabel: string
+    readonly placeholder?: string
+    readonly invalid?: boolean
+    readonly onChange: (next: string) => void
+  }) =>
+    HostInput
+      ? (
+        <HostInput
+          size='small'
+          aria-label={inputProps.ariaLabel}
+          aria-invalid={inputProps.invalid}
+          placeholder={inputProps.placeholder}
+          maxLength={MAX_SECTION_HIDE_RULE_PATTERN_LENGTH}
+          value={inputProps.value}
+          onChange={inputProps.onChange}
+        />
+      )
+      : (
+        <SearchField
+          aria-label={inputProps.ariaLabel}
+          aria-invalid={inputProps.invalid}
+          placeholder={inputProps.placeholder}
+          maxLength={MAX_SECTION_HIDE_RULE_PATTERN_LENGTH}
+          value={inputProps.value}
+          clearable
+          clearLabel={t('search.clear')}
+          onChange={inputProps.onChange}
+        />
+      )
 
   return (
-    <div
-      className='cx-fallback-dialog-backdrop'
-      role='dialog'
-      aria-modal='true'
-      aria-label={t('group.hide.rules.title')}
+    <Dialog
+      open={open}
+      tone='neutral'
+      width='medium'
+      title={t('group.hide.rules.title')}
+      description={t('group.hide.rules.desc', { group: section.label })}
+      actions={
+        <>
+          {rules.length > 0 && (
+            <Button variant='ghost' onClick={() => onChangeRules(section.id, [])}>
+              {t('rules.clear.all')}
+            </Button>
+          )}
+          <Button variant='primary' onClick={onClose}>
+            {t('rules.done')}
+          </Button>
+        </>
+      }
+      onClose={() => onClose()}
     >
-      <div className='cx-fallback-dialog-panel'>
-        <h2>{titleNode}</h2>
-        <p>{desc}</p>
-        {body}
-        <div className='cx-fallback-dialog-actions'>{actions}</div>
-      </div>
-    </div>
+      <Stack
+        direction='column'
+        gap='medium'
+        data-section-hide-rules-dialog='true'
+        data-section-id={section.id}
+      >
+        {hasPresets && (
+          <Stack direction='row' gap='small' wrap role='group' aria-label={t('group.hide.rules.title')}>
+            {!hasRemotePreset && (
+              <Button
+                variant='secondary'
+                data-hide-preset='remote'
+                onClick={() => addRule('device', 'remote', '')}
+              >
+                {t('group.hide.rules.preset.remote')}
+              </Button>
+            )}
+            {availablePeerPresets.map(peer => (
+              <Button
+                key={peer.nodeId}
+                variant='secondary'
+                data-hide-preset={`device:${peer.nodeId}`}
+                onClick={() => addRule('device', 'exact', peer.nodeId)}
+              >
+                {t('group.hide.rules.preset.device', { device: peer.displayName })}
+              </Button>
+            ))}
+          </Stack>
+        )}
+
+        <form
+          className='cx-section-hide-form'
+          onSubmit={event => {
+            event.preventDefault()
+            addRule(target, match, pattern)
+          }}
+        >
+          <div className='cx-section-hide-selects'>
+            <Select
+              aria-label={t('rules.target.device')}
+              density='compact'
+              value={target}
+              options={targetOptions}
+              onChange={next => {
+                const nextTarget = next as SectionHideRuleTarget
+                setTarget(nextTarget)
+                if (nextTarget !== 'device' && isDevicePresenceMatch(match)) setMatch('contains')
+                setDraftError(undefined)
+              }}
+            />
+            <Select
+              aria-label={t('rules.match.contains')}
+              density='compact'
+              value={match}
+              options={matchOptions}
+              onChange={next => {
+                setMatch(next as SectionHideRuleMatch)
+                setDraftError(undefined)
+              }}
+            />
+          </div>
+          <div className='cx-section-hide-input-row'>
+            <div className='cx-section-hide-pattern'>
+              {needsPattern
+                ? renderPatternInput({
+                  value: pattern,
+                  ariaLabel: t('rules.pattern.placeholder'),
+                  placeholder: t('rules.pattern.placeholder'),
+                  onChange: next => {
+                    setPattern(next)
+                    setDraftError(undefined)
+                  },
+                })
+                : <Text as='span' tone='muted' className='cx-section-hide-static-match'>{matchLabel(match)}</Text>}
+            </div>
+            <Button
+              type='submit'
+              variant='primary'
+              disabled={!validation.valid || rules.length >= MAX_SECTION_HIDE_RULES}
+            >
+              {t('rules.add')}
+            </Button>
+          </div>
+          {draftError && <Text as='p' tone='danger' role='alert' className='cx-section-hide-error'>{draftError}</Text>}
+        </form>
+
+        {rules.length === 0
+          ? (
+            <EmptyState
+              data-section-hide-rules-empty='true'
+              title={t('group.hide.rules.title')}
+              description={t('group.hide.rules.empty')}
+            />
+          )
+          : (
+            <div className='cx-section-hide-list' role='list' aria-label={t('group.hide.rules.title')}>
+              {rules.map(rule => {
+                const check = validateSectionHideRule(rule)
+                const staticRule = isDevicePresenceMatch(rule.match)
+                return (
+                  <div
+                    key={rule.id}
+                    className='cx-section-hide-row'
+                    role='listitem'
+                    data-hide-rule-id={rule.id}
+                    data-rule-enabled={rule.enabled ? 'true' : 'false'}
+                    data-rule-invalid={!check.valid ? 'true' : undefined}
+                  >
+                    {HostSwitch
+                      ? (
+                        <HostSwitch
+                          size='small'
+                          checked={rule.enabled}
+                          aria-label={t('rules.enable')}
+                          title={t('rules.enable')}
+                          onChange={checked => updateRule(rule.id, { enabled: checked })}
+                        />
+                      )
+                      : (
+                        <Button
+                          variant={rule.enabled ? 'secondary' : 'ghost'}
+                          presentation='icon'
+                          aria-label={t('rules.enable')}
+                          aria-pressed={rule.enabled}
+                          title={t('rules.enable')}
+                          onClick={() => updateRule(rule.id, { enabled: !rule.enabled })}
+                        >
+                          <Icon name={rule.enabled ? 'success' : 'host:close'} aria-hidden='true' />
+                        </Button>
+                      )}
+                    <div className='cx-section-hide-badges'>
+                      <StatusBadge tone='neutral'>{targetLabel(rule.target)}</StatusBadge>
+                      <StatusBadge tone={staticRule ? 'info' : 'neutral'}>{matchLabel(rule.match)}</StatusBadge>
+                    </div>
+                    <div className='cx-section-hide-row-value'>
+                      {staticRule
+                        ? <Text as='span' tone='muted'>{t('group.hidden.subgroup')}</Text>
+                        : renderPatternInput({
+                          value: rule.pattern,
+                          ariaLabel: t('rules.pattern.placeholder'),
+                          invalid: !check.valid,
+                          onChange: next => updateRule(rule.id, { pattern: next }),
+                        })}
+                    </div>
+                    {HostIconButton
+                      ? (
+                        <HostIconButton
+                          size='small'
+                          tone='danger'
+                          label={t('rules.delete')}
+                          icon={<Icon name='host:delete' aria-hidden='true' />}
+                          onClick={() => removeRule(rule.id)}
+                        />
+                      )
+                      : (
+                        <Button
+                          variant='ghost'
+                          presentation='icon'
+                          aria-label={t('rules.delete')}
+                          title={t('rules.delete')}
+                          onClick={() => removeRule(rule.id)}
+                        >
+                          <Icon name='host:delete' aria-hidden='true' />
+                        </Button>
+                      )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+      </Stack>
+    </Dialog>
   )
 }

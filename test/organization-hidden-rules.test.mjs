@@ -17,8 +17,11 @@ export const Dialog = ({ open, title, description, children, actions }) =>
   open ? React.createElement('div', { role: 'dialog' }, title, description, children, actions) : null
 export const DialogProvider = el('div')
 export const Card = el('div')
-export const EmptyState = el('div')
+export const EmptyState = ({ title, description, ...props }) => React.createElement('div', { 'data-ui': 'empty-state', ...props }, title, description)
 export const FieldList = el('div')
+export const Input = ({ value, placeholder, ...props }) => React.createElement('input', { 'data-ui': 'input', value: value ?? '', placeholder, readOnly: true, ...props })
+export const Switch = ({ checked, ...props }) => React.createElement('button', { type: 'button', role: 'switch', 'aria-checked': String(Boolean(checked)), 'data-ui': 'switch', ...props })
+export const IconButton = ({ icon, label, ...props }) => React.createElement('button', { type: 'button', 'aria-label': label, 'data-ui': 'icon-button', ...props }, icon)
 export const Disclosure = el('div')
 export const Heading = el('h2')
 export const HorizontalSplitPane = el('div')
@@ -429,8 +432,8 @@ test('applySectionHidingToSections & ConversationList render fixed collapsed 已
   assert.match(searchHtml, /data-hidden-collapsed="false"/u)
   assert.match(searchHtml, /Remote Pinned/u)
 
-  // SectionHideRulesDialog renders target group description & quick presets.
-  const dialogHtml = renderToStaticMarkup(
+  // SectionHideRulesDialog renders Host cordisx/ui primitives (EmptyState, Switch, Input, IconButton).
+  const emptyDialogHtml = renderToStaticMarkup(
     React.createElement(SectionHideRulesDialog, {
       t,
       open: true,
@@ -441,9 +444,28 @@ test('applySectionHidingToSections & ConversationList render fixed collapsed 已
       onClose: noop,
     }),
   )
-  assert.match(dialogHtml, /data-section-hide-rules-dialog="true"/u)
-  assert.match(dialogHtml, /隐藏所有远端设备/u)
-  assert.match(dialogHtml, /隐藏 yijie-mac/u)
+  assert.match(emptyDialogHtml, /data-section-hide-rules-dialog="true"/u)
+  assert.match(emptyDialogHtml, /data-ui="empty-state"/u)
+  assert.match(emptyDialogHtml, /隐藏所有远端设备/u)
+  assert.match(emptyDialogHtml, /隐藏 yijie-mac/u)
+
+  const populatedDialogHtml = renderToStaticMarkup(
+    React.createElement(SectionHideRulesDialog, {
+      t,
+      open: true,
+      section: { id: PINNED_SECTION_ID, label: '置顶' },
+      rules: [
+        { id: 'r-remote', enabled: true, target: 'device', match: 'remote', pattern: '' },
+        { id: 'r-title', enabled: false, target: 'title', match: 'contains', pattern: 'tmp' },
+      ],
+      remotePeers: [],
+      onChangeRules: noop,
+      onClose: noop,
+    }),
+  )
+  assert.match(populatedDialogHtml, /role="switch"/u)
+  assert.match(populatedDialogHtml, /data-ui="input"/u)
+  assert.match(populatedDialogHtml, /data-ui="icon-button"/u)
 })
 
 test('plugin package ships Host-managed conversations skill following plugin-skills contract', async () => {
