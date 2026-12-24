@@ -1,5 +1,6 @@
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'cordisx/react'
 import { Button, Icon } from 'cordisx/ui'
+import { ContextMenuSubmenu } from './context-menu-submenu.js'
 import type { Copy } from './locales.js'
 import { type ConversationSection, PROJECT_UNASSIGNED_SECTION_ID } from './organization.js'
 import { OverlayPortal } from './overlay-portal.js'
@@ -74,6 +75,7 @@ export function SidebarContextMenu({
   const newGroupInputRef = useRef<HTMLInputElement>(null)
   const [creatingGroup, setCreatingGroup] = useState(false)
   const [groupDraft, setGroupDraft] = useState('')
+  const [activeSubmenu, setActiveSubmenu] = useState<string | null>(null)
 
   const anchorAlign = state.kind === 'group' ? state.align : undefined
   const triggerEl = state.kind === 'group' ? state.triggerEl : undefined
@@ -111,10 +113,15 @@ export function SidebarContextMenu({
   }, [creatingGroup, state.kind])
 
   useEffect(() => {
+    setActiveSubmenu(null)
+  }, [creatingGroup])
+
+  useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node
-      if (triggerEl && triggerEl.contains(target)) return
-      if (panelRef.current && !panelRef.current.contains(target)) {
+      const target = event.target as Element | null
+      if (target?.closest?.('[data-context-submenu-panel="true"]')) return
+      if (triggerEl && triggerEl.contains(target as Node)) return
+      if (panelRef.current && !panelRef.current.contains(target as Node)) {
         onClose(false)
       }
     }
@@ -308,6 +315,7 @@ export function SidebarContextMenu({
                 role='menuitem'
                 className='cx-card-menu-item'
                 data-context-action='toggle-group'
+                onMouseEnter={() => setActiveSubmenu(null)}
                 onClick={() => {
                   onClose()
                   onToggleSectionCollapsed(state.section.id)
@@ -332,6 +340,7 @@ export function SidebarContextMenu({
                       role='menuitem'
                       className='cx-card-menu-item'
                       data-context-action={pinned ? 'unpin-project' : 'pin-project'}
+                      onMouseEnter={() => setActiveSubmenu(null)}
                       onClick={() => {
                         const sectionId = state.section.id
                         onClose()
@@ -345,88 +354,13 @@ export function SidebarContextMenu({
                     </button>
                   )
                 })()}
-              {onCreateGroup && (
-                <button
-                  type='button'
-                  role='menuitem'
-                  className='cx-card-menu-item'
-                  data-context-action='new-group'
-                  onClick={() => setCreatingGroup(true)}
-                >
-                  <Icon name='host:layers' className='cx-menu-icon' aria-hidden='true' />
-                  <span className='cx-card-menu-label'>{t('group.new')}</span>
-                </button>
-              )}
-              {state.section.kind === 'custom' && state.section.groupId && onStartRenameGroup && (
-                <button
-                  type='button'
-                  role='menuitem'
-                  className='cx-card-menu-item'
-                  data-context-action='rename-group'
-                  onClick={() => {
-                    const groupId = state.section.groupId!
-                    const label = state.section.label
-                    onClose()
-                    onStartRenameGroup(groupId, label)
-                  }}
-                >
-                  <Icon name='host:edit' className='cx-menu-icon' aria-hidden='true' />
-                  <span className='cx-card-menu-label'>{t('group.rename')}</span>
-                </button>
-              )}
-              {state.section.kind === 'custom' && state.section.groupId && onDeleteGroup && (
-                <button
-                  type='button'
-                  role='menuitem'
-                  className='cx-card-menu-item cx-menu-item-danger'
-                  data-context-action='delete-group'
-                  onClick={() => {
-                    const groupId = state.section.groupId!
-                    onClose()
-                    onDeleteGroup(groupId)
-                  }}
-                >
-                  <Icon name='host:delete' className='cx-menu-icon' aria-hidden='true' />
-                  <span className='cx-card-menu-label'>{t('group.delete')}</span>
-                </button>
-              )}
-              {onOpenSectionHideRules && state.section.kind !== 'project-root' && (
-                <button
-                  type='button'
-                  role='menuitem'
-                  className='cx-card-menu-item'
-                  data-context-action='section-hide-rules'
-                  onClick={() => {
-                    const target = state.section
-                    onClose()
-                    onOpenSectionHideRules(target)
-                  }}
-                >
-                  <Icon name='host:filter' className='cx-menu-icon' aria-hidden='true' />
-                  <span className='cx-card-menu-label'>{t('group.hide.rules')}</span>
-                </button>
-              )}
-              {onUnhideAllInSection && (state.section.hiddenItems?.length ?? 0) > 0 && (
-                <button
-                  type='button'
-                  role='menuitem'
-                  className='cx-card-menu-item'
-                  data-context-action='unhide-all-in-section'
-                  onClick={() => {
-                    const target = state.section
-                    onClose()
-                    onUnhideAllInSection(target)
-                  }}
-                >
-                  <Icon name='host:eye' className='cx-menu-icon' aria-hidden='true' />
-                  <span className='cx-card-menu-label'>{t('group.hidden.unhide.all')}</span>
-                </button>
-              )}
+              <div className='cx-card-menu-sep' role='separator' />
               <button
                 type='button'
                 role='menuitem'
                 className='cx-card-menu-item'
                 data-context-action='hide-group'
+                onMouseEnter={() => setActiveSubmenu(null)}
                 onClick={() => {
                   onClose()
                   onHideGroup(state.section.label)
@@ -445,51 +379,149 @@ export function SidebarContextMenu({
                     : t('group.hide.one')}
                 </span>
               </button>
-              {(onExpandAllSections || onCollapseAllSections) && <div className='cx-card-menu-sep' role='separator' />}
-              {onExpandAllSections && (
+              {onOpenSectionHideRules && state.section.kind !== 'project-root' && (
                 <button
                   type='button'
                   role='menuitem'
                   className='cx-card-menu-item'
-                  data-context-action='expand-all'
+                  data-context-action='section-hide-rules'
+                  onMouseEnter={() => setActiveSubmenu(null)}
                   onClick={() => {
+                    const target = state.section
                     onClose()
-                    onExpandAllSections()
+                    onOpenSectionHideRules(target)
                   }}
                 >
-                  <Icon name='host:folder-open' className='cx-menu-icon' aria-hidden='true' />
-                  <span className='cx-card-menu-label'>{t('groups.expand.all')}</span>
+                  <Icon name='host:filter' className='cx-menu-icon' aria-hidden='true' />
+                  <span className='cx-card-menu-label'>{t('group.hide.rules')}</span>
                 </button>
               )}
-              {onCollapseAllSections && (
+              {onUnhideAllInSection && (state.section.hiddenItems?.length ?? 0) > 0 && (
                 <button
                   type='button'
                   role='menuitem'
                   className='cx-card-menu-item'
-                  data-context-action='collapse-all'
+                  data-context-action='unhide-all-in-section'
+                  onMouseEnter={() => setActiveSubmenu(null)}
                   onClick={() => {
+                    const target = state.section
                     onClose()
-                    onCollapseAllSections()
+                    onUnhideAllInSection(target)
                   }}
                 >
-                  <Icon name='host:folder' className='cx-menu-icon' aria-hidden='true' />
-                  <span className='cx-card-menu-label'>{t('groups.collapse.all')}</span>
+                  <Icon name='host:eye' className='cx-menu-icon' aria-hidden='true' />
+                  <span className='cx-card-menu-label'>{t('group.hidden.unhide.all')}</span>
                 </button>
               )}
               <div className='cx-card-menu-sep' role='separator' />
-              <button
-                type='button'
-                role='menuitem'
-                className='cx-card-menu-item'
-                data-context-action='display-rules'
-                onClick={() => {
-                  onClose()
-                  onOpenDisplayRules()
-                }}
+              <ContextMenuSubmenu
+                id='group-more'
+                activeId={activeSubmenu}
+                onActiveChange={setActiveSubmenu}
+                menuContainer={panelRef.current}
+                icon='host:more'
+                label={t('group.more.menu')}
+                actionAttr='data-context-action'
+                actionValue='group-more-submenu'
+                sourceEl={triggerEl}
               >
-                <Icon name='host:settings' className='cx-menu-icon' aria-hidden='true' />
-                <span className='cx-card-menu-label'>{t('rules.open')}</span>
-              </button>
+                {onCreateGroup && (
+                  <button
+                    type='button'
+                    role='menuitem'
+                    className='cx-card-menu-item'
+                    data-context-action='new-group'
+                    onClick={() => {
+                      setActiveSubmenu(null)
+                      setCreatingGroup(true)
+                    }}
+                  >
+                    <Icon name='host:layers' className='cx-menu-icon' aria-hidden='true' />
+                    <span className='cx-card-menu-label'>{t('group.new')}</span>
+                  </button>
+                )}
+                {state.section.kind === 'custom' && state.section.groupId && onStartRenameGroup && (
+                  <button
+                    type='button'
+                    role='menuitem'
+                    className='cx-card-menu-item'
+                    data-context-action='rename-group'
+                    onClick={() => {
+                      const groupId = state.section.groupId!
+                      const label = state.section.label
+                      onClose()
+                      onStartRenameGroup(groupId, label)
+                    }}
+                  >
+                    <Icon name='host:edit' className='cx-menu-icon' aria-hidden='true' />
+                    <span className='cx-card-menu-label'>{t('group.rename')}</span>
+                  </button>
+                )}
+                {state.section.kind === 'custom' && state.section.groupId && onDeleteGroup && (
+                  <button
+                    type='button'
+                    role='menuitem'
+                    className='cx-card-menu-item cx-menu-item-danger'
+                    data-context-action='delete-group'
+                    onClick={() => {
+                      const groupId = state.section.groupId!
+                      onClose()
+                      onDeleteGroup(groupId)
+                    }}
+                  >
+                    <Icon name='host:delete' className='cx-menu-icon' aria-hidden='true' />
+                    <span className='cx-card-menu-label'>{t('group.delete')}</span>
+                  </button>
+                )}
+                {(onExpandAllSections || onCollapseAllSections)
+                  && (onCreateGroup || (state.section.kind === 'custom' && state.section.groupId)) && (
+                  <div className='cx-card-menu-sep' role='separator' />
+                )}
+                {onExpandAllSections && (
+                  <button
+                    type='button'
+                    role='menuitem'
+                    className='cx-card-menu-item'
+                    data-context-action='expand-all'
+                    onClick={() => {
+                      onClose()
+                      onExpandAllSections()
+                    }}
+                  >
+                    <Icon name='host:folder-open' className='cx-menu-icon' aria-hidden='true' />
+                    <span className='cx-card-menu-label'>{t('groups.expand.all')}</span>
+                  </button>
+                )}
+                {onCollapseAllSections && (
+                  <button
+                    type='button'
+                    role='menuitem'
+                    className='cx-card-menu-item'
+                    data-context-action='collapse-all'
+                    onClick={() => {
+                      onClose()
+                      onCollapseAllSections()
+                    }}
+                  >
+                    <Icon name='host:folder' className='cx-menu-icon' aria-hidden='true' />
+                    <span className='cx-card-menu-label'>{t('groups.collapse.all')}</span>
+                  </button>
+                )}
+                <div className='cx-card-menu-sep' role='separator' />
+                <button
+                  type='button'
+                  role='menuitem'
+                  className='cx-card-menu-item'
+                  data-context-action='display-rules'
+                  onClick={() => {
+                    onClose()
+                    onOpenDisplayRules()
+                  }}
+                >
+                  <Icon name='host:settings' className='cx-menu-icon' aria-hidden='true' />
+                  <span className='cx-card-menu-label'>{t('rules.open')}</span>
+                </button>
+              </ContextMenuSubmenu>
             </>
           )}
       </div>

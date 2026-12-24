@@ -2,6 +2,7 @@ import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, u
 import type { CordisXSessionSummary } from 'cordisx/contracts'
 import { Button, Icon } from 'cordisx/ui'
 import { SelectedCheck } from './brand-icons.js'
+import { ContextMenuSubmenu } from './context-menu-submenu.js'
 import { RightDockToggleIcon } from './conversation-pane-runtime-context.js'
 import type { Copy } from './locales.js'
 import { normalizeCustomTitle, normalizeTag, type UserGroup } from './organization.js'
@@ -104,7 +105,8 @@ export function ConversationCardMenu({
   const nativeRenameInputRef = useRef<HTMLInputElement>(null)
   const tagInputRef = useRef<HTMLInputElement>(null)
   const newGroupInputRef = useRef<HTMLInputElement>(null)
-  const [mode, setMode] = useState<'menu' | 'alias' | 'native-rename' | 'groups' | 'tags' | 'split'>(initialMode)
+  const [mode, setMode] = useState<'menu' | 'alias' | 'native-rename' | 'groups' | 'tags'>(initialMode)
+  const [activeSubmenu, setActiveSubmenu] = useState<string | null>(null)
   const [aliasDraft, setAliasDraft] = useState('')
   const [nativeTitleDraft, setNativeTitleDraft] = useState('')
   const [tagDraft, setTagDraft] = useState('')
@@ -152,8 +154,14 @@ export function ConversationCardMenu({
   }, [anchor.x, anchor.y, mode, creatingGroup, tags.length, groups.length, safeSessionUrl])
 
   useEffect(() => {
+    setActiveSubmenu(null)
+  }, [mode])
+
+  useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
-      if (panelRef.current && !panelRef.current.contains(event.target as Node)) {
+      const target = event.target as Element | null
+      if (target?.closest?.('[data-context-submenu-panel="true"]')) return
+      if (panelRef.current && !panelRef.current.contains(target as Node)) {
         onClose(false)
       }
     }
@@ -268,7 +276,11 @@ export function ConversationCardMenu({
   const showArchiveOrRestore = capabilities.canArchive || capabilities.canRestore
   const showLocalArchiveOrRestore = !showArchiveOrRestore && Boolean(localArchiveAction)
   const showDelete = capabilities.canDelete && Boolean(onRequestDelete)
-  const hasNativeSection = showRenameNative || showFork || showArchiveOrRestore || showDelete
+  const hasMoveActions = !isNestedChannelTask && (canMoveUp || canMoveDown)
+  const hasOrganizeSubmenu = !isNestedChannelTask || Boolean(onSetCustomTitle)
+  const hasNativeSubmenu = showRenameNative || showFork
+  const hasBottomSection = showLocalArchiveOrRestore || showArchiveOrRestore || hasNativeSubmenu || showDelete
+  const clearSubmenu = () => setActiveSubmenu(null)
 
   return (
     <OverlayPortal>
@@ -283,20 +295,41 @@ export function ConversationCardMenu({
       >
         {mode === 'menu' && (
           <>
-            <div className='cx-menu-section-label'>{t('session.menu.view.section')}</div>
             {onOpenInSplit && (
-              <button
-                type='button'
-                role='menuitem'
-                aria-haspopup='menu'
-                className='cx-card-menu-item'
-                data-card-menu-action='open-split-submenu'
-                onClick={() => setMode('split')}
+              <ContextMenuSubmenu
+                id='split'
+                activeId={activeSubmenu}
+                onActiveChange={setActiveSubmenu}
+                menuContainer={panelRef.current}
+                icon='host:columns'
+                label={t('card.split.menu')}
+                actionAttr='data-card-menu-action'
+                actionValue='open-split-submenu'
               >
-                <Icon name='host:columns' className='cx-menu-icon' aria-hidden='true' />
-                <span className='cx-card-menu-label'>{t('card.split.menu')}</span>
-                <span className='cx-card-menu-chevron' aria-hidden='true'>›</span>
-              </button>
+                {(
+                  [
+                    ['right', 'card.split.right', SplitRightIcon],
+                    ['left', 'card.split.left', SplitLeftIcon],
+                    ['top', 'card.split.top', SplitTopIcon],
+                    ['bottom', 'card.split.bottom', SplitBottomIcon],
+                  ] as const
+                ).map(([zone, labelKey, ZoneIcon]) => (
+                  <button
+                    key={zone}
+                    type='button'
+                    role='menuitem'
+                    className='cx-card-menu-item'
+                    data-card-menu-action={`split-${zone}`}
+                    onClick={() => {
+                      onOpenInSplit(zone)
+                      onClose(false)
+                    }}
+                  >
+                    <ZoneIcon className='cx-menu-icon' />
+                    <span className='cx-card-menu-label'>{t(labelKey)}</span>
+                  </button>
+                ))}
+              </ContextMenuSubmenu>
             )}
             {onOpenInRightDock && (
               <button
@@ -304,6 +337,7 @@ export function ConversationCardMenu({
                 role='menuitem'
                 className='cx-card-menu-item'
                 data-card-menu-action='open-in-right-dock'
+                onMouseEnter={clearSubmenu}
                 onClick={() => {
                   onOpenInRightDock()
                   onClose(false)
@@ -313,100 +347,28 @@ export function ConversationCardMenu({
                 <span className='cx-card-menu-label'>{t('card.open.right.dock')}</span>
               </button>
             )}
-            {onSetCustomTitle && (
-              <button
-                type='button'
-                role='menuitem'
-                className='cx-card-menu-item'
-                onClick={() => {
-                  setAliasDraft(effectiveTitle)
-                  setMode('alias')
-                }}
-              >
-                <Icon name='host:edit' className='cx-menu-icon' aria-hidden='true' />
-                <span className='cx-card-menu-label'>{t('session.rename.display')}</span>
-                <span className='cx-card-menu-chevron' aria-hidden='true'>›</span>
-              </button>
-            )}
-
             {!isNestedChannelTask && (
-              <>
-                <button
-                  type='button'
-                  role='menuitem'
-                  className='cx-card-menu-item'
-                  onClick={() => {
-                    onTogglePin()
-                    onClose(true)
-                  }}
-                >
-                  <Icon name={isPinned ? 'host:pinned' : 'host:pin'} className='cx-menu-icon' aria-hidden='true' />
-                  <span>{isPinned ? t('card.unpin') : t('card.pin')}</span>
-                </button>
-
-                <button
-                  type='button'
-                  role='menuitem'
-                  className='cx-card-menu-item'
-                  onClick={() => setMode('groups')}
-                >
-                  <Icon name='host:folder' className='cx-menu-icon' aria-hidden='true' />
-                  <span className='cx-card-menu-label'>{t('card.move.group')}</span>
-                  <span className='cx-card-menu-chevron' aria-hidden='true'>›</span>
-                </button>
-
-                <button
-                  type='button'
-                  role='menuitem'
-                  className='cx-card-menu-item'
-                  onClick={() => {
-                    setMode('groups')
-                    setCreatingGroup(true)
-                  }}
-                >
-                  <Icon name='host:new' className='cx-menu-icon' aria-hidden='true' />
-                  <span className='cx-card-menu-label'>{t('group.new')}</span>
-                </button>
-              </>
-            )}
-
-            <button
-              type='button'
-              role='menuitem'
-              className='cx-card-menu-item'
-              onClick={() => setMode('tags')}
-            >
-              <Icon name='host:tags' className='cx-menu-icon' aria-hidden='true' />
-              <span className='cx-card-menu-label'>{t('card.edit.tags')}</span>
-              {tags.length > 0 && <span className='cx-card-menu-count'>{tags.length}</span>}
-            </button>
-
-            {showLocalArchiveOrRestore && (
               <button
                 type='button'
                 role='menuitem'
                 className='cx-card-menu-item'
-                disabled={busy}
+                onMouseEnter={clearSubmenu}
                 onClick={() => {
+                  onTogglePin()
                   onClose(true)
-                  onArchiveOrRestore()
                 }}
               >
-                <Icon
-                  name={localArchiveAction === 'restore' ? 'host:restore' : 'host:archive'}
-                  className='cx-menu-icon'
-                  aria-hidden='true'
-                />
-                <span>{localArchiveAction === 'restore' ? t('card.restore') : t('card.archive')}</span>
+                <Icon name={isPinned ? 'host:pinned' : 'host:pin'} className='cx-menu-icon' aria-hidden='true' />
+                <span>{isPinned ? t('card.unpin') : t('card.pin')}</span>
               </button>
             )}
-
             {(isHiddenInSection ? onUnhideSession : onHideSession) && (
               <button
                 type='button'
                 role='menuitem'
                 className='cx-card-menu-item'
                 data-card-menu-action={isHiddenInSection ? 'unhide-session' : 'hide-session'}
+                onMouseEnter={clearSubmenu}
                 onClick={() => {
                   if (isHiddenInSection) onUnhideSession?.()
                   else onHideSession?.()
@@ -422,44 +384,107 @@ export function ConversationCardMenu({
               </button>
             )}
 
-            {!isNestedChannelTask && (canMoveUp || canMoveDown) && (
-              <div className='cx-card-menu-sep' role='separator' />
-            )}
+            {(hasOrganizeSubmenu || hasLinkSection) && <div className='cx-card-menu-sep' role='separator' />}
 
-            {!isNestedChannelTask && canMoveUp && (
-              <button
-                type='button'
-                role='menuitem'
-                className='cx-card-menu-item'
-                onClick={() => {
-                  onMoveDelta(-1)
-                  onClose(true)
-                }}
+            {hasOrganizeSubmenu && (
+              <ContextMenuSubmenu
+                id='organize'
+                activeId={activeSubmenu}
+                onActiveChange={setActiveSubmenu}
+                menuContainer={panelRef.current}
+                icon='host:folder'
+                label={t('card.organize.menu')}
+                count={tags.length > 0 ? tags.length : undefined}
+                actionAttr='data-card-menu-action'
+                actionValue='organize-submenu'
               >
-                <span className='cx-menu-icon cx-menu-arrow' aria-hidden='true'>↑</span>
-                <span>{t('card.move.up')}</span>
-              </button>
-            )}
-
-            {!isNestedChannelTask && canMoveDown && (
-              <button
-                type='button'
-                role='menuitem'
-                className='cx-card-menu-item'
-                onClick={() => {
-                  onMoveDelta(1)
-                  onClose(true)
-                }}
-              >
-                <span className='cx-menu-icon cx-menu-arrow' aria-hidden='true'>↓</span>
-                <span>{t('card.move.down')}</span>
-              </button>
+                {!isNestedChannelTask && (
+                  <button
+                    type='button'
+                    role='menuitem'
+                    className='cx-card-menu-item'
+                    onClick={() => {
+                      clearSubmenu()
+                      setMode('groups')
+                    }}
+                  >
+                    <Icon name='host:folder' className='cx-menu-icon' aria-hidden='true' />
+                    <span className='cx-card-menu-label'>{t('card.move.group')}</span>
+                    <span className='cx-card-menu-chevron' aria-hidden='true'>›</span>
+                  </button>
+                )}
+                <button
+                  type='button'
+                  role='menuitem'
+                  className='cx-card-menu-item'
+                  onClick={() => {
+                    clearSubmenu()
+                    setMode('tags')
+                  }}
+                >
+                  <Icon name='host:tags' className='cx-menu-icon' aria-hidden='true' />
+                  <span className='cx-card-menu-label'>{t('card.edit.tags')}</span>
+                  {tags.length > 0 && <span className='cx-card-menu-count'>{tags.length}</span>}
+                </button>
+                {onSetCustomTitle && (
+                  <button
+                    type='button'
+                    role='menuitem'
+                    className='cx-card-menu-item'
+                    onClick={() => {
+                      clearSubmenu()
+                      setAliasDraft(effectiveTitle)
+                      setMode('alias')
+                    }}
+                  >
+                    <Icon name='host:edit' className='cx-menu-icon' aria-hidden='true' />
+                    <span className='cx-card-menu-label'>{t('session.rename.display')}</span>
+                    <span className='cx-card-menu-chevron' aria-hidden='true'>›</span>
+                  </button>
+                )}
+                {hasMoveActions && <div className='cx-card-menu-sep' role='separator' />}
+                {!isNestedChannelTask && canMoveUp && (
+                  <button
+                    type='button'
+                    role='menuitem'
+                    className='cx-card-menu-item'
+                    onClick={() => {
+                      onMoveDelta(-1)
+                      onClose(true)
+                    }}
+                  >
+                    <span className='cx-menu-icon cx-menu-arrow' aria-hidden='true'>↑</span>
+                    <span>{t('card.move.up')}</span>
+                  </button>
+                )}
+                {!isNestedChannelTask && canMoveDown && (
+                  <button
+                    type='button'
+                    role='menuitem'
+                    className='cx-card-menu-item'
+                    onClick={() => {
+                      onMoveDelta(1)
+                      onClose(true)
+                    }}
+                  >
+                    <span className='cx-menu-icon cx-menu-arrow' aria-hidden='true'>↓</span>
+                    <span>{t('card.move.down')}</span>
+                  </button>
+                )}
+              </ContextMenuSubmenu>
             )}
 
             {hasLinkSection && (
-              <>
-                <div className='cx-card-menu-sep' role='separator' />
-                <div className='cx-menu-section-label'>{t('session.menu.copy.section')}</div>
+              <ContextMenuSubmenu
+                id='links'
+                activeId={activeSubmenu}
+                onActiveChange={setActiveSubmenu}
+                menuContainer={panelRef.current}
+                icon='host:link'
+                label={t('session.menu.copy.section')}
+                actionAttr='data-card-menu-action'
+                actionValue='link-copy-submenu'
+              >
                 {safeSessionUrl && (
                   <a
                     role='menuitem'
@@ -467,8 +492,7 @@ export function ConversationCardMenu({
                     href={safeSessionUrl}
                     target='_blank'
                     rel='noopener noreferrer'
-                    onClick={() =>
-                      onClose(false)}
+                    onClick={() => onClose(false)}
                   >
                     <Icon name='host:link' className='cx-menu-icon' aria-hidden='true' />
                     <span className='cx-card-menu-label'>{t('session.open.new.tab')}</span>
@@ -507,42 +531,30 @@ export function ConversationCardMenu({
                     <span className='cx-card-menu-label'>{t('session.copy.cwd')}</span>
                   </button>
                 )}
-              </>
+              </ContextMenuSubmenu>
             )}
 
-            {hasNativeSection && (
+            {hasBottomSection && (
               <>
                 <div className='cx-card-menu-sep' role='separator' />
-                <div className='cx-menu-section-label'>{t('session.menu.native.section')}</div>
-                {showRenameNative && (
+                {showLocalArchiveOrRestore && (
                   <button
                     type='button'
                     role='menuitem'
                     className='cx-card-menu-item'
                     disabled={busy}
-                    onClick={() => {
-                      setNativeTitleDraft(nativeTitle)
-                      setMode('native-rename')
-                    }}
-                  >
-                    <Icon name='host:edit' className='cx-menu-icon' aria-hidden='true' />
-                    <span className='cx-card-menu-label'>{t('session.rename.native')}</span>
-                    <span className='cx-card-menu-chevron' aria-hidden='true'>›</span>
-                  </button>
-                )}
-                {showFork && (
-                  <button
-                    type='button'
-                    role='menuitem'
-                    className='cx-card-menu-item'
-                    disabled={busy}
+                    onMouseEnter={clearSubmenu}
                     onClick={() => {
                       onClose(true)
-                      onFork?.()
+                      onArchiveOrRestore()
                     }}
                   >
-                    <Icon name='relationship' className='cx-menu-icon' aria-hidden='true' />
-                    <span className='cx-card-menu-label'>{t('session.fork')}</span>
+                    <Icon
+                      name={localArchiveAction === 'restore' ? 'host:restore' : 'host:archive'}
+                      className='cx-menu-icon'
+                      aria-hidden='true'
+                    />
+                    <span>{localArchiveAction === 'restore' ? t('card.restore') : t('card.archive')}</span>
                   </button>
                 )}
                 {showArchiveOrRestore && (
@@ -551,6 +563,7 @@ export function ConversationCardMenu({
                     role='menuitem'
                     className='cx-card-menu-item'
                     disabled={busy}
+                    onMouseEnter={clearSubmenu}
                     onClick={() => {
                       onClose(true)
                       onArchiveOrRestore()
@@ -564,12 +577,58 @@ export function ConversationCardMenu({
                     <span>{capabilities.canRestore ? t('card.restore') : t('card.archive')}</span>
                   </button>
                 )}
+                {hasNativeSubmenu && (
+                  <ContextMenuSubmenu
+                    id='native'
+                    activeId={activeSubmenu}
+                    onActiveChange={setActiveSubmenu}
+                    menuContainer={panelRef.current}
+                    icon='host:settings'
+                    label={t('session.menu.native.section')}
+                    actionAttr='data-card-menu-action'
+                    actionValue='native-submenu'
+                  >
+                    {showRenameNative && (
+                      <button
+                        type='button'
+                        role='menuitem'
+                        className='cx-card-menu-item'
+                        disabled={busy}
+                        onClick={() => {
+                          clearSubmenu()
+                          setNativeTitleDraft(nativeTitle)
+                          setMode('native-rename')
+                        }}
+                      >
+                        <Icon name='host:edit' className='cx-menu-icon' aria-hidden='true' />
+                        <span className='cx-card-menu-label'>{t('session.rename.native')}</span>
+                        <span className='cx-card-menu-chevron' aria-hidden='true'>›</span>
+                      </button>
+                    )}
+                    {showFork && (
+                      <button
+                        type='button'
+                        role='menuitem'
+                        className='cx-card-menu-item'
+                        disabled={busy}
+                        onClick={() => {
+                          onClose(true)
+                          onFork?.()
+                        }}
+                      >
+                        <Icon name='relationship' className='cx-menu-icon' aria-hidden='true' />
+                        <span className='cx-card-menu-label'>{t('session.fork')}</span>
+                      </button>
+                    )}
+                  </ContextMenuSubmenu>
+                )}
                 {showDelete && (
                   <button
                     type='button'
                     role='menuitem'
                     className='cx-card-menu-item cx-menu-item-danger'
                     disabled={busy}
+                    onMouseEnter={clearSubmenu}
                     onClick={() => {
                       onClose(false)
                       onRequestDelete?.()
@@ -675,45 +734,6 @@ export function ConversationCardMenu({
               </Button>
             </div>
           </div>
-        )}
-
-        {mode === 'split' && onOpenInSplit && (
-          <>
-            <div className='cx-card-menu-subhead'>
-              <button
-                type='button'
-                className='cx-card-menu-back'
-                aria-label={t('back.sessions')}
-                onClick={() => setMode('menu')}
-              >
-                <Icon name='host:back' className='cx-menu-icon' aria-hidden='true' />
-              </button>
-              <span className='cx-card-menu-subtitle'>{t('card.split.menu')}</span>
-            </div>
-            {(
-              [
-                ['right', 'card.split.right', SplitRightIcon],
-                ['left', 'card.split.left', SplitLeftIcon],
-                ['top', 'card.split.top', SplitTopIcon],
-                ['bottom', 'card.split.bottom', SplitBottomIcon],
-              ] as const
-            ).map(([zone, labelKey, ZoneIcon]) => (
-              <button
-                key={zone}
-                type='button'
-                role='menuitem'
-                className='cx-card-menu-item'
-                data-card-menu-action={`split-${zone}`}
-                onClick={() => {
-                  onOpenInSplit(zone)
-                  onClose(false)
-                }}
-              >
-                <ZoneIcon className='cx-menu-icon' />
-                <span className='cx-card-menu-label'>{t(labelKey)}</span>
-              </button>
-            ))}
-          </>
         )}
 
         {mode === 'groups' && (

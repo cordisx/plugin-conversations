@@ -66,6 +66,8 @@ export const organizationStrings = {
   'card.restore': ['恢复', 'Restore'],
   'card.more': ['更多操作', 'More actions'],
   'card.move.group': ['移动到分组', 'Move to group'],
+  'card.organize.menu': ['整理', 'Organize'],
+  'group.more.menu': ['更多', 'More'],
   'card.edit.tags': ['编辑标签', 'Edit tags'],
   'card.move.up': ['上移', 'Move up'],
   'card.move.down': ['下移', 'Move down'],
