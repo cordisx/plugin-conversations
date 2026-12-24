@@ -14,7 +14,7 @@ import {
   SidebarListDialogs,
   useFocusViewState,
 } from './display-rules-active-bar.js'
-import { SidebarBatchBar, useSidebarMultiSelect } from './sidebar-batch-bar.js'
+import { useSidebarMultiSelect } from './use-sidebar-multiselect.js'
 import { HostLoadingState } from './host-loading-state.js'
 import { ListToolbar } from './list-toolbar.js'
 import { resolveSessionArchiveSupport } from './local-archive.js'
@@ -69,6 +69,9 @@ import {
 } from './organization.js'
 const LazyCardMenuHost = lazy(async () => ({
   default: (await import('./conversation-list-card-menu-host.js')).ConversationListCardMenuHost,
+}))
+const LazySidebarBatchBar = lazy(async () => ({
+  default: (await import('./sidebar-batch-bar.js')).SidebarBatchBar,
 }))
 import { SidebarHiddenSubgroup } from './sidebar-hidden-subgroup.js'
 import { resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
@@ -946,20 +949,24 @@ export function ConversationList({
         />
       )}
 
-      <SidebarBatchBar
-        t={t}
-        selectedSessions={multiSelect.selectedSessions}
-        org={org}
-        allTags={allTags}
-        canTaskControl={canTaskControl}
-        busy={busy}
-        onClear={multiSelect.clear}
-        onBatchHideSessions={onBatchHideSessions}
-        onBatchSetSessionGroup={onBatchSetSessionGroup}
-        onBatchCreateGroupAndMove={onBatchCreateGroupAndMove}
-        onBatchAddSessionTag={onBatchAddSessionTag}
-        onBatchArchiveSessions={onBatchArchiveSessions}
-      />
+      {multiSelect.selectedSessions.length > 0 && !archivedOpen && (
+        <Suspense fallback={null}>
+          <LazySidebarBatchBar
+            t={t}
+            selectedSessions={multiSelect.selectedSessions}
+            org={org}
+            allTags={allTags}
+            canTaskControl={canTaskControl}
+            busy={busy}
+            onClear={multiSelect.clear}
+            onBatchHideSessions={onBatchHideSessions}
+            onBatchSetSessionGroup={onBatchSetSessionGroup}
+            onBatchCreateGroupAndMove={onBatchCreateGroupAndMove}
+            onBatchAddSessionTag={onBatchAddSessionTag}
+            onBatchArchiveSessions={onBatchArchiveSessions}
+          />
+        </Suspense>
+      )}
 
       <SidebarListDialogs
         t={t}

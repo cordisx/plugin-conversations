@@ -302,7 +302,7 @@ export function useSidebarFilters({
       createFallbackMeshDeviceFilterContribution(meshCatalog) as unknown as ConversationSidebarFilterContribution,
     )
   }
-  if (!hasExternalActivity) {
+  if (!hasExternalActivity && registry === undefined) {
     builtinContributions.push(
       createBuiltinActivityFilterContribution({ t }) as unknown as ConversationSidebarFilterContribution,
     )

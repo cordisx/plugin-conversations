@@ -1,111 +1,31 @@
 import type { CordisXSessionSummary } from 'cordisx/contracts'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'cordisx/react'
+import { type ComponentType, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'cordisx/react'
+import * as cordisxUi from 'cordisx/ui'
 import { Button, Icon, SearchField } from 'cordisx/ui'
-import { type HostInputComponent, resolveOptionalUi } from './display-rules-controls.js'
 import { resolveSessionArchiveSupport } from './local-archive.js'
 import type { Copy } from './locales.js'
-import { type ConversationSection, hasNativeBucketMetadata, type OrganizationState } from './organization.js'
+import { hasNativeBucketMetadata, type OrganizationState } from './organization.js'
 import { OverlayPortal } from './overlay-portal.js'
 import { resolveSessionControlCapabilities } from './session-menu-actions.js'
 import { key, type Ref } from './session.js'
-import {
-  type BatchGroupMoveItem,
-  collectVisibleSessionKeys,
-  createEmptySidebarMultiSelect,
-  pruneSidebarMultiSelect,
-  rangeSelectSidebarMultiSelect,
-  type SidebarMultiSelectState,
-  toggleSidebarMultiSelect,
-} from './sidebar-multiselect.js'
+import type { BatchGroupMoveItem } from './sidebar-multiselect.js'
 import './sidebar-batch-bar.css'
 
 const VIEWPORT_EDGE = 8
 const POPOVER_GAP = 6
 
-export function useSidebarMultiSelect({
-  sections,
-  archivedOpen,
-  selectedKey,
-}: {
-  readonly sections: readonly ConversationSection[]
-  readonly archivedOpen: boolean
-  readonly selectedKey?: string
-}) {
-  const [state, setState] = useState<SidebarMultiSelectState>(createEmptySidebarMultiSelect)
+type HostInputComponent = ComponentType<{
+  readonly size?: 'small' | 'default' | 'large'
+  readonly 'aria-label'?: string
+  readonly placeholder?: string
+  readonly maxLength?: number
+  readonly value?: string
+  readonly onChange?: (value: string) => void
+}>
 
-  const orderedVisibleKeys = useMemo(
-    () => collectVisibleSessionKeys(sections, { expandedOnly: true }),
-    [sections],
-  )
-  const visibleKeySig = orderedVisibleKeys.join('\0')
-
-  const sessionsByKey = useMemo(() => {
-    const map = new Map<string, CordisXSessionSummary>()
-    const visit = (sec: ConversationSection) => {
-      for (const s of sec.items) {
-        const k = key(s.ref)
-        if (!map.has(k)) map.set(k, s)
-      }
-      if (sec.children) {
-        for (const child of sec.children) visit(child)
-      }
-    }
-    for (const sec of sections) visit(sec)
-    return map
-  }, [sections])
-
-  useEffect(() => {
-    if (archivedOpen) {
-      setState(prev => (prev.selectedKeys.size > 0 ? createEmptySidebarMultiSelect() : prev))
-      return
-    }
-    const valid = new Set(orderedVisibleKeys)
-    setState(prev => pruneSidebarMultiSelect(prev, valid))
-  }, [archivedOpen, visibleKeySig])
-
-  useEffect(() => {
-    if (state.selectedKeys.size === 0 || typeof document === 'undefined') return
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      if (document.querySelector('[role="dialog"], [role="menu"], [data-batch-popover]')) return
-      event.preventDefault()
-      setState(createEmptySidebarMultiSelect())
-    }
-    document.addEventListener('keydown', handleKeyDown)
-    return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [state.selectedKeys.size])
-
-  const selectedSessions = useMemo(() => {
-    if (state.selectedKeys.size === 0) return [] as CordisXSessionSummary[]
-    const out: CordisXSessionSummary[] = []
-    for (const k of orderedVisibleKeys) {
-      if (!state.selectedKeys.has(k)) continue
-      const found = sessionsByKey.get(k)
-      if (found) out.push(found)
-    }
-    return out
-  }, [orderedVisibleKeys, sessionsByKey, state.selectedKeys])
-
-  const clear = () => {
-    setState(prev => (prev.selectedKeys.size > 0 ? createEmptySidebarMultiSelect() : prev))
-  }
-
-  const handleMultiSelect = (canonical: string, mode: 'toggle' | 'range') => {
-    setState(prev =>
-      mode === 'toggle'
-        ? toggleSidebarMultiSelect(prev, canonical)
-        : rangeSelectSidebarMultiSelect(prev, canonical, orderedVisibleKeys, selectedKey)
-    )
-  }
-
-  return {
-    selectedKeys: state.selectedKeys,
-    selectedSessions,
-    hasSelection: state.selectedKeys.size > 0,
-    isSelected: (canonical: string) => state.selectedKeys.has(canonical),
-    handleMultiSelect,
-    clear,
-  }
+function resolveHostInput(): HostInputComponent | undefined {
+  const candidate = Reflect.get(cordisxUi, 'Input')
+  return typeof candidate === 'function' ? (candidate as HostInputComponent) : undefined
 }
 
 function BatchPopoverInput({
@@ -121,7 +41,7 @@ function BatchPopoverInput({
   readonly clearLabel: string
   readonly onChange: (next: string) => void
 }) {
-  const HostInput = resolveOptionalUi<HostInputComponent>('Input')
+  const HostInput = resolveHostInput()
   if (HostInput) {
     return (
       <HostInput

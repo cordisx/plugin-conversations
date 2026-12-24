@@ -1,23 +1,4 @@
-/* Zero-clutter sidebar multi-select highlight & floating bottom batch action bar. */
-
-.cx-conversation-item[data-multi-selected="true"] .cx-conversation-row {
-  background: color-mix(
-    in srgb,
-    var(--cx-primary, currentColor) 10%,
-    var(--cx-surface, transparent)
-  );
-  box-shadow: inset 0 0 0 1px
-    color-mix(in srgb, var(--cx-primary, currentColor) 36%, transparent);
-  color: var(--cx-text, inherit);
-}
-
-.cx-conversation-item[data-multi-selected="true"]:hover .cx-conversation-row {
-  background: color-mix(
-    in srgb,
-    var(--cx-primary, currentColor) 14%,
-    var(--cx-surface, transparent)
-  );
-}
+/* Floating bottom batch action bar (loaded lazily on first multi-select). */
 
 .cx-batch-bar {
   display: flex;
