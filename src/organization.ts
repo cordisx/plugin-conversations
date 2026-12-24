@@ -33,7 +33,7 @@ import {
 import {
   hiddenSubgroupSectionId,
   isHiddenSubgroupSectionId,
-  type SectionHideRule,
+  type SidebarRulesState,
 } from './organization-hidden-rules.js'
 import { resolveSessionRuntime, type RuntimeTarget, workspaceDisplayName } from './runtime-targets.js'
 import { key, normalizeSessionRef, type PersistedSessionRef, type Ref } from './session.js'
@@ -103,7 +103,7 @@ export type OrganizationState = {
   readonly archivedSessions: Readonly<Record<string, ArchivedSessionRecord>>
   readonly order: Readonly<Record<string, readonly string[]>>
   readonly collapsedSections: Readonly<Record<string, boolean>>
-  readonly sectionHideRules?: Readonly<Record<string, readonly SectionHideRule[]>>
+  readonly sidebarRules?: SidebarRulesState
 }
 
 export type NativeSectionFilter =
@@ -236,16 +236,22 @@ export function deleteGroup(state: OrganizationState, groupId: string): Organiza
   const collapsedSections = { ...state.collapsedSections }
   delete collapsedSections[removedSectionId]
   delete collapsedSections[hiddenSubgroupSectionId(removedSectionId)]
-  const sectionHideRules = state.sectionHideRules ? { ...state.sectionHideRules } : undefined
-  if (sectionHideRules) delete sectionHideRules[removedSectionId]
-  const { sectionHideRules: _removedRules, ...stateRest } = state
+  const nextSidebarRules = state.sidebarRules
+    ? {
+      mode: state.sidebarRules.mode,
+      rules: state.sidebarRules.rules.filter(r => r.scope !== removedSectionId),
+    }
+    : undefined
+  const keepSidebarRules = nextSidebarRules
+    && (nextSidebarRules.rules.length > 0 || nextSidebarRules.mode === 'whitelist')
+  const { sidebarRules: _removedRules, ...stateRest } = state
   return {
     ...stateRest,
     groups,
     sessions,
     order,
     collapsedSections,
-    ...(sectionHideRules && Object.keys(sectionHideRules).length > 0 ? { sectionHideRules } : {}),
+    ...(keepSidebarRules ? { sidebarRules: nextSidebarRules } : {}),
   }
 }
 

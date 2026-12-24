@@ -173,6 +173,22 @@ export function writeSidebarDisplayRules(
   writeSidebarDisplayRulesConfig({ mode: 'blacklist', rules }, storage)
 }
 
+export function clearSidebarDisplayRulesStorage(storage?: Pick<Storage, 'removeItem'>): void {
+  const store = storage ?? (() => {
+    try {
+      return typeof window !== 'undefined' ? window.localStorage : undefined
+    } catch {
+      return undefined
+    }
+  })()
+  if (!store) return
+  try {
+    store.removeItem(SIDEBAR_DISPLAY_RULES_KEY)
+  } catch {
+    /* localStorage may be unavailable in restricted contexts. */
+  }
+}
+
 export function createRuleId(): string {
   try {
     return crypto.randomUUID()

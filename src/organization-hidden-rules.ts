@@ -5,27 +5,44 @@ import type { ConversationSection, OrganizationState, SessionOrgRecord } from '.
 import { displayTitle } from './prefix.js'
 import { resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
 import { key, normalizeSessionRef, type Ref } from './session.js'
+import type { SidebarDisplayRulesConfig } from './sidebar-display-rules.js'
 
+export const GLOBAL_RULES_SCOPE = '__global__'
 export const HIDDEN_SUBGROUP_SUFFIX = '::__hidden__'
-export const MAX_SECTION_HIDE_RULES = 30
-export const MAX_SECTION_HIDE_RULE_PATTERN_LENGTH = 200
-export const MAX_SECTION_HIDE_RULE_ID_LENGTH = 80
-export const MAX_SECTION_HIDE_RULE_SECTIONS = 128
+export const MAX_SIDEBAR_RULES = 100
+export const MAX_SIDEBAR_RULE_PATTERN_LENGTH = 200
+export const MAX_SIDEBAR_RULE_ID_LENGTH = 80
+export const MAX_SIDEBAR_RULE_SCOPE_LENGTH = 512
 
-export type SectionHideRuleTarget = 'device' | 'title' | 'cwd' | 'runtime' | 'provider' | 'model'
-export type SectionHideRuleMatch = 'contains' | 'prefix' | 'exact' | 'regex' | 'remote' | 'local'
+export type SidebarRuleMode = 'blacklist' | 'whitelist'
+export type SidebarRuleTarget = 'group' | 'device' | 'title' | 'cwd' | 'runtime' | 'provider' | 'model'
+export type SidebarRuleMatch = 'contains' | 'prefix' | 'exact' | 'regex' | 'remote' | 'local'
+export type SidebarRuleAction = 'subgroup' | 'hide' | 'only'
 
-export type SectionHideRule = {
+export type SidebarRule = {
   readonly id: string
   readonly enabled: boolean
-  readonly target: SectionHideRuleTarget
-  readonly match: SectionHideRuleMatch
+  readonly scope: string
+  readonly target: SidebarRuleTarget
+  readonly match: SidebarRuleMatch
   readonly pattern: string
+  readonly action: SidebarRuleAction
 }
 
-const VALID_TARGETS = new Set<string>(['device', 'title', 'cwd', 'runtime', 'provider', 'model'])
+export type SidebarRulesState = {
+  readonly mode: SidebarRuleMode
+  readonly rules: readonly SidebarRule[]
+}
+
+const VALID_MODES = new Set<string>(['blacklist', 'whitelist'])
+const VALID_TARGETS = new Set<string>(['group', 'device', 'title', 'cwd', 'runtime', 'provider', 'model'])
 const VALID_MATCHES = new Set<string>(['contains', 'prefix', 'exact', 'regex', 'remote', 'local'])
+const VALID_ACTIONS = new Set<string>(['subgroup', 'hide', 'only'])
 const DEVICE_ONLY_MATCHES = new Set<string>(['remote', 'local'])
+
+export function emptySidebarRulesState(): SidebarRulesState {
+  return { mode: 'blacklist', rules: [] }
+}
 
 export function hiddenSubgroupSectionId(sectionId: string): string {
   return `${sectionId}${HIDDEN_SUBGROUP_SUFFIX}`
@@ -40,30 +57,39 @@ export function parentSectionIdFromHiddenSubgroup(sectionId: string): string | u
   return sectionId.slice(0, -HIDDEN_SUBGROUP_SUFFIX.length)
 }
 
-export function isDevicePresenceMatch(match: SectionHideRuleMatch): boolean {
+export function isDevicePresenceMatch(match: SidebarRuleMatch): boolean {
   return match === 'remote' || match === 'local'
 }
 
-export function createSectionHideRuleId(): string {
+export function createSidebarRuleId(): string {
   try {
     return crypto.randomUUID()
   } catch {
-    return `hrule-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    return `srule-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   }
 }
 
-export function validateSectionHideRule(
-  rule: Pick<SectionHideRule, 'target' | 'match' | 'pattern'>,
-): { readonly valid: boolean; readonly reason?: 'empty' | 'too-long' | 'invalid-regex' | 'invalid-match' } {
-  if (!VALID_TARGETS.has(rule.target) || !VALID_MATCHES.has(rule.match)) {
-    return { valid: false, reason: 'invalid-match' }
+export function validateSidebarRule(
+  rule: Pick<SidebarRule, 'scope' | 'target' | 'match' | 'pattern' | 'action'>,
+): {
+  readonly valid: boolean
+  readonly reason?: 'empty' | 'too-long' | 'invalid-regex' | 'invalid-match' | 'invalid-target' | 'invalid-action'
+} {
+  if (!VALID_TARGETS.has(rule.target)) return { valid: false, reason: 'invalid-target' }
+  if (!VALID_MATCHES.has(rule.match)) return { valid: false, reason: 'invalid-match' }
+  if (!VALID_ACTIONS.has(rule.action)) return { valid: false, reason: 'invalid-action' }
+  const cleanScope = rule.scope.trim()
+  if (!cleanScope) return { valid: false, reason: 'invalid-target' }
+  if (rule.target === 'group') {
+    if (cleanScope !== GLOBAL_RULES_SCOPE) return { valid: false, reason: 'invalid-target' }
+    if (rule.action === 'subgroup') return { valid: false, reason: 'invalid-action' }
   }
   if (DEVICE_ONLY_MATCHES.has(rule.match)) {
     return rule.target === 'device' ? { valid: true } : { valid: false, reason: 'invalid-match' }
   }
   const trimmed = rule.pattern.trim()
   if (!trimmed) return { valid: false, reason: 'empty' }
-  if (trimmed.length > MAX_SECTION_HIDE_RULE_PATTERN_LENGTH) return { valid: false, reason: 'too-long' }
+  if (trimmed.length > MAX_SIDEBAR_RULE_PATTERN_LENGTH) return { valid: false, reason: 'too-long' }
   if (rule.match === 'regex') {
     try {
       new RegExp(trimmed, 'iu')
@@ -74,62 +100,250 @@ export function validateSectionHideRule(
   return { valid: true }
 }
 
-export function normalizeSectionHideRule(raw: unknown): SectionHideRule | undefined {
+export function normalizeSidebarRule(raw: unknown): SidebarRule | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
   const record = raw as Record<string, unknown>
   if (typeof record.id !== 'string' || !record.id.trim()) return undefined
   if (typeof record.enabled !== 'boolean') return undefined
+  if (typeof record.scope !== 'string' || !record.scope.trim()) return undefined
   if (typeof record.target !== 'string' || !VALID_TARGETS.has(record.target)) return undefined
   if (typeof record.match !== 'string' || !VALID_MATCHES.has(record.match)) return undefined
-  const target = record.target as SectionHideRuleTarget
-  const match = record.match as SectionHideRuleMatch
+  const scope = record.scope.trim().slice(0, MAX_SIDEBAR_RULE_SCOPE_LENGTH)
+  const target = record.target as SidebarRuleTarget
+  const match = record.match as SidebarRuleMatch
+  const rawAction = typeof record.action === 'string' && VALID_ACTIONS.has(record.action)
+    ? (record.action as SidebarRuleAction)
+    : (target === 'group' ? 'hide' : 'subgroup')
+  if (target === 'group' && (scope !== GLOBAL_RULES_SCOPE || rawAction === 'subgroup')) return undefined
   if (DEVICE_ONLY_MATCHES.has(match) && target !== 'device') return undefined
   const pattern = typeof record.pattern === 'string'
-    ? (DEVICE_ONLY_MATCHES.has(match) ? '' : record.pattern.trim().slice(0, MAX_SECTION_HIDE_RULE_PATTERN_LENGTH))
+    ? (DEVICE_ONLY_MATCHES.has(match) ? '' : record.pattern.trim().slice(0, MAX_SIDEBAR_RULE_PATTERN_LENGTH))
     : ''
   if (!DEVICE_ONLY_MATCHES.has(match) && !pattern) return undefined
   return {
-    id: record.id.trim().slice(0, MAX_SECTION_HIDE_RULE_ID_LENGTH),
+    id: record.id.trim().slice(0, MAX_SIDEBAR_RULE_ID_LENGTH),
     enabled: record.enabled,
+    scope,
     target,
     match,
     pattern,
+    action: rawAction,
   }
 }
 
-export function normalizeSectionHideRules(raw: unknown): readonly SectionHideRule[] {
-  if (!Array.isArray(raw)) return []
+export function normalizeSidebarRulesState(
+  rawSidebarRules: unknown,
+  legacySectionHideRules?: unknown,
+): SidebarRulesState {
+  let mode: SidebarRuleMode = 'blacklist'
+  const rules: SidebarRule[] = []
   const seen = new Set<string>()
-  const out: SectionHideRule[] = []
-  for (const item of raw) {
-    const rule = normalizeSectionHideRule(item)
-    if (!rule || seen.has(rule.id)) continue
-    seen.add(rule.id)
-    out.push(rule)
-    if (out.length >= MAX_SECTION_HIDE_RULES) break
+
+  const pushRule = (candidate: SidebarRule | undefined) => {
+    if (!candidate || seen.has(candidate.id) || rules.length >= MAX_SIDEBAR_RULES) return
+    seen.add(candidate.id)
+    rules.push(candidate)
   }
-  return out
+
+  if (rawSidebarRules && typeof rawSidebarRules === 'object' && !Array.isArray(rawSidebarRules)) {
+    const rec = rawSidebarRules as Record<string, unknown>
+    if (typeof rec.mode === 'string' && VALID_MODES.has(rec.mode)) {
+      mode = rec.mode as SidebarRuleMode
+    }
+    if (Array.isArray(rec.rules)) {
+      for (const item of rec.rules) {
+        pushRule(normalizeSidebarRule(item))
+      }
+    }
+  }
+
+  if (legacySectionHideRules && typeof legacySectionHideRules === 'object' && !Array.isArray(legacySectionHideRules)) {
+    for (const [sectionId, list] of Object.entries(legacySectionHideRules as Record<string, unknown>)) {
+      const cleanScope = sectionId.trim()
+      if (!cleanScope || !Array.isArray(list)) continue
+      for (const item of list) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+        const rec = item as Record<string, unknown>
+        pushRule(
+          normalizeSidebarRule({
+            ...rec,
+            scope: cleanScope,
+            action: 'subgroup',
+          }),
+        )
+      }
+    }
+  }
+
+  return { mode, rules }
 }
 
-export function normalizeSectionHideRulesMap(raw: unknown): Record<string, readonly SectionHideRule[]> {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
-  const out: Record<string, readonly SectionHideRule[]> = {}
-  let count = 0
-  for (const [sectionId, list] of Object.entries(raw as Record<string, unknown>)) {
-    const cleanId = sectionId.trim()
-    if (!cleanId || cleanId.length > 512) continue
-    const rules = normalizeSectionHideRules(list)
-    if (rules.length === 0) continue
-    out[cleanId] = rules
-    count += 1
-    if (count >= MAX_SECTION_HIDE_RULE_SECTIONS) break
-  }
-  return out
+function ruleSignature(rule: Pick<SidebarRule, 'scope' | 'target' | 'match' | 'pattern' | 'action'>): string {
+  return `${rule.scope}\0${rule.target}\0${rule.match}\0${rule.action}\0${rule.pattern.trim().toLowerCase()}`
 }
 
-function matchesPattern(match: SectionHideRuleMatch, pattern: string, candidate: string): boolean {
+/**
+ * Migrate legacy localStorage display rules into the unified server-backed `sidebarRules`.
+ * Preserves existing server rules and deduplicates identical global entries.
+ */
+export function migrateLegacyDisplayRules(
+  org: OrganizationState,
+  legacy: SidebarDisplayRulesConfig,
+): { readonly nextOrg: OrganizationState; readonly migrated: boolean } {
+  if (!legacy.rules || legacy.rules.length === 0) {
+    return { nextOrg: org, migrated: false }
+  }
+  const current = getSidebarRulesState(org)
+  const hasExistingGlobalFilter = current.rules.some(
+    r => r.scope === GLOBAL_RULES_SCOPE && (r.action === 'hide' || r.action === 'only'),
+  )
+  const nextMode: SidebarRuleMode = hasExistingGlobalFilter ? current.mode : legacy.mode
+  const seenIds = new Set(current.rules.map(r => r.id))
+  const seenSigs = new Set(current.rules.map(ruleSignature))
+  const additions: SidebarRule[] = []
+
+  for (const oldRule of legacy.rules) {
+    const action: SidebarRuleAction = nextMode === 'whitelist' ? 'only' : 'hide'
+    const normalized = normalizeSidebarRule({
+      id: oldRule.id,
+      enabled: oldRule.enabled,
+      scope: GLOBAL_RULES_SCOPE,
+      target: oldRule.target,
+      match: oldRule.match,
+      pattern: oldRule.pattern,
+      action,
+    })
+    if (!normalized) continue
+    const sig = ruleSignature(normalized)
+    if (seenSigs.has(sig)) continue
+    let id = normalized.id
+    if (seenIds.has(id)) id = createSidebarRuleId()
+    seenIds.add(id)
+    seenSigs.add(sig)
+    additions.push({ ...normalized, id })
+    if (current.rules.length + additions.length >= MAX_SIDEBAR_RULES) break
+  }
+
+  if (additions.length === 0 && nextMode === current.mode) {
+    return { nextOrg: org, migrated: false }
+  }
+  return {
+    nextOrg: setSidebarRulesState(org, {
+      mode: nextMode,
+      rules: [...current.rules, ...additions],
+    }),
+    migrated: true,
+  }
+}
+
+export function getSidebarRulesState(org: OrganizationState): SidebarRulesState {
+  return org.sidebarRules ?? emptySidebarRulesState()
+}
+
+export function getRulesForScope(org: OrganizationState, scope: string): readonly SidebarRule[] {
+  const cleanScope = scope.trim() || GLOBAL_RULES_SCOPE
+  return getSidebarRulesState(org).rules.filter(r => r.scope === cleanScope)
+}
+
+export function setSidebarRulesState(org: OrganizationState, next: SidebarRulesState): OrganizationState {
+  const normalized = normalizeSidebarRulesState(next)
+  if (normalized.rules.length === 0 && normalized.mode === 'blacklist') {
+    if (!org.sidebarRules) return org
+    const { sidebarRules: _removed, ...rest } = org
+    return rest
+  }
+  return {
+    ...org,
+    sidebarRules: normalized,
+  }
+}
+
+export function setSidebarRulesMode(org: OrganizationState, mode: SidebarRuleMode): OrganizationState {
+  const current = getSidebarRulesState(org)
+  if (current.mode === mode) return org
+  const nextFilterAction: SidebarRuleAction = mode === 'whitelist' ? 'only' : 'hide'
+  const rules = current.rules.map(rule => {
+    if (rule.scope === GLOBAL_RULES_SCOPE && (rule.action === 'hide' || rule.action === 'only')) {
+      return { ...rule, action: nextFilterAction }
+    }
+    return rule
+  })
+  return setSidebarRulesState(org, { mode, rules })
+}
+
+export function setRulesForScope(
+  org: OrganizationState,
+  scope: string,
+  scopedRules: readonly SidebarRule[],
+): OrganizationState {
+  const cleanScope = scope.trim() || GLOBAL_RULES_SCOPE
+  const current = getSidebarRulesState(org)
+  const kept = current.rules.filter(r => r.scope !== cleanScope)
+  const nextRules = normalizeSidebarRulesState({
+    mode: current.mode,
+    rules: [...kept, ...scopedRules.map(r => ({ ...r, scope: cleanScope }))],
+  }).rules
+  return setSidebarRulesState(org, { mode: current.mode, rules: nextRules })
+}
+
+export function toggleGroupRuleInOrg(org: OrganizationState, groupLabel: string): OrganizationState {
+  const clean = groupLabel.trim().slice(0, MAX_SIDEBAR_RULE_PATTERN_LENGTH)
+  if (!clean) return org
+  const current = getSidebarRulesState(org)
+  const action: SidebarRuleAction = current.mode === 'whitelist' ? 'only' : 'hide'
+  const lower = clean.toLowerCase()
+  const idx = current.rules.findIndex(
+    rule =>
+      rule.scope === GLOBAL_RULES_SCOPE
+      && rule.target === 'group'
+      && rule.match === 'exact'
+      && rule.pattern.trim().toLowerCase() === lower,
+  )
+  if (idx >= 0) {
+    if (current.mode === 'whitelist') {
+      return setSidebarRulesState(org, {
+        mode: current.mode,
+        rules: current.rules.filter((_, i) => i !== idx),
+      })
+    }
+    return setSidebarRulesState(org, {
+      mode: current.mode,
+      rules: current.rules.map((rule, i) => (i === idx ? { ...rule, enabled: true, action } : rule)),
+    })
+  }
+  const nextRule: SidebarRule = {
+    id: createSidebarRuleId(),
+    enabled: true,
+    scope: GLOBAL_RULES_SCOPE,
+    target: 'group',
+    match: 'exact',
+    pattern: clean,
+    action,
+  }
+  return setSidebarRulesState(org, {
+    mode: current.mode,
+    rules: [...current.rules.slice(0, MAX_SIDEBAR_RULES - 1), nextRule],
+  })
+}
+
+export function isGroupWhitelistedInOrg(org: OrganizationState, groupLabel: string): boolean {
+  const current = getSidebarRulesState(org)
+  if (current.mode !== 'whitelist') return false
+  const lower = groupLabel.trim().toLowerCase()
+  if (!lower) return false
+  return current.rules.some(
+    rule =>
+      rule.enabled
+      && rule.scope === GLOBAL_RULES_SCOPE
+      && rule.target === 'group'
+      && rule.match === 'exact'
+      && rule.pattern.trim().toLowerCase() === lower,
+  )
+}
+
+function matchesPattern(match: SidebarRuleMatch, pattern: string, candidate: string): boolean {
   const cleanPattern = pattern.trim()
-  if (!cleanPattern || cleanPattern.length > MAX_SECTION_HIDE_RULE_PATTERN_LENGTH) return false
+  if (!cleanPattern || cleanPattern.length > MAX_SIDEBAR_RULE_PATTERN_LENGTH) return false
   const haystack = candidate.trim()
   if (!haystack) return false
   if (match === 'regex') {
@@ -169,15 +383,15 @@ function deviceCandidates(session: CordisXSessionSummary, meshCatalog?: MeshNode
   return ['local']
 }
 
-export function matchesSectionHideRule(
-  rule: SectionHideRule,
+export function matchesSidebarRuleSession(
+  rule: SidebarRule,
   session: CordisXSessionSummary,
   org: OrganizationState,
   runtimeTargets: readonly RuntimeTarget[],
   meshCatalog?: MeshNodeCatalog,
 ): boolean {
-  if (!rule.enabled) return false
-  if (!validateSectionHideRule(rule).valid) return false
+  if (!rule.enabled || rule.target === 'group') return false
+  if (!validateSidebarRule(rule).valid) return false
 
   if (rule.target === 'device') {
     const remote = isRemoteSession(session, meshCatalog)
@@ -208,10 +422,6 @@ export function matchesSectionHideRule(
   return candidates.some(candidate => matchesPattern(rule.match, rule.pattern, candidate))
 }
 
-export function getSectionHideRules(org: OrganizationState, sectionId: string): readonly SectionHideRule[] {
-  return org.sectionHideRules?.[sectionId] ?? []
-}
-
 export function doesSectionRuleMatchSession(input: {
   readonly org: OrganizationState
   readonly sectionId: string
@@ -219,10 +429,13 @@ export function doesSectionRuleMatchSession(input: {
   readonly runtimeTargets: readonly RuntimeTarget[]
   readonly meshCatalog?: MeshNodeCatalog
 }): boolean {
-  const rules = getSectionHideRules(input.org, input.sectionId)
+  const { rules } = getSidebarRulesState(input.org)
   if (rules.length === 0) return false
   return rules.some(rule =>
-    matchesSectionHideRule(rule, input.session, input.org, input.runtimeTargets, input.meshCatalog)
+    rule.enabled
+    && rule.action === 'subgroup'
+    && (rule.scope === GLOBAL_RULES_SCOPE || rule.scope === input.sectionId)
+    && matchesSidebarRuleSession(rule, input.session, input.org, input.runtimeTargets, input.meshCatalog)
   )
 }
 
@@ -255,56 +468,177 @@ export function isSessionHiddenInSection(input: {
   return { hidden: false, matchedByRule: false }
 }
 
+function countSectionSessions(section: ConversationSection): number {
+  const childCount = section.children?.reduce((sum, child) => sum + child.items.length, 0) ?? 0
+  return section.items.length + childCount
+}
+
+export type UnifiedSidebarRulesResult = {
+  readonly sections: readonly ConversationSection[]
+  readonly mode: SidebarRuleMode
+  readonly activeFilterRuleCount: number
+  readonly hiddenGroupCount: number
+  readonly hiddenSessionCount: number
+  readonly totalHiddenCount: number
+}
+
 /**
- * Split each leaf section's items into visible `items` and fixed-subgroup `hiddenItems`
- * using manual `hidden` flags and per-section `sectionHideRules`. Never drops a section
- * that still contains hidden items.
+ * Single unified evaluation pipeline:
+ * 1) Apply global & scoped filter rules (`hide` / `only`, skipped when `bypass === true`).
+ * 2) Split surviving sections into visible `items` and fixed-subgroup `hiddenItems` (`subgroup` rules + manual flags).
  */
-export function applySectionHidingToSections(input: {
+export function applyUnifiedSidebarRules(input: {
   readonly sections: readonly ConversationSection[]
   readonly org: OrganizationState
   readonly runtimeTargets: readonly RuntimeTarget[]
   readonly meshCatalog?: MeshNodeCatalog
-}): readonly ConversationSection[] {
-  const { sections, org, runtimeTargets, meshCatalog } = input
-  const hasAnyManualHidden = Object.values(org.sessions).some(entry => entry.hidden === true)
-  const hasAnyRules = Boolean(org.sectionHideRules && Object.keys(org.sectionHideRules).length > 0)
-  if (!hasAnyManualHidden && !hasAnyRules) return sections
+  readonly bypass?: boolean
+}): UnifiedSidebarRulesResult {
+  const { sections, org, runtimeTargets, meshCatalog, bypass = false } = input
+  const state = getSidebarRulesState(org)
+  const enabledValid = state.rules.filter(r => r.enabled && validateSidebarRule(r).valid)
+  const filterRules = enabledValid.filter(r => r.action === 'hide' || r.action === 'only')
 
-  const splitLeaf = (section: ConversationSection): ConversationSection => {
-    const visibleItems: CordisXSessionSummary[] = []
-    const hiddenItems: CordisXSessionSummary[] = []
-    for (const session of section.items) {
-      const verdict = isSessionHiddenInSection({
-        org,
-        sectionId: section.id,
-        session,
-        runtimeTargets,
-        meshCatalog,
+  const effectiveAction = (rule: SidebarRule): 'hide' | 'only' =>
+    rule.scope === GLOBAL_RULES_SCOPE ? (state.mode === 'whitelist' ? 'only' : 'hide') : 'hide'
+
+  let afterFilter: readonly ConversationSection[] = sections
+  let hiddenGroupCount = 0
+  let hiddenSessionCount = 0
+
+  if (!bypass && filterRules.length > 0) {
+    const groupOnlyRules = filterRules.filter(
+      r => r.scope === GLOBAL_RULES_SCOPE && r.target === 'group' && effectiveAction(r) === 'only',
+    )
+    const groupHideRules = filterRules.filter(
+      r => r.scope === GLOBAL_RULES_SCOPE && r.target === 'group' && effectiveAction(r) === 'hide',
+    )
+    const globalSessionOnlyRules = filterRules.filter(
+      r => r.scope === GLOBAL_RULES_SCOPE && r.target !== 'group' && effectiveAction(r) === 'only',
+    )
+    const globalSessionHideRules = filterRules.filter(
+      r => r.scope === GLOBAL_RULES_SCOPE && r.target !== 'group' && effectiveAction(r) === 'hide',
+    )
+    const scopedHideRulesBySection = new Map<string, SidebarRule[]>()
+    for (const rule of filterRules) {
+      if (rule.scope === GLOBAL_RULES_SCOPE || rule.target === 'group') continue
+      const bucket = scopedHideRulesBySection.get(rule.scope) ?? []
+      bucket.push(rule)
+      scopedHideRulesBySection.set(rule.scope, bucket)
+    }
+
+    const filterLeaf = (
+      section: ConversationSection,
+      groupMatchLabel = section.label,
+    ): ConversationSection | undefined => {
+      const allowedGroup = groupOnlyRules.length === 0
+        || groupOnlyRules.some(r => matchesPattern(r.match, r.pattern, groupMatchLabel))
+      const blockedGroup = groupHideRules.some(r => matchesPattern(r.match, r.pattern, groupMatchLabel))
+      if (!allowedGroup || blockedGroup) {
+        hiddenGroupCount += 1
+        hiddenSessionCount += section.items.length
+        return undefined
+      }
+      const sectionHides = scopedHideRulesBySection.get(section.id) ?? []
+      if (globalSessionOnlyRules.length === 0 && globalSessionHideRules.length === 0 && sectionHides.length === 0) {
+        return section
+      }
+      const surviving = section.items.filter(session => {
+        const allowedOnly = globalSessionOnlyRules.length === 0
+          || globalSessionOnlyRules.some(r => matchesSidebarRuleSession(r, session, org, runtimeTargets, meshCatalog))
+        if (!allowedOnly) return false
+        if (globalSessionHideRules.some(r => matchesSidebarRuleSession(r, session, org, runtimeTargets, meshCatalog))) {
+          return false
+        }
+        return !sectionHides.some(r => matchesSidebarRuleSession(r, session, org, runtimeTargets, meshCatalog))
       })
-      if (verdict.hidden) hiddenItems.push(session)
-      else visibleItems.push(session)
+      const removedHere = section.items.length - surviving.length
+      hiddenSessionCount += removedHere
+      if (section.items.length > 0 && surviving.length === 0) return undefined
+      return removedHere > 0 ? { ...section, items: surviving } : section
     }
-    if (hiddenItems.length === 0) return section
-    return {
-      ...section,
-      items: visibleItems,
-      hiddenItems,
+
+    const nextSections: ConversationSection[] = []
+    for (const section of sections) {
+      if (section.children && section.children.length > 0) {
+        if (groupHideRules.some(r => matchesPattern(r.match, r.pattern, section.label))) {
+          hiddenGroupCount += 1 + section.children.length
+          hiddenSessionCount += countSectionSessions(section)
+          continue
+        }
+        const rootAllowedDirectly = groupOnlyRules.length > 0
+          && groupOnlyRules.some(r => matchesPattern(r.match, r.pattern, section.label))
+        const survivingChildren: ConversationSection[] = []
+        for (const child of section.children) {
+          const nextChild = rootAllowedDirectly ? filterLeaf(child, section.label) : filterLeaf(child)
+          if (nextChild) survivingChildren.push(nextChild)
+        }
+        const filteredLeaf = section.items.length > 0
+          ? filterLeaf({ ...section, children: undefined })
+          : undefined
+        const survivingItems = filteredLeaf ? filteredLeaf.items : []
+        if (survivingChildren.length > 0 || survivingItems.length > 0) {
+          const { children: _oldChildren, ...sectionRest } = section
+          nextSections.push({
+            ...sectionRest,
+            items: survivingItems,
+            ...(survivingChildren.length > 0 ? { children: survivingChildren } : {}),
+          })
+        }
+        continue
+      }
+      const next = filterLeaf(section)
+      if (next) nextSections.push(next)
     }
+    afterFilter = nextSections
   }
 
-  return sections.map(section => {
-    const nextChildren = section.children?.map(child => splitLeaf(child))
-    const nextLeaf = section.items.length > 0 ? splitLeaf({ ...section, children: undefined }) : section
-    if (!nextChildren && nextLeaf === section) return section
-    const { children: _oldChildren, hiddenItems: _oldHidden, ...rest } = section
-    return {
-      ...rest,
-      items: nextLeaf.items,
-      ...(nextLeaf.hiddenItems && nextLeaf.hiddenItems.length > 0 ? { hiddenItems: nextLeaf.hiddenItems } : {}),
-      ...(nextChildren ? { children: nextChildren } : {}),
+  const hasAnyManualHidden = Object.values(org.sessions).some(entry => entry.hidden === true)
+  const hasAnySubgroupRules = enabledValid.some(r => r.action === 'subgroup')
+  let finalSections: readonly ConversationSection[] = afterFilter
+
+  if (hasAnyManualHidden || hasAnySubgroupRules) {
+    const splitLeaf = (section: ConversationSection): ConversationSection => {
+      const visibleItems: CordisXSessionSummary[] = []
+      const hiddenItems: CordisXSessionSummary[] = []
+      for (const session of section.items) {
+        const verdict = isSessionHiddenInSection({
+          org,
+          sectionId: section.id,
+          session,
+          runtimeTargets,
+          meshCatalog,
+        })
+        if (verdict.hidden) hiddenItems.push(session)
+        else visibleItems.push(session)
+      }
+      if (hiddenItems.length === 0) return section
+      return { ...section, items: visibleItems, hiddenItems }
     }
-  })
+
+    finalSections = afterFilter.map(section => {
+      const nextChildren = section.children?.map(child => splitLeaf(child))
+      const nextLeaf = section.items.length > 0 ? splitLeaf({ ...section, children: undefined }) : section
+      if (!nextChildren && nextLeaf === section) return section
+      const { children: _oldChildren, hiddenItems: _oldHidden, ...rest } = section
+      return {
+        ...rest,
+        items: nextLeaf.items,
+        ...(nextLeaf.hiddenItems && nextLeaf.hiddenItems.length > 0 ? { hiddenItems: nextLeaf.hiddenItems } : {}),
+        ...(nextChildren ? { children: nextChildren } : {}),
+      }
+    })
+  }
+
+  const totalHiddenCount = hiddenSessionCount > 0 ? hiddenSessionCount : hiddenGroupCount
+  return {
+    sections: finalSections,
+    mode: state.mode,
+    activeFilterRuleCount: filterRules.length,
+    hiddenGroupCount,
+    hiddenSessionCount,
+    totalHiddenCount,
+  }
 }
 
 export function setSessionHidden(
@@ -360,32 +694,4 @@ export function unhideAllInSection(
     next = setSessionHidden(next, session.ref, matched ? false : undefined)
   }
   return next
-}
-
-export function setSectionHideRules(
-  state: OrganizationState,
-  sectionId: string,
-  rules: readonly SectionHideRule[],
-): OrganizationState {
-  const cleanId = sectionId.trim()
-  if (!cleanId) return state
-  const normalized = normalizeSectionHideRules(rules)
-  const currentMap = state.sectionHideRules ?? {}
-  if (normalized.length === 0) {
-    if (!(cleanId in currentMap)) return state
-    const nextMap = { ...currentMap }
-    delete nextMap[cleanId]
-    if (Object.keys(nextMap).length === 0) {
-      const { sectionHideRules: _removed, ...rest } = state
-      return rest
-    }
-    return { ...state, sectionHideRules: nextMap }
-  }
-  return {
-    ...state,
-    sectionHideRules: {
-      ...currentMap,
-      [cleanId]: normalized,
-    },
-  }
 }

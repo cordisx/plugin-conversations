@@ -25,8 +25,8 @@ import type { Copy } from './locales.js'
 import { readNativeSessionMetadata } from './native-session-metadata.js'
 import {
   hideSession,
-  type SectionHideRule,
-  setSectionHideRules,
+  setSidebarRulesState,
+  type SidebarRulesState,
   unhideAllInSection,
   unhideSession,
 } from './organization-hidden-rules.js'
@@ -440,8 +440,7 @@ export function buildOverviewListOrgHandlers(input: {
       hiddenSessions: readonly CordisXSessionSummary[],
       ruleMatchedKeys: ReadonlySet<string>,
     ) => input.mutateOrg(state => unhideAllInSection(state, hiddenSessions, ruleMatchedKeys)),
-    onSetSectionHideRules: (sectionId: string, rules: readonly SectionHideRule[]) =>
-      input.mutateOrg(state => setSectionHideRules(state, sectionId, rules)),
+    onSetSidebarRules: (next: SidebarRulesState) => input.mutateOrg(state => setSidebarRulesState(state, next)),
     onSetSessionGroup: (ref: Ref, groupId: string | null, hasNativeBucket: boolean) =>
       input.mutateOrg(state =>
         setSessionGroup(

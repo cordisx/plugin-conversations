@@ -31,14 +31,7 @@ import {
   useSidebarSectionPagination,
 } from './sidebar-group-header.js'
 import { resolveVisibleSlice } from './sidebar-group-pagination.js'
-import {
-  applyDisplayRulesToSections,
-  isGroupInWhitelist,
-  readSidebarDisplayRulesConfig,
-  type SidebarDisplayRulesConfig,
-  toggleGroupRuleForMode,
-  writeSidebarDisplayRulesConfig,
-} from './sidebar-display-rules.js'
+import { clearSidebarDisplayRulesStorage, readSidebarDisplayRulesConfig } from './sidebar-display-rules.js'
 import {
   type ExtendedTasksListInput,
   type NativeGroupDescriptor,
@@ -46,10 +39,15 @@ import {
   readNativeSessionMetadata,
 } from './native-session-metadata.js'
 import {
-  applySectionHidingToSections,
+  applyUnifiedSidebarRules,
   collectRuleMatchedSessionKeys,
-  getSectionHideRules,
+  getSidebarRulesState,
+  GLOBAL_RULES_SCOPE,
   hiddenSubgroupSectionId,
+  isGroupWhitelistedInOrg,
+  migrateLegacyDisplayRules,
+  type SidebarRulesState,
+  toggleGroupRuleInOrg,
 } from './organization-hidden-rules.js'
 import {
   buildConversationSections,
@@ -65,9 +63,6 @@ const LazyCardMenuHost = lazy(async () => ({
 }))
 const LazyDisplayRulesDialog = lazy(async () => ({
   default: (await import('./display-rules-dialog.js')).DisplayRulesDialog,
-}))
-const LazySectionHideRulesDialog = lazy(async () => ({
-  default: (await import('./section-hide-rules-dialog.js')).SectionHideRulesDialog,
 }))
 import { SidebarHiddenSubgroup } from './sidebar-hidden-subgroup.js'
 import { displayTitle } from './prefix.js'
@@ -156,7 +151,7 @@ export function ConversationList({
   onHideSession,
   onUnhideSession,
   onUnhideAllInSection,
-  onSetSectionHideRules,
+  onSetSidebarRules,
   onSetSessionGroup,
   onSetSessionTags,
   onMoveSession,
@@ -173,14 +168,9 @@ export function ConversationList({
   const [swipedCardId, setSwipedCardId] = useState<string | null>(null)
   const [openCardMenu, setOpenCardMenu] = useState<OpenCardMenu | null>(null)
   const [sidebarContextMenu, setSidebarContextMenu] = useState<SidebarContextMenuState | null>(null)
-  const [displayRulesConfig, setDisplayRulesConfig] = useState<SidebarDisplayRulesConfig>(
-    () => readSidebarDisplayRulesConfig(),
-  )
   const [rulesBypass, setRulesBypass] = useState(false)
-  const [rulesDialogOpen, setRulesDialogOpen] = useState(false)
-  const [hideRulesSection, setHideRulesSection] = useState<{ readonly id: string; readonly label: string } | null>(
-    null,
-  )
+  const [rulesDialogScope, setRulesDialogScope] = useState<string | null>(null)
+  const migratedLegacyRulesRef = useRef(false)
   const [pendingDeleteSession, setPendingDeleteSession] = useState<CordisXSessionSummary | null>(null)
   const [collapsedCoordinators, setCollapsedCoordinators] = useState<Readonly<Record<string, boolean>>>({})
 
@@ -247,31 +237,36 @@ export function ConversationList({
     t,
     searchTerm: filter,
   })
-  const rulesResult = applyDisplayRulesToSections({
+  useEffect(() => {
+    if (migratedLegacyRulesRef.current || !onSetSidebarRules) return
+    migratedLegacyRulesRef.current = true
+    const legacy = readSidebarDisplayRulesConfig()
+    if (legacy.rules.length === 0) return
+    const { nextOrg, migrated } = migrateLegacyDisplayRules(org, legacy)
+    if (migrated && nextOrg.sidebarRules) onSetSidebarRules(nextOrg.sidebarRules)
+    clearSidebarDisplayRulesStorage()
+  }, [onSetSidebarRules, org])
+
+  const rulesResult = applyUnifiedSidebarRules({
     sections: rawSections,
-    rules: displayRulesConfig.rules,
-    mode: displayRulesConfig.mode,
-    bypass: rulesBypass,
-    org,
-    runtimeTargets,
-  })
-  const sections = applySectionHidingToSections({
-    sections: rulesResult.sections,
     org,
     runtimeTargets,
     meshCatalog,
+    bypass: rulesBypass,
   })
+  const sections = rulesResult.sections
+  const sidebarRulesState = getSidebarRulesState(org)
   const sectionsRef = useRef(sections)
   sectionsRef.current = sections
 
-  const updateDisplayRulesConfig = (next: SidebarDisplayRulesConfig) => {
-    setDisplayRulesConfig(next)
-    writeSidebarDisplayRulesConfig(next)
-    if (next.rules.length === 0) setRulesBypass(false)
+  const updateSidebarRules = (next: SidebarRulesState) => {
+    onSetSidebarRules?.(next)
+    if (next.rules.every(r => r.action === 'subgroup')) setRulesBypass(false)
   }
 
   const handleHideGroup = (groupLabel: string) => {
-    updateDisplayRulesConfig(toggleGroupRuleForMode(displayRulesConfig, groupLabel))
+    const nextOrg = toggleGroupRuleInOrg(org, groupLabel)
+    updateSidebarRules(getSidebarRulesState(nextOrg))
     setRulesBypass(false)
   }
 
@@ -547,7 +542,7 @@ export function ConversationList({
             collapsed={!searchActive && isSectionCollapsed(org, hiddenSubgroupSectionId(section.id))}
             hiddenCount={hiddenItems.length}
             onToggleCollapsed={onToggleSectionCollapsed}
-            onOpenRules={() => setHideRulesSection({ id: section.id, label: section.label })}
+            onOpenRules={() => setRulesDialogScope(section.id)}
             onUnhideAll={triggerUnhideAll}
           >
             {renderSectionItems(section, hiddenItems, hiddenItems.map(item => key(item.ref)), false, true)}
@@ -584,7 +579,7 @@ export function ConversationList({
         onCollapseAllSections={onSetAllSectionsCollapsed
           ? () => onSetAllSectionsCollapsed(sectionIds, true)
           : undefined}
-        onOpenDisplayRules={() => setRulesDialogOpen(true)}
+        onOpenDisplayRules={() => setRulesDialogScope(GLOBAL_RULES_SCOPE)}
         onRefreshList={onRefreshList}
         sidebarFilters={sidebarFilters}
         filterTrayOpen={filterTrayOpen}
@@ -594,12 +589,12 @@ export function ConversationList({
       {!archivedOpen && (
         <DisplayRulesActiveBar
           t={t}
-          mode={displayRulesConfig.mode}
+          mode={sidebarRulesState.mode}
           totalHiddenCount={rulesResult.totalHiddenCount}
-          activeRuleCount={rulesResult.activeRuleCount}
+          activeRuleCount={rulesResult.activeFilterRuleCount}
           bypass={rulesBypass}
           onToggleBypass={() => setRulesBypass(current => !current)}
-          onOpenManage={() => setRulesDialogOpen(true)}
+          onOpenManage={() => setRulesDialogScope(GLOBAL_RULES_SCOPE)}
         />
       )}
 
@@ -908,9 +903,6 @@ export function ConversationList({
           isProjectPinned={sectionId => isProjectPinned(org, sectionId)}
           onToggleProjectPin={onToggleProjectPin}
           onHideGroup={handleHideGroup}
-          onOpenSectionHideRules={onSetSectionHideRules
-            ? sec => setHideRulesSection({ id: sec.id, label: sec.label })
-            : undefined}
           onUnhideAllInSection={onUnhideAllInSection
             ? sec => {
               const hiddenItems = sec.hiddenItems ?? []
@@ -928,41 +920,33 @@ export function ConversationList({
               )
             }
             : undefined}
-          rulesMode={displayRulesConfig.mode}
-          isGroupWhitelisted={label => isGroupInWhitelist(displayRulesConfig, label)}
+          rulesMode={sidebarRulesState.mode}
+          isGroupWhitelisted={label => isGroupWhitelistedInOrg(org, label)}
           onExpandAllSections={onSetAllSectionsCollapsed
             ? () => onSetAllSectionsCollapsed(sectionIds, false)
             : undefined}
           onCollapseAllSections={onSetAllSectionsCollapsed
             ? () => onSetAllSectionsCollapsed(sectionIds, true)
             : undefined}
-          onOpenDisplayRules={() => setRulesDialogOpen(true)}
+          onOpenDisplayRules={scope => setRulesDialogScope(scope ?? GLOBAL_RULES_SCOPE)}
           onRefreshList={onRefreshList}
         />
       )}
 
-      {rulesDialogOpen && (
+      {rulesDialogScope !== null && (
         <Suspense fallback={null}>
           <LazyDisplayRulesDialog
             t={t}
             open={true}
-            config={displayRulesConfig}
-            onChangeConfig={updateDisplayRulesConfig}
-            onClose={() => setRulesDialogOpen(false)}
-          />
-        </Suspense>
-      )}
-
-      {hideRulesSection !== null && (
-        <Suspense fallback={null}>
-          <LazySectionHideRulesDialog
-            t={t}
-            open={true}
-            section={hideRulesSection}
-            rules={getSectionHideRules(org, hideRulesSection.id)}
+            rulesState={sidebarRulesState}
+            onChangeRulesState={updateSidebarRules}
+            sections={rawSections.flatMap(sec => [
+              ...(sec.kind !== 'project-root' ? [{ id: sec.id, label: sec.label }] : []),
+              ...(sec.children?.map(child => ({ id: child.id, label: child.label })) ?? []),
+            ])}
+            initialScope={rulesDialogScope}
             remotePeers={meshCatalog.peers}
-            onChangeRules={(sectionId, next) => onSetSectionHideRules?.(sectionId, next)}
-            onClose={() => setHideRulesSection(null)}
+            onClose={() => setRulesDialogScope(null)}
           />
         </Suspense>
       )}

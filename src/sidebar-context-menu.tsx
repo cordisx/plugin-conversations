@@ -38,13 +38,12 @@ type Props = {
   readonly isProjectPinned?: (sectionId: string) => boolean
   readonly onToggleProjectPin?: (sectionId: string) => void
   readonly onHideGroup: (groupLabel: string) => void
-  readonly onOpenSectionHideRules?: (section: ConversationSection) => void
   readonly onUnhideAllInSection?: (section: ConversationSection) => void
   readonly rulesMode?: 'blacklist' | 'whitelist'
   readonly isGroupWhitelisted?: (groupLabel: string) => boolean
   readonly onExpandAllSections?: () => void
   readonly onCollapseAllSections?: () => void
-  readonly onOpenDisplayRules: () => void
+  readonly onOpenDisplayRules: (scope?: string) => void
   readonly onRefreshList?: () => void
 }
 
@@ -62,7 +61,6 @@ export function SidebarContextMenu({
   isProjectPinned,
   onToggleProjectPin,
   onHideGroup,
-  onOpenSectionHideRules,
   onUnhideAllInSection,
   rulesMode = 'blacklist',
   isGroupWhitelisted,
@@ -507,22 +505,6 @@ export function SidebarContextMenu({
                         : t('group.hide.one')}
                     </span>
                   </button>
-                  {onOpenSectionHideRules && state.section.kind !== 'project-root' && (
-                    <button
-                      type='button'
-                      role='menuitem'
-                      className='cx-card-menu-item'
-                      data-context-action='section-hide-rules'
-                      onClick={() => {
-                        const target = state.section
-                        onClose()
-                        onOpenSectionHideRules(target)
-                      }}
-                    >
-                      <Icon name='host:filter' className='cx-menu-icon' aria-hidden='true' />
-                      <span className='cx-card-menu-label'>{t('group.hide.rules')}</span>
-                    </button>
-                  )}
                   {onUnhideAllInSection && (state.section.hiddenItems?.length ?? 0) > 0 && (
                     <button
                       type='button'
@@ -546,12 +528,13 @@ export function SidebarContextMenu({
                     className='cx-card-menu-item'
                     data-context-action='display-rules'
                     onClick={() => {
+                      const targetScope = state.section.kind !== 'project-root' ? state.section.id : undefined
                       onClose()
-                      onOpenDisplayRules()
+                      onOpenDisplayRules(targetScope)
                     }}
                   >
-                    <Icon name='host:settings' className='cx-menu-icon' aria-hidden='true' />
-                    <span className='cx-card-menu-label'>{t('rules.open')}</span>
+                    <Icon name='host:filter' className='cx-menu-icon' aria-hidden='true' />
+                    <span className='cx-card-menu-label'>{t('rules.manage.unified')}</span>
                   </button>
                 </ContextMenuSubmenu>
                 {manageActionCount >= 2

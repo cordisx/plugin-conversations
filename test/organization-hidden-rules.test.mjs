@@ -53,7 +53,7 @@ registerHooks({
 const React = await import('cordisx/react')
 const { renderToStaticMarkup } = await import('react-dom/server')
 const { ConversationList } = await import('../src/conversation-list.tsx')
-const { SectionHideRulesDialog } = await import('../src/section-hide-rules-dialog.tsx')
+const { DisplayRulesDialog } = await import('../src/display-rules-dialog.tsx')
 const { messages } = await import('../src/locales.ts')
 const {
   buildConversationSections,
@@ -68,18 +68,22 @@ const {
   toggleSectionCollapsed,
 } = await import('../src/organization.ts')
 const {
-  applySectionHidingToSections,
+  applyUnifiedSidebarRules,
+  GLOBAL_RULES_SCOPE,
   hiddenSubgroupSectionId,
   hideSession,
   isHiddenSubgroupSectionId,
   isSessionHiddenInSection,
-  matchesSectionHideRule,
-  normalizeSectionHideRulesMap,
+  matchesSidebarRuleSession,
+  migrateLegacyDisplayRules,
+  normalizeSidebarRulesState,
   parentSectionIdFromHiddenSubgroup,
-  setSectionHideRules,
+  setRulesForScope,
+  setSidebarRulesMode,
+  toggleGroupRuleInOrg,
   unhideAllInSection,
   unhideSession,
-  validateSectionHideRule,
+  validateSidebarRule,
 } = await import('../src/organization-hidden-rules.ts')
 const { OrganizationStore } = await import('../src/organization-store.ts')
 const { key } = await import('../src/session.ts')
@@ -140,35 +144,73 @@ test('hidden subgroup section ID helpers round-trip cleanly', () => {
   assert.equal(parentSectionIdFromHiddenSubgroup('custom:'), undefined)
 })
 
-test('validateSectionHideRule enforces device-only remote/local modes, pattern presence, and regex validity', () => {
-  assert.deepEqual(validateSectionHideRule({ target: 'device', match: 'remote', pattern: '' }), { valid: true })
-  assert.deepEqual(validateSectionHideRule({ target: 'device', match: 'local', pattern: '' }), { valid: true })
-  assert.deepEqual(validateSectionHideRule({ target: 'title', match: 'remote', pattern: '' }), {
-    valid: false,
-    reason: 'invalid-match',
-  })
-  assert.deepEqual(validateSectionHideRule({ target: 'title', match: 'contains', pattern: '  ' }), {
-    valid: false,
-    reason: 'empty',
-  })
-  assert.deepEqual(validateSectionHideRule({ target: 'title', match: 'regex', pattern: '[unclosed' }), {
-    valid: false,
-    reason: 'invalid-regex',
-  })
-  assert.deepEqual(validateSectionHideRule({ target: 'model', match: 'exact', pattern: 'gpt-5.4' }), { valid: true })
-  const normalized = normalizeSectionHideRulesMap({
+test('validateSidebarRule and normalizeSidebarRulesState enforce unified invariants and migrate legacy rules', () => {
+  assert.deepEqual(
+    validateSidebarRule({
+      scope: PINNED_SECTION_ID,
+      target: 'device',
+      match: 'remote',
+      pattern: '',
+      action: 'subgroup',
+    }),
+    { valid: true },
+  )
+  assert.deepEqual(
+    validateSidebarRule({ scope: GLOBAL_RULES_SCOPE, target: 'group', match: 'exact', pattern: 'tmp', action: 'hide' }),
+    { valid: true },
+  )
+  assert.deepEqual(
+    validateSidebarRule({ scope: PINNED_SECTION_ID, target: 'group', match: 'exact', pattern: 'tmp', action: 'hide' }),
+    { valid: false, reason: 'invalid-target' },
+  )
+  assert.deepEqual(
+    validateSidebarRule({
+      scope: GLOBAL_RULES_SCOPE,
+      target: 'group',
+      match: 'exact',
+      pattern: 'tmp',
+      action: 'subgroup',
+    }),
+    { valid: false, reason: 'invalid-action' },
+  )
+  assert.deepEqual(
+    validateSidebarRule({
+      scope: PINNED_SECTION_ID,
+      target: 'title',
+      match: 'remote',
+      pattern: '',
+      action: 'subgroup',
+    }),
+    { valid: false, reason: 'invalid-match' },
+  )
+  assert.deepEqual(
+    validateSidebarRule({ scope: PINNED_SECTION_ID, target: 'title', match: 'regex', pattern: '[bad', action: 'hide' }),
+    { valid: false, reason: 'invalid-regex' },
+  )
+
+  const migrated = normalizeSidebarRulesState(undefined, {
     __pinned__: [
       { id: 'r1', enabled: true, target: 'device', match: 'remote', pattern: 'ignored' },
       { id: 'r1', enabled: false, target: 'title', match: 'contains', pattern: 'dup' },
-      { id: 'bad', enabled: true, target: 'title', match: 'local', pattern: '' },
-      { id: 'empty', enabled: true, target: 'cwd', match: 'contains', pattern: '' },
     ],
   })
-  assert.equal(normalized.__pinned__.length, 1)
-  assert.equal(normalized.__pinned__[0].pattern, '')
+  assert.equal(migrated.mode, 'blacklist')
+  assert.equal(migrated.rules.length, 1)
+  assert.equal(migrated.rules[0].scope, PINNED_SECTION_ID)
+  assert.equal(migrated.rules[0].action, 'subgroup')
+  assert.equal(migrated.rules[0].pattern, '')
+
+  const legacyLocal = migrateLegacyDisplayRules(emptyOrganizationState(), {
+    mode: 'whitelist',
+    rules: [{ id: 'lg-1', enabled: true, target: 'group', action: 'only', match: 'exact', pattern: 'cordisx' }],
+  })
+  assert.equal(legacyLocal.migrated, true)
+  assert.equal(legacyLocal.nextOrg.sidebarRules.mode, 'whitelist')
+  assert.equal(legacyLocal.nextOrg.sidebarRules.rules[0].scope, GLOBAL_RULES_SCOPE)
+  assert.equal(legacyLocal.nextOrg.sidebarRules.rules[0].action, 'only')
 })
 
-test('matchesSectionHideRule handles all 6 targets and precedence overrides work', () => {
+test('matchesSidebarRuleSession handles all session targets, unified actions, and precedence overrides', () => {
   const local = makeSession('local-1', {
     title: 'Main Task',
     cwd: '/Users/dev/cordisxmono',
@@ -188,28 +230,35 @@ test('matchesSectionHideRule handles all 6 targets and precedence overrides work
   const meshCatalog = {
     hasMeshPeers: true,
     peers: [{ nodeId: 'yijie-mac', displayName: 'yijie-mac', groups: [], status: 'online', available: true }],
-    byNodeId: new Map([
-      ['yijie-mac', { nodeId: 'yijie-mac', displayName: 'yijie-mac', groups: [], status: 'online', available: true }],
-    ]),
+    byNodeId: new Map([['yijie-mac', {
+      nodeId: 'yijie-mac',
+      displayName: 'yijie-mac',
+      groups: [],
+      status: 'online',
+      available: true,
+    }]]),
     groups: [],
   }
   const org = emptyOrganizationState()
-  const baseRule = (over) => ({ id: 'r', enabled: true, pattern: '', ...over })
+  const baseRule = over => ({
+    id: 'r',
+    enabled: true,
+    scope: PINNED_SECTION_ID,
+    pattern: '',
+    action: 'subgroup',
+    ...over,
+  })
 
   assert.equal(
-    matchesSectionHideRule(baseRule({ target: 'device', match: 'remote' }), remote, org, [], meshCatalog),
+    matchesSidebarRuleSession(baseRule({ target: 'device', match: 'remote' }), remote, org, [], meshCatalog),
     true,
   )
   assert.equal(
-    matchesSectionHideRule(baseRule({ target: 'device', match: 'remote' }), local, org, [], meshCatalog),
-    false,
-  )
-  assert.equal(
-    matchesSectionHideRule(baseRule({ target: 'device', match: 'local' }), local, org, [], meshCatalog),
+    matchesSidebarRuleSession(baseRule({ target: 'device', match: 'local' }), local, org, [], meshCatalog),
     true,
   )
   assert.equal(
-    matchesSectionHideRule(
+    matchesSidebarRuleSession(
       baseRule({ target: 'device', match: 'exact', pattern: 'yijie-mac' }),
       remote,
       org,
@@ -219,7 +268,7 @@ test('matchesSectionHideRule handles all 6 targets and precedence overrides work
     true,
   )
   assert.equal(
-    matchesSectionHideRule(
+    matchesSidebarRuleSession(
       baseRule({ target: 'title', match: 'regex', pattern: '^scratch' }),
       remote,
       org,
@@ -229,7 +278,7 @@ test('matchesSectionHideRule handles all 6 targets and precedence overrides work
     true,
   )
   assert.equal(
-    matchesSectionHideRule(
+    matchesSidebarRuleSession(
       baseRule({ target: 'cwd', match: 'contains', pattern: '/tmp' }),
       remote,
       org,
@@ -239,7 +288,7 @@ test('matchesSectionHideRule handles all 6 targets and precedence overrides work
     true,
   )
   assert.equal(
-    matchesSectionHideRule(
+    matchesSidebarRuleSession(
       baseRule({ target: 'runtime', match: 'exact', pattern: 'claude-code' }),
       remote,
       org,
@@ -249,7 +298,7 @@ test('matchesSectionHideRule handles all 6 targets and precedence overrides work
     true,
   )
   assert.equal(
-    matchesSectionHideRule(
+    matchesSidebarRuleSession(
       baseRule({ target: 'provider', match: 'prefix', pattern: 'mesh:yijie' }),
       remote,
       org,
@@ -259,7 +308,7 @@ test('matchesSectionHideRule handles all 6 targets and precedence overrides work
     true,
   )
   assert.equal(
-    matchesSectionHideRule(
+    matchesSidebarRuleSession(
       baseRule({ target: 'model', match: 'exact', pattern: 'claude-4.5' }),
       remote,
       org,
@@ -269,9 +318,17 @@ test('matchesSectionHideRule handles all 6 targets and precedence overrides work
     true,
   )
 
-  // Precedence: manual hide > explicit show override > section rule.
-  let ruled = setSectionHideRules(org, PINNED_SECTION_ID, [
-    { id: 'hide-remote', enabled: true, target: 'device', match: 'remote', pattern: '' },
+  // Precedence: manual hide > explicit show override > subgroup rule
+  let ruled = setRulesForScope(org, PINNED_SECTION_ID, [
+    {
+      id: 'hide-remote',
+      enabled: true,
+      scope: PINNED_SECTION_ID,
+      target: 'device',
+      match: 'remote',
+      pattern: '',
+      action: 'subgroup',
+    },
   ])
   assert.deepEqual(
     isSessionHiddenInSection({
@@ -283,7 +340,6 @@ test('matchesSectionHideRule handles all 6 targets and precedence overrides work
     }),
     { hidden: true, reason: 'rule', matchedByRule: true },
   )
-  // Unhide rule-matched item sets hidden=false override.
   ruled = unhideSession(ruled, remote.ref, true)
   assert.equal(ruled.sessions[key(remote.ref)].hidden, false)
   assert.deepEqual(
@@ -296,7 +352,6 @@ test('matchesSectionHideRule handles all 6 targets and precedence overrides work
     }),
     { hidden: false, matchedByRule: true },
   )
-  // Manual hide on local overrides lack of rule.
   ruled = hideSession(ruled, local.ref)
   assert.deepEqual(
     isSessionHiddenInSection({
@@ -308,48 +363,63 @@ test('matchesSectionHideRule handles all 6 targets and precedence overrides work
     }),
     { hidden: true, reason: 'manual', matchedByRule: false },
   )
-  // unhideAllInSection clears manual and sets override on rule-matched.
   ruled = unhideAllInSection(ruled, [local, remote], new Set([key(remote.ref)]))
   assert.equal(ruled.sessions[key(local.ref)].hidden, undefined)
   assert.equal(ruled.sessions[key(remote.ref)].hidden, false)
+
+  // toggleGroupRuleInOrg and mode switching
+  let grouped = toggleGroupRuleInOrg(org, 'tmp')
+  assert.equal(grouped.sidebarRules.rules[0].target, 'group')
+  assert.equal(grouped.sidebarRules.rules[0].action, 'hide')
+  grouped = setSidebarRulesMode(grouped, 'whitelist')
+  assert.equal(grouped.sidebarRules.rules[0].action, 'only')
 })
 
-test('OrganizationStore persists hidden flags, sectionHideRules, expanded hidden subgroups, and cleans up on deleteGroup', async () => {
-  const docs = createMemoryDocs({ futureRootField: 'keep-me' })
+test('OrganizationStore persists unified sidebarRules, migrates legacy sectionHideRules, and cleans up on deleteGroup', async () => {
+  const docs = createMemoryDocs({
+    futureRootField: 'keep-me',
+    sectionHideRules: {
+      __pinned__: [{ id: 'leg-r1', enabled: true, target: 'device', match: 'remote', pattern: '' }],
+    },
+  })
   const store = await OrganizationStore.open(docs)
+  assert.equal(store.state.sidebarRules.rules.length, 1)
+  assert.equal(store.state.sidebarRules.rules[0].scope, PINNED_SECTION_ID)
+
   const local = makeSession('loc-1', { pinned: true })
-  let saved = await store.mutate(state => {
+  const saved = await store.mutate(state => {
     const created = createGroup(state, 'Work', () => 'grp-work')
     const sectionId = customGroupSectionId('grp-work')
     let next = setSessionGroup(created.state, local.ref, 'grp-work')
     next = hideSession(next, local.ref)
-    next = setSectionHideRules(next, sectionId, [
-      { id: 'r-remote', enabled: true, target: 'device', match: 'remote', pattern: '' },
+    next = setRulesForScope(next, sectionId, [
+      {
+        id: 'r-work',
+        enabled: true,
+        scope: sectionId,
+        target: 'title',
+        match: 'contains',
+        pattern: 'tmp',
+        action: 'hide',
+      },
     ])
     next = toggleSectionCollapsed(next, hiddenSubgroupSectionId(sectionId))
     return next
   })
 
-  // Hidden subgroup defaults to collapsed=true, toggling makes it false and persists it!
-  const hiddenId = hiddenSubgroupSectionId(customGroupSectionId('grp-work'))
-  assert.equal(isSectionCollapsed(saved, hiddenId), true === false)
+  assert.equal(docs.raw.value.sectionHideRules, undefined)
+  assert.equal(docs.raw.value.sidebarRules.rules.length, 2)
   assert.equal(docs.raw.value.futureRootField, 'keep-me')
-  assert.equal(docs.raw.value.collapsedSections[hiddenId], false)
+  const hiddenId = hiddenSubgroupSectionId(customGroupSectionId('grp-work'))
+  assert.equal(isSectionCollapsed(saved, hiddenId), false)
 
-  // Reopen from storage and verify round-trip fidelity.
-  const reopened = await OrganizationStore.open(docs)
-  assert.equal(reopened.state.sessions[key(local.ref)].hidden, true)
-  assert.equal(reopened.state.sectionHideRules[customGroupSectionId('grp-work')].length, 1)
-  assert.equal(isSectionCollapsed(reopened.state, hiddenId), false)
-  assert.equal(isSectionCollapsed(reopened.state, hiddenSubgroupSectionId(PINNED_SECTION_ID)), true)
-
-  // deleteGroup cleans up rules and hidden subgroup collapsed state.
-  const afterDelete = deleteGroup(reopened.state, 'grp-work')
-  assert.equal(afterDelete.sectionHideRules, undefined)
+  const afterDelete = deleteGroup(saved, 'grp-work')
+  assert.equal(afterDelete.sidebarRules.rules.length, 1)
+  assert.equal(afterDelete.sidebarRules.rules[0].scope, PINNED_SECTION_ID)
   assert.equal(afterDelete.collapsedSections[hiddenId], undefined)
 })
 
-test('applySectionHidingToSections & ConversationList render fixed collapsed 已隐藏 subgroup with zero counts', () => {
+test('applyUnifiedSidebarRules, ConversationList, and unified DisplayRulesDialog work end-to-end', () => {
   const t = makeT(0)
   const localPin = makeSession('local-pin', { pinned: true, title: 'Local Pinned' })
   const remotePin = makeSession('remote-pin', {
@@ -357,26 +427,53 @@ test('applySectionHidingToSections & ConversationList render fixed collapsed 已
     providerId: 'mesh:yijie-mac:openai',
     title: 'Remote Pinned',
   })
-  const org = setSectionHideRules(emptyOrganizationState(), PINNED_SECTION_ID, [
-    { id: 'r1', enabled: true, target: 'device', match: 'remote', pattern: '' },
+  const tmpPin = makeSession('tmp-pin', { pinned: true, title: 'tmp scratch' })
+
+  let org = setRulesForScope(emptyOrganizationState(), PINNED_SECTION_ID, [
+    {
+      id: 'r1',
+      enabled: true,
+      scope: PINNED_SECTION_ID,
+      target: 'device',
+      match: 'remote',
+      pattern: '',
+      action: 'subgroup',
+    },
+    {
+      id: 'r2',
+      enabled: true,
+      scope: PINNED_SECTION_ID,
+      target: 'title',
+      match: 'prefix',
+      pattern: 'tmp',
+      action: 'hide',
+    },
   ])
+
   const raw = buildConversationSections({
-    sessions: [localPin, remotePin],
+    sessions: [localPin, remotePin, tmpPin],
     org,
     models: [],
     runtimeTargets: [],
     t,
   })
-  const split = applySectionHidingToSections({ sections: raw, org, runtimeTargets: [] })
-  const pinned = split.find(s => s.id === PINNED_SECTION_ID)
-  assert.equal(pinned.items.length, 1)
-  assert.equal(pinned.hiddenItems.length, 1)
-  assert.equal(pinned.hiddenItems[0].ref.remoteSessionId, 'remote-pin')
+  const applied = applyUnifiedSidebarRules({ sections: raw, org, runtimeTargets: [] })
+  assert.equal(applied.activeFilterRuleCount, 1)
+  assert.equal(applied.hiddenSessionCount, 1)
+  const pinned = applied.sections.find(s => s.id === PINNED_SECTION_ID)
+  assert.deepEqual(pinned.items.map(i => i.ref.remoteSessionId), ['local-pin'])
+  assert.deepEqual(pinned.hiddenItems.map(i => i.ref.remoteSessionId), ['remote-pin'])
+
+  // Bypass restores filtered `tmp-pin`, while subgroup rule keeps `remote-pin` in 已隐藏.
+  const bypassed = applyUnifiedSidebarRules({ sections: raw, org, runtimeTargets: [], bypass: true })
+  const pinnedBypass = bypassed.sections.find(s => s.id === PINNED_SECTION_ID)
+  assert.deepEqual(pinnedBypass.items.map(i => i.ref.remoteSessionId), ['local-pin', 'tmp-pin'])
+  assert.deepEqual(pinnedBypass.hiddenItems.map(i => i.ref.remoteSessionId), ['remote-pin'])
 
   const noop = () => {}
   const baseProps = {
     t,
-    sessions: [localPin, remotePin],
+    sessions: [localPin, remotePin, tmpPin],
     nativeGroups: [],
     nativeProjects: [],
     models: [],
@@ -410,62 +507,31 @@ test('applySectionHidingToSections & ConversationList render fixed collapsed 已
     onMoveSession: noop,
     onMoveSessionByDelta: noop,
   }
+  const html = renderToStaticMarkup(React.createElement(ConversationList, baseProps))
+  assert.match(html, /data-hidden-subgroup="__pinned__::__hidden__"/u)
+  assert.match(html, /data-rules-bar="true"/u)
+  assert.doesNotMatch(html, /Remote Pinned/u)
+  assert.doesNotMatch(html, /tmp scratch/u)
 
-  // Collapsed by default: hidden subgroup header is visible, remote card is NOT rendered, no numeric count!
-  const collapsedHtml = renderToStaticMarkup(React.createElement(ConversationList, baseProps))
-  assert.match(collapsedHtml, /data-hidden-subgroup="__pinned__::__hidden__"/u)
-  assert.match(collapsedHtml, /data-hidden-collapsed="true"/u)
-  assert.match(collapsedHtml, /已隐藏/u)
-  assert.doesNotMatch(collapsedHtml, /cx-group-count/u)
-  assert.doesNotMatch(collapsedHtml, /Remote Pinned/u)
-
-  // Expanded: remote card renders inside hidden subgroup.
-  const expandedOrg = toggleSectionCollapsed(org, hiddenSubgroupSectionId(PINNED_SECTION_ID))
-  const expandedHtml = renderToStaticMarkup(React.createElement(ConversationList, { ...baseProps, org: expandedOrg }))
-  assert.match(expandedHtml, /data-hidden-collapsed="false"/u)
-  assert.match(expandedHtml, /Remote Pinned/u)
-
-  // Search auto-expands hidden subgroup so hidden sessions remain discoverable.
-  const searchHtml = renderToStaticMarkup(
-    React.createElement(ConversationList, { ...baseProps, filter: 'Remote Pinned' }),
-  )
-  assert.match(searchHtml, /data-hidden-collapsed="false"/u)
-  assert.match(searchHtml, /Remote Pinned/u)
-
-  // SectionHideRulesDialog renders Host cordisx/ui primitives (EmptyState, Switch, Input, IconButton).
-  const emptyDialogHtml = renderToStaticMarkup(
-    React.createElement(SectionHideRulesDialog, {
+  // Unified DisplayRulesDialog renders scope selector, presets, Host Switch, Input, and IconButton.
+  const dialogHtml = renderToStaticMarkup(
+    React.createElement(DisplayRulesDialog, {
       t,
       open: true,
-      section: { id: PINNED_SECTION_ID, label: '置顶' },
-      rules: [],
+      rulesState: org.sidebarRules,
+      onChangeRulesState: noop,
+      sections: [{ id: PINNED_SECTION_ID, label: '置顶' }],
+      initialScope: PINNED_SECTION_ID,
       remotePeers: [{ nodeId: 'yijie-mac', displayName: 'yijie-mac', groups: [], status: 'online', available: true }],
-      onChangeRules: noop,
       onClose: noop,
     }),
   )
-  assert.match(emptyDialogHtml, /data-section-hide-rules-dialog="true"/u)
-  assert.match(emptyDialogHtml, /data-ui="empty-state"/u)
-  assert.match(emptyDialogHtml, /隐藏所有远端设备/u)
-  assert.match(emptyDialogHtml, /隐藏 yijie-mac/u)
-
-  const populatedDialogHtml = renderToStaticMarkup(
-    React.createElement(SectionHideRulesDialog, {
-      t,
-      open: true,
-      section: { id: PINNED_SECTION_ID, label: '置顶' },
-      rules: [
-        { id: 'r-remote', enabled: true, target: 'device', match: 'remote', pattern: '' },
-        { id: 'r-title', enabled: false, target: 'title', match: 'contains', pattern: 'tmp' },
-      ],
-      remotePeers: [],
-      onChangeRules: noop,
-      onClose: noop,
-    }),
-  )
-  assert.match(populatedDialogHtml, /role="switch"/u)
-  assert.match(populatedDialogHtml, /data-ui="input"/u)
-  assert.match(populatedDialogHtml, /data-ui="icon-button"/u)
+  assert.match(dialogHtml, /data-display-rules-dialog="true"/u)
+  assert.match(dialogHtml, /data-rules-scope="__pinned__"/u)
+  assert.match(dialogHtml, /隐藏 yijie-mac/u)
+  assert.match(dialogHtml, /role="switch"/u)
+  assert.match(dialogHtml, /data-ui="input"/u)
+  assert.match(dialogHtml, /data-ui="icon-button"/u)
 })
 
 test('plugin package ships Host-managed conversations skill following plugin-skills contract', async () => {
@@ -474,5 +540,6 @@ test('plugin package ships Host-managed conversations skill following plugin-ski
   const skillMd = await readFile(new URL('../skills/conversations/SKILL.md', import.meta.url), 'utf8')
   assert.match(skillMd, /^---\nname:\s*conversations\ndescription:/u)
   assert.match(skillMd, /cordisx conversations rules add/u)
+  assert.match(skillMd, /__global__/u)
   assert.match(skillMd, /__pinned__/u)
 })

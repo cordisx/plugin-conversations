@@ -13,7 +13,7 @@ import {
   type SessionOrgRecord,
   type UserGroup,
 } from './organization.js'
-import { isHiddenSubgroupSectionId, normalizeSectionHideRulesMap } from './organization-hidden-rules.js'
+import { isHiddenSubgroupSectionId, normalizeSidebarRulesState } from './organization-hidden-rules.js'
 import { normalizeSupportedControlActions } from './session-menu-actions.js'
 import { key, normalizeSessionRef, type PersistedSessionRef } from './session.js'
 import { isValidSideParentLink } from './side-conversation-relations.js'
@@ -62,6 +62,7 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
     'archivedSessions',
     'order',
     'collapsedSections',
+    'sidebarRules',
     'sectionHideRules',
   ])
   const rootExtras: UnknownBag = {}
@@ -245,7 +246,8 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
     }
   }
 
-  const sectionHideRules = normalizeSectionHideRulesMap(value.sectionHideRules)
+  const sidebarRules = normalizeSidebarRulesState(value.sidebarRules, value.sectionHideRules)
+  const hasSidebarRules = sidebarRules.rules.length > 0 || sidebarRules.mode === 'whitelist'
 
   return {
     state: {
@@ -258,7 +260,7 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
       archivedSessions,
       order,
       collapsedSections,
-      ...(Object.keys(sectionHideRules).length > 0 ? { sectionHideRules } : {}),
+      ...(hasSidebarRules ? { sidebarRules } : {}),
     },
     rootExtras,
     groupExtras,
@@ -346,12 +348,15 @@ function serializeSnapshot(
     if (collapsed !== sectionDefault) collapsedSections[sectionKey] = collapsed
   }
 
-  const sectionHideRules: Record<string, unknown> = {}
-  if (state.sectionHideRules) {
-    for (const [sectionKey, list] of Object.entries(state.sectionHideRules)) {
-      if (list.length > 0) sectionHideRules[sectionKey] = list.map(rule => ({ ...rule }))
+  const hasSidebarRules = Boolean(
+    state.sidebarRules && (state.sidebarRules.rules.length > 0 || state.sidebarRules.mode === 'whitelist'),
+  )
+  const sidebarRules = hasSidebarRules && state.sidebarRules
+    ? {
+      mode: state.sidebarRules.mode,
+      rules: state.sidebarRules.rules.map(rule => ({ ...rule })),
     }
-  }
+    : undefined
 
   return {
     ...structuredClone(extras.rootExtras),
@@ -364,7 +369,7 @@ function serializeSnapshot(
     ...(Object.keys(archivedSessions).length > 0 ? { archivedSessions } : {}),
     order,
     collapsedSections,
-    ...(Object.keys(sectionHideRules).length > 0 ? { sectionHideRules } : {}),
+    ...(sidebarRules ? { sidebarRules } : {}),
   }
 }
 
