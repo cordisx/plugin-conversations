@@ -24,9 +24,12 @@ import {
   normalizeTag,
   normalizeTags,
   projectSectionId,
+  pruneSectionOrder,
   removeFromBucketOrder,
+  reorderSections,
   runtimeSectionId,
   sortByManualOrder,
+  sortSectionsByManualOrder,
   tagSectionId,
   toggleProjectPin,
 } from './organization-helpers.js'
@@ -54,8 +57,10 @@ export {
   normalizeTag,
   normalizeTags,
   projectSectionId,
+  reorderSections,
   runtimeSectionId,
   type SideConversationParentLink,
+  sortSectionsByManualOrder,
   tagSectionId,
   toggleProjectPin,
 }
@@ -102,6 +107,7 @@ export type OrganizationState = {
   readonly sessions: Readonly<Record<string, SessionOrgRecord>>
   readonly archivedSessions: Readonly<Record<string, ArchivedSessionRecord>>
   readonly order: Readonly<Record<string, readonly string[]>>
+  readonly sectionOrder?: Readonly<Record<string, readonly string[]>>
   readonly collapsedSections: Readonly<Record<string, boolean>>
   readonly sidebarRules?: SidebarRulesState
 }
@@ -244,12 +250,14 @@ export function deleteGroup(state: OrganizationState, groupId: string): Organiza
     : undefined
   const keepSidebarRules = nextSidebarRules
     && (nextSidebarRules.rules.length > 0 || nextSidebarRules.mode === 'whitelist')
-  const { sidebarRules: _removedRules, ...stateRest } = state
+  const { sidebarRules: _removedRules, sectionOrder: prevSectionOrder, ...stateRest } = state
+  const nextSectionOrder = pruneSectionOrder(prevSectionOrder, removedSectionId)
   return {
     ...stateRest,
     groups,
     sessions,
     order,
+    ...(nextSectionOrder ? { sectionOrder: nextSectionOrder } : {}),
     collapsedSections,
     ...(keepSidebarRules ? { sidebarRules: nextSidebarRules } : {}),
   }
@@ -799,7 +807,7 @@ export function buildConversationSections(input: {
       })
     }
     pushPinnedSection(pinnedProjectSections)
-    return sections
+    return sortSectionsByManualOrder(sections, org.sectionOrder?.[org.groupMode])
   }
 
   if (org.groupMode === 'project') {
@@ -865,7 +873,7 @@ export function buildConversationSections(input: {
       }
     }
     pushPinnedSection(pinnedProjectSections)
-    return sections
+    return sortSectionsByManualOrder(sections, org.sectionOrder?.[org.groupMode])
   }
 
   if (org.groupMode === 'model') {
@@ -900,7 +908,7 @@ export function buildConversationSections(input: {
         emptyDroppable: false,
       })
     }
-    return sections
+    return sortSectionsByManualOrder(sections, org.sectionOrder?.[org.groupMode])
   }
 
   if (org.groupMode === 'runtime') {
@@ -930,7 +938,7 @@ export function buildConversationSections(input: {
         emptyDroppable: false,
       })
     }
-    return sections
+    return sortSectionsByManualOrder(sections, org.sectionOrder?.[org.groupMode])
   }
 
   const tagBuckets = new Map<string, { label: string; items: CordisXSessionSummary[] }>()
@@ -974,5 +982,5 @@ export function buildConversationSections(input: {
       emptyDroppable: true,
     })
   }
-  return sections
+  return sortSectionsByManualOrder(sections, org.sectionOrder?.[org.groupMode])
 }

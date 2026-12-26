@@ -1,6 +1,6 @@
 import type { CordisXSessionSummary } from 'cordisx/contracts'
 import { readNativeSessionMetadata } from './native-session-metadata.js'
-import type { OrganizationState } from './organization.js'
+import type { GroupMode, OrganizationState } from './organization.js'
 import { extractSessionIdFromSearchUri } from './overview-search.js'
 import { displayTitle } from './prefix.js'
 import { resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
@@ -178,6 +178,84 @@ export function insertIntoBucketOrder(
     ...order,
     [bucketId]: [...nextVisible, ...preservedHidden],
   }
+}
+
+const PINNED_ID = '__pinned__'
+const MAX_SECTION_ORDER_PER_MODE = 256
+
+/**
+ * Order top-level sidebar sections by manual order for the active grouping mode.
+ * Keeps `__pinned__` strictly at index 0 and preserves natural relative order
+ * for any sections not yet present in `manualOrder`.
+ */
+export function sortSectionsByManualOrder<T extends { readonly id: string }>(
+  sections: readonly T[],
+  manualOrder?: readonly string[],
+): T[] {
+  const pinned = sections.filter(s => s.id === PINNED_ID)
+  const rest = sections.filter(s => s.id !== PINNED_ID)
+  if (!manualOrder || manualOrder.length === 0 || rest.length <= 1) return [...pinned, ...rest]
+  const indexById = new Map(manualOrder.map((id, idx) => [id, idx] as const))
+  const ordered = rest
+    .map((section, originalIndex) => ({
+      section,
+      rank: indexById.get(section.id) ?? Number.MAX_SAFE_INTEGER,
+      originalIndex,
+    }))
+    .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.originalIndex - b.originalIndex))
+    .map(entry => entry.section)
+  return [...pinned, ...ordered]
+}
+
+export function reorderSections(
+  state: OrganizationState,
+  input: {
+    readonly mode: GroupMode
+    readonly sectionId: string
+    readonly targetIndex: number
+    readonly visibleSectionIds: readonly string[]
+  },
+): OrganizationState {
+  const sectionId = input.sectionId.trim()
+  if (!sectionId || sectionId === PINNED_ID) return state
+  const existing = (state.sectionOrder?.[input.mode] ?? []).filter(id => id && id !== PINNED_ID)
+  const visible = [...new Set(input.visibleSectionIds.filter(id => id && id !== PINNED_ID))]
+  const withoutSelf = visible.filter(id => id !== sectionId)
+  const clamped = Math.max(0, Math.min(input.targetIndex, withoutSelf.length))
+  const nextVisible = [
+    ...withoutSelf.slice(0, clamped),
+    sectionId,
+    ...withoutSelf.slice(clamped),
+  ]
+  const visibleSet = new Set(nextVisible)
+  const preservedHidden = existing.filter(id => !visibleSet.has(id))
+  const nextList = [...nextVisible, ...preservedHidden].slice(0, MAX_SECTION_ORDER_PER_MODE)
+  if (existing.length === nextList.length && existing.every((id, idx) => id === nextList[idx])) {
+    return state
+  }
+  return {
+    ...state,
+    sectionOrder: {
+      ...(state.sectionOrder ?? {}),
+      [input.mode]: nextList,
+    },
+  }
+}
+
+export function pruneSectionOrder(
+  sectionOrder: OrganizationState['sectionOrder'],
+  removedSectionId: string,
+): OrganizationState['sectionOrder'] {
+  if (!sectionOrder) return undefined
+  let changed = false
+  const next: Record<string, readonly string[]> = {}
+  for (const [mode, list] of Object.entries(sectionOrder)) {
+    const filtered = list.filter(id => id !== removedSectionId)
+    if (filtered.length !== list.length) changed = true
+    if (filtered.length > 0) next[mode] = filtered
+  }
+  if (!changed) return sectionOrder
+  return Object.keys(next).length > 0 ? next : undefined
 }
 
 export function matchesSessionSearch(

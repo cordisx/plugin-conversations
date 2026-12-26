@@ -61,6 +61,7 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
     'sessions',
     'archivedSessions',
     'order',
+    'sectionOrder',
     'collapsedSections',
     'sidebarRules',
     'sectionHideRules',
@@ -226,6 +227,23 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
     }
   }
 
+  const sectionOrder: Record<string, readonly string[]> = {}
+  if (isPlainRecord(value.sectionOrder)) {
+    for (const [modeKey, list] of Object.entries(value.sectionOrder)) {
+      if (!isGroupMode(modeKey) || !Array.isArray(list)) continue
+      const seen = new Set<string>()
+      const clean: string[] = []
+      for (const item of list) {
+        if (typeof item === 'string' && item && item !== '__pinned__' && !seen.has(item)) {
+          seen.add(item)
+          clean.push(item)
+          if (clean.length >= 256) break
+        }
+      }
+      if (clean.length > 0) sectionOrder[modeKey] = clean
+    }
+  }
+
   const collapsedSections: Record<string, boolean> = {}
   if (isPlainRecord(value.collapsedSections)) {
     for (const [sectionKey, flag] of Object.entries(value.collapsedSections)) {
@@ -259,6 +277,7 @@ function parseSnapshot(value: unknown): ParsedSnapshot {
       sessions,
       archivedSessions,
       order,
+      ...(Object.keys(sectionOrder).length > 0 ? { sectionOrder } : {}),
       collapsedSections,
       ...(hasSidebarRules ? { sidebarRules } : {}),
     },
@@ -341,6 +360,14 @@ function serializeSnapshot(
     if (list.length > 0) order[bucket] = [...list]
   }
 
+  const sectionOrder: Record<string, string[]> = {}
+  if (state.sectionOrder) {
+    for (const [modeKey, list] of Object.entries(state.sectionOrder)) {
+      const clean = list.filter(id => id && id !== '__pinned__')
+      if (clean.length > 0) sectionOrder[modeKey] = clean
+    }
+  }
+
   const defaultCollapsed = state.defaultCollapsed === true
   const collapsedSections: Record<string, boolean> = {}
   for (const [sectionKey, collapsed] of Object.entries(state.collapsedSections)) {
@@ -368,6 +395,7 @@ function serializeSnapshot(
     sessions,
     ...(Object.keys(archivedSessions).length > 0 ? { archivedSessions } : {}),
     order,
+    ...(Object.keys(sectionOrder).length > 0 ? { sectionOrder } : {}),
     collapsedSections,
     ...(sidebarRules ? { sidebarRules } : {}),
   }

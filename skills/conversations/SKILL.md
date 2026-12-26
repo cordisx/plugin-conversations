@@ -74,6 +74,11 @@ cordisx conversations reorder --section custom:grp-123 "openai::id2" "openai::id
 cordisx conversations reorder --section custom:grp-123 "openai::id2" --up --json
 cordisx conversations reorder --section custom:grp-123 "openai::id2" --top --json
 
+# Reorder top-level sidebar groups (Pinned stays fixed at top)
+cordisx conversations reorder-sections --mode custom "native-group:game" "native-group:miniappmono" --json
+cordisx conversations reorder-sections --mode custom "native-group:game" --up --json
+cordisx conversations reorder-sections --mode custom "native-group:game" --top --json
+
 # Local sidebar archive / restore (localOnly: true; does not mutate native runtime)
 cordisx conversations archive "openai::id1" --title "Done chat" --json
 cordisx conversations archived list --json

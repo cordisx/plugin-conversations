@@ -1,5 +1,5 @@
 import { type Copy, diagnostic } from './locales.js'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import { GuestReadOnlyOverviewPage } from './overview-lazy-panes.js'
 import type { Context } from '@deepseek-ai/cordis'
 import type { CordisXPlatform, CordisXSessionProjection } from 'cordisx/contracts'
@@ -88,7 +88,9 @@ import { useOptimisticConversations } from './use-optimistic-conversations.js'
 import { resolveCreateHydrationDefaults } from './create-hydration.js'
 import { OverviewWorkspaceLayout } from './overview-workspace-layout.js'
 import { type OverviewRightDockActionsHandle } from './overview-right-dock-shell.js'
-import { SideArchiveDialog } from './side-archive-dialog.js'
+const LazySideArchiveDialog = lazy(async () => ({
+  default: (await import('./side-archive-dialog.js')).SideArchiveDialog,
+}))
 import { linkSideConversation } from './side-conversation-relations.js'
 import { useProviderIcons, useWebChatHeaderBridge } from './overview-header-bridge.js'
 import { useOverviewSearch } from './overview-search.js'
@@ -103,6 +105,7 @@ import { NEW_CHAT_REVIEW_CONVERSATION_KEY } from './ui-review-comments.js'
 import { useUiReviewComments } from './use-ui-review-comments.js'
 import './conversation.css'
 import './conversation-list.css'
+import './sidebar-section-drag.css'
 import './conversation-menus.css'
 import './mesh-peer.css'
 
@@ -971,15 +974,19 @@ function OwnerOverviewPage({
         onNarrowModeChange={setNarrow}
         onMiddleCollapsedChange={collapsed => mutateOrg(state => setListCollapsed(state, collapsed))}
       />
-      <SideArchiveDialog
-        t={t}
-        pending={lifecycle.pendingSideArchive}
-        org={org}
-        busy={busy}
-        onClose={lifecycle.closePendingSideArchive}
-        onConfirmAll={lifecycle.confirmSideArchiveAll}
-        onConfirmMainOnly={lifecycle.confirmSideArchiveMainOnly}
-      />
+      {lifecycle.pendingSideArchive && (
+        <Suspense fallback={null}>
+          <LazySideArchiveDialog
+            t={t}
+            pending={lifecycle.pendingSideArchive}
+            org={org}
+            busy={busy}
+            onClose={lifecycle.closePendingSideArchive}
+            onConfirmAll={lifecycle.confirmSideArchiveAll}
+            onConfirmMainOnly={lifecycle.confirmSideArchiveMainOnly}
+          />
+        </Suspense>
+      )}
     </>
   )
 }

@@ -94,6 +94,12 @@ export type ConversationListProps = {
   readonly onDeleteGroup: (groupId: string) => void
   readonly onToggleProjectPin?: (sectionId: string) => void
   readonly onToggleSectionCollapsed: (sectionId: string) => void
+  readonly onReorderSections?: (input: {
+    readonly mode: GroupMode
+    readonly sectionId: string
+    readonly targetIndex: number
+    readonly visibleSectionIds: readonly string[]
+  }) => void
   readonly onSetAllSectionsCollapsed?: (sectionIds: readonly string[], collapsed: boolean) => void
   readonly onTogglePin: (ref: Ref, nativePinned: boolean) => void
   readonly onHideSession?: (ref: Ref) => void
