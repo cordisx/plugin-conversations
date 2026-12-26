@@ -1,6 +1,6 @@
 import { type Copy, diagnostic } from './locales.js'
 import { resolveSessionDisplayTitle } from './prefix.js'
-import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'cordisx/react'
+import { type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from 'cordisx/react'
 import {
   buildChatExportMeta,
   ChatComposerNotePanel,
@@ -62,7 +62,7 @@ import * as fileHandoffStore from './file-handoff-store.js'
 import { useMessageAnnotations } from './use-message-annotations.js'
 import { useMessageMultiSelect } from './use-message-multiselect.js'
 import { useTracePanel } from './use-trace-panel.js'
-import { useChatSessionMeshPeer } from './mesh-live-peers.js'
+import { type ChatPaneRecoveryHandle, useChatPaneMeshAndRecovery } from './use-chat-pane-recovery.js'
 import { resolveSessionRuntime } from './runtime-targets.js'
 import { resolvePendingTargetInfo, useChatTargetState } from './pending-target-bar.js'
 import type { MarkdownEditorHandle } from 'cordisx/ui'
@@ -125,6 +125,7 @@ export function ChatPane(
   const status = platform.status(), caps = status.supportedCapabilities, isLive = () => alive.current
   const uiPrefs = useConversationsUiPreferences()
   const observeAcceptedRef = useRef<(accepted: CordisXSessionProjection) => void>(undefined)
+  const recoveryRef = useRef<ChatPaneRecoveryHandle>(undefined)
   const history = useChatHistory({
     t,
     platform,
@@ -135,6 +136,7 @@ export function ChatPane(
     stickBottomRef: stickBottom,
     aliveRef: alive,
     onObserveAccepted: accepted => observeAcceptedRef.current?.(accepted),
+    onReadAccepted: () => recoveryRef.current?.markRecovered(),
     updateSummary,
     showError,
   })
@@ -194,15 +196,11 @@ export function ChatPane(
     loadTargetStateFromBook: targetState.loadFromBook,
     read,
     markInitialReadOk: () => liveTurn.markInitialReadOk(),
+    onReadSucceeded: () => recoveryRef.current?.markRecovered(),
+    onReadFailed: e => recoveryRef.current?.markFailed(e),
     showError,
     sync,
   })
-  useEffect(() => {
-    if (externalSyncSeq === 0 || !alive.current) return
-    void actions.current.refresh(async () => {
-      if (alive.current) await read()
-    })
-  }, [externalSyncSeq])
   async function work(run: () => Promise<void>) {
     if (!alive.current || actions.current.pending) return
     setBusy(true)
@@ -241,6 +239,7 @@ export function ChatPane(
     beginReadTicket: history.beginReadTicket,
     acceptRead: history.acceptRead,
     prepareQueuedSend,
+    onReadSucceeded: () => recoveryRef.current?.markRecovered(),
     showError,
     sync,
   })
@@ -455,13 +454,22 @@ export function ChatPane(
     work,
     read,
   })
-  const { peer: sessionMeshPeer, offline: isMeshPeerOffline } = useChatSessionMeshPeer({
+  const { peer: sessionMeshPeer, offline: isMeshPeerOffline, recovery } = useChatPaneMeshAndRecovery({
     t,
     target,
-    chat: displayedChat,
+    displayedChat,
     targets: runtimeTargets,
     models,
     sessions: catalogSessions,
+    aliveRef: alive,
+    actionsRef: actions,
+    book,
+    history,
+    liveTurn,
+    externalSyncSeq,
+    recoveryRef,
+    showError,
+    sync,
   })
   const composerDisabled = busy || isMeshPeerOffline
   const composerPlaceholder = isMeshPeerOffline ? t('mesh.peer.offline.placeholder') : t('message.placeholder')
@@ -505,7 +513,7 @@ export function ChatPane(
     work,
     read,
     live: isLive,
-    onDismissError: () => showError(''),
+    onDismissError: recovery.dismissError,
     onDismissOmittedImageNotice: editAsDraft.dismissOmittedImageNotice,
     onReleasedFileReceipt: () => {
       fileReceiptReconciliation.clearSnapshot()
@@ -563,15 +571,12 @@ export function ChatPane(
     () => selectableMessages.filter(msg => multiSelect.selectedIds.has(msg.id)),
     [selectableMessages, multiSelect.selectedIds],
   )
-  const exportMeta = useMemo(
-    () =>
-      buildChatExportMeta({
-        sessionTitle: sessionDisplayTitle,
-        runtimeLabel: resolvedRuntime?.runtimeLabel,
-        modelLabel: displayedChat?.model.modelId,
-      }),
-    [sessionDisplayTitle, resolvedRuntime?.runtimeLabel, displayedChat?.model.modelId],
-  )
+  const exportMeta = useMemo(() =>
+    buildChatExportMeta({
+      sessionTitle: sessionDisplayTitle,
+      runtimeLabel: resolvedRuntime?.runtimeLabel,
+      modelLabel: displayedChat?.model.modelId,
+    }), [sessionDisplayTitle, resolvedRuntime?.runtimeLabel, displayedChat?.model.modelId])
   const { handleCopyMessage, handleQuoteSelectedMessages, handleNewChatFromSelectedMessages } =
     createChatMessageActionHandlers({
       t,

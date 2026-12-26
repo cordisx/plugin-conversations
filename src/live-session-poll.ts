@@ -344,6 +344,7 @@ export type UseLiveSessionTurnInput = {
     projected: CordisXSessionProjection,
     ticket: ReturnType<ProjectedReadGate['beginRead']>,
   ) => boolean
+  readonly onReadSucceeded?: (chat: CordisXSessionProjection) => void
   readonly prepareQueuedSend?: (
     chat: CordisXSessionProjection,
     draft: Draft,
@@ -491,6 +492,7 @@ export function useLiveSessionTurn(input: UseLiveSessionTurnInput) {
     onReadSucceeded: c => {
       const reconciledLocal = !localPendingTurn || isOptimisticTurnReconciled(c.turns, localPendingTurn)
       if (localPendingTurn && reconciledLocal) setLocalPendingTurn(undefined)
+      input.onReadSucceeded?.(c)
     },
     prepareQueuedSend: input.prepareQueuedSend,
     showError: msg => showError(msg),

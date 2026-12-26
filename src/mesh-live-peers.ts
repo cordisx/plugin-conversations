@@ -346,12 +346,23 @@ export function useLiveExternalMeshPeers(input: {
 
   useEffect(() => {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined
-    void fetchLiveMeshStatusPeers({
-      force: enabled,
-      ...(controller ? { signal: controller.signal } : {}),
-    })
+    const refresh = () => {
+      void fetchLiveMeshStatusPeers({
+        force: enabled,
+        ...(controller ? { signal: controller.signal } : {}),
+      })
+    }
+    refresh()
+    if (enabled && typeof window !== 'undefined') {
+      window.addEventListener('cordisx:reconnected', refresh)
+      window.addEventListener('online', refresh)
+    }
     return () => {
       controller?.abort()
+      if (enabled && typeof window !== 'undefined') {
+        window.removeEventListener('cordisx:reconnected', refresh)
+        window.removeEventListener('online', refresh)
+      }
     }
   }, [enabled])
 
