@@ -62,7 +62,7 @@ import * as fileHandoffStore from './file-handoff-store.js'
 import { useMessageAnnotations } from './use-message-annotations.js'
 import { useMessageMultiSelect } from './use-message-multiselect.js'
 import { useTracePanel } from './use-trace-panel.js'
-import { resolveChatSessionMeshPeer } from './mesh-peer-meta.js'
+import { useChatSessionMeshPeer } from './mesh-live-peers.js'
 import { resolveSessionRuntime } from './runtime-targets.js'
 import { resolvePendingTargetInfo, useChatTargetState } from './pending-target-bar.js'
 import type { MarkdownEditorHandle } from 'cordisx/ui'
@@ -455,7 +455,8 @@ export function ChatPane(
     work,
     read,
   })
-  const { peer: sessionMeshPeer, offline: isMeshPeerOffline } = resolveChatSessionMeshPeer({
+  const { peer: sessionMeshPeer, offline: isMeshPeerOffline } = useChatSessionMeshPeer({
+    t,
     target,
     chat: displayedChat,
     targets: runtimeTargets,

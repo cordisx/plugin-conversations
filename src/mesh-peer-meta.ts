@@ -547,11 +547,13 @@ export function resolveChatSessionMeshPeer(input: {
   readonly targets?: readonly RuntimeTarget[]
   readonly models?: readonly CordisXModelDescriptor[]
   readonly sessions?: readonly (CordisXSessionSummary | MeshSessionLike)[]
+  readonly externalPeers?: readonly ExternalMeshPeerHint[]
 }): { readonly peer?: MeshPeerDescriptor; readonly offline: boolean } {
   const catalog = buildMeshNodeCatalog({
     targets: input.targets,
     models: input.models,
     sessions: input.sessions,
+    externalPeers: input.externalPeers,
   })
   const peer = resolveSessionMeshPeer(
     input.chat ?? { ref: input.target, model: { providerId: input.target.providerId, modelId: '' } },

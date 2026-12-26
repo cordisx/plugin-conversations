@@ -646,6 +646,65 @@ test('offline peer chat degradation disables send/steer and shows localized offl
   assert.match(noticesEn[0].message, /Node dev-linux-01 is currently offline/)
 })
 
+test('resolveChatSessionMeshPeer uses live externalPeers to avoid false offline when targets omit the node', () => {
+  const local = makeLocalTarget()
+  const remoteSession = makeSession({
+    providerId: formatMeshProviderId('node_53f07b696f503486ae61ac0d', 'agy-local'),
+    remoteSessionId: 'b4c14178-753a-4226-aa6a-95191bf41223',
+    modelId: 'gemini',
+    title: 'Analyzing Codex Thread Content',
+  })
+
+  // Without externalPeers and only local catalog targets, the node falls back to offline + truncated ID.
+  const withoutExternal = resolveChatSessionMeshPeer({
+    target: remoteSession.ref,
+    chat: remoteSession,
+    targets: [local],
+    models: [local.model],
+    sessions: [remoteSession],
+  })
+  assert.equal(withoutExternal.offline, true)
+  assert.equal(withoutExternal.peer?.displayName, 'node_53f07b696')
+
+  // With live online externalPeers from mesh:device / /api/mesh/status, it resolves real name and online state.
+  const withOnlineExternal = resolveChatSessionMeshPeer({
+    target: remoteSession.ref,
+    chat: remoteSession,
+    targets: [local],
+    models: [local.model],
+    sessions: [remoteSession],
+    externalPeers: [{
+      nodeId: 'node_53f07b696f503486ae61ac0d',
+      displayName: 'yijie-mac',
+      status: 'online',
+      available: true,
+    }],
+  })
+  assert.equal(withOnlineExternal.offline, false)
+  assert.equal(withOnlineExternal.peer?.displayName, 'yijie-mac')
+  assert.equal(withOnlineExternal.peer?.status, 'online')
+  assert.equal(withOnlineExternal.peer?.available, true)
+
+  // With live offline externalPeers, it stays offline while keeping the real display name.
+  const withOfflineExternal = resolveChatSessionMeshPeer({
+    target: remoteSession.ref,
+    chat: remoteSession,
+    targets: [local],
+    models: [local.model],
+    sessions: [remoteSession],
+    externalPeers: [{
+      nodeId: 'node_53f07b696f503486ae61ac0d',
+      displayName: 'yijie-mac',
+      status: 'offline',
+      available: false,
+    }],
+  })
+  assert.equal(withOfflineExternal.offline, true)
+  assert.equal(withOfflineExternal.peer?.displayName, 'yijie-mac')
+  assert.equal(withOfflineExternal.peer?.status, 'offline')
+  assert.equal(withOfflineExternal.peer?.available, false)
+})
+
 test('MeshNodeFilterBar and MeshNodeBadge render cleanly with zero raw [[...]] locale keys in zh-CN and en', () => {
   for (const key of Object.keys(meshStrings)) {
     assert.equal(typeof zhDict[key], 'string', `missing zh-CN key: ${key}`)
