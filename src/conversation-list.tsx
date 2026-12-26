@@ -2,7 +2,6 @@ import { lazy, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef, use
 import type { CordisXModelDescriptor, CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/contracts'
 import { Icon } from 'cordisx/ui'
 import { filterLocallyArchivedSessions } from './archived-sessions.js'
-import { ArchivedList } from './archived-list.js'
 import { buildChannelTaskHierarchy } from './channel-task.js'
 import { CoordinatorCardShell, resolveCoordinatorCardProps } from './channel-task-ui.js'
 import { ConversationCard } from './conversation-card.js'
@@ -74,6 +73,7 @@ const LazyCardMenuHost = lazy(async () => ({
 const LazySidebarBatchBar = lazy(async () => ({
   default: (await import('./sidebar-batch-bar.js')).SidebarBatchBar,
 }))
+const LazyArchivedList = lazy(async () => ({ default: (await import('./archived-list.js')).ArchivedList }))
 import { SidebarHiddenSubgroup } from './sidebar-hidden-subgroup.js'
 import { resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
 import { resolveSessionControlCapabilities } from './session-menu-actions.js'
@@ -645,20 +645,22 @@ export function ConversationList({
 
       {archivedOpen
         ? (
-          <ArchivedList
-            t={t}
-            records={archivedRecords}
-            catalogArchivedSessions={archivedCatalogSessions}
-            org={org}
-            runtimeTargets={runtimeTargets}
-            selectedKey={selectedKey}
-            filter={filter}
-            canTaskControl={canTaskControl}
-            busy={busy}
-            onSelectSession={onSelectSession}
-            onRestore={onArchiveOrRestore}
-            onRequestDelete={onDeleteSession ? session => setPendingDeleteSession(session) : undefined}
-          />
+          <Suspense fallback={null}>
+            <LazyArchivedList
+              t={t}
+              records={archivedRecords}
+              catalogArchivedSessions={archivedCatalogSessions}
+              org={org}
+              runtimeTargets={runtimeTargets}
+              selectedKey={selectedKey}
+              filter={filter}
+              canTaskControl={canTaskControl}
+              busy={busy}
+              onSelectSession={onSelectSession}
+              onRestore={onArchiveOrRestore}
+              onRequestDelete={onDeleteSession ? session => setPendingDeleteSession(session) : undefined}
+            />
+          </Suspense>
         )
         : (
           <div
