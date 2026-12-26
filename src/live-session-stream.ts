@@ -621,6 +621,11 @@ export function useLiveSidebarStatusStream(input: {
  * Keeps `ChatPane` compact while suppressing polling timers whenever WebSocket streaming is active.
  */
 export function useLiveSessionTurnWithStream(input: UseLiveSessionTurnInput) {
+  const markInitialReadOkRef = useRef<() => void>(() => {})
+  const onStreamReadSucceeded = (chat: CordisXSessionProjection) => {
+    markInitialReadOkRef.current()
+    input.onReadSucceeded?.(chat)
+  }
   const stream = useLiveSessionStream<PaginatedSessionProjection>({
     platform: input.platform,
     target: input.target,
@@ -630,6 +635,7 @@ export function useLiveSessionTurnWithStream(input: UseLiveSessionTurnInput) {
     aliveRef: input.aliveRef,
     beginReadTicket: input.beginReadTicket,
     acceptRead: input.acceptRead,
+    onReadSucceeded: onStreamReadSucceeded,
     prepareQueuedSend: input.prepareQueuedSend,
     sync: input.sync,
     streamSilenceFallbackMs: input.streamSilenceFallbackMs,
@@ -642,6 +648,7 @@ export function useLiveSessionTurnWithStream(input: UseLiveSessionTurnInput) {
     lastStreamEventAtRef: stream.lastStreamEventAtRef,
     streamedChat: stream.liveChat,
   })
+  markInitialReadOkRef.current = turn.markInitialReadOk
   return {
     ...turn,
     liveChat: stream.liveChat,

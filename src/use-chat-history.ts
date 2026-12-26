@@ -93,6 +93,7 @@ type Params = {
   readonly stickBottomRef?: { current: boolean }
   readonly aliveRef: RefObject<boolean>
   readonly onObserveAccepted: (accepted: CordisXSessionProjection) => void
+  readonly onReadAccepted?: (accepted: CordisXSessionProjection) => void
   readonly updateSummary: (chat: CordisXSessionProjection, token?: ReconcileSnapshotToken) => void
   readonly showError: (message: string) => void
 }
@@ -107,6 +108,7 @@ export function useChatHistory({
   stickBottomRef,
   aliveRef,
   onObserveAccepted,
+  onReadAccepted,
   updateSummary,
   showError,
 }: Params) {
@@ -285,6 +287,7 @@ export function useChatHistory({
       beforeCursorRef.current = merged.nextBeforeCursor
       hasOlderRef.current = merged.hasOlderTurns
       onObserveAccepted(merged)
+      onReadAccepted?.(merged)
       showChat(merged)
       setHasOlderTurns(merged.hasOlderTurns)
       if (merged.totalTurnCount !== undefined) setTotalTurnCount(merged.totalTurnCount)
@@ -732,6 +735,8 @@ export function useChatPaneMount(input: {
   readonly loadTargetStateFromBook: (book: Notebook) => void
   readonly read: () => Promise<CordisXSessionProjection>
   readonly markInitialReadOk: () => void
+  readonly onReadSucceeded?: () => void
+  readonly onReadFailed?: (error: unknown) => void
   readonly showError: (message: string) => void
   readonly sync: () => void
 }): void {
@@ -761,6 +766,7 @@ export function useChatPaneMount(input: {
       const c = await readPromise
       if (current) {
         inputRef.current.markInitialReadOk()
+        inputRef.current.onReadSucceeded?.()
         await observe(b, c)
       }
       if (current) {
@@ -778,7 +784,10 @@ export function useChatPaneMount(input: {
       }
       inputRef.current.sync()
     })().catch(e => {
-      if (current) inputRef.current.showError(diagnostic(e, inputRef.current.t))
+      if (current) {
+        inputRef.current.onReadFailed?.(e)
+        inputRef.current.showError(diagnostic(e, inputRef.current.t))
+      }
     })
     return () => {
       current = false
