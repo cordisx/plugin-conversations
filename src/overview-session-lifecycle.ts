@@ -45,6 +45,7 @@ import {
   moveSessionByDelta,
   type OrganizationState,
   renameGroup,
+  reorderSections,
   setAllSectionsCollapsed,
   setGroupMode,
   setSessionCustomTitle,
@@ -439,6 +440,8 @@ export function buildOverviewListOrgHandlers(input: {
     onDeleteGroup: (groupId: string) => input.mutateOrg(state => deleteGroup(state, groupId)),
     onToggleProjectPin: (sectionId: string) => input.mutateOrg(state => toggleProjectPin(state, sectionId)),
     onToggleSectionCollapsed: (sectionId: string) => input.mutateOrg(state => toggleSectionCollapsed(state, sectionId)),
+    onReorderSections: (move: Parameters<typeof reorderSections>[1]) =>
+      input.mutateOrg(state => reorderSections(state, move)),
     onSetAllSectionsCollapsed: (ids: readonly string[], collapsed: boolean) =>
       input.mutateOrg(state => setAllSectionsCollapsed(state, ids, collapsed)),
     onTogglePin: (ref: Ref, nativePinned: boolean) =>

@@ -38,6 +38,7 @@ import {
   type GroupMoreMenuTrigger,
   renderSectionIcon,
   SidebarGroupHeader,
+  summarizeSidebarSections,
   useSidebarSectionPagination,
 } from './sidebar-group-header.js'
 import { resolveVisibleSlice } from './sidebar-group-pagination.js'
@@ -79,6 +80,7 @@ import { resolveSessionControlCapabilities } from './session-menu-actions.js'
 import { key, type Ref } from './session.js'
 import type { ConversationListProps as Props } from './conversation-list-props.js'
 import { useConversationListDrag } from './use-conversation-list-drag.js'
+import { resolveSectionDragAttrs, useSidebarSectionDrag } from './use-sidebar-section-drag.js'
 import {
   resolveSidebarCatalogMeta,
   type ServerFilteredCatalogMeta,
@@ -155,6 +157,7 @@ export function ConversationList({
   onDeleteGroup,
   onToggleProjectPin,
   onToggleSectionCollapsed,
+  onReorderSections,
   onSetAllSectionsCollapsed,
   onTogglePin,
   onHideSession,
@@ -330,13 +333,26 @@ export function ConversationList({
     listScrollRef,
     sectionsRef,
     archivedOpen,
+    onMoveSession,
     onBeforeStartDrag: () => {
       setSwipedCardId(null)
       setOpenCardMenu(null)
     },
-    onMoveSession,
     onExternalDragMove: onWorkbenchExternalDragMove,
     onExternalDragCommit: onWorkbenchExternalDragCommit,
+  })
+  const canReorderSections = !filter.trim() && !archivedOpen && !busy && !multiSelect.hasSelection
+    && Boolean(onReorderSections) && !activeDrag
+  const { activeSectionDrag, handleSectionPointerDown, shouldSuppressHeaderClick } = useSidebarSectionDrag({
+    listScrollRef,
+    groupMode: org.groupMode,
+    enabled: canReorderSections,
+    onReorderSections,
+    onBeforeStartDrag: () => {
+      setSwipedCardId(null)
+      setOpenCardMenu(null)
+      setSidebarContextMenu(null)
+    },
   })
 
   const submitRename = (groupId: string) => {
@@ -346,27 +362,11 @@ export function ConversationList({
     setRenameDraft('')
   }
 
-  const totalVisibleSessions = sections.reduce(
-    (sum, s) =>
-      sum + s.items.length + (s.hiddenItems?.length ?? 0)
-      + (s.children?.reduce((childSum, c) => childSum + c.items.length + (c.hiddenItems?.length ?? 0), 0) ?? 0),
-    0,
-  )
-  const hasMetadataBackedSections = sections.some(
-    s => (s.expectedCount ?? 0) > 0 || Boolean(s.children?.some(c => (c.expectedCount ?? 0) > 0)),
-  )
-  const hasCompleteProjectMeta = catalogMeta.nativeProjects.some(
-    p => p.sessionCount !== undefined || p.totalSessionCount !== undefined,
-  )
-  const sectionIds = sections.flatMap(s => [s.id, ...(s.children?.map(c => c.id) ?? [])])
+  const { totalVisibleSessions, hasMetadataBackedSections, hasCompleteProjectMeta, sectionIds } =
+    summarizeSidebarSections(sections, catalogMeta.nativeProjects)
   const showInitialLoading = !unavailable && !catalogLoaded && sessions.length === 0
   const searchActive = filter.trim().length > 0
-  const {
-    expandedLimits,
-    isTargetLoading,
-    handleToggleSection,
-    handleExpandGroup,
-  } = useSidebarSectionPagination({
+  const { expandedLimits, isTargetLoading, handleToggleSection, handleExpandGroup } = useSidebarSectionPagination({
     sections,
     groupMode: org.groupMode,
     archivedOpen,
@@ -665,6 +665,7 @@ export function ConversationList({
             ref={listScrollRef}
             className='cx-list-scroll'
             data-dragging={activeDrag ? 'true' : undefined}
+            data-section-dragging={activeSectionDrag ? 'true' : undefined}
             onScroll={event => {
               savedScrollTopRef.current = event.currentTarget.scrollTop
             }}
@@ -762,6 +763,7 @@ export function ConversationList({
                   : section
                 const isDropSectionTarget = activeDrag?.dropTarget?.sectionId === section.id
                 const isRenaming = section.groupId !== undefined && renamingGroupId === section.groupId
+                const dragMeta = resolveSectionDragAttrs(activeSectionDrag, section, canReorderSections, isRenaming)
                 return (
                   <section
                     key={section.id}
@@ -771,6 +773,7 @@ export function ConversationList({
                     data-section-kind={section.kind}
                     data-section-count={dropSectionCount}
                     data-drop-over={isDropSectionTarget && section.items.length === 0 ? 'true' : undefined}
+                    {...dragMeta.attrs}
                   >
                     <SidebarGroupHeader
                       t={t}
@@ -783,6 +786,9 @@ export function ConversationList({
                       isRenaming={isRenaming}
                       renameDraft={renameDraft}
                       renameInputRef={renameInputRef}
+                      draggable={dragMeta.draggable}
+                      onDragPointerDown={handleSectionPointerDown}
+                      shouldSuppressClick={shouldSuppressHeaderClick}
                       onRenameDraftChange={setRenameDraft}
                       onSubmitRename={submitRename}
                       onCancelRename={() => setRenamingGroupId(null)}

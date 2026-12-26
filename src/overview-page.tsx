@@ -103,6 +103,7 @@ import { NEW_CHAT_REVIEW_CONVERSATION_KEY } from './ui-review-comments.js'
 import { useUiReviewComments } from './use-ui-review-comments.js'
 import './conversation.css'
 import './conversation-list.css'
+import './sidebar-section-drag.css'
 import './conversation-menus.css'
 import './mesh-peer.css'
 

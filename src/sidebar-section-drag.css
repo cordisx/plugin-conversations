@@ -1,0 +1,40 @@
+/* Sidebar top-level group drag-to-reorder visual feedback. */
+
+.cx-list-scroll[data-section-dragging="true"] {
+  user-select: none;
+  cursor: grabbing;
+}
+
+.cx-group-header[data-section-draggable="true"] .cx-group-toggle {
+  touch-action: pan-y;
+}
+
+.cx-group-section[data-section-dragging="true"] {
+  opacity: 0.45;
+}
+
+.cx-group-section[data-section-drop="before"],
+.cx-group-section[data-section-drop="after"] {
+  position: relative;
+}
+
+.cx-group-section[data-section-drop="before"]::before,
+.cx-group-section[data-section-drop="after"]::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--cx-primary, var(--cx-accent, currentColor));
+  pointer-events: none;
+  z-index: 2;
+}
+
+.cx-group-section[data-section-drop="before"]::before {
+  top: -2px;
+}
+
+.cx-group-section[data-section-drop="after"]::after {
+  bottom: -2px;
+}

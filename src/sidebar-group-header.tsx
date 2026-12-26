@@ -18,6 +18,26 @@ import {
   shouldShowGroupHeaderActions,
 } from './sidebar-group-actions.js'
 
+export function summarizeSidebarSections(
+  sections: readonly ConversationSection[],
+  nativeProjects: readonly { readonly sessionCount?: number; readonly totalSessionCount?: number }[],
+) {
+  const totalVisibleSessions = sections.reduce(
+    (sum, s) =>
+      sum + s.items.length + (s.hiddenItems?.length ?? 0)
+      + (s.children?.reduce((childSum, c) => childSum + c.items.length + (c.hiddenItems?.length ?? 0), 0) ?? 0),
+    0,
+  )
+  const hasMetadataBackedSections = sections.some(
+    s => (s.expectedCount ?? 0) > 0 || Boolean(s.children?.some(c => (c.expectedCount ?? 0) > 0)),
+  )
+  const hasCompleteProjectMeta = nativeProjects.some(
+    p => p.sessionCount !== undefined || p.totalSessionCount !== undefined,
+  )
+  const sectionIds = sections.flatMap(s => [s.id, ...(s.children?.map(c => c.id) ?? [])])
+  return { totalVisibleSessions, hasMetadataBackedSections, hasCompleteProjectMeta, sectionIds }
+}
+
 export function renderSectionIcon(section: ConversationSection): ReactNode {
   if (section.kind === 'pinned') return <Icon name='host:pinned' className='cx-group-icon' aria-hidden='true' />
   if (section.kind === 'project-root') return <Icon name='host:layers' className='cx-group-icon' aria-hidden='true' />
@@ -60,6 +80,17 @@ type Props = {
   readonly isRenaming?: boolean
   readonly renameDraft?: string
   readonly renameInputRef?: RefObject<HTMLInputElement | null>
+  readonly draggable?: boolean
+  readonly onDragPointerDown?: (
+    section: ConversationSection,
+    event: {
+      readonly pointerId: number
+      readonly button: number
+      readonly clientY: number
+      readonly target: EventTarget | null
+    },
+  ) => void
+  readonly shouldSuppressClick?: () => boolean
   readonly onRenameDraftChange?: (next: string) => void
   readonly onSubmitRename?: (groupId: string) => void
   readonly onCancelRename?: () => void
@@ -212,6 +243,9 @@ export function SidebarGroupHeader({
   isRenaming = false,
   renameDraft = '',
   renameInputRef,
+  draggable = false,
+  onDragPointerDown,
+  shouldSuppressClick,
   onRenameDraftChange,
   onSubmitRename,
   onCancelRename,
@@ -238,6 +272,10 @@ export function SidebarGroupHeader({
       data-has-actions={showActions ? 'true' : undefined}
       data-action-count={actionCount > 0 ? actionCount : undefined}
       data-menu-open={isMenuOpen ? 'true' : undefined}
+      data-section-draggable={draggable ? 'true' : undefined}
+      onPointerDown={event => {
+        if (draggable) onDragPointerDown?.(section, event)
+      }}
       onContextMenu={event => {
         if (event.shiftKey) return
         if (event.target instanceof Element && event.target.closest('input, textarea')) return
@@ -290,7 +328,10 @@ export function SidebarGroupHeader({
               title={toggleTitle}
               data-remote-only={hasRemoteOnlyBadge ? 'true' : undefined}
               data-remote-nodes={hasRemoteOnlyBadge ? remoteOnlyPeers!.map(peer => peer.nodeId).join(',') : undefined}
-              onClick={() => onToggleSection(section)}
+              onClick={() => {
+                if (shouldSuppressClick?.()) return
+                onToggleSection(section)
+              }}
             >
               <span className='cx-group-icon-slot' aria-hidden='true'>
                 {icon}
