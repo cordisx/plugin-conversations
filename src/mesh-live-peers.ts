@@ -10,7 +10,11 @@ import type { Copy } from './locales.js'
 import {
   type ExternalMeshPeerHint,
   extractExternalMeshPeersFromFilterOptions,
+  isMeshProviderId,
+  type MeshPeerDescriptor,
   type MeshPeerStatus,
+  type MeshSessionLike,
+  resolveChatSessionMeshPeer,
 } from './mesh-peer-meta.js'
 import { MESH_DEVICE_SIDEBAR_FILTER_ID } from './mesh-sidebar-filter-fallback.js'
 import type { RuntimeTarget } from './runtime-targets.js'
@@ -371,4 +375,35 @@ export function useLiveExternalMeshPeers(input: {
     () => mergeExternalMeshPeerHints(sidebarFilterPeers, statusPeers),
     [sidebarFilterPeers, statusPeers],
   )
+}
+
+/**
+ * Resolve a ChatPane session's Mesh peer metadata and live availability using
+ * the same Host `mesh:device` + `/api/mesh/status` authority as ConversationList.
+ */
+export function useChatSessionMeshPeer(input: {
+  readonly t: Copy
+  readonly target: { readonly providerId: string; readonly remoteSessionId?: string }
+  readonly chat?: MeshSessionLike
+  readonly targets?: readonly RuntimeTarget[]
+  readonly models?: readonly CordisXModelDescriptor[]
+  readonly sessions?: readonly CordisXSessionSummary[]
+  readonly registry?: ConversationsSidebarFilterRegistryService
+}): { readonly peer?: MeshPeerDescriptor; readonly offline: boolean } {
+  const externalPeers = useLiveExternalMeshPeers({
+    t: input.t,
+    sessions: input.sessions ?? [],
+    models: input.models ?? [],
+    runtimeTargets: input.targets ?? [],
+    enabled: isMeshProviderId(input.target.providerId) || isMeshProviderId(input.chat?.ref.providerId),
+    ...(input.registry ? { registry: input.registry } : {}),
+  })
+  return resolveChatSessionMeshPeer({
+    target: input.target,
+    chat: input.chat,
+    targets: input.targets,
+    models: input.models,
+    sessions: input.sessions,
+    externalPeers,
+  })
 }
