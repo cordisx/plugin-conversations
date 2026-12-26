@@ -542,7 +542,7 @@ test('applyUnifiedSidebarRules, ConversationList, and unified DisplayRulesDialog
   )
   assert.match(dialogHtml, /data-display-rules-dialog="true"/u)
   assert.match(dialogHtml, /data-rules-scope="__pinned__"/u)
-  assert.match(dialogHtml, /隐藏 yijie-mac/u)
+  assert.match(dialogHtml, /data-rules-presets-trigger="true"/u)
   assert.match(dialogHtml, /role="switch"/u)
   assert.match(dialogHtml, /data-ui="input"/u)
   assert.match(dialogHtml, /data-ui="icon-button"/u)

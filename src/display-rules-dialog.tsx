@@ -15,9 +15,11 @@ import {
   RuleDeleteButton,
   RuleEnableToggle,
   RulePatternInput,
+  RulesSectionHeader,
   SCOPED_TARGETS,
   SIDEBAR_TARGET_ICON,
-  SidebarRulePresetsStrip,
+  SidebarRulePresetsMenu,
+  SidebarRulePresetsTrigger,
   stateToLegacyConfig,
   TEXT_MATCHES,
 } from './display-rules-controls.js'
@@ -97,12 +99,14 @@ export function DisplayRulesDialog({
   const [action, setAction] = useState<SidebarRuleAction>(initialScope === GLOBAL_RULES_SCOPE ? 'hide' : 'subgroup')
   const [pattern, setPattern] = useState('')
   const [draftError, setDraftError] = useState<string | undefined>(undefined)
+  const [sidebarPanel, setSidebarPanel] = useState<'none' | 'presets' | 'composer'>('none')
 
   const [foldingRules, setFoldingRules] = useState<readonly TurnFoldingRule[]>(() => readTurnFoldingRules())
   const [foldingField, setFoldingField] = useState<TurnFoldingRuleField>('toolName')
   const [foldingMatch, setFoldingMatch] = useState<TurnFoldingRuleMatch>('contains')
   const [foldingPattern, setFoldingPattern] = useState('')
   const [foldingError, setFoldingError] = useState<string | undefined>(undefined)
+  const [foldingComposerOpen, setFoldingComposerOpen] = useState(false)
 
   useEffect(() => subscribeTurnFoldingRules(() => setFoldingRules(readTurnFoldingRules())), [])
 
@@ -116,7 +120,9 @@ export function DisplayRulesDialog({
     setAction(nextScope === GLOBAL_RULES_SCOPE ? 'hide' : 'subgroup')
     setPattern('')
     setDraftError(undefined)
+    setSidebarPanel('none')
     setFoldingError(undefined)
+    setFoldingComposerOpen(false)
     setFoldingRules(readTurnFoldingRules())
   }, [open, hasSidebarTab, initialTab, initialScope])
 
@@ -206,13 +212,32 @@ export function DisplayRulesDialog({
     [t],
   )
   const modeOptions = useMemo<
-    readonly { readonly value: SidebarRuleMode; readonly label: string; readonly description: string }[]
+    readonly {
+      readonly value: SidebarRuleMode
+      readonly label: string
+      readonly fullLabel: string
+      readonly description: string
+    }[]
   >(
     () => [
-      { value: 'blacklist', label: t('rules.mode.blacklist'), description: t('rules.mode.blacklist.desc') },
-      { value: 'whitelist', label: t('rules.mode.whitelist'), description: t('rules.mode.whitelist.desc') },
+      {
+        value: 'blacklist',
+        label: t('rules.mode.blacklist.short'),
+        fullLabel: t('rules.mode.blacklist'),
+        description: t('rules.mode.blacklist.desc'),
+      },
+      {
+        value: 'whitelist',
+        label: t('rules.mode.whitelist.short'),
+        fullLabel: t('rules.mode.whitelist'),
+        description: t('rules.mode.whitelist.desc'),
+      },
     ],
     [t],
+  )
+  const peerById = useMemo(
+    () => new Map(remotePeers.map(peer => [peer.nodeId, peer] as const)),
+    [remotePeers],
   )
 
   if (!open) return null
@@ -314,6 +339,7 @@ export function DisplayRulesDialog({
     commitState({ mode, rules: [...effectiveState.rules, nextRule] })
     setPattern('')
     setDraftError(undefined)
+    setSidebarPanel(current => (current === 'composer' ? 'none' : current))
   }
 
   const updateSidebarRule = (id: string, patch: Partial<SidebarRule>) => {
@@ -354,6 +380,7 @@ export function DisplayRulesDialog({
     }])
     setFoldingPattern('')
     setFoldingError(undefined)
+    setFoldingComposerOpen(false)
   }
 
   const targetLabel = (value: SidebarRuleTarget) => {
@@ -431,7 +458,7 @@ export function DisplayRulesDialog({
     >
       <span className='cx-rules-btn-content'>
         <Icon name='host:new' className='cx-rules-btn-icon' aria-hidden='true' />
-        <span>{t('rules.add')}</span>
+        <span>{t('rules.composer.submit')}</span>
       </span>
     </Button>
   )
@@ -453,14 +480,13 @@ export function DisplayRulesDialog({
             aria-selected={!isFoldingTab}
             data-active={!isFoldingTab ? 'true' : undefined}
             data-rules-tab-trigger='sidebar'
-            onClick={() =>
-              setActiveTab('sidebar')}
+            onClick={() => {
+              setActiveTab('sidebar')
+              setSidebarPanel('none')
+            }}
           >
             <Icon name='host:filter' className='cx-rules-tab-icon' aria-hidden='true' />
             <span className='cx-rules-tab-label'>{t('rules.tab.sidebar')}</span>
-            {effectiveState.rules.length > 0 && (
-              <span className='cx-rules-tab-count'>{effectiveState.rules.length}</span>
-            )}
           </button>
           <button
             type='button'
@@ -469,12 +495,13 @@ export function DisplayRulesDialog({
             aria-selected={isFoldingTab}
             data-active={isFoldingTab ? 'true' : undefined}
             data-rules-tab-trigger='folding'
-            onClick={() =>
-              setActiveTab('folding')}
+            onClick={() => {
+              setActiveTab('folding')
+              setFoldingComposerOpen(false)
+            }}
           >
             <Icon name='host:layers' className='cx-rules-tab-icon' aria-hidden='true' />
             <span className='cx-rules-tab-label'>{t('rules.tab.folding')}</span>
-            {foldingRules.length > 0 && <span className='cx-rules-tab-count'>{foldingRules.length}</span>}
           </button>
         </div>
       )}
@@ -482,182 +509,204 @@ export function DisplayRulesDialog({
       {!isFoldingTab
         ? (
           <div className='cx-rules-panel' role='tabpanel' aria-label={t('rules.tab.sidebar')}>
-            {hasUnified && (
-              <div className='cx-rules-scope-row'>
-                <span className='cx-rules-scope-label'>{t('rules.scope.label')}</span>
-                <Select
-                  aria-label={t('rules.scope.label')}
-                  density='compact'
-                  value={selectedScope}
-                  options={scopeOptions}
-                  {...({
-                    prefixIcon: (
-                      <Icon
-                        name={isGlobal ? 'host:layers' : 'host:folder'}
-                        className='cx-rules-btn-icon'
-                        aria-hidden='true'
-                      />
-                    ),
-                  } as Record<string, unknown>)}
-                  onChange={next => {
-                    const nextScope = String(next)
-                    setSelectedScope(nextScope)
-                    if (nextScope !== GLOBAL_RULES_SCOPE && target === 'group') setTarget('device')
-                    if (nextScope !== GLOBAL_RULES_SCOPE) setAction('subgroup')
-                    setDraftError(undefined)
-                  }}
-                />
-              </div>
-            )}
-
-            {isGlobal && (
-              <div
-                className='cx-rules-mode-grid'
-                role='radiogroup'
-                aria-label={t('rules.mode.label')}
-                data-rules-mode-grid='true'
-              >
-                {modeOptions.map(opt => {
-                  const selected = mode === opt.value
-                  return (
-                    <button
-                      key={opt.value}
-                      type='button'
-                      role='radio'
-                      aria-checked={selected}
-                      className='cx-rules-mode-card'
-                      data-active={selected ? 'true' : undefined}
-                      data-rules-mode-option={opt.value}
-                      onClick={() => handleModeChange(opt.value)}
-                    >
-                      <span className='cx-rules-mode-card-head'>
-                        <span className='cx-rules-mode-card-icon-wrap' aria-hidden='true'>
+            {(hasUnified || isGlobal) && (
+              <div className='cx-rules-toolbar-row'>
+                {hasUnified && (
+                  <div className='cx-rules-scope-field'>
+                    <Select
+                      aria-label={t('rules.scope.label')}
+                      density='compact'
+                      value={selectedScope}
+                      options={scopeOptions}
+                      {...({
+                        prefixIcon: (
                           <Icon
-                            name={opt.value === 'whitelist' ? 'success' : 'host:eye-off'}
-                            className='cx-rules-mode-card-icon'
+                            name={isGlobal ? 'host:layers' : 'host:folder'}
+                            className='cx-rules-btn-icon'
                             aria-hidden='true'
                           />
-                        </span>
-                        <span className='cx-rules-mode-card-title'>{opt.label}</span>
-                        <span className='cx-rules-mode-indicator' aria-hidden='true' />
-                      </span>
-                      <span className='cx-rules-mode-card-desc'>{opt.description}</span>
-                    </button>
-                  )
-                })}
+                        ),
+                      } as Record<string, unknown>)}
+                      onChange={next => {
+                        const nextScope = String(next)
+                        setSelectedScope(nextScope)
+                        if (nextScope !== GLOBAL_RULES_SCOPE && target === 'group') setTarget('device')
+                        if (nextScope !== GLOBAL_RULES_SCOPE) setAction('subgroup')
+                        setDraftError(undefined)
+                        setSidebarPanel('none')
+                      }}
+                    />
+                  </div>
+                )}
+
+                {isGlobal && (
+                  <div
+                    className='cx-rules-mode-grid'
+                    role='radiogroup'
+                    aria-label={t('rules.mode.label')}
+                    data-rules-mode-grid='true'
+                  >
+                    {modeOptions.map(opt => {
+                      const selected = mode === opt.value
+                      return (
+                        <button
+                          key={opt.value}
+                          type='button'
+                          role='radio'
+                          aria-checked={selected}
+                          aria-label={`${opt.fullLabel}: ${opt.description}`}
+                          title={opt.description}
+                          className='cx-rules-mode-btn'
+                          data-active={selected ? 'true' : undefined}
+                          data-rules-mode-option={opt.value}
+                          onClick={() => handleModeChange(opt.value)}
+                        >
+                          <Icon
+                            name={opt.value === 'whitelist' ? 'success' : 'host:eye-off'}
+                            className='cx-rules-btn-icon'
+                            aria-hidden='true'
+                          />
+                          <span className='cx-rules-mode-btn-label'>{opt.label}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
-            {hasUnified && (
-              <SidebarRulePresetsStrip
+            <RulesSectionHeader
+              t={t}
+              composerOpen={sidebarPanel === 'composer'}
+              onToggleComposer={() => {
+                setSidebarPanel(current => (current === 'composer' ? 'none' : 'composer'))
+                setDraftError(undefined)
+              }}
+              presets={hasUnified
+                ? (
+                  <SidebarRulePresetsTrigger
+                    t={t}
+                    open={sidebarPanel === 'presets'}
+                    disabled={effectiveState.rules.length >= MAX_SIDEBAR_RULES}
+                    onToggle={() => setSidebarPanel(current => (current === 'presets' ? 'none' : 'presets'))}
+                  />
+                )
+                : undefined}
+            />
+
+            {hasUnified && sidebarPanel === 'presets' && (
+              <SidebarRulePresetsMenu
                 t={t}
                 scopedRules={scopedRules}
                 remotePeers={remotePeers}
                 disabled={effectiveState.rules.length >= MAX_SIDEBAR_RULES}
-                onApplyPreset={addSidebarRule}
+                onSelectPreset={addSidebarRule}
               />
             )}
 
-            <form
-              className='cx-rules-add-form'
-              onSubmit={event => {
-                event.preventDefault()
-                addSidebarRule(target, match, pattern, effectiveDraftAction)
-              }}
-            >
-              {isActivityDraft
-                ? (
-                  <>
-                    <div className='cx-rules-add-selects-3'>
-                      {targetSelectNode}
-                      {matchSelectNode}
-                      {showActionSelect && (
-                        <Select
-                          aria-label={t('rules.action.subgroup')}
-                          density='compact'
-                          value={action}
-                          options={actionOptions}
-                          onChange={next => setAction(next as SidebarRuleAction)}
-                        />
-                      )}
-                    </div>
-                    <div className='cx-rules-activity-row'>
-                      <RuleDaysInput
-                        t={t}
-                        value={pattern}
-                        ariaLabel={t('rules.activity.days.label')}
-                        invalid={Boolean(liveValidationError)}
-                        onChange={next => {
-                          setPattern(next)
-                          setDraftError(undefined)
-                        }}
-                      />
-                      <ActivityDayChips
-                        t={t}
-                        value={pattern}
-                        onSelect={days => {
-                          setPattern(days)
-                          setDraftError(undefined)
-                        }}
-                      />
-                      {addBtnNode}
-                    </div>
-                  </>
-                )
-                : needsPattern
-                ? (
-                  <>
-                    <div className={showActionSelect ? 'cx-rules-add-selects-3' : 'cx-rules-add-selects'}>
-                      {targetSelectNode}
-                      {matchSelectNode}
-                      {showActionSelect && (
-                        <Select
-                          aria-label={t('rules.action.subgroup')}
-                          density='compact'
-                          value={action}
-                          options={actionOptions}
-                          onChange={next => setAction(next as SidebarRuleAction)}
-                        />
-                      )}
-                    </div>
-                    <div className='cx-rules-add-input-row'>
-                      <div className='cx-rules-pattern-field'>
-                        <RulePatternInput
+            {sidebarPanel === 'composer' && (
+              <form
+                className='cx-rules-add-form cx-rules-composer-panel'
+                data-rules-composer='sidebar'
+                onSubmit={event => {
+                  event.preventDefault()
+                  addSidebarRule(target, match, pattern, effectiveDraftAction)
+                }}
+              >
+                {isActivityDraft
+                  ? (
+                    <>
+                      <div className='cx-rules-add-selects-3'>
+                        {targetSelectNode}
+                        {matchSelectNode}
+                        {showActionSelect && (
+                          <Select
+                            aria-label={t('rules.action.subgroup')}
+                            density='compact'
+                            value={action}
+                            options={actionOptions}
+                            onChange={next => setAction(next as SidebarRuleAction)}
+                          />
+                        )}
+                      </div>
+                      <div className='cx-rules-activity-row'>
+                        <RuleDaysInput
                           t={t}
                           value={pattern}
-                          ariaLabel={t('rules.pattern.placeholder')}
-                          placeholder={t('rules.pattern.placeholder')}
-                          maxLength={MAX_SIDEBAR_RULE_PATTERN_LENGTH}
+                          ariaLabel={t('rules.activity.days.label')}
+                          invalid={Boolean(liveValidationError)}
                           onChange={next => {
                             setPattern(next)
                             setDraftError(undefined)
                           }}
                         />
+                        <ActivityDayChips
+                          t={t}
+                          value={pattern}
+                          onSelect={days => {
+                            setPattern(days)
+                            setDraftError(undefined)
+                          }}
+                        />
+                        {addBtnNode}
                       </div>
+                    </>
+                  )
+                  : needsPattern
+                  ? (
+                    <>
+                      <div className={showActionSelect ? 'cx-rules-add-selects-3' : 'cx-rules-add-selects'}>
+                        {targetSelectNode}
+                        {matchSelectNode}
+                        {showActionSelect && (
+                          <Select
+                            aria-label={t('rules.action.subgroup')}
+                            density='compact'
+                            value={action}
+                            options={actionOptions}
+                            onChange={next => setAction(next as SidebarRuleAction)}
+                          />
+                        )}
+                      </div>
+                      <div className='cx-rules-add-input-row'>
+                        <div className='cx-rules-pattern-field'>
+                          <RulePatternInput
+                            t={t}
+                            value={pattern}
+                            ariaLabel={t('rules.pattern.placeholder')}
+                            placeholder={t('rules.pattern.placeholder')}
+                            maxLength={MAX_SIDEBAR_RULE_PATTERN_LENGTH}
+                            onChange={next => {
+                              setPattern(next)
+                              setDraftError(undefined)
+                            }}
+                          />
+                        </div>
+                        {addBtnNode}
+                      </div>
+                    </>
+                  )
+                  : (
+                    <div className={showActionSelect ? 'cx-rules-add-inline-row-4' : 'cx-rules-add-inline-row'}>
+                      {targetSelectNode}
+                      {matchSelectNode}
+                      {showActionSelect && (
+                        <Select
+                          aria-label={t('rules.action.subgroup')}
+                          density='compact'
+                          value={action}
+                          options={actionOptions}
+                          onChange={next => setAction(next as SidebarRuleAction)}
+                        />
+                      )}
                       {addBtnNode}
                     </div>
-                  </>
-                )
-                : (
-                  <div className={showActionSelect ? 'cx-rules-add-inline-row-4' : 'cx-rules-add-inline-row'}>
-                    {targetSelectNode}
-                    {matchSelectNode}
-                    {showActionSelect && (
-                      <Select
-                        aria-label={t('rules.action.subgroup')}
-                        density='compact'
-                        value={action}
-                        options={actionOptions}
-                        onChange={next => setAction(next as SidebarRuleAction)}
-                      />
-                    )}
-                    {addBtnNode}
-                  </div>
+                  )}
+                {liveValidationError && (
+                  <Text as='p' tone='danger' role='alert' className='cx-rules-error'>{liveValidationError}</Text>
                 )}
-              {liveValidationError && (
-                <Text as='p' tone='danger' role='alert' className='cx-rules-error'>{liveValidationError}</Text>
-              )}
-            </form>
+              </form>
+            )}
 
             {scopedRules.length === 0
               ? (
@@ -673,6 +722,9 @@ export function DisplayRulesDialog({
                   {scopedRules.map(rule => {
                     const ruleCheck = validateSidebarRule(rule)
                     const staticRule = isDevicePresenceMatch(rule.match)
+                    const matchedPeer = rule.target === 'device' && rule.match === 'exact'
+                      ? peerById.get(rule.pattern)
+                      : undefined
                     return (
                       <div
                         key={rule.id}
@@ -711,6 +763,12 @@ export function DisplayRulesDialog({
                         >
                           {staticRule
                             ? null
+                            : matchedPeer
+                            ? (
+                              <span className='cx-rules-peer-pill' title={rule.pattern}>
+                                {matchedPeer.displayName}
+                              </span>
+                            )
                             : rule.target === 'activity'
                             ? (
                               <RuleDaysInput
@@ -743,60 +801,74 @@ export function DisplayRulesDialog({
         )
         : (
           <div className='cx-rules-panel' role='tabpanel' aria-label={t('rules.tab.folding')}>
-            <form
-              className='cx-rules-add-form'
-              onSubmit={event => {
-                event.preventDefault()
-                addNewFoldingRule()
+            <RulesSectionHeader
+              t={t}
+              composerOpen={foldingComposerOpen}
+              onToggleComposer={() => {
+                setFoldingComposerOpen(v => !v)
+                setFoldingError(undefined)
               }}
-            >
-              <div className='cx-rules-add-selects'>
-                <Select
-                  aria-label={t('rules.folding.field.tool-name')}
-                  density='compact'
-                  value={foldingField}
-                  options={foldingFieldOptions}
-                  onChange={next => setFoldingField(next as TurnFoldingRuleField)}
-                />
-                <Select
-                  aria-label={t('rules.match.contains')}
-                  density='compact'
-                  value={foldingMatch}
-                  options={textMatchOptions}
-                  onChange={next => {
-                    setFoldingMatch(next as TurnFoldingRuleMatch)
-                    setFoldingError(undefined)
-                  }}
-                />
-              </div>
-              <div className='cx-rules-add-input-row'>
-                <div className='cx-rules-pattern-field'>
-                  <RulePatternInput
-                    t={t}
-                    value={foldingPattern}
-                    ariaLabel={t('rules.folding.pattern.placeholder')}
-                    placeholder={t('rules.folding.pattern.placeholder')}
-                    maxLength={MAX_DISPLAY_RULE_PATTERN_LENGTH}
+            />
+
+            {foldingComposerOpen && (
+              <form
+                className='cx-rules-add-form cx-rules-composer-panel'
+                data-rules-composer='folding'
+                onSubmit={event => {
+                  event.preventDefault()
+                  addNewFoldingRule()
+                }}
+              >
+                <div className='cx-rules-add-selects'>
+                  <Select
+                    aria-label={t('rules.folding.field.tool-name')}
+                    density='compact'
+                    value={foldingField}
+                    options={foldingFieldOptions}
+                    onChange={next => setFoldingField(next as TurnFoldingRuleField)}
+                  />
+                  <Select
+                    aria-label={t('rules.match.contains')}
+                    density='compact'
+                    value={foldingMatch}
+                    options={textMatchOptions}
                     onChange={next => {
-                      setFoldingPattern(next)
+                      setFoldingMatch(next as TurnFoldingRuleMatch)
                       setFoldingError(undefined)
                     }}
                   />
                 </div>
-                <Button
-                  type='submit'
-                  variant='primary'
-                  className='cx-rules-add-btn'
-                  disabled={!foldingValidation.valid || foldingRules.length >= MAX_TURN_FOLDING_RULES}
-                >
-                  <span className='cx-rules-btn-content'>
-                    <Icon name='host:new' className='cx-rules-btn-icon' aria-hidden='true' />
-                    <span>{t('rules.add')}</span>
-                  </span>
-                </Button>
-              </div>
-              {foldingError && <Text as='p' tone='danger' role='alert' className='cx-rules-error'>{foldingError}</Text>}
-            </form>
+                <div className='cx-rules-add-input-row'>
+                  <div className='cx-rules-pattern-field'>
+                    <RulePatternInput
+                      t={t}
+                      value={foldingPattern}
+                      ariaLabel={t('rules.folding.pattern.placeholder')}
+                      placeholder={t('rules.folding.pattern.placeholder')}
+                      maxLength={MAX_DISPLAY_RULE_PATTERN_LENGTH}
+                      onChange={next => {
+                        setFoldingPattern(next)
+                        setFoldingError(undefined)
+                      }}
+                    />
+                  </div>
+                  <Button
+                    type='submit'
+                    variant='primary'
+                    className='cx-rules-add-btn'
+                    disabled={!foldingValidation.valid || foldingRules.length >= MAX_TURN_FOLDING_RULES}
+                  >
+                    <span className='cx-rules-btn-content'>
+                      <Icon name='host:new' className='cx-rules-btn-icon' aria-hidden='true' />
+                      <span>{t('rules.composer.submit')}</span>
+                    </span>
+                  </Button>
+                </div>
+                {foldingError && (
+                  <Text as='p' tone='danger' role='alert' className='cx-rules-error'>{foldingError}</Text>
+                )}
+              </form>
+            )}
 
             {foldingRules.length === 0
               ? (
