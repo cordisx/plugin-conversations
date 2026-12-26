@@ -1,12 +1,16 @@
 import type { CordisXModelDescriptor, CordisXSessionProjection, CordisXSessionSummary } from 'cordisx/contracts'
-import { type RefObject, useCallback, useEffect, useRef, useState } from 'cordisx/react'
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
+import { buildChatExportMeta } from './chat-composer-controls.js'
+import { buildDelegatedSessionLookup } from './delegated-session-target.js'
 import { type Copy, diagnostic } from './locales.js'
 import { fetchLiveMeshStatusPeers, useChatSessionMeshPeer } from './mesh-live-peers.js'
-import type { RuntimeTarget } from './runtime-targets.js'
+import type { OrganizationState } from './organization.js'
+import { resolveSessionDisplayTitle } from './prefix.js'
+import { resolveSessionRuntime, type RuntimeTarget } from './runtime-targets.js'
 import type { SessionActions } from './session-actions.js'
 import { type Notebook, observe } from './session.js'
 
-export const DEFAULT_CHAT_RECOVERY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000] as const
+export const DEFAULT_CHAT_RECOVERY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 20_000] as const
 
 const TERMINAL_READ_ERROR_TOKENS = [
   'permission-denied',
@@ -46,6 +50,13 @@ export function isTransientChatReadError(error: unknown): boolean {
     if (normalized.includes(token)) return true
   }
   return false
+}
+
+export function isTransientChatErrorMessage(message: string, t: Copy): boolean {
+  const trimmed = message.trim()
+  if (!trimmed) return false
+  if (trimmed === t('adapter-unavailable') || trimmed === t('adapter-failure')) return true
+  return isTransientChatReadError(trimmed)
 }
 
 export type ChatRecoveryController = {
@@ -197,6 +208,7 @@ export type ChatPaneRecoveryHandle = {
 
 export function useChatPaneRecovery(input: {
   readonly t: Copy
+  readonly error: string
   readonly aliveRef: RefObject<boolean>
   readonly actionsRef: RefObject<SessionActions>
   readonly book: Notebook | undefined
@@ -236,7 +248,8 @@ export function useChatPaneRecovery(input: {
   }, [clear])
 
   const markRecovered = useCallback(() => {
-    const hadReadError = activeReadErrorRef.current || transientRef.current
+    const hadTransientBanner = isTransientChatErrorMessage(latestRef.current.error, latestRef.current.t)
+    const hadReadError = activeReadErrorRef.current || transientRef.current || hadTransientBanner
     if (!hadReadError) return
     transientRef.current = false
     activeReadErrorRef.current = false
@@ -264,8 +277,9 @@ export function useChatPaneRecovery(input: {
     const controller = createChatRecoveryController({
       retryDelaysMs: latestRef.current.retryDelaysMs,
       isActive: () => latestRef.current.aliveRef.current,
-      hasTransientError: () => transientRef.current,
-      shouldRecoverOnReconnect: () => transientRef.current || !hasChatRef.current,
+      hasTransientError: () =>
+        transientRef.current || isTransientChatErrorMessage(latestRef.current.error, latestRef.current.t),
+      shouldRecoverOnReconnect: () => true,
       win: typeof window !== 'undefined' ? window : undefined,
       doc: typeof document !== 'undefined' ? document : undefined,
       onReconnectSignal: () => {
@@ -280,11 +294,14 @@ export function useChatPaneRecovery(input: {
           try {
             const projected = await cfg.read()
             if (!cfg.aliveRef.current) return
+            const hadReadError = activeReadErrorRef.current || transientRef.current
             transientRef.current = false
             activeReadErrorRef.current = false
             setTransientReadError(false)
             cfg.markInitialReadOk()
-            cfg.showError('')
+            if (hadReadError || isTransientChatErrorMessage(cfg.error, cfg.t)) {
+              cfg.showError('')
+            }
             if (bookRef.current) await observe(bookRef.current, projected)
             cfg.sync()
             result = 'recovered'
@@ -297,6 +314,11 @@ export function useChatPaneRecovery(input: {
               cfg.showError(diagnostic(err, cfg.t))
               result = 'terminal'
               return
+            }
+            if (!hasChatRef.current || isTransientChatErrorMessage(cfg.error, cfg.t)) {
+              transientRef.current = true
+              activeReadErrorRef.current = true
+              setTransientReadError(true)
             }
             result = 'transient'
           }
@@ -315,13 +337,35 @@ export function useChatPaneRecovery(input: {
   }, [])
 
   useEffect(() => {
+    if (!input.error) {
+      transientRef.current = false
+      activeReadErrorRef.current = false
+      setTransientReadError(false)
+      controllerRef.current?.stop()
+      return
+    }
+    if (isTransientChatErrorMessage(input.error, input.t)) {
+      transientRef.current = true
+      activeReadErrorRef.current = true
+      setTransientReadError(true)
+      controllerRef.current?.startBackoff()
+    }
+  }, [input.error, input.t])
+
+  useEffect(() => {
     if (transientReadError) controllerRef.current?.startBackoff()
   }, [transientReadError])
 
   useEffect(() => {
     const prev = prevMeshOnlineRef.current
     prevMeshOnlineRef.current = input.meshPeerOnline
-    if (!prev && input.meshPeerOnline && (transientRef.current || !hasChatRef.current)) {
+    if (
+      !prev
+      && input.meshPeerOnline
+      && (transientRef.current
+        || isTransientChatErrorMessage(latestRef.current.error, latestRef.current.t)
+        || !hasChatRef.current)
+    ) {
       controllerRef.current?.triggerNow(true)
     }
   }, [input.meshPeerOnline])
@@ -329,7 +373,13 @@ export function useChatPaneRecovery(input: {
   useEffect(() => {
     const prev = prevStreamConnectedRef.current
     prevStreamConnectedRef.current = input.streamConnected
-    if (!prev && input.streamConnected && (transientRef.current || !hasChatRef.current)) {
+    if (
+      !prev
+      && input.streamConnected
+      && (transientRef.current
+        || isTransientChatErrorMessage(latestRef.current.error, latestRef.current.t)
+        || !hasChatRef.current)
+    ) {
       controllerRef.current?.triggerNow(true)
     }
   }, [input.streamConnected])
@@ -340,6 +390,7 @@ export function useChatPaneRecovery(input: {
 /** Combine Mesh peer resolution with automatic ChatPane read recovery so ChatPane stays compact. */
 export function useChatPaneMeshAndRecovery(input: {
   readonly t: Copy
+  readonly error: string
   readonly target: { readonly providerId: string; readonly remoteSessionId?: string }
   readonly displayedChat?: CordisXSessionProjection
   readonly targets: readonly RuntimeTarget[]
@@ -365,6 +416,7 @@ export function useChatPaneMeshAndRecovery(input: {
   })
   const recovery = useChatPaneRecovery({
     t: input.t,
+    error: input.error,
     aliveRef: input.aliveRef,
     actionsRef: input.actionsRef,
     book: input.book,
@@ -384,4 +436,40 @@ export function useChatPaneMeshAndRecovery(input: {
     })
   }, [input.externalSyncSeq])
   return { ...mesh, recovery }
+}
+
+/** Memoize derived ChatPane display metadata (delegated lookup, runtime label, title, export meta). */
+export function useChatPaneDisplayMeta<M extends { readonly id: string }>(input: {
+  readonly catalogSessions: readonly CordisXSessionSummary[]
+  readonly org?: OrganizationState
+  readonly runtimeTargets: readonly RuntimeTarget[]
+  readonly displayedChat?: CordisXSessionProjection
+  readonly targetSessionKey: string
+  readonly remoteSessionId: string
+  readonly selectableMessages: readonly M[]
+  readonly selectedIds: ReadonlySet<string>
+}) {
+  const { catalogSessions, org, runtimeTargets, displayedChat, targetSessionKey, remoteSessionId } = input
+  const delegatedSessionLookup = useMemo(() => buildDelegatedSessionLookup(catalogSessions, org), [
+    catalogSessions,
+    org,
+  ])
+  const resolvedRuntime = displayedChat ? resolveSessionRuntime(runtimeTargets, displayedChat) : undefined
+  const sessionDisplayTitle = org?.sessions[targetSessionKey]?.customTitle
+    ?? (displayedChat ? resolveSessionDisplayTitle(displayedChat) : undefined)
+    ?? remoteSessionId
+  const selectedMessages = useMemo(
+    () => input.selectableMessages.filter(msg => input.selectedIds.has(msg.id)),
+    [input.selectableMessages, input.selectedIds],
+  )
+  const exportMeta = useMemo(
+    () =>
+      buildChatExportMeta({
+        sessionTitle: sessionDisplayTitle,
+        runtimeLabel: resolvedRuntime?.runtimeLabel,
+        modelLabel: displayedChat?.model.modelId,
+      }),
+    [sessionDisplayTitle, resolvedRuntime?.runtimeLabel, displayedChat?.model.modelId],
+  )
+  return { delegatedSessionLookup, resolvedRuntime, sessionDisplayTitle, selectedMessages, exportMeta }
 }

@@ -1,8 +1,6 @@
 import { type Copy, diagnostic } from './locales.js'
-import { resolveSessionDisplayTitle } from './prefix.js'
 import { type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from 'cordisx/react'
 import {
-  buildChatExportMeta,
   ChatComposerNotePanel,
   ChatComposerPrimaryAction,
   computeChatComposerGuards,
@@ -38,7 +36,6 @@ import { streamScrollSignature, useLiveSessionTurnWithStream } from './live-sess
 import { useChatExternalComposerBridges } from './use-chat-review-bridge.js'
 import { useChatHistory, useChatPaneMount } from './use-chat-history.js'
 import { ChatStage } from './chat-stage.js'
-import { buildDelegatedSessionLookup } from './delegated-session-target.js'
 import { resolveContinuationService } from './continuation.js'
 import { ComposerAnnotationsBar } from './message-action-bar.js'
 import type { MessageCommentTarget } from './message-interactions.js'
@@ -62,8 +59,11 @@ import * as fileHandoffStore from './file-handoff-store.js'
 import { useMessageAnnotations } from './use-message-annotations.js'
 import { useMessageMultiSelect } from './use-message-multiselect.js'
 import { useTracePanel } from './use-trace-panel.js'
-import { type ChatPaneRecoveryHandle, useChatPaneMeshAndRecovery } from './use-chat-pane-recovery.js'
-import { resolveSessionRuntime } from './runtime-targets.js'
+import {
+  type ChatPaneRecoveryHandle,
+  useChatPaneDisplayMeta,
+  useChatPaneMeshAndRecovery,
+} from './use-chat-pane-recovery.js'
 import { resolvePendingTargetInfo, useChatTargetState } from './pending-target-bar.js'
 import type { MarkdownEditorHandle } from 'cordisx/ui'
 import { ComposerMarkdownEditor } from './composer-markdown-editor.js'
@@ -456,6 +456,7 @@ export function ChatPane(
   })
   const { peer: sessionMeshPeer, offline: isMeshPeerOffline, recovery } = useChatPaneMeshAndRecovery({
     t,
+    error,
     target,
     displayedChat,
     targets: runtimeTargets,
@@ -558,25 +559,18 @@ export function ChatPane(
   }, [scrollSig, historyNoticesSig, continuationChain.ancestorSignature, history.hasNewerTurns])
   const showTraceStage = tracePanel.open && !!displayedChat, multiSelect = useMessageMultiSelect(targetSessionKey)
   const scrollSyncKey = `${scrollSig}|${historyNoticesSig}|${continuationChain.ancestorSignature}`
-  const delegatedSessionLookup = useMemo(() => buildDelegatedSessionLookup(catalogSessions, org), [
-    catalogSessions,
-    org,
-  ])
-  const resolvedRuntime = displayedChat ? resolveSessionRuntime(runtimeTargets, displayedChat) : undefined
-  const sessionDisplayTitle = org?.sessions[targetSessionKey]?.customTitle
-    ?? (displayedChat ? resolveSessionDisplayTitle(displayedChat) : undefined)
-    ?? target.remoteSessionId
   const { selectableMessages, orderedSelectableIds } = continuationChain
-  const selectedMessages = useMemo(
-    () => selectableMessages.filter(msg => multiSelect.selectedIds.has(msg.id)),
-    [selectableMessages, multiSelect.selectedIds],
-  )
-  const exportMeta = useMemo(() =>
-    buildChatExportMeta({
-      sessionTitle: sessionDisplayTitle,
-      runtimeLabel: resolvedRuntime?.runtimeLabel,
-      modelLabel: displayedChat?.model.modelId,
-    }), [sessionDisplayTitle, resolvedRuntime?.runtimeLabel, displayedChat?.model.modelId])
+  const { delegatedSessionLookup, resolvedRuntime, sessionDisplayTitle, selectedMessages, exportMeta } =
+    useChatPaneDisplayMeta({
+      catalogSessions,
+      org,
+      runtimeTargets,
+      displayedChat,
+      targetSessionKey,
+      remoteSessionId: target.remoteSessionId,
+      selectableMessages,
+      selectedIds: multiSelect.selectedIds,
+    })
   const { handleCopyMessage, handleQuoteSelectedMessages, handleNewChatFromSelectedMessages } =
     createChatMessageActionHandlers({
       t,

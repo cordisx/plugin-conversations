@@ -2,7 +2,14 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import './source-imports.mjs'
 
-const { createChatRecoveryController, isTransientChatReadError } = await import('../src/use-chat-pane-recovery.ts')
+const { createChatRecoveryController, isTransientChatErrorMessage, isTransientChatReadError } = await import(
+  '../src/use-chat-pane-recovery.ts'
+)
+const { messages } = await import('../src/locales.ts')
+const zhDict = messages(0)
+const enDict = messages(1)
+const tZh = key => zhDict[key] ?? key
+const tEn = key => enDict[key] ?? key
 
 function createFakeTimers() {
   let nextId = 1
@@ -67,6 +74,45 @@ test('isTransientChatReadError separates transient disconnects from terminal err
   assert.equal(isTransientChatReadError(new Error('adapter-read-only')), false)
   assert.equal(isTransientChatReadError(new Error('unsupported')), false)
   assert.equal(isTransientChatReadError(new Error('')), false)
+})
+
+test('isTransientChatErrorMessage matches localized adapter-unavailable/failure banners and rejects terminal errors', () => {
+  assert.equal(isTransientChatErrorMessage(tZh('adapter-unavailable'), tZh), true)
+  assert.equal(isTransientChatErrorMessage(tEn('adapter-unavailable'), tEn), true)
+  assert.equal(isTransientChatErrorMessage(tZh('adapter-failure'), tZh), true)
+  assert.equal(isTransientChatErrorMessage(tEn('adapter-failure'), tEn), true)
+  assert.equal(isTransientChatErrorMessage('Request timed out (503)', tZh), true)
+  assert.equal(isTransientChatErrorMessage(tZh('permission-denied'), tZh), false)
+  assert.equal(isTransientChatErrorMessage(tEn('permission-denied'), tEn), false)
+  assert.equal(isTransientChatErrorMessage('', tZh), false)
+})
+
+test('createChatRecoveryController recovers on cordisx:reconnected even when hasChat is true and error came from external poll', async () => {
+  const fakeTimers = createFakeTimers()
+  const win = createFakeEventTarget()
+  let hasError = true
+  let attempts = 0
+  const ctrl = createChatRecoveryController({
+    retryDelaysMs: [100, 200],
+    timers: fakeTimers.timers,
+    win,
+    isActive: () => true,
+    hasTransientError: () => hasError,
+    shouldRecoverOnReconnect: () => true,
+    attempt: async () => {
+      attempts += 1
+      hasError = false
+      return 'recovered'
+    },
+  })
+
+  win.dispatch('cordisx:reconnected')
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.equal(attempts, 1)
+  assert.equal(hasError, false)
+  assert.equal(fakeTimers.scheduled.size, 0)
+  ctrl.dispose()
 })
 
 test('createChatRecoveryController retries with backoff and stops on recovery', async () => {
