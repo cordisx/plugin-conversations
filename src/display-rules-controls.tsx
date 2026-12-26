@@ -343,76 +343,158 @@ export function ActivityDayChips({
   )
 }
 
-export function SidebarRulePresetsStrip({
+export function SidebarRulePresetsMenu({
   t,
   scopedRules,
   remotePeers,
   disabled,
-  onApplyPreset,
+  onSelectPreset,
 }: {
   readonly t: Copy
   readonly scopedRules: readonly SidebarRule[]
   readonly remotePeers: readonly MeshPeerDescriptor[]
   readonly disabled: boolean
-  readonly onApplyPreset: (
+  readonly onSelectPreset: (
     target: SidebarRuleTarget,
     match: SidebarRuleMatch,
     pattern: string,
     action: SidebarRuleAction,
   ) => void
 }) {
-  const availablePeerPresets = remotePeers.slice(0, 6).filter(
-    peer => !hasMatchingEnabledRule(scopedRules, 'device', 'exact', peer.nodeId, 'subgroup'),
-  )
+  const activityPresets = QUICK_RULE_PRESETS.filter(p => p.target === 'activity')
+  const devicePresets = QUICK_RULE_PRESETS.filter(p => p.target === 'device')
+
+  const renderPresetItem = (preset: QuickRulePreset) => {
+    const applied = hasMatchingEnabledRule(
+      scopedRules,
+      preset.target,
+      preset.match,
+      preset.pattern,
+      preset.action,
+    )
+    return (
+      <button
+        key={preset.key}
+        type='button'
+        role='menuitem'
+        className='cx-rules-preset-menu-item'
+        disabled={applied || disabled}
+        data-hide-preset={preset.key === 'remote-subgroup' ? 'remote' : preset.key}
+        data-preset-applied={applied ? 'true' : undefined}
+        title={applied ? t('rules.presets.applied') : undefined}
+        onClick={() => onSelectPreset(preset.target, preset.match, preset.pattern, preset.action)}
+      >
+        <Icon name={applied ? 'success' : preset.icon} className='cx-rules-btn-icon' aria-hidden='true' />
+        <span className='cx-rules-preset-menu-label'>{t(preset.labelKey)}</span>
+        {applied && <span className='cx-rules-preset-menu-state'>{t('rules.presets.applied')}</span>}
+      </button>
+    )
+  }
+
   return (
-    <div className='cx-rules-presets-section' data-rules-presets='true'>
-      <span className='cx-rules-presets-label'>{t('rules.presets.label')}</span>
-      <div className='cx-rules-presets'>
-        {QUICK_RULE_PRESETS.map(preset => {
-          const applied = hasMatchingEnabledRule(
-            scopedRules,
-            preset.target,
-            preset.match,
-            preset.pattern,
-            preset.action,
-          )
-          return (
-            <Button
-              key={preset.key}
-              variant='secondary'
-              className='cx-rules-preset-btn'
-              disabled={applied || disabled}
-              data-hide-preset={preset.key === 'remote-subgroup' ? 'remote' : preset.key}
-              data-preset-applied={applied ? 'true' : undefined}
-              title={applied ? t('rules.presets.applied') : undefined}
-              onClick={() => onApplyPreset(preset.target, preset.match, preset.pattern, preset.action)}
-            >
-              <span className='cx-rules-btn-content'>
-                <Icon
-                  name={applied ? 'success' : preset.icon}
-                  className='cx-rules-btn-icon'
-                  aria-hidden='true'
-                />
-                <span>{t(preset.labelKey)}</span>
-              </span>
-            </Button>
-          )
-        })}
-        {availablePeerPresets.map(peer => (
-          <Button
-            key={peer.nodeId}
-            variant='secondary'
-            className='cx-rules-preset-btn'
-            disabled={disabled}
-            data-hide-preset={`device:${peer.nodeId}`}
-            onClick={() => onApplyPreset('device', 'exact', peer.nodeId, 'subgroup')}
-          >
-            <span className='cx-rules-btn-content'>
-              <Icon name='host:monitor' className='cx-rules-btn-icon' aria-hidden='true' />
-              <span>{t('group.hide.rules.preset.device', { device: peer.displayName })}</span>
-            </span>
-          </Button>
-        ))}
+    <div className='cx-rules-presets-panel' data-rules-presets='true'>
+      <div className='cx-rules-presets-group'>
+        <div className='cx-rules-presets-group-label'>{t('rules.presets.group.activity')}</div>
+        <div className='cx-rules-presets-grid'>{activityPresets.map(renderPresetItem)}</div>
+      </div>
+      <div className='cx-rules-presets-group'>
+        <div className='cx-rules-presets-group-label'>{t('rules.presets.group.device')}</div>
+        <div className='cx-rules-presets-grid cx-rules-presets-group-scroll'>
+          {devicePresets.map(renderPresetItem)}
+          {remotePeers.map(peer => {
+            const applied = hasMatchingEnabledRule(scopedRules, 'device', 'exact', peer.nodeId, 'subgroup')
+            return (
+              <button
+                key={peer.nodeId}
+                type='button'
+                role='menuitem'
+                className='cx-rules-preset-menu-item'
+                disabled={applied || disabled}
+                data-hide-preset={`device:${peer.nodeId}`}
+                data-preset-applied={applied ? 'true' : undefined}
+                title={applied ? t('rules.presets.applied') : undefined}
+                onClick={() => onSelectPreset('device', 'exact', peer.nodeId, 'subgroup')}
+              >
+                <Icon name={applied ? 'success' : 'host:monitor'} className='cx-rules-btn-icon' aria-hidden='true' />
+                <span className='cx-rules-preset-menu-label'>
+                  {t('group.hide.rules.preset.device', { device: peer.displayName })}
+                </span>
+                {applied && <span className='cx-rules-preset-menu-state'>{t('rules.presets.applied')}</span>}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function SidebarRulePresetsTrigger({
+  t,
+  open,
+  disabled,
+  onToggle,
+}: {
+  readonly t: Copy
+  readonly open: boolean
+  readonly disabled: boolean
+  readonly onToggle: () => void
+}) {
+  return (
+    <Button
+      variant='secondary'
+      className='cx-rules-action-chip'
+      disabled={disabled}
+      aria-expanded={open}
+      data-active={open ? 'true' : undefined}
+      data-rules-presets-trigger='true'
+      onClick={onToggle}
+    >
+      <span className='cx-rules-btn-content'>
+        <Icon name='host:bolt' className='cx-rules-btn-icon' aria-hidden='true' />
+        <span>{t('rules.presets.trigger')}</span>
+        <svg className='cx-rules-chevron-icon' viewBox='0 0 12 12' fill='none' aria-hidden='true'>
+          <path
+            d='M2.75 4.5L6 8L9.25 4.5'
+            stroke='currentColor'
+            strokeWidth='1.5'
+            strokeLinecap='round'
+            strokeLinejoin='round'
+          />
+        </svg>
+      </span>
+    </Button>
+  )
+}
+
+export function RulesSectionHeader({
+  t,
+  composerOpen,
+  onToggleComposer,
+  presets,
+}: {
+  readonly t: Copy
+  readonly composerOpen: boolean
+  readonly onToggleComposer: () => void
+  readonly presets?: ReactNode
+}) {
+  return (
+    <div className='cx-rules-section-head'>
+      <span className='cx-rules-section-heading'>{t('rules.list.heading')}</span>
+      <div className='cx-rules-section-actions'>
+        {presets}
+        <Button
+          variant='secondary'
+          className='cx-rules-action-chip'
+          aria-expanded={composerOpen}
+          data-rules-add-toggle='true'
+          onClick={onToggleComposer}
+        >
+          <span className='cx-rules-btn-content'>
+            <Icon name={composerOpen ? 'host:close' : 'host:new'} className='cx-rules-btn-icon' aria-hidden='true' />
+            <span>{composerOpen ? t('rules.composer.cancel') : t('rules.add')}</span>
+          </span>
+        </Button>
       </div>
     </div>
   )

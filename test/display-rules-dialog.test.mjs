@@ -53,12 +53,19 @@ registerHooks({
 })
 
 const { DisplayRulesDialog } = await import('../src/display-rules-dialog.tsx')
+const { SidebarRulePresetsMenu } = await import('../src/display-rules-controls.tsx')
 const { messages } = await import('../src/locales.ts')
 
 const dictZh = messages(0)
-const tZh = k => dictZh[k] ?? k
+const tZh = (k, params) => {
+  let text = dictZh[k] ?? k
+  if (params) {
+    for (const [name, value] of Object.entries(params)) text = text.replaceAll(`{${name}}`, String(value))
+  }
+  return text
+}
 
-test('DisplayRulesDialog renders unified Host Dialog with equal-width tabs, 2-column mode cards, flat rule builder, and compact empty state', () => {
+test('DisplayRulesDialog renders compact Host Dialog with equal-width tabs, inline mode toggle, collapsed composer, and clean empty state', () => {
   const html = renderToStaticMarkup(
     React.createElement(DisplayRulesDialog, {
       t: tZh,
@@ -73,15 +80,16 @@ test('DisplayRulesDialog renders unified Host Dialog with equal-width tabs, 2-co
   assert.match(html, /data-width="medium"/u)
   assert.match(html, /cx-rules-dialog-title-icon/u)
   assert.match(html, /data-rules-tablist="true"/u)
+  assert.doesNotMatch(html, /cx-rules-tab-count/u)
   assert.match(html, /aria-selected="true"[^>]*data-rules-tab-trigger="sidebar"/u)
   assert.match(html, /aria-selected="false"[^>]*data-rules-tab-trigger="folding"/u)
   assert.match(html, /data-rules-mode-grid="true"/u)
   assert.match(html, /data-rules-mode-option="blacklist"/u)
   assert.match(html, /data-rules-mode-option="whitelist"/u)
+  assert.match(html, /data-rules-add-toggle="true"/u)
+  assert.doesNotMatch(html, /data-rules-composer="sidebar"/u)
   assert.match(html, /data-rules-empty="sidebar"/u)
-  // No nested composer Card wrapper
   assert.doesNotMatch(html, /cx-rules-composer-card/u)
-  // Primary Done footer button with icon
   assert.match(html, /data-variant="primary"[^>]*>.*完成/u)
 })
 
@@ -133,4 +141,19 @@ test('display-rules.css enforces equal-width grids, zero !important, zero host c
   assert.match(css, /\.cx-rules-mode-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/su)
   assert.match(css, /\.cx-rules-dialog-title-svg\s*\{[^}]*width:\s*15px;[^}]*height:\s*15px;/su)
   assert.match(css, /\.cx-rules-btn-icon\s*\{[^}]*width:\s*14px;[^}]*height:\s*14px;/su)
+})
+
+test('SidebarRulePresetsMenu groups activity and device presets cleanly', () => {
+  const html = renderToStaticMarkup(
+    React.createElement(SidebarRulePresetsMenu, {
+      t: tZh,
+      scopedRules: [],
+      remotePeers: [{ nodeId: 'node_yijie', displayName: 'yijie-mac', groups: [], status: 'online', available: true }],
+      disabled: false,
+      onSelectPreset: () => {},
+    }),
+  )
+  assert.match(html, /按活跃时间/u)
+  assert.match(html, /按设备/u)
+  assert.match(html, /隐藏 yijie-mac/u)
 })
