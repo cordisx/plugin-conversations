@@ -23,12 +23,27 @@ function deferred() {
 
 const flush = () => new Promise(resolve => setImmediate(resolve))
 
+async function withTimeout(promise, ms, message) {
+  let timer
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), ms)
+      }),
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
 function createHookHarness(runtimeKey) {
   const depsChanged = (prev, next) =>
     !prev || !next || prev.length !== next.length || prev.some((v, i) => !Object.is(v, next[i]))
   let cursor = 0
   let rendering = false
   let dirty = false
+  let unmounted = false
   const slots = []
   const pendingEffects = []
   let onStateChange = () => {}
@@ -38,6 +53,7 @@ function createHookHarness(runtimeKey) {
       const idx = cursor++
       if (!(idx in slots)) slots[idx] = { value: typeof initial === 'function' ? initial() : initial }
       const setState = next => {
+        if (unmounted) return
         const prev = slots[idx].value
         const resolved = typeof next === 'function' ? next(prev) : next
         if (!Object.is(prev, resolved)) {
@@ -63,23 +79,33 @@ function createHookHarness(runtimeKey) {
     useEffect(effect, deps) {
       const idx = cursor++
       if (!(idx in slots) || depsChanged(slots[idx].deps, deps)) {
-        const prev = slots[idx]
-        slots[idx] = { deps, cleanup: prev?.cleanup }
+        const slot = slots[idx] ?? { deps, cleanup: undefined }
+        slot.deps = deps
+        slots[idx] = slot
         pendingEffects.push(() => {
-          prev?.cleanup?.()
-          slots[idx].cleanup = effect()
+          if (unmounted) return
+          slot.cleanup?.()
+          slot.cleanup = undefined
+          const nextCleanup = effect()
+          if (unmounted) nextCleanup?.()
+          else slot.cleanup = nextCleanup
         })
       }
     },
     unmount() {
-      for (const slot of slots) slot?.cleanup?.()
-      slots.length = 0
+      unmounted = true
       pendingEffects.length = 0
+      for (const slot of slots) {
+        slot?.cleanup?.()
+        if (slot) slot.cleanup = undefined
+      }
+      slots.length = 0
     },
     setOnStateChange(fn) {
       onStateChange = fn
     },
     render(fn) {
+      if (unmounted) return undefined
       let out
       let guard = 0
       do {
@@ -93,7 +119,7 @@ function createHookHarness(runtimeKey) {
         }
         guard += 1
       } while (dirty && guard < 10)
-      while (pendingEffects.length > 0) pendingEffects.shift()()
+      while (!unmounted && pendingEffects.length > 0) pendingEffects.shift()()
       return out
     },
   }
@@ -152,84 +178,82 @@ test('useChatPaneMount starts read() in parallel before Notebook.open resolves',
     'use-chat-history.ts',
   )
 
-  const openDef = deferred()
-  const readDef = deferred()
-  const hydratedDef = deferred()
-  const markedOkDef = deferred()
-  let readStartedBeforeOpenResolved = false
-  let openResolved = false
-  let hydratedBook = false
-  let markedOk = false
+  try {
+    const openDef = deferred()
+    const readDef = deferred()
+    const hydratedDef = deferred()
+    const markedOkDef = deferred()
+    let readStartedBeforeOpenResolved = false
+    let openResolved = false
+    let hydratedBook = false
+    let markedOk = false
 
-  const documents = {
-    load: async () => {
-      await openDef.promise
-      openResolved = true
-      return { status: 'missing' }
-    },
-    save: async () => ({ status: 'saved', revision: 1 }),
-  }
-  const target = { providerId: 'openai', remoteSessionId: 's-parallel' }
-  const aliveRef = { current: false }
+    const documents = {
+      load: async () => {
+        await openDef.promise
+        openResolved = true
+        return { status: 'missing' }
+      },
+      save: async () => ({ status: 'saved', revision: 1 }),
+    }
+    const target = { providerId: 'openai', remoteSessionId: 's-parallel' }
+    const aliveRef = { current: false }
 
-  runtime.useLayoutEffect = runtime.useEffect
-  runtime.render(() =>
-    mod.useChatPaneMount({
-      t: k => k,
-      platform: {},
-      documents,
-      target,
-      runtimeTargets: [],
-      aliveRef,
-      setBook: () => {
-        hydratedBook = true
-        hydratedDef.resolve()
-      },
-      setDraft: () => {},
-      loadAnnotationsFromBook: () => {},
-      loadQuotesFromBook: () => ({}),
-      loadTargetStateFromBook: () => {},
-      read: () => {
-        readStartedBeforeOpenResolved = !openResolved
-        return readDef.promise
-      },
-      markInitialReadOk: () => {
-        markedOk = true
-        markedOkDef.resolve()
-      },
-      showError: () => {},
-      sync: () => {},
+    runtime.useLayoutEffect = runtime.useEffect
+    runtime.render(() =>
+      mod.useChatPaneMount({
+        t: k => k,
+        platform: {},
+        documents,
+        target,
+        runtimeTargets: [],
+        aliveRef,
+        setBook: () => {
+          hydratedBook = true
+          hydratedDef.resolve()
+        },
+        setDraft: () => {},
+        loadAnnotationsFromBook: () => {},
+        loadQuotesFromBook: () => ({}),
+        loadTargetStateFromBook: () => {},
+        read: () => {
+          readStartedBeforeOpenResolved = !openResolved
+          return readDef.promise
+        },
+        markInitialReadOk: () => {
+          markedOk = true
+          markedOkDef.resolve()
+        },
+        showError: () => {},
+        sync: () => {},
+      })
+    )
+
+    await flush()
+    assert.equal(readStartedBeforeOpenResolved, true, 'read() must start before Notebook.open resolves')
+    assert.equal(hydratedBook, false)
+
+    openDef.resolve()
+    await withTimeout(hydratedDef.promise, 2000, 'timed out waiting for notebook hydration')
+    assert.equal(hydratedBook, true, 'notebook state must hydrate without waiting on read()')
+    assert.equal(markedOk, false)
+
+    readDef.resolve({
+      contract: 'cordisx.platform-session/v1',
+      schemaVersion: 1,
+      ref: target,
+      hostId: 'local',
+      model: { providerId: 'openai', modelId: 'gpt-5' },
+      cwd: '/repo',
+      state: 'active',
+      turns: [],
     })
-  )
-
-  await flush()
-  assert.equal(readStartedBeforeOpenResolved, true, 'read() must start before Notebook.open resolves')
-  assert.equal(hydratedBook, false)
-
-  openDef.resolve()
-  await Promise.race([
-    hydratedDef.promise,
-    new Promise((_, rej) => setTimeout(() => rej(new Error('timed out waiting for notebook hydration')), 2000)),
-  ])
-  assert.equal(hydratedBook, true, 'notebook state must hydrate without waiting on read()')
-  assert.equal(markedOk, false)
-
-  readDef.resolve({
-    contract: 'cordisx.platform-session/v1',
-    schemaVersion: 1,
-    ref: target,
-    hostId: 'local',
-    model: { providerId: 'openai', modelId: 'gpt-5' },
-    cwd: '/repo',
-    state: 'active',
-    turns: [],
-  })
-  await Promise.race([
-    markedOkDef.promise,
-    new Promise((_, rej) => setTimeout(() => rej(new Error('timed out waiting for markInitialReadOk')), 2000)),
-  ])
-  assert.equal(markedOk, true)
-  runtime.unmount()
+    await withTimeout(markedOkDef.promise, 2000, 'timed out waiting for markInitialReadOk')
+    assert.equal(markedOk, true)
+  } finally {
+    runtime.unmount()
+    delete globalThis[runtimeKey]
+  }
 })
 
 test('useOverviewCatalog.refresh applies Page 1 sessions before ungroupedOnly top-up resolves', async () => {
@@ -303,19 +327,23 @@ test('useOverviewCatalog.refresh applies Page 1 sessions before ungroupedOnly to
   })
   current = render()
 
-  const refreshPromise = current.refresh(false)
-  await flush()
-  await flush()
-  await flush()
-  assert.ok(
-    current.sessions.some(s => s.ref.remoteSessionId === 'p1-1'),
-    'Page 1 sessions must be visible before ungroupedOnly top-up resolves',
-  )
+  try {
+    const refreshPromise = current.refresh(false)
+    for (let i = 0; i < 50 && !current.sessions.some(s => s.ref.remoteSessionId === 'p1-1'); i += 1) {
+      await flush()
+    }
+    assert.ok(
+      current.sessions.some(s => s.ref.remoteSessionId === 'p1-1'),
+      'Page 1 sessions must be visible before ungroupedOnly top-up resolves',
+    )
 
-  topUpDef.resolve({ ok: true, value: { sessions: extraSessions, ungroupedCount: 10 } })
-  await refreshPromise
-  current = render()
-  assert.ok(current.sessions.some(s => s.ref.remoteSessionId === 'u-1'))
-  assert.ok(current.sessions.some(s => s.ref.remoteSessionId === 'u-2'))
-  runtime.unmount()
+    topUpDef.resolve({ ok: true, value: { sessions: extraSessions, ungroupedCount: 10 } })
+    await refreshPromise
+    current = render()
+    assert.ok(current.sessions.some(s => s.ref.remoteSessionId === 'u-1'))
+    assert.ok(current.sessions.some(s => s.ref.remoteSessionId === 'u-2'))
+  } finally {
+    runtime.unmount()
+    delete globalThis[runtimeKey]
+  }
 })
