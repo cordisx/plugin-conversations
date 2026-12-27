@@ -343,7 +343,7 @@ test('Requirement 3: composer hides during multi-select, bottom batch bar expose
     barCss,
     /\.cx-chat-message\[data-multiselect="true"\]\s*\{[^}]*align-self:\s*stretch;[^}]*max-width:\s*none/su,
   )
-  assert.match(barCss, /\.cx-msg-select-content\s*\{[^}]*max-width:\s*min\(46rem,\s*94%\)/su)
+  assert.match(barCss, /\.cx-msg-select-content\s*\{[^}]*max-width:\s*100%/su)
   assert.match(
     barCss,
     /\.cx-msg-select-content\[data-role="user-message"\]\s*\{[^}]*align-self:\s*flex-end;[^}]*max-width:\s*min\(38rem,\s*86%\)/su,

@@ -81,7 +81,7 @@
   gap: 0.35rem;
   min-width: 0;
   width: 100%;
-  max-width: min(46rem, 94%);
+  max-width: 100%;
 }
 
 .cx-msg-select-content[data-role="user-message"] {
