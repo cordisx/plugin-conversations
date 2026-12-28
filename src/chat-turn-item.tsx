@@ -22,6 +22,7 @@ import { type LongPressPointerEvent, measureSelectionRange } from './message-sel
 import { resolveMessageTimestamp } from './message-timestamp.js'
 import { detectPluginTargetedMessageEnvelope } from './plugin-renderer-pending.js'
 import { PluginMessageRendererSkeleton } from './plugin-renderer-skeleton.js'
+import type { ParsedSentQuote } from './quote-attachment.js'
 import type { Ref } from './session.js'
 import { splitSideInheritedFirstTurn } from './side-conversation-context.js'
 import { SideInheritedContextFold } from './side-inherited-pill.js'
@@ -117,6 +118,7 @@ export type ChatTurnItemProps = {
     readonly turnId?: string
     readonly messageId?: string
   }) => void
+  readonly onJumpToQuote?: (quote: ParsedSentQuote, sourceTurnId?: string) => boolean | void
   readonly onCommentMessage?: (target: MessageCommentTarget) => void
   readonly onEditAsDraft?: (candidate: HistoricalDraftCandidate) => void
   readonly delegatedSessionLookup?: DelegatedSessionLookup
@@ -161,6 +163,7 @@ export const ChatTurnItem = memo(function ChatTurnItem({
   onEnterMultiSelect,
   onCopyMessage,
   onQuoteMessage,
+  onJumpToQuote,
   onCommentMessage,
   onEditAsDraft,
   delegatedSessionLookup,
@@ -444,6 +447,9 @@ export const ChatTurnItem = memo(function ChatTurnItem({
                             literal={literal}
                             streaming={isStreaming}
                             parseSentQuotes={item.kind === 'user-message' && !literal}
+                            onJumpToQuote={onJumpToQuote
+                              ? quote => onJumpToQuote(quote, scopedTurnId)
+                              : undefined}
                             t={t}
                           />
                         </div>

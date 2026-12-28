@@ -382,7 +382,8 @@ test('source contract: zero user quote chips in attachment tray; ChatPane and Cr
   assert.match(chatPaneSrc, /appContextChips=\{composerQuotes\.appContextChips\}/u)
   assert.match(chatPaneSrc, /inlineReplacements=\{composerQuotes\.inlineReplacements\}/u)
   assert.match(chatPaneSrc, /onInlineReplacementHover=\{quotePreview\.onInlineReplacementHover\}/u)
-  assert.match(chatPaneSrc, /onInlineReplacementClick=\{quotePreview\.onInlineReplacementClick\}/u)
+  assert.match(chatPaneSrc, /onInlineReplacementClick=\{quoteJump\.handleInlineQuoteClick\}/u)
+  assert.match(chatPaneSrc, /onJumpToQuote=\{quoteJump\.jumpToSentQuote\}/u)
   assert.match(chatPaneSrc, /onInlineReplacementRemove=\{composerQuotes\.handleRemoveQuote\}/u)
   assert.match(chatPaneSrc, /composerQuotes\.syncWithDraftText\(/u)
 

@@ -14,6 +14,7 @@ import type { OptimisticSendActions } from './optimistic-send-list.js'
 import type { OptimisticSendEntry } from './optimistic-sends-store.js'
 import type { McpAppModelContextUpdateRequest, McpAppUiMessageRequest } from './mcp-app-composer.js'
 import type { MessageCommentTarget } from './message-interactions.js'
+import type { ParsedSentQuote } from './quote-attachment.js'
 import type { Ref } from './session.js'
 import { SessionTimeline } from './session-timeline.js'
 import { useSessionTimelineNav } from './use-continuation-links.js'
@@ -64,6 +65,7 @@ export type ChatStageProps = {
     readonly turnId?: string
     readonly messageId?: string
   }) => void
+  readonly onJumpToQuote?: (quote: ParsedSentQuote, sourceTurnId?: string) => boolean | void
   readonly onCommentMessage?: (target: MessageCommentTarget) => void
   readonly onAddAnnotation?: (target: MessageCommentTarget, comment: string) => string | undefined
   readonly onEditAsDraft?: (candidate: HistoricalDraftCandidate) => void
@@ -121,6 +123,7 @@ export function ChatStage(props: ChatStageProps) {
     onScrollStickChange,
     onCopyMessage,
     onQuoteMessage,
+    onJumpToQuote,
     onCommentMessage,
     onAddAnnotation,
     onEditAsDraft,
@@ -232,6 +235,7 @@ export function ChatStage(props: ChatStageProps) {
         onActiveEntryChange={timelineNav.setActiveEntryId}
         onCopyMessage={onCopyMessage}
         onQuoteMessage={onQuoteMessage}
+        onJumpToQuote={onJumpToQuote}
         onCommentMessage={onCommentMessage}
         onAddAnnotation={onAddAnnotation}
         onEditAsDraft={onEditAsDraft}

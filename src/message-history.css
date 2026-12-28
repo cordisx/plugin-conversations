@@ -118,6 +118,12 @@
   contain-intrinsic-size: auto 220px;
 }
 
+.cx-turn:has(.cx-sent-quote-item[data-preview-open="true"]) {
+  position: relative;
+  z-index: 20;
+  content-visibility: visible;
+}
+
 .cx-turn:focus {
   outline: none;
 }

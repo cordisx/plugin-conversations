@@ -44,6 +44,7 @@ import {
   type MessageContextMetaHeader,
   resolveTimestampLocale,
 } from './message-timestamp.js'
+import type { ParsedSentQuote } from './quote-attachment.js'
 import { key, type Ref } from './session.js'
 import { type OptimisticSendActions, OptimisticSendList } from './optimistic-send-list.js'
 import type { OptimisticSendEntry } from './optimistic-sends-store.js'
@@ -102,6 +103,7 @@ type Props = {
     readonly turnId?: string
     readonly messageId?: string
   }) => void
+  readonly onJumpToQuote?: (quote: ParsedSentQuote, sourceTurnId?: string) => boolean | void
   readonly onCommentMessage?: (target: MessageCommentTarget) => void
   readonly onAddAnnotation?: (target: MessageCommentTarget, comment: string) => string | undefined
   readonly onEditAsDraft?: (candidate: HistoricalDraftCandidate) => void
@@ -148,6 +150,7 @@ export const ChatTurnList = memo(function ChatTurnList({
   onActiveEntryChange,
   onCopyMessage,
   onQuoteMessage,
+  onJumpToQuote,
   onCommentMessage,
   onAddAnnotation,
   onEditAsDraft,
@@ -215,6 +218,7 @@ export const ChatTurnList = memo(function ChatTurnList({
     foldingRules,
     onCopyMessage,
     onQuoteMessage,
+    onJumpToQuote,
     onCommentMessage,
     onEditAsDraft,
     onOpenSession,
@@ -231,6 +235,7 @@ export const ChatTurnList = memo(function ChatTurnList({
     foldingRules,
     onCopyMessage,
     onQuoteMessage,
+    onJumpToQuote,
     onCommentMessage,
     onEditAsDraft,
     onOpenSession,
@@ -607,6 +612,10 @@ export const ChatTurnList = memo(function ChatTurnList({
     (input: Parameters<NonNullable<Props['onQuoteMessage']>>[0]) => latestStateRef.current.onQuoteMessage?.(input),
     [],
   )
+  const handleJumpToQuoteStable = useCallback(
+    (quote: ParsedSentQuote, sourceTurnId?: string) => latestStateRef.current.onJumpToQuote?.(quote, sourceTurnId),
+    [],
+  )
   const handleCommentStable = useCallback(
     (target: MessageCommentTarget) => latestStateRef.current.onCommentMessage?.(target),
     [],
@@ -786,6 +795,7 @@ export const ChatTurnList = memo(function ChatTurnList({
                           onEnterMultiSelect={handleEnterMultiSelectStable}
                           onCopyMessage={handleCopyStable}
                           onQuoteMessage={onQuoteMessage ? handleQuoteStable : undefined}
+                          onJumpToQuote={onJumpToQuote ? handleJumpToQuoteStable : undefined}
                           onCommentMessage={onCommentMessage ? handleCommentStable : undefined}
                           onEditAsDraft={onEditAsDraft ? handleEditAsDraftStable : undefined}
                           delegatedSessionLookup={delegatedSessionLookup}

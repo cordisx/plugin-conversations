@@ -13,6 +13,7 @@ import { type Copy, diagnostic } from './locales.js'
 import type { PaginatedSessionProjection } from './native-session-metadata.js'
 import { useProviderIcons } from './overview-header-bridge.js'
 import { resolveSessionDisplayTitle } from './prefix.js'
+import { createQuoteJumpHandlers } from './quote-jump-target.js'
 import { SessionActions } from './session-actions.js'
 import { writeTextToClipboard } from './session-menu-actions.js'
 import { buildGuestContinueToChatUrl, type readSessionPrincipal, resolveGuestScopeRef } from './session-principal.js'
@@ -171,6 +172,13 @@ export function GuestChatPane({
       }),
     [stitchedSegments, history.timelineIndex],
   )
+  const quoteJump = createQuoteJumpHandlers({
+    turns: displayedChat?.turns,
+    stitchedSegments,
+    timelineEntries,
+    logRef,
+    jumpToEntryRef,
+  })
 
   const handleCopyMessage = (text: string) =>
     copyChatMessageText({
@@ -265,6 +273,7 @@ export function GuestChatPane({
             onClearOlderLoadFailure={history.clearFailedOlderCursor}
             onScrollStickChange={tracePanel.handleScrollStickChange}
             onCopyMessage={handleCopyMessage}
+            onJumpToQuote={quoteJump.jumpToSentQuote}
             onInspectTurnInTrace={tracePanel.inspectTurnInTrace}
             onLocateStepInTrace={tracePanel.locateStepInTrace}
           />
