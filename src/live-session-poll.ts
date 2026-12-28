@@ -331,6 +331,7 @@ export type UseLiveSessionTurnInput = {
   readonly book: Notebook | undefined
   readonly chat: PaginatedSessionProjection | undefined
   readonly initialLiveTurn?: InitialLiveTurnHandoff
+  readonly suppressTrailingPendingTurn?: boolean
   readonly streamConnected?: boolean
   readonly streamActive?: boolean
   readonly lastStreamEventAtRef?: RefObject<number>
@@ -357,6 +358,7 @@ function projectDisplayedChatWithStream<T extends CordisXSessionProjection>(
   base: T | undefined,
   pending: OptimisticPendingTurn | undefined,
   fallbackProjection?: T,
+  suppressTrailingPendingTurn = false,
 ): T | undefined {
   const resolvedBase = base ?? fallbackProjection
   if (!resolvedBase || !pending) return resolvedBase
@@ -394,6 +396,7 @@ function projectDisplayedChatWithStream<T extends CordisXSessionProjection>(
     return { ...resolvedBase, turns: nextTurns }
   }
 
+  if (suppressTrailingPendingTurn) return resolvedBase
   return applyOptimisticPendingTurn(resolvedBase, pending)
 }
 
@@ -406,6 +409,7 @@ export function useLiveSessionTurn(input: UseLiveSessionTurnInput) {
     book,
     chat,
     initialLiveTurn,
+    suppressTrailingPendingTurn = false,
     streamConnected = false,
     streamActive,
     lastStreamEventAtRef,
@@ -459,8 +463,14 @@ export function useLiveSessionTurn(input: UseLiveSessionTurnInput) {
   const effectiveBaseChat = streamedChat ?? chat
   const fallbackProjection = initialLiveTurn?.initialProjection as PaginatedSessionProjection | undefined
   const displayedChat = useMemo(
-    () => projectDisplayedChatWithStream(effectiveBaseChat, effectivePendingTurn, fallbackProjection),
-    [effectiveBaseChat, effectivePendingTurn, fallbackProjection],
+    () =>
+      projectDisplayedChatWithStream(
+        effectiveBaseChat,
+        effectivePendingTurn,
+        fallbackProjection,
+        suppressTrailingPendingTurn,
+      ),
+    [effectiveBaseChat, effectivePendingTurn, fallbackProjection, suppressTrailingPendingTurn],
   )
 
   const pollRunning = !!(effectiveBaseChat && active(effectiveBaseChat))

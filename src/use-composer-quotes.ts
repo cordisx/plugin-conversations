@@ -371,13 +371,27 @@ export function useComposerQuotes(input: {
     return true
   }
 
-  const clearSentQuotes = (sentSnapshot: readonly QuoteChip[]) => {
+  const clearSentQuotes = (sentSnapshot: readonly QuoteChip[], options?: { readonly skipPersist?: boolean }) => {
     if (sentSnapshot.length === 0) return
     for (const sent of sentSnapshot) undoCacheRef.current.delete(sent.id)
     const remaining = quotesRef.current.filter(
       item => !sentSnapshot.some(sent => sameQuoteChip(item, sent)),
     )
+    if (options?.skipPersist) {
+      quotesRef.current = remaining
+      setQuotes(remaining)
+      return
+    }
     persist(remaining, book, false)
+  }
+
+  const restoreQuotes = (snapshot: readonly QuoteChip[]) => {
+    if (snapshot.length === 0) return
+    for (const chip of snapshot) rememberQuoteInUndoCache(undoCacheRef.current, chip)
+    const current = quotesRef.current
+    const missing = snapshot.filter(item => !current.some(existing => sameQuoteChip(existing, item)))
+    if (missing.length === 0) return
+    persist([...missing, ...current].slice(0, MAX_QUOTE_CHIPS), book, false)
   }
 
   const handleBackspaceKeyDown = (
@@ -489,6 +503,7 @@ export function useComposerQuotes(input: {
     removeQuote,
     removeLastQuote,
     clearSentQuotes,
+    restoreQuotes,
     handleQuoteMessage,
     handleRemoveQuote,
     replaceAppContextChip,

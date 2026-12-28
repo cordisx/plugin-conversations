@@ -23,6 +23,7 @@ import { workspaceStrings } from './locales-workspace.js'
 import { workspacePickerStrings } from './locales-workspace-picker.js'
 
 import { optimisticCreateStrings } from './optimistic-create-locales.js'
+import { optimisticSendStrings } from './optimistic-send-locales.js'
 import { workbenchStrings } from './workbench-locales.js'
 const strings = {
   ...attachmentStrings,
@@ -968,6 +969,7 @@ const strings = {
     'Cannot continue with attachments right now; draft and files are kept.',
   ],
   ...optimisticCreateStrings,
+  ...optimisticSendStrings,
   ...workbenchStrings,
 } as const
 export type CopyKey = keyof typeof strings

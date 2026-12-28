@@ -973,9 +973,10 @@ test('source, locale-key, and CSS governance contracts for workspace mentions', 
     assert.match(key, HOST_LOCALE_KEY_PATTERN, `locale key ${key} must conform to Host LOCAL_ID_PATTERN`)
   }
 
-  const [css, chatPaneSrc, createComposerSrc, overviewPageSrc] = await Promise.all([
+  const [css, chatPaneSrc, optimisticSendsSrc, createComposerSrc, overviewPageSrc] = await Promise.all([
     readFile(new URL('../src/workspace-mention-picker.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/chat-pane.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/use-optimistic-sends.ts', import.meta.url), 'utf8'),
     readFile(new URL('../src/create-composer.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/overview-page.tsx', import.meta.url), 'utf8'),
   ])
@@ -988,7 +989,7 @@ test('source, locale-key, and CSS governance contracts for workspace mentions', 
 
   // Both composers wire WorkspaceMentionOverlay and clear/pass fileReferences on send
   assert.match(chatPaneSrc, /<WorkspaceMentionOverlay\b/u)
-  assert.match(chatPaneSrc, /workspaceMentions\.clearReferences\(\)/u)
+  assert.match(`${chatPaneSrc}\n${optimisticSendsSrc}`, /workspaceMentions\.clearReferences\(\)/u)
   assert.match(createComposerSrc, /<WorkspaceMentionOverlay\b/u)
   assert.match(createComposerSrc, /<WorkspaceMentionMenuItem\b/u)
   assert.match(overviewPageSrc, /setCreateFileRefs\(\[\]\)/u)

@@ -237,6 +237,7 @@ export function useChatHistoryNotices(input: {
   readonly meshPeerName?: string
   readonly omittedImageCount?: number
   readonly hasMemoryFiles: boolean
+  readonly suppressDispatchingReceiptNotice?: boolean
   readonly busy: boolean
   readonly work: (run: () => Promise<void>) => Promise<void>
   readonly read: () => Promise<CordisXSessionProjection>
@@ -313,7 +314,11 @@ export function useChatHistoryNotices(input: {
         return input.displayedChat.turns.some(item => !prevIds.has(item.id))
       })(),
   )
-  const effectiveReceipt = isActiveDispatching || dispatchingTurnAlreadyVisible ? undefined : receipt
+  const effectiveReceipt = isActiveDispatching
+      || dispatchingTurnAlreadyVisible
+      || (receipt?.state === 'dispatching' && input.suppressDispatchingReceiptNotice === true)
+    ? undefined
+    : receipt
 
   return buildChatHistoryNotices({
     t: input.t,
