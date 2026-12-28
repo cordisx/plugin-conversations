@@ -443,6 +443,7 @@ export const ChatTurnItem = memo(function ChatTurnItem({
                             text={displayBody}
                             literal={literal}
                             streaming={isStreaming}
+                            parseSentQuotes={item.kind === 'user-message' && !literal}
                             t={t}
                           />
                         </div>

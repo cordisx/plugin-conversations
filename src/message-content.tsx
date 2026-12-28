@@ -2,6 +2,7 @@ import { type MouseEvent as ReactMouseEvent, useEffect, useMemo, useState } from
 import { MarkdownViewer } from 'cordisx/ui'
 import type { CordisXTaskContentItem, CordisXTurnProjection } from 'cordisx/contracts'
 import type { ActivityContextMenuRequest } from './activity-run-group.js'
+import { SentQuoteChips } from './composer-quote-chips.js'
 import {
   resolveActivityProjection,
   type ResolvedActivityDisplayKind,
@@ -9,6 +10,7 @@ import {
 } from './history-activity.js'
 import { type Copy, stateLabel } from './locales.js'
 import { prepareSafeMessageMarkdown } from './message-markdown.js'
+import { groupSentQuoteSegments, parseSentQuoteMessage } from './quote-attachment.js'
 import { ToolActivityBody } from './tool-activity-body.js'
 import { parseToolActivityDisplay } from './tool-activity-format.js'
 
@@ -37,7 +39,7 @@ function firstLinePreview(text: string | undefined, max = 72): string | undefine
   return first.length > max ? `${first.slice(0, max - 1)}…` : first
 }
 
-export function MessageContent({
+function MessageTextSegment({
   text,
   literal,
   streaming = false,
@@ -52,11 +54,60 @@ export function MessageContent({
     () => (literal ? { renderAsMarkdown: false, source: text } : prepareSafeMessageMarkdown(text, { streaming })),
     [text, literal, streaming],
   )
+  return prepared.renderAsMarkdown
+    ? <MarkdownViewer source={prepared.source} />
+    : <span className='cx-chat-original'>{text || t('nontext.item')}</span>
+}
+
+export function MessageContent({
+  text,
+  literal,
+  streaming = false,
+  parseSentQuotes = false,
+  t,
+}: {
+  readonly text: string
+  readonly literal: boolean
+  readonly streaming?: boolean
+  readonly parseSentQuotes?: boolean
+  readonly t: Copy
+}) {
+  const sentQuoteBlocks = useMemo(() => {
+    if (!parseSentQuotes || !text) return undefined
+    const parsed = parseSentQuoteMessage(text)
+    if (parsed.quotes.length === 0) return undefined
+    return groupSentQuoteSegments(parsed.segments)
+  }, [text, parseSentQuotes])
+
+  if (sentQuoteBlocks) {
+    return (
+      <div
+        className='cx-chat-bubble'
+        data-streaming={streaming ? 'true' : undefined}
+        data-has-sent-quotes='true'
+      >
+        <div className='cx-sent-quote-flow'>
+          {sentQuoteBlocks.map((block, index) =>
+            block.kind === 'quotes'
+              ? <SentQuoteChips key={`quotes-${index}`} t={t} quotes={block.quotes} />
+              : (
+                <MessageTextSegment
+                  key={`text-${index}`}
+                  text={block.text}
+                  literal={literal}
+                  streaming={streaming}
+                  t={t}
+                />
+              )
+          )}
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className='cx-chat-bubble' data-streaming={streaming ? 'true' : undefined}>
-      {prepared.renderAsMarkdown
-        ? <MarkdownViewer source={prepared.source} />
-        : <span className='cx-chat-original'>{text || t('nontext.item')}</span>}
+      <MessageTextSegment text={text} literal={literal} streaming={streaming} t={t} />
     </div>
   )
 }

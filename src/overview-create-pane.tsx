@@ -319,7 +319,7 @@ export function OverviewCreatePane({
                   <article className='cx-chat-message' data-role='user-message' aria-label={t('user')}>
                     {attemptedBody && (
                       <div className='cx-message-selectable'>
-                        <MessageContent text={attemptedBody} literal t={t} />
+                        <MessageContent text={attemptedBody} literal parseSentQuotes t={t} />
                       </div>
                     )}
                     {attemptedMessage.attachmentNames.length > 0 && (

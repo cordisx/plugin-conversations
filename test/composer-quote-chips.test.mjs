@@ -9,9 +9,11 @@ const {
   composeOutgoingDraftWithQuotes,
   createQuoteChip,
   formatQuoteChipForSend,
+  groupSentQuoteSegments,
   MAX_QUOTE_CHIPS,
   MAX_QUOTE_FULL_TEXT_CHARS,
   parseSentQuoteEnvelope,
+  parseSentQuoteMessage,
   quoteChipIs,
   removeLastQuoteChip,
   removeQuoteChip,
@@ -506,4 +508,47 @@ test('source contract: ChatPane wires inline atomic quote pills with zero raw > 
   assert.match(chipsCss, /prefers-reduced-motion: reduce/u)
   assert.match(chipsCss, /text-overflow: ellipsis/u)
   assert.match(chipsCss, /user-select: none/u)
+})
+
+test('sent quote messages render via SentQuoteChips in MessageContent across user-message surfaces', async () => {
+  const leadingMsg =
+    '> [助手]\n> 徐航：!9、!10、!12\n> 余思烨：!32\n\n你群里再和冯伟再确认一下这俩个，我理解后面那个应该是要合入的'
+  const parsedLeading = parseSentQuoteMessage(leadingMsg)
+  assert.equal(parsedLeading.quotes.length, 1)
+  assert.equal(parsedLeading.quotes[0]?.roleLabel, '助手')
+  assert.equal(parsedLeading.quotes[0]?.snippet, '徐航：!9、!10、!12 余思烨：!32')
+  assert.equal(parsedLeading.quotes[0]?.fullText, '徐航：!9、!10、!12\n余思烨：!32')
+  const groupedLeading = groupSentQuoteSegments(parsedLeading.segments)
+  assert.equal(groupedLeading.length, 2)
+  assert.equal(groupedLeading[0]?.kind, 'quotes')
+  assert.equal(groupedLeading[0]?.quotes.length, 1)
+  assert.deepEqual(groupedLeading[1], {
+    kind: 'text',
+    text: '你群里再和冯伟再确认一下这俩个，我理解后面那个应该是要合入的',
+  })
+
+  // Adjacent quotes collapse into one SentQuoteChips group while interleaved quotes preserve text order.
+  const mixed = '> [助手]\n> A\n\n> [用户]\n> B\n\n中间正文\n\n> [助手]\n> C\n\n结尾正文'
+  const groupedMixed = groupSentQuoteSegments(parseSentQuoteMessage(mixed).segments)
+  assert.deepEqual(
+    groupedMixed.map(block => (block.kind === 'quotes' ? `Q(${block.quotes.length})` : block.text)),
+    ['Q(2)', '中间正文', 'Q(1)', '结尾正文'],
+  )
+
+  const [messageContentSrc, chatTurnItemSrc, optimisticSrc, overviewCreateSrc, chipsCss] = await Promise.all([
+    readFile(new URL('../src/message-content.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/chat-turn-item.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/optimistic-create.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/overview-create-pane.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/composer-quote-chips.css', import.meta.url), 'utf8'),
+  ])
+
+  assert.match(messageContentSrc, /parseSentQuoteMessage\(/u)
+  assert.match(messageContentSrc, /groupSentQuoteSegments\(/u)
+  assert.match(messageContentSrc, /<SentQuoteChips\b/u)
+  assert.match(chatTurnItemSrc, /parseSentQuotes=\{item\.kind === 'user-message' && !literal\}/u)
+  assert.match(optimisticSrc, /parseSentQuotes/u)
+  assert.match(overviewCreateSrc, /parseSentQuotes/u)
+  assert.match(chipsCss, /\.cx-sent-quote-summary::-webkit-details-marker/u)
+  assert.match(chipsCss, /\.cx-sent-quote-flow/u)
 })
