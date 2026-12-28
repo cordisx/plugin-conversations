@@ -273,6 +273,7 @@ export function OptimisticCreateChatPane({
                     <MessageContent
                       text={[optimistic.messageText.trim(), optimistic.note.trim()].filter(Boolean).join('\n\n')}
                       literal
+                      parseSentQuotes
                       t={t}
                     />
                   </div>

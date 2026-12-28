@@ -90,6 +90,10 @@ export type ParsedSentQuoteMessage = {
   readonly segments: readonly SentQuoteSegment[]
 }
 
+export type SentQuoteRenderBlock =
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'quotes'; readonly quotes: readonly ParsedSentQuote[] }
+
 function nonEmptyBoundedText(value: unknown, max: number): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= max && isWellFormedUtf16(value)
 }
@@ -418,4 +422,30 @@ export function parseSentQuoteEnvelope(rawText: string): ParsedSentQuoteEnvelope
     quotes: parsed.quotes,
     bodyText: parsed.bodyText,
   }
+}
+
+/**
+ * Coalesce adjacent `quote` segments from `parseSentQuoteMessage` into shared quote-chip groups
+ * while preserving exact interleaved ordering between text and quote blocks.
+ */
+export function groupSentQuoteSegments(segments: readonly SentQuoteSegment[]): readonly SentQuoteRenderBlock[] {
+  const blocks: SentQuoteRenderBlock[] = []
+  let pendingQuotes: ParsedSentQuote[] = []
+
+  const flushQuotes = () => {
+    if (pendingQuotes.length === 0) return
+    blocks.push({ kind: 'quotes', quotes: pendingQuotes })
+    pendingQuotes = []
+  }
+
+  for (const segment of segments) {
+    if (segment.kind === 'quote') {
+      pendingQuotes.push(segment.quote)
+    } else {
+      flushQuotes()
+      blocks.push(segment)
+    }
+  }
+  flushQuotes()
+  return blocks
 }

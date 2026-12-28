@@ -555,7 +555,10 @@ export function SentQuoteChips({
     <div className='cx-sent-quote-chips' role='list' aria-label={copy.listLabel}>
       {quotes.map((quote, index) => (
         <details key={`${quote.roleLabel ?? 'q'}-${index}`} className='cx-sent-quote-item' role='listitem'>
-          <summary className='cx-sent-quote-summary'>
+          <summary
+            className='cx-sent-quote-summary'
+            title={quote.roleLabel ? `${quote.roleLabel}: ${quote.snippet}` : quote.snippet}
+          >
             <OpeningQuoteGlyph className='cx-quote-chip-glyph' />
             <span className='cx-quote-chip-text'>{quote.snippet}</span>
           </summary>

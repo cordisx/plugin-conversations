@@ -24,6 +24,7 @@ export const MarkdownEditor = ({
   value,
   onChange: e => onValueChange(e.target.value),
 })
+export const MarkdownViewer = ({ source }) => React.createElement('div', { className: 'cxr-ui-markdown' }, source)
 export const Popover = ({ trigger, content, open, className }) => React.createElement('div', { className }, trigger, open ? content : null)
 `
 
@@ -42,6 +43,7 @@ const { renderToStaticMarkup } = await import('react-dom/server')
 const { messages } = await import('../src/locales.ts')
 const { ChatComposerQuoteSurface } = await import('../src/composer-quote-chips.tsx')
 const { CreateComposer } = await import('../src/create-composer.tsx')
+const { MessageContent } = await import('../src/message-content.tsx')
 
 const {
   buildInlineQuoteLabel,
@@ -522,4 +524,60 @@ test('SSR rendering: zero user quote chips in attachment tray; MarkdownEditor re
   )
   assert.match(surfaceWithAppHtml, /cx-quote-chips-bar/u)
   assert.match(surfaceWithAppHtml, /Sprint Q2 board selection/u)
+
+  // 4. Sent user messages render collapsed SentQuoteChips in exact segment order when parseSentQuotes is enabled,
+  //    while leaving assistant messages (parseSentQuotes=false) and plain blockquotes untouched.
+  const sentHtml = renderToStaticMarkup(
+    React.createElement(MessageContent, {
+      t: tZh,
+      literal: false,
+      parseSentQuotes: true,
+      text:
+        '> [助手]\n> 徐航：!9、!10、!12\n> 余思烨：!32\n\n你群里再和冯伟再确认一下这俩个，我理解后面那个应该是要合入的',
+    }),
+  )
+  assert.match(sentHtml, /data-has-sent-quotes="true"/u)
+  assert.match(sentHtml, /cx-sent-quote-flow/u)
+  assert.match(sentHtml, /cx-sent-quote-chips/u)
+  assert.match(sentHtml, /cx-sent-quote-item/u)
+  assert.match(sentHtml, /cx-sent-quote-summary/u)
+  assert.match(sentHtml, /<div class="cx-sent-quote-role">助手<\/div>/u)
+  assert.match(sentHtml, /徐航：!9、!10、!12 余思烨：!32/u)
+  assert.match(sentHtml, /你群里再和冯伟再确认一下这俩个/u)
+  assert.ok(
+    sentHtml.indexOf('cx-sent-quote-chips') < sentHtml.indexOf('你群里再和冯伟再确认一下这俩个'),
+    'sent quote chip should render before trailing user text',
+  )
+
+  const interleavedHtml = renderToStaticMarkup(
+    React.createElement(MessageContent, {
+      t: tZh,
+      literal: false,
+      parseSentQuotes: true,
+      text: '先看这段\n\n> [助手]\n> 引用内容\n\n再处理后面',
+    }),
+  )
+  assert.ok(interleavedHtml.indexOf('先看这段') < interleavedHtml.indexOf('cx-sent-quote-chips'))
+  assert.ok(interleavedHtml.indexOf('cx-sent-quote-chips') < interleavedHtml.indexOf('再处理后面'))
+
+  const assistantHtml = renderToStaticMarkup(
+    React.createElement(MessageContent, {
+      t: tZh,
+      literal: false,
+      parseSentQuotes: false,
+      text: '> [助手]\n> 助手自己的引用块\n\n正文',
+    }),
+  )
+  assert.doesNotMatch(assistantHtml, /cx-sent-quote-chips/u)
+  assert.doesNotMatch(assistantHtml, /data-has-sent-quotes/u)
+
+  const plainBlockquoteHtml = renderToStaticMarkup(
+    React.createElement(MessageContent, {
+      t: tZh,
+      literal: false,
+      parseSentQuotes: true,
+      text: '> 普通 Markdown 引用\n\n正文',
+    }),
+  )
+  assert.doesNotMatch(plainBlockquoteHtml, /cx-sent-quote-chips/u)
 })
