@@ -468,12 +468,14 @@ test('Notebook persists quotes per session, preserves chips on send failure, and
 })
 
 test('source contract: ChatPane wires inline atomic quote pills with zero raw > insertion and clean CSS boundaries', async () => {
-  const [chatPaneSrc, chipsSrc, chipsCss, quotesHookSrc] = await Promise.all([
+  const [chatPaneSrc, optimisticSendsSrc, chipsSrc, chipsCss, quotesHookSrc] = await Promise.all([
     readFile(new URL('../src/chat-pane.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/use-optimistic-sends.ts', import.meta.url), 'utf8'),
     readFile(new URL('../src/composer-quote-chips.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/composer-quote-chips.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/use-composer-quotes.ts', import.meta.url), 'utf8'),
   ])
+  const chatSendSurfaceSrc = `${chatPaneSrc}\n${optimisticSendsSrc}`
 
   // Zero raw markdown `>` quote text insertion in ChatPane; user quotes live inline inside MarkdownEditor.
   assert.doesNotMatch(chatPaneSrc, /\bappendQuoteToDraft\b|\bformatQuotedExcerpt\b/u)
@@ -483,8 +485,8 @@ test('source contract: ChatPane wires inline atomic quote pills with zero raw > 
   assert.match(chatPaneSrc, /onInlineReplacementRemove=\{composerQuotes\.handleRemoveQuote\}/u)
   assert.match(chatPaneSrc, /onQuoteMessage=\{composerQuotes\.handleQuoteMessage\}/u)
   assert.match(chatPaneSrc, /composerQuotes\.handleBackspaceKeyDown\(/u)
-  assert.match(chatPaneSrc, /composeOutgoingDraftForSend\(/u)
-  assert.match(chatPaneSrc, /composerQuotes\.clearSentQuotes\(quotesSnapshot\)/u)
+  assert.match(chatSendSurfaceSrc, /composeOutgoingDraftForSend\(/u)
+  assert.match(chatSendSurfaceSrc, /composerQuotes\.clearSentQuotes\(quotesSnapshot\)/u)
   assert.match(quotesHookSrc, /composeOutgoingDraftWithQuotes\(/u)
   assert.match(quotesHookSrc, /addQuoteChip\(/u)
   assert.match(quotesHookSrc, /buildQuoteInlineReplacements\(/u)

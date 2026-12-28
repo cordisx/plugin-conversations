@@ -273,8 +273,17 @@ export function hydrateInlineQuoteTokens(
   quotes: readonly QuoteChip[],
 ): { readonly text: string; readonly hydrated: boolean } {
   const liveIds = new Set(extractInlineQuoteTokenIds(draftText))
+  const normalizedDraft = draftText.replace(/\r\n/gu, '\n')
   const missingIds = quotes
-    .filter(chip => !isMcpAppContextChip(chip) && !liveIds.has(chip.id))
+    .filter(chip => {
+      if (isMcpAppContextChip(chip) || liveIds.has(chip.id)) return false
+      // Guard against prepending duplicate inline tokens onto a draft that already holds the serialized blockquote.
+      const serialized = formatQuotedExcerpt(chip.fullText, {
+        speakerLabel: chip.roleLabel,
+        originSummary: chip.originSummary,
+      }).replace(/\r\n/gu, '\n')
+      return !(serialized && normalizedDraft.includes(serialized))
+    })
     .map(chip => chip.id)
   if (missingIds.length === 0) return { text: draftText, hydrated: false }
   const inserted = insertInlineQuoteTokens(draftText, { start: 0, end: 0 }, missingIds)

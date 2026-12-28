@@ -49,6 +49,7 @@ export type WorkspaceMentionsController = {
   readonly selectEntry: (entry: WorkspaceFileReference) => void
   readonly removeReference: (path: string) => void
   readonly clearReferences: () => void
+  readonly restoreReferences: (snapshot: readonly WorkspaceFileReference[]) => void
   readonly handleTextChange: (nextText: string, caretStart?: number, caretEnd?: number) => void
   readonly handleTextareaChange: (event: ChangeEvent<HTMLTextAreaElement>) => void
   readonly handleTextareaSelect: (event: SyntheticEvent<HTMLTextAreaElement>) => void
@@ -333,6 +334,16 @@ export function useWorkspaceMentions(input: {
     closePopover(false)
   }
 
+  const restoreReferences = (snapshot: readonly WorkspaceFileReference[]) => {
+    if (snapshot.length === 0) return
+    let next = refsRef.current
+    for (const entry of snapshot) {
+      const res = addWorkspaceFileReference(next, entry)
+      if (res.added) next = res.references
+    }
+    if (next !== refsRef.current) updateReferences(next)
+  }
+
   const handleComposerKeyDown = (
     event: KeyboardEvent<HTMLTextAreaElement>,
     readSel?: () => { readonly start: number; readonly end: number },
@@ -405,6 +416,7 @@ export function useWorkspaceMentions(input: {
     selectEntry,
     removeReference,
     clearReferences,
+    restoreReferences,
     handleTextChange,
     handleTextareaChange,
     handleTextareaSelect,

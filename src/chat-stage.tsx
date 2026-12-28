@@ -10,6 +10,8 @@ import type { DelegatedSessionLookup } from './delegated-session-target.js'
 import { useConversationsUiPreferences } from './conversations-ui-preferences.js'
 import type { HistoricalDraftCandidate } from './edit-as-draft.js'
 import type { Copy } from './locales.js'
+import type { OptimisticSendActions } from './optimistic-send-list.js'
+import type { OptimisticSendEntry } from './optimistic-sends-store.js'
 import type { McpAppModelContextUpdateRequest, McpAppUiMessageRequest } from './mcp-app-composer.js'
 import type { MessageCommentTarget } from './message-interactions.js'
 import type { Ref } from './session.js'
@@ -26,6 +28,8 @@ export type ChatStageProps = {
   readonly chat?: CordisXSessionProjection
   readonly error: string
   readonly historyNotices: readonly ChatHistoryNoticeEntry[]
+  readonly optimisticSends?: readonly OptimisticSendEntry[]
+  readonly optimisticSendActions?: OptimisticSendActions
   readonly logRef: RefObject<HTMLDivElement | null>
   readonly stickBottom: { current: boolean }
   readonly aliveRef: RefObject<boolean>
@@ -87,6 +91,8 @@ export function ChatStage(props: ChatStageProps) {
     chat,
     error,
     historyNotices,
+    optimisticSends,
+    optimisticSendActions,
     logRef,
     stickBottom,
     aliveRef,
@@ -205,6 +211,8 @@ export function ChatStage(props: ChatStageProps) {
         chat={chat}
         error={error}
         historyNotices={historyNotices}
+        optimisticSends={optimisticSends}
+        optimisticSendActions={optimisticSendActions}
         logRef={logRef}
         busy={busy}
         hasOlderTurns={hasOlderTurns}

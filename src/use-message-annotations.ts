@@ -95,11 +95,19 @@ export function useMessageAnnotations(input: {
     persist(removeDraftAnnotation(annotationsRef.current, id))
   }
 
-  const clearSentAnnotations = (sentSnapshot: readonly DraftAnnotation[]) => {
+  const clearSentAnnotations = (
+    sentSnapshot: readonly DraftAnnotation[],
+    options?: { readonly skipPersist?: boolean },
+  ) => {
     if (sentSnapshot.length === 0) return
     const remaining = annotationsRef.current.filter(
       item => !sentSnapshot.some(sent => sameAnnotation(item, sent)),
     )
+    if (options?.skipPersist) {
+      annotationsRef.current = remaining
+      setAnnotations(remaining)
+      return
+    }
     persist(remaining, book, false)
   }
 

@@ -246,6 +246,7 @@ export async function sendSessionWithFiles(input: {
   readonly files: readonly StagedTurnFile[]
   readonly mode: 'send' | 'steer' | 'queue'
   readonly expectedTurnId?: string
+  readonly persistDraftBeforeSend?: boolean
   readonly models: readonly CordisXModelDescriptor[]
   readonly runtimeTargets?: readonly RuntimeTarget[]
   readonly resolveLatestForSend: (chat: CordisXSessionProjection) => {
@@ -269,6 +270,7 @@ export async function sendSessionWithFiles(input: {
     files,
     mode,
     expectedTurnId,
+    persistDraftBeforeSend = true,
     models,
     runtimeTargets,
     resolveLatestForSend,
@@ -280,7 +282,7 @@ export async function sendSessionWithFiles(input: {
   if (mode === 'queue') return { status: 'rejected', code: 'attach.block.running' }
 
   const message = formatTurnMessageWithFiles(source)
-  await book.saveDraft(source, 'system')
+  if (persistDraftBeforeSend) await book.saveDraft(source, 'system')
   let c = await read()
   if (!live()) return { status: 'cancelled' }
 
@@ -472,6 +474,7 @@ export async function sendSessionTextTurn(input: {
   readonly stagedAttachments?: readonly CordisXStagedAttachment[]
   readonly fileReferences?: readonly HostFileReferencePayload[]
   readonly mode: 'send' | 'steer' | 'queue'
+  readonly persistDraftBeforeSend?: boolean
   readonly models: readonly CordisXModelDescriptor[]
   readonly runtimeTargets: readonly RuntimeTarget[]
   readonly resolveLatestForSend: (chat: CordisXSessionProjection) => {
@@ -502,6 +505,7 @@ export async function sendSessionTextTurn(input: {
     stagedAttachments,
     fileReferences,
     mode,
+    persistDraftBeforeSend = true,
     models,
     runtimeTargets,
     resolveLatestForSend,
@@ -525,7 +529,7 @@ export async function sendSessionTextTurn(input: {
   } else {
     outgoing(source, { allowEmptyText: hasFileRefs })
   }
-  await book.saveDraft(source, 'system')
+  if (persistDraftBeforeSend) await book.saveDraft(source, 'system')
   let c = await read()
   if (!live()) return
 
@@ -573,6 +577,10 @@ export async function sendSessionTextTurn(input: {
     }
     if (outcome.status === 'settings-unconfirmed') {
       onError(t('continuation.settings-unconfirmed'))
+      return
+    }
+    if (outcome.status === 'destination-ready') {
+      onError(t('continuation.ready'))
       return
     }
     if (outcome.status === 'sent') {

@@ -41,15 +41,16 @@ import { ComposerAnnotationsBar } from './message-action-bar.js'
 import type { MessageCommentTarget } from './message-interactions.js'
 import { MessageMultiSelectBar } from './message-multiselect-bar.js'
 import { ChatComposerQuoteSurface, useInlineQuotePreview } from './composer-quote-chips.js'
-import {
-  buildNewChatQuotesFromSelected,
-  composeOutgoingDraftForSend,
-  useComposerQuotes,
-} from './use-composer-quotes.js'
+import { buildNewChatQuotesFromSelected, useComposerQuotes } from './use-composer-quotes.js'
 import { ComposerSkillMenu, useSessionComposerSkills } from './composer-skill-menu.js'
 import { useSessionWorkspaceMentions, WorkspaceMentionOverlay } from './workspace-mention-picker.js'
 import { createQueuedSendPreparer } from './chat-send.js'
-import { dispatchComposedChatSend } from './use-chat-send.js'
+import {
+  shouldIgnoreStaleDraftEcho,
+  type StaleDraftEchoGuard,
+  useOptimisticSendEntries,
+  useOptimisticSends,
+} from './use-optimistic-sends.js'
 import { ComposerStagedAttachments } from './staged-attachment-chips.js'
 import { useComposerFiles } from './use-composer-files.js'
 import { sessionDraftFileScope } from './draft-files-client.js'
@@ -121,6 +122,7 @@ export function ChatPane(
   const logRef = useRef<HTMLDivElement>(null), stickBottom = useRef(true), noteRef = useRef<HTMLTextAreaElement>(null)
   const composerBoxRef = useRef<HTMLDivElement>(null), draftRef = useRef(draft)
   draftRef.current = draft
+  const staleDraftEchoGuardRef = useRef<StaleDraftEchoGuard | undefined>(undefined)
   const editorRef = useRef<MarkdownEditorHandle>(null), textareaRef = useRef<HTMLTextAreaElement>(null)
   const status = platform.status(), caps = status.supportedCapabilities, isLive = () => alive.current
   const uiPrefs = useConversationsUiPreferences()
@@ -227,6 +229,11 @@ export function ChatPane(
     read,
     live: isLive,
   })
+  const targetSessionKey = key(target)
+  const rawOptimisticSends = useOptimisticSendEntries(targetSessionKey)
+  const hasActiveOptimisticSend = rawOptimisticSends.some(
+    entry => entry.status === 'sending' || entry.status === 'sent',
+  )
   const liveTurn = useLiveSessionTurnWithStream({
     t,
     platform,
@@ -234,6 +241,7 @@ export function ChatPane(
     book,
     chat,
     initialLiveTurn,
+    suppressTrailingPendingTurn: hasActiveOptimisticSend,
     actionsRef: actions,
     aliveRef: alive,
     beginReadTicket: history.beginReadTicket,
@@ -262,7 +270,7 @@ export function ChatPane(
     onNavigateRef: onOpenLinkedSession,
     onObserveContinuationLinks,
   })
-  const timelineEntries = continuationChain.timelineEntries, targetSessionKey = key(target)
+  const timelineEntries = continuationChain.timelineEntries
   const jumpToEntryRef = useRef<((entryId: string) => void) | undefined>(undefined)
   const pushUtilityError = (message: string) => void pushToast({ tone: 'error', message })
   const tracePanel = useTracePanel({
@@ -341,6 +349,7 @@ export function ChatPane(
     onSynced: sync,
   })
   const edit = (d: Draft) => {
+    if (shouldIgnoreStaleDraftEcho(staleDraftEchoGuardRef, d)) return
     recall.resetRecall()
     composerQuotes.syncWithDraftText(d.text)
     saveDraftState(d)
@@ -349,79 +358,49 @@ export function ChatPane(
   const mentionComposer = { draft, edit, busy, focusComposer, editorRef, textareaRef }
   const workspaceMentions = useSessionWorkspaceMentions(mentionCtx, mentionComposer)
   const composerSkills = useSessionComposerSkills(workspaceMentions, mentionComposer, mentionCtx)
-  const send = (mode: 'send' | 'steer' | 'queue', expectedTurnId?: string, overrideText?: string) =>
-    work(async () => {
-      if (!book) return
-      if (book.data.creationUnverified) throw Error('unverified.session')
-      if (book.data.receipt) throw Error('outstanding')
-      const useDraft = overrideText === undefined
-      if (
-        useDraft && (composerFiles.reading || composerFiles.stagedUploading || composerFiles.pasteRejectionBlocked)
-      ) return
-      if (history.hasNewerTurns) history.returnToLatestWindow()
-      setReselectNotice(false), recall.resetRecall(), editAsDraft.clearAll()
-      const hasFiles = useDraft && composerFiles.files.length > 0
-      const hasStaged = useDraft && composerFiles.readyStagedAttachments.length > 0
-      const quotesSnapshot = useDraft ? [...composerQuotes.quotes] : []
-      const annotationsSnapshot = useDraft ? [...messageAnnotations.annotations] : []
-      const reviewSnapshot = useDraft ? [...(uiReviewComments?.getItems() ?? [])] : []
-      const fileRefsSnapshot = useDraft ? [...workspaceMentions.references] : []
-      const composed = composeOutgoingDraftForSend({
-        draft: overrideText !== undefined ? { text: overrideText, note: '' } : draft,
-        quotes: quotesSnapshot,
-        annotations: annotationsSnapshot,
-        hasFiles: hasFiles || hasStaged,
-        hasLegacyFiles: hasFiles,
-        annotationLabels: messageAnnotations.labels,
-        fileReferences: fileRefsSnapshot,
-        platform,
-        t,
-      })
-      if (!composed.ok) return showError(composed.error)
-      const clearSentRefs = () => void (fileRefsSnapshot.length && workspaceMentions.clearReferences())
-      await dispatchComposedChatSend({
-        t,
-        platform,
-        documents,
-        book,
-        target,
-        chat,
-        draft,
-        source: composed.source,
-        mode,
-        expectedTurnId,
-        overrideText,
-        hasFiles,
-        quotesSnapshot,
-        annotationsSnapshot,
-        reviewCommentsSnapshot: reviewSnapshot,
-        fileReferences: composed.fileReferences,
-        models,
-        runtimeTargets,
-        targetState,
-        activeSelection,
-        latestSelectionRef,
-        composerFiles,
-        composerQuotes,
-        messageAnnotations,
-        fileReceiptReconciliation,
-        liveTurn,
-        fileHandoffCallbacks,
-        read,
-        live: () => alive.current,
-        setDraft,
-        showError,
-        onClearSentMeta: () => {
-          messageAnnotations.clearSentAnnotations(annotationsSnapshot)
-          composerQuotes.clearSentQuotes(quotesSnapshot)
-          clearSentRefs()
-        },
-        onClearSentFileReferences: clearSentRefs,
-        onClearSentReviewComments: uiReviewComments?.clearSent,
-        onReviewImageWarning: () => void pushToast({ tone: 'info', message: t('right.dock.review.image.failed') }),
-        onContinuedSession,
-      })
-    })
+  const optimisticSends = useOptimisticSends({
+    t,
+    entries: rawOptimisticSends,
+    platform,
+    documents,
+    book,
+    target,
+    chat,
+    liveChat: liveTurn.liveChat,
+    displayedChat,
+    draft,
+    draftRef,
+    staleDraftEchoGuardRef,
+    stickBottomRef: stickBottom,
+    aliveRef: alive,
+    models,
+    runtimeTargets,
+    targetState,
+    activeSelection,
+    latestSelectionRef,
+    composerFiles,
+    composerQuotes,
+    messageAnnotations,
+    workspaceMentions,
+    uiReviewComments,
+    fileReceiptReconciliation,
+    liveTurn,
+    fileHandoffCallbacks,
+    hasNewerTurns: history.hasNewerTurns,
+    returnToLatestWindow: history.returnToLatestWindow,
+    work,
+    read,
+    setDraft,
+    saveDraftState,
+    showError,
+    setReselectNotice,
+    resetRecall: recall.resetRecall,
+    clearEditAsDraft: editAsDraft.clearAll,
+    focusComposer,
+    sync,
+    onContinuedSession,
+  })
+  const send = optimisticSends.send
   const runtimeFeatures =
     models.find(m => m.ref.providerId === chat?.ref.providerId && m.ref.modelId === chat.model.modelId)?.features ?? []
   const canSteer = !runtimeFeatures.includes('interrupt-only/v1')
@@ -510,6 +489,7 @@ export function ChatPane(
     meshPeerName: sessionMeshPeer?.displayName,
     omittedImageCount: editAsDraft.omittedImageCount,
     hasMemoryFiles: hasFiles,
+    suppressDispatchingReceiptNotice: optimisticSends.hasUncertainOptimisticSend,
     busy,
     work,
     read,
@@ -556,9 +536,16 @@ export function ChatPane(
     if (stickBottom.current && !history.hasNewerTurns && logRef.current) {
       logRef.current.scrollTop = logRef.current.scrollHeight
     }
-  }, [scrollSig, historyNoticesSig, continuationChain.ancestorSignature, history.hasNewerTurns])
+  }, [
+    scrollSig,
+    historyNoticesSig,
+    optimisticSends.signature,
+    continuationChain.ancestorSignature,
+    history.hasNewerTurns,
+  ])
   const showTraceStage = tracePanel.open && !!displayedChat, multiSelect = useMessageMultiSelect(targetSessionKey)
-  const scrollSyncKey = `${scrollSig}|${historyNoticesSig}|${continuationChain.ancestorSignature}`
+  const scrollSyncKey =
+    `${scrollSig}|${historyNoticesSig}|${optimisticSends.signature}|${continuationChain.ancestorSignature}`
   const { selectableMessages, orderedSelectableIds } = continuationChain
   const { delegatedSessionLookup, resolvedRuntime, sessionDisplayTitle, selectedMessages, exportMeta } =
     useChatPaneDisplayMeta({
@@ -668,6 +655,8 @@ export function ChatPane(
               chat={displayedChat}
               error={error}
               historyNotices={historyNotices}
+              optimisticSends={optimisticSends.entries}
+              optimisticSendActions={optimisticSends.actions}
               logRef={logRef}
               stickBottom={stickBottom}
               aliveRef={alive}

@@ -45,6 +45,8 @@ import {
   resolveTimestampLocale,
 } from './message-timestamp.js'
 import { key, type Ref } from './session.js'
+import { type OptimisticSendActions, OptimisticSendList } from './optimistic-send-list.js'
+import type { OptimisticSendEntry } from './optimistic-sends-store.js'
 import { type PluginHydrationTracker, usePluginHydrationPending } from './plugin-renderer-pending.js'
 import { useToolRenderersState } from './tool-presentation-ui.js'
 import type { ConversationsToolRenderersService } from './tool-renderers.js'
@@ -72,6 +74,8 @@ type Props = {
   readonly chat?: CordisXSessionProjection
   readonly error: string
   readonly historyNotices?: readonly ChatHistoryNoticeEntry[]
+  readonly optimisticSends?: readonly OptimisticSendEntry[]
+  readonly optimisticSendActions?: OptimisticSendActions
   readonly onDismissError?: () => void
   readonly logRef: RefObject<HTMLDivElement | null>
   readonly busy: boolean
@@ -122,6 +126,8 @@ export const ChatTurnList = memo(function ChatTurnList({
   chat,
   error,
   historyNotices,
+  optimisticSends = [],
+  optimisticSendActions,
   onDismissError,
   logRef,
   busy,
@@ -719,7 +725,8 @@ export const ChatTurnList = memo(function ChatTurnList({
               />
             ))
             : !hasAnyContent
-            ? (resolvedHistoryNotices.length === 0 && <p className='cx-log-empty'>{t('no.messages')}</p>)
+            ? (resolvedHistoryNotices.length === 0 && optimisticSends.length === 0
+              && <p className='cx-log-empty'>{t('no.messages')}</p>)
             : (
               <>
                 {continuationView?.truncated && (
@@ -813,9 +820,15 @@ export const ChatTurnList = memo(function ChatTurnList({
                     ))}
                   </Fragment>
                 ))}
-                {!hasAnyTurns && <p className='cx-log-empty'>{t('no.messages')}</p>}
+                {!hasAnyTurns && optimisticSends.length === 0 && <p className='cx-log-empty'>{t('no.messages')}</p>}
               </>
             )}
+          <OptimisticSendList
+            t={t}
+            entries={optimisticSends}
+            busy={busy}
+            actions={optimisticSendActions}
+          />
           <ChatHistoryNoticeList entries={resolvedHistoryNotices} />
         </div>
         {chat && hasNewerTurns && onLoadNewerTurns && (
