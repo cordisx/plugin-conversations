@@ -10,7 +10,7 @@ import {
 } from './history-activity.js'
 import { type Copy, stateLabel } from './locales.js'
 import { prepareSafeMessageMarkdown } from './message-markdown.js'
-import { groupSentQuoteSegments, parseSentQuoteMessage } from './quote-attachment.js'
+import { groupSentQuoteSegments, type ParsedSentQuote, parseSentQuoteMessage } from './quote-attachment.js'
 import { ToolActivityBody } from './tool-activity-body.js'
 import { parseToolActivityDisplay } from './tool-activity-format.js'
 
@@ -72,12 +72,14 @@ export function MessageContent({
   literal,
   streaming = false,
   parseSentQuotes = false,
+  onJumpToQuote,
   t,
 }: {
   readonly text: string
   readonly literal: boolean
   readonly streaming?: boolean
   readonly parseSentQuotes?: boolean
+  readonly onJumpToQuote?: (quote: ParsedSentQuote) => boolean | void
   readonly t: Copy
 }) {
   const sentQuoteBlocks = useMemo(() => {
@@ -97,7 +99,14 @@ export function MessageContent({
         <div className='cx-sent-quote-flow'>
           {sentQuoteBlocks.map((block, index) => {
             if (block.kind === 'quotes') {
-              return <SentQuoteChips key={`quotes-${index}`} t={t} quotes={block.quotes} />
+              return (
+                <SentQuoteChips
+                  key={`quotes-${index}`}
+                  t={t}
+                  quotes={block.quotes}
+                  onJumpToQuote={onJumpToQuote}
+                />
+              )
             }
             if (!literal && isInlinePlainQuoteAdjacentText(block.text)) {
               return (

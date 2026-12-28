@@ -516,9 +516,11 @@ function measureSentQuotePopoverLayout(anchor: HTMLElement | null): SentQuotePop
 export function SentQuoteChips({
   t,
   quotes,
+  onJumpToQuote,
 }: {
   readonly t: Copy
   readonly quotes: readonly ParsedSentQuote[]
+  readonly onJumpToQuote?: (quote: ParsedSentQuote) => boolean | void
 }) {
   const [hoveredIndex, setHoveredIndex] = useState<number | undefined>(undefined)
   const [pinnedIndex, setPinnedIndex] = useState<number | undefined>(undefined)
@@ -590,6 +592,7 @@ export function SentQuoteChips({
             className='cx-sent-quote-item'
             role='listitem'
             data-quote-role={quote.roleLabel || undefined}
+            data-jumpable={onJumpToQuote ? 'true' : undefined}
             data-preview-open={isOpen ? 'true' : undefined}
             data-pinned={isPinned ? 'true' : undefined}
             onMouseEnter={event => openHover(index, event.currentTarget)}
@@ -602,6 +605,11 @@ export function SentQuoteChips({
               aria-label={`${copy.previewLabel(roleLabel)}: ${quote.snippet}`}
               onClick={event => {
                 clearHoverCloseTimer()
+                if (onJumpToQuote?.(quote) === true) {
+                  setPinnedIndex(undefined)
+                  setHoveredIndex(undefined)
+                  return
+                }
                 setPopoverLayout(measureSentQuotePopoverLayout(event.currentTarget))
                 setPinnedIndex(current => (current === index ? undefined : index))
               }}

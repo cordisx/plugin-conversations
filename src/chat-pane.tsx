@@ -41,6 +41,7 @@ import { ComposerAnnotationsBar } from './message-action-bar.js'
 import type { MessageCommentTarget } from './message-interactions.js'
 import { MessageMultiSelectBar } from './message-multiselect-bar.js'
 import { ChatComposerQuoteSurface, useInlineQuotePreview } from './composer-quote-chips.js'
+import { createQuoteJumpHandlers } from './quote-jump-target.js'
 import { buildNewChatQuotesFromSelected, useComposerQuotes } from './use-composer-quotes.js'
 import { ComposerSkillMenu, useSessionComposerSkills } from './composer-skill-menu.js'
 import { useSessionWorkspaceMentions, WorkspaceMentionOverlay } from './workspace-mention-picker.js'
@@ -272,6 +273,15 @@ export function ChatPane(
   })
   const timelineEntries = continuationChain.timelineEntries
   const jumpToEntryRef = useRef<((entryId: string) => void) | undefined>(undefined)
+  const quoteJump = createQuoteJumpHandlers({
+    turns: displayedChat?.turns,
+    stitchedSegments: continuationChain.segments,
+    timelineEntries,
+    logRef,
+    jumpToEntryRef,
+    quotes: composerQuotes.quotes,
+    preview: quotePreview,
+  })
   const pushUtilityError = (message: string) => void pushToast({ tone: 'error', message })
   const tracePanel = useTracePanel({
     t,
@@ -684,6 +694,7 @@ export function ChatPane(
               onScrollStickChange={tracePanel.handleScrollStickChange}
               onCopyMessage={handleCopyMessage}
               onQuoteMessage={composerQuotes.handleQuoteMessage}
+              onJumpToQuote={quoteJump.jumpToSentQuote}
               onCommentMessage={handleCommentMessage}
               onAddAnnotation={(nextTarget, comment) => messageAnnotations.addAnnotation(comment, nextTarget)}
               onEditAsDraft={editAsDraft.requestEditAsDraft}
@@ -866,7 +877,7 @@ export function ChatPane(
                                     value={draft.text}
                                     inlineReplacements={composerQuotes.inlineReplacements}
                                     onInlineReplacementHover={quotePreview.onInlineReplacementHover}
-                                    onInlineReplacementClick={quotePreview.onInlineReplacementClick}
+                                    onInlineReplacementClick={quoteJump.handleInlineQuoteClick}
                                     onInlineReplacementRemove={composerQuotes.handleRemoveQuote}
                                     {...composerSkills.editorHandlers}
                                     onKeyDown={e =>
