@@ -551,6 +551,23 @@ test('sent quote messages render via SentQuoteChips in MessageContent across use
   assert.match(chatTurnItemSrc, /parseSentQuotes=\{item\.kind === 'user-message' && !literal\}/u)
   assert.match(optimisticSrc, /parseSentQuotes/u)
   assert.match(overviewCreateSrc, /parseSentQuotes/u)
-  assert.match(chipsCss, /\.cx-sent-quote-summary::-webkit-details-marker/u)
   assert.match(chipsCss, /\.cx-sent-quote-flow/u)
+  assert.match(chipsCss, /\.cx-sent-quote-popover/u)
+  // Borderless, fill-free soft-blue hint-colored quote tags at rest with neutral hover highlight.
+  assert.doesNotMatch(chipsCss, /--cx-primary/u)
+  assert.doesNotMatch(chipsCss, /!important/u)
+  assert.match(chipsCss, /--cx-quote-hint-color:\s*var\(--cx-link,\s*light-dark\(#2b6cb0,\s*#78a8d8\)\);/u)
+  assert.match(chipsCss, /\.cx-sent-quote-item\s*\{[^}]*border:\s*0;[^}]*background:\s*transparent;/su)
+  assert.match(
+    chipsCss,
+    /\.cx-sent-quote-summary\s*\{[^}]*border:\s*0;[^}]*background:\s*transparent;[^}]*font-size:\s*inherit;[^}]*font-weight:\s*inherit;[^}]*color:\s*var\(--cx-quote-hint-color\);/su,
+  )
+  assert.match(
+    chipsCss,
+    /\.cx-quote-chip\s*\{[^}]*border:\s*0;[^}]*background:\s*transparent;[^}]*color:\s*var\(--cx-quote-hint-color\);[^}]*font-size:\s*inherit;/su,
+  )
+  assert.match(
+    chipsCss,
+    /background:\s*color-mix\(in srgb,\s*var\(--cx-text,\s*currentColor\)\s*8%,\s*transparent\);/u,
+  )
 })

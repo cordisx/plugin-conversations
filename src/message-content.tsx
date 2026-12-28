@@ -59,6 +59,14 @@ function MessageTextSegment({
     : <span className='cx-chat-original'>{text || t('nontext.item')}</span>
 }
 
+function isInlinePlainQuoteAdjacentText(text: string): boolean {
+  if (!text) return false
+  if (/[\r\n`*_[\]#>~|\\<]/u.test(text)) return false
+  if (/^[-+] /u.test(text) || /^\d+\. /u.test(text)) return false
+  if (/https?:\/\//iu.test(text)) return false
+  return true
+}
+
 export function MessageContent({
   text,
   literal,
@@ -87,19 +95,28 @@ export function MessageContent({
         data-has-sent-quotes='true'
       >
         <div className='cx-sent-quote-flow'>
-          {sentQuoteBlocks.map((block, index) =>
-            block.kind === 'quotes'
-              ? <SentQuoteChips key={`quotes-${index}`} t={t} quotes={block.quotes} />
-              : (
+          {sentQuoteBlocks.map((block, index) => {
+            if (block.kind === 'quotes') {
+              return <SentQuoteChips key={`quotes-${index}`} t={t} quotes={block.quotes} />
+            }
+            if (!literal && isInlinePlainQuoteAdjacentText(block.text)) {
+              return (
+                <span key={`text-${index}`} className='cx-sent-quote-text'>
+                  {block.text}
+                </span>
+              )
+            }
+            return (
+              <div key={`text-${index}`} className='cx-sent-quote-block'>
                 <MessageTextSegment
-                  key={`text-${index}`}
                   text={block.text}
                   literal={literal}
                   streaming={streaming}
                   t={t}
                 />
-              )
-          )}
+              </div>
+            )
+          })}
         </div>
       </div>
     )

@@ -161,7 +161,8 @@ export function findInlineQuoteTokens(
 
 /**
  * Compute Shikitor `MarkdownEditorInlineReplacement[]` directly from `(draftText, quotes)`.
- * Every live token becomes an atomic inline pill (`interaction: 'atomic'`, `tone: 'quote'`, `removable: true`).
+ * Every live token becomes an atomic inline pill (`interaction: 'atomic'`, `tone: 'quote'`, `removable: false`
+ * so users delete quotes cleanly in one Backspace/Delete keypress with zero inline `×` clutter).
  */
 export function buildQuoteInlineReplacements(
   draftText: string,
@@ -178,7 +179,7 @@ export function buildQuoteInlineReplacements(
     title: buildInlineQuoteTitle(match.chip),
     tone: 'quote',
     interaction: 'atomic',
-    removable: true,
+    removable: false,
   }))
 }
 
