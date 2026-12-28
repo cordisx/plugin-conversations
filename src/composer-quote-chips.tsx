@@ -1,5 +1,6 @@
 import { type CSSProperties, type RefObject, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import {
+  buildInlineQuoteLabel,
   buildQuoteInlineReplacements,
   type MarkdownEditorInlineReplacement,
   type MarkdownEditorInlineReplacementRect,
@@ -16,6 +17,7 @@ const HOVER_CLOSE_DELAY_MS = 180
 const MAX_POPOVER_WIDTH_PX = 416
 const MIN_POPOVER_WIDTH_PX = 240
 const INLINE_POPOVER_GAP_PX = 8
+const SENT_QUOTE_DISPLAY_MAX_CHARS = 26
 
 type QuoteUiCopy = {
   readonly listLabel: string
@@ -212,13 +214,10 @@ export function InlineQuotePreviewPopover({
   readonly preview: InlineQuotePreviewController
   readonly anchorContainerRef?: RefObject<HTMLDivElement | null>
 }) {
-  const { activeChip, activeRect, isPinned, popoverRef, keepOpen, scheduleClose, close } = preview
+  const { activeChip, activeRect, popoverRef, keepOpen, scheduleClose } = preview
   if (!activeChip) return null
 
   const copy = resolveQuoteUiCopy(t)
-  const sourceMeta = activeChip.originSummary
-    ? `${activeChip.roleLabel} · ${activeChip.originSummary}`
-    : activeChip.roleLabel
   const anchorStyle = resolveInlinePopoverAnchorStyle(activeRect, anchorContainerRef?.current ?? null)
 
   return (
@@ -228,33 +227,12 @@ export function InlineQuotePreviewPopover({
       data-inline-anchor={anchorStyle ? 'true' : undefined}
       style={anchorStyle}
       role='dialog'
-      aria-label={copy.previewLabel(activeChip.roleLabel)}
+      aria-label={`${copy.previewLabel(activeChip.roleLabel)} (${copy.readonlyTag})`}
       contentEditable={false}
       suppressContentEditableWarning
       onMouseEnter={keepOpen}
       onMouseLeave={scheduleClose}
     >
-      <div className='cx-quote-preview-header'>
-        <span className='cx-quote-preview-source-wrap'>
-          <OpeningQuoteGlyph className='cx-quote-preview-glyph' />
-          <span className='cx-quote-preview-source'>{sourceMeta}</span>
-        </span>
-        <span className='cx-quote-preview-actions'>
-          <span className='cx-quote-preview-readonly'>{copy.readonlyTag}</span>
-          {isPinned && (
-            <button
-              type='button'
-              className='cx-quote-preview-close'
-              aria-label={copy.closePreviewLabel}
-              title={copy.closePreviewLabel}
-              onMouseDown={event => event.preventDefault()}
-              onClick={close}
-            >
-              <CloseSmallIcon className='cx-quote-chip-remove-icon' />
-            </button>
-          )}
-        </span>
-      </div>
       <div className='cx-quote-preview-body' contentEditable={false} suppressContentEditableWarning>
         {activeChip.fullText}
       </div>
@@ -413,9 +391,6 @@ export function ComposerQuoteChips({
   const copy = resolveQuoteUiCopy(t)
   const activePreviewId = pinnedId ?? hoveredId
   const activeChip = activePreviewId ? quotes.find(item => item.id === activePreviewId) : undefined
-  const activeSourceMeta = activeChip
-    ? (activeChip.originSummary ? `${activeChip.roleLabel} · ${activeChip.originSummary}` : activeChip.roleLabel)
-    : ''
 
   const openHover = (id: string) => {
     clearHoverCloseTimer()
@@ -503,35 +478,12 @@ export function ComposerQuoteChips({
         <div
           className='cx-quote-preview-popover'
           role='dialog'
-          aria-label={copy.previewLabel(activeChip.roleLabel)}
+          aria-label={`${copy.previewLabel(activeChip.roleLabel)} (${copy.readonlyTag})`}
           contentEditable={false}
           suppressContentEditableWarning
           onMouseEnter={() => openHover(activeChip.id)}
           onMouseLeave={() => scheduleHoverClose(activeChip.id)}
         >
-          <div className='cx-quote-preview-header'>
-            <span className='cx-quote-preview-source-wrap'>
-              <OpeningQuoteGlyph className='cx-quote-preview-glyph' />
-              <span className='cx-quote-preview-source'>{activeSourceMeta}</span>
-            </span>
-            <span className='cx-quote-preview-actions'>
-              <span className='cx-quote-preview-readonly'>{copy.readonlyTag}</span>
-              {pinnedId === activeChip.id && (
-                <button
-                  type='button'
-                  className='cx-quote-preview-close'
-                  aria-label={copy.closePreviewLabel}
-                  title={copy.closePreviewLabel}
-                  onClick={() => {
-                    setPinnedId(undefined)
-                    setHoveredId(undefined)
-                  }}
-                >
-                  <CloseSmallIcon className='cx-quote-chip-remove-icon' />
-                </button>
-              )}
-            </span>
-          </div>
           <div className='cx-quote-preview-body' contentEditable={false} suppressContentEditableWarning>
             {activeChip.fullText}
           </div>
@@ -541,7 +493,26 @@ export function ComposerQuoteChips({
   )
 }
 
-/** Optional read-only quote chip strip for rendering parsed sent quote envelopes inside user bubbles. */
+type SentQuotePopoverLayout = {
+  readonly alignEnd: boolean
+  readonly placeBelow: boolean
+}
+
+function measureSentQuotePopoverLayout(anchor: HTMLElement | null): SentQuotePopoverLayout {
+  if (!anchor || typeof window === 'undefined') {
+    return { alignEnd: false, placeBelow: false }
+  }
+  const rect = anchor.getBoundingClientRect()
+  const alignEnd = rect.left + MAX_POPOVER_WIDTH_PX > window.innerWidth - 16 && rect.right > MAX_POPOVER_WIDTH_PX / 2
+  const placeBelow = rect.top < 160
+  return { alignEnd, placeBelow }
+}
+
+/**
+ * Inline read-only quote chips for rendering parsed sent quote envelopes inside user bubbles.
+ * Renders as borderless, fill-free soft-blue inline text at rest; hovering or clicking reveals
+ * a subtle rounded neutral highlight and a minimal floating preview popover with the full quote.
+ */
 export function SentQuoteChips({
   t,
   quotes,
@@ -549,25 +520,120 @@ export function SentQuoteChips({
   readonly t: Copy
   readonly quotes: readonly ParsedSentQuote[]
 }) {
+  const [hoveredIndex, setHoveredIndex] = useState<number | undefined>(undefined)
+  const [pinnedIndex, setPinnedIndex] = useState<number | undefined>(undefined)
+  const [popoverLayout, setPopoverLayout] = useState<SentQuotePopoverLayout>({
+    alignEnd: false,
+    placeBelow: false,
+  })
+  const containerRef = useRef<HTMLSpanElement>(null)
+  const hoverCloseTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  const clearHoverCloseTimer = () => {
+    if (hoverCloseTimerRef.current !== undefined) {
+      clearTimeout(hoverCloseTimerRef.current)
+      hoverCloseTimerRef.current = undefined
+    }
+  }
+
+  useEffect(() => () => clearHoverCloseTimer(), [])
+
+  useEffect(() => {
+    if (pinnedIndex === undefined) return
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node | null
+      if (target && containerRef.current?.contains(target)) return
+      setPinnedIndex(undefined)
+      setHoveredIndex(undefined)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setPinnedIndex(undefined)
+        setHoveredIndex(undefined)
+      }
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [pinnedIndex])
+
   if (quotes.length === 0) return null
   const copy = resolveQuoteUiCopy(t)
+  const activeIndex = pinnedIndex ?? hoveredIndex
+
+  const openHover = (index: number, anchor?: HTMLElement | null) => {
+    clearHoverCloseTimer()
+    if (anchor) setPopoverLayout(measureSentQuotePopoverLayout(anchor))
+    setHoveredIndex(index)
+  }
+
+  const scheduleHoverClose = (index: number) => {
+    clearHoverCloseTimer()
+    hoverCloseTimerRef.current = setTimeout(() => {
+      hoverCloseTimerRef.current = undefined
+      setHoveredIndex(current => (current === index ? undefined : current))
+    }, HOVER_CLOSE_DELAY_MS)
+  }
+
   return (
-    <div className='cx-sent-quote-chips' role='list' aria-label={copy.listLabel}>
-      {quotes.map((quote, index) => (
-        <details key={`${quote.roleLabel ?? 'q'}-${index}`} className='cx-sent-quote-item' role='listitem'>
-          <summary
-            className='cx-sent-quote-summary'
-            title={quote.roleLabel ? `${quote.roleLabel}: ${quote.snippet}` : quote.snippet}
+    <span ref={containerRef} className='cx-sent-quote-chips' role='list' aria-label={copy.listLabel}>
+      {quotes.map((quote, index) => {
+        const isOpen = activeIndex === index
+        const isPinned = pinnedIndex === index
+        const roleLabel = quote.roleLabel || copy.listLabel
+        return (
+          <span
+            key={`${quote.roleLabel ?? 'q'}-${index}`}
+            className='cx-sent-quote-item'
+            role='listitem'
+            data-quote-role={quote.roleLabel || undefined}
+            data-preview-open={isOpen ? 'true' : undefined}
+            data-pinned={isPinned ? 'true' : undefined}
+            onMouseEnter={event => openHover(index, event.currentTarget)}
+            onMouseLeave={() => scheduleHoverClose(index)}
           >
-            <OpeningQuoteGlyph className='cx-quote-chip-glyph' />
-            <span className='cx-quote-chip-text'>{quote.snippet}</span>
-          </summary>
-          <div className='cx-sent-quote-full'>
-            {quote.roleLabel && <div className='cx-sent-quote-role'>{quote.roleLabel}</div>}
-            <div className='cx-quote-preview-body'>{quote.fullText}</div>
-          </div>
-        </details>
-      ))}
-    </div>
+            <button
+              type='button'
+              className='cx-sent-quote-summary'
+              aria-expanded={isOpen}
+              aria-label={`${copy.previewLabel(roleLabel)}: ${quote.snippet}`}
+              onClick={event => {
+                clearHoverCloseTimer()
+                setPopoverLayout(measureSentQuotePopoverLayout(event.currentTarget))
+                setPinnedIndex(current => (current === index ? undefined : index))
+              }}
+              onFocus={event => openHover(index, event.currentTarget)}
+              onBlur={event => {
+                const nextFocused = event.relatedTarget as Node | null
+                if (!containerRef.current?.contains(nextFocused)) {
+                  scheduleHoverClose(index)
+                }
+              }}
+            >
+              <OpeningQuoteGlyph className='cx-quote-chip-glyph' />
+              <span className='cx-quote-chip-text'>
+                {buildInlineQuoteLabel(quote.snippet, SENT_QUOTE_DISPLAY_MAX_CHARS)}
+              </span>
+            </button>
+            {isOpen && (
+              <div
+                className='cx-quote-preview-popover cx-sent-quote-popover'
+                data-align={popoverLayout.alignEnd ? 'end' : undefined}
+                data-placement={popoverLayout.placeBelow ? 'bottom' : undefined}
+                role='dialog'
+                aria-label={`${copy.previewLabel(roleLabel)} (${copy.readonlyTag})`}
+                onMouseEnter={() => openHover(index)}
+                onMouseLeave={() => scheduleHoverClose(index)}
+              >
+                <div className='cx-quote-preview-body'>{quote.fullText}</div>
+              </div>
+            )}
+          </span>
+        )
+      })}
+    </span>
   )
 }

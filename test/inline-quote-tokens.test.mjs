@@ -118,7 +118,7 @@ test('insertInlineQuoteTokens inserts at start, middle, and end with smart singl
   assert.equal(pill.prefix, '❝')
   assert.equal(pill.tone, 'quote')
   assert.equal(pill.interaction, 'atomic')
-  assert.equal(pill.removable, true)
+  assert.equal(pill.removable, false)
   assert.equal(pill.label, buildInlineQuoteLabel(q1.fullText))
   assert.ok(pill.label.length <= INLINE_QUOTE_LABEL_MAX_CHARS)
   assert.equal(pill.title, buildInlineQuoteTitle(q1))
@@ -477,7 +477,7 @@ test('SSR rendering: zero user quote chips in attachment tray; MarkdownEditor re
   assert.equal(parsedReplacements[0].interaction, 'atomic')
   assert.equal(parsedReplacements[0].tone, 'quote')
   assert.equal(parsedReplacements[0].prefix, '❝')
-  assert.equal(parsedReplacements[0].removable, true)
+  assert.equal(parsedReplacements[0].removable, false)
 
   // 2. ChatComposerQuoteSurface renders zero tray chips when appContextChips is empty, and shows read-only preview popover when hovered.
   const surfaceNoAppHtml = renderToStaticMarkup(
@@ -541,7 +541,8 @@ test('SSR rendering: zero user quote chips in attachment tray; MarkdownEditor re
   assert.match(sentHtml, /cx-sent-quote-chips/u)
   assert.match(sentHtml, /cx-sent-quote-item/u)
   assert.match(sentHtml, /cx-sent-quote-summary/u)
-  assert.match(sentHtml, /<div class="cx-sent-quote-role">助手<\/div>/u)
+  assert.match(sentHtml, /data-quote-role="助手"/u)
+  assert.match(sentHtml, /cx-sent-quote-text/u)
   assert.match(sentHtml, /徐航：!9、!10、!12 余思烨：!32/u)
   assert.match(sentHtml, /你群里再和冯伟再确认一下这俩个/u)
   assert.ok(
