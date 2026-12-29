@@ -195,6 +195,7 @@ export const ChatTurnItem = memo(function ChatTurnItem({
                 segment={segment}
                 segmentIndex={segmentIndex}
                 lastRunIndex={lastRunIndex}
+                isTrailingSegment={segmentIndex === segments.length - 1}
                 turn={turn}
                 isHeadSegment={isHeadSegment}
                 highlightedStepId={highlightedStepId}

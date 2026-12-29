@@ -37,12 +37,14 @@ export function resolveTurnRunningIndicatorState(
     return { kind: 'terminal', state: turn.state }
   }
 
-  // 1. Suppress if an active live activity-run (tool call / reasoning / compaction) is already displayed.
+  // 1. Suppress if an active live activity-run is displayed or if the trailing segment is an
+  //    activity-run (which merges the continuing state inline without mounting a separate footer).
   if (lastRunIndex >= 0) {
     const lastRun = segments[lastRunIndex]
     if (
       lastRun?.kind === 'activity-run'
-      && lastRun.entries.some(entry => entry.projection.state === 'in-progress')
+      && (lastRunIndex === segments.length - 1
+        || lastRun.entries.some(entry => entry.projection.state === 'in-progress'))
     ) {
       return { kind: 'suppressed' }
     }
