@@ -155,11 +155,11 @@ export const CONVERSATIONS_SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] =
       default: 'Send message',
     },
     description: {
-      'zh-CN': '在空闲对话或新建对话中提交消息',
-      'en-US': 'Submit message in idle or new conversations',
-      default: 'Submit message in idle or new conversations',
+      'zh-CN': '在空闲对话或新建对话中提交消息（支持多组触发按键，用 | 分隔）',
+      'en-US': 'Submit message in idle or new conversations (supports multiple triggers separated by |)',
+      default: 'Submit message in idle or new conversations (supports multiple triggers separated by |)',
     },
-    defaultBinding: 'Enter',
+    defaultBinding: 'Enter | Mod+Enter',
     allowedPresets: ['Enter', 'Mod+Enter', 'Ctrl+Enter'],
     order: 10,
   },
@@ -193,11 +193,13 @@ export const CONVERSATIONS_SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] =
       default: 'Steer running turn',
     },
     description: {
-      'zh-CN': '对话运行中将当前输入作为即时引导发给 Agent',
-      'en-US': 'Send the current input as a live steer while the agent is running',
-      default: 'Send the current input as a live steer while the agent is running',
+      'zh-CN': '对话运行中将当前输入作为即时引导发给 Agent（支持多组触发按键，用 | 分隔）',
+      'en-US':
+        'Send the current input as a live steer while the agent is running (supports multiple triggers separated by |)',
+      default:
+        'Send the current input as a live steer while the agent is running (supports multiple triggers separated by |)',
     },
-    defaultBinding: 'Enter',
+    defaultBinding: 'Enter | Mod+Enter',
     allowedPresets: ['Enter', 'Mod+Enter', 'Alt+Enter', 'Shift+Enter'],
     allowEmpty: true,
     order: 10,
@@ -225,9 +227,9 @@ export const CONVERSATIONS_SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] =
 ]
 
 const DEFAULT_BINDING_BY_ID: Readonly<Record<ConversationsShortcutId, string>> = {
-  [COMPOSER_SEND_SHORTCUT_ID]: 'Enter',
+  [COMPOSER_SEND_SHORTCUT_ID]: 'Enter | Mod+Enter',
   [COMPOSER_NEWLINE_SHORTCUT_ID]: 'Shift+Enter',
-  [COMPOSER_STEER_SHORTCUT_ID]: 'Enter',
+  [COMPOSER_STEER_SHORTCUT_ID]: 'Enter | Mod+Enter',
   [COMPOSER_QUEUE_SHORTCUT_ID]: 'Alt+Enter',
 }
 
@@ -390,13 +392,16 @@ function isImeComposing(event: ShortcutKeyboardEventLike): boolean {
   )
 }
 
-function fallbackMatchesShortcutEvent(
+export function splitHostShortcutBindings(raw: string): readonly string[] {
+  return raw.split('|').map(part => part.trim()).filter(Boolean)
+}
+
+function fallbackMatchesSingleShortcutEvent(
   event: ShortcutKeyboardEventLike,
-  binding: string,
+  chord: string,
   platform: ShortcutPlatform = detectShortcutPlatform(),
 ): boolean {
-  if (isImeComposing(event)) return false
-  const parsed = parseHostShortcutBinding(binding)
+  const parsed = parseHostShortcutBinding(chord)
   if (!parsed) return false
 
   const expectMeta = parsed.meta || (parsed.mod && platform === 'mac')
@@ -413,6 +418,15 @@ function fallbackMatchesShortcutEvent(
   return eventKey === parsed.key
 }
 
+function fallbackMatchesShortcutEvent(
+  event: ShortcutKeyboardEventLike,
+  binding: string,
+  platform: ShortcutPlatform = detectShortcutPlatform(),
+): boolean {
+  if (isImeComposing(event)) return false
+  return splitHostShortcutBindings(binding).some(chord => fallbackMatchesSingleShortcutEvent(event, chord, platform))
+}
+
 const MAC_KEY_SYMBOLS: Readonly<Record<string, string>> = {
   Enter: '↵',
   Tab: '⇥',
@@ -424,11 +438,11 @@ const MAC_KEY_SYMBOLS: Readonly<Record<string, string>> = {
   ArrowRight: '→',
 }
 
-function fallbackFormatShortcutLabel(
-  binding: string,
+function fallbackFormatSingleShortcutLabel(
+  chord: string,
   platform: ShortcutPlatform = detectShortcutPlatform(),
 ): string {
-  const parsed = parseHostShortcutBinding(binding)
+  const parsed = parseHostShortcutBinding(chord)
   if (!parsed) return ''
   if (platform === 'mac') {
     const tokens: string[] = []
@@ -448,19 +462,36 @@ function fallbackFormatShortcutLabel(
   return tokens.join(' + ')
 }
 
+function fallbackFormatShortcutLabel(
+  binding: string,
+  platform: ShortcutPlatform = detectShortcutPlatform(),
+): string {
+  const out: string[] = []
+  for (const chord of splitHostShortcutBindings(binding)) {
+    const label = fallbackFormatSingleShortcutLabel(chord, platform)
+    if (label && !out.includes(label)) out.push(label)
+  }
+  return out.join(' / ')
+}
+
 export function formatAriaKeyShortcuts(
   binding: string,
   platform: ShortcutPlatform = detectShortcutPlatform(),
 ): string {
-  const parsed = parseHostShortcutBinding(binding)
-  if (!parsed) return ''
-  const parts: string[] = []
-  if (parsed.ctrl || (parsed.mod && platform !== 'mac')) parts.push('Control')
-  if (parsed.alt) parts.push('Alt')
-  if (parsed.shift) parts.push('Shift')
-  if (parsed.meta || (parsed.mod && platform === 'mac')) parts.push('Meta')
-  parts.push(parsed.key)
-  return parts.join('+')
+  const out: string[] = []
+  for (const chord of splitHostShortcutBindings(binding)) {
+    const parsed = parseHostShortcutBinding(chord)
+    if (!parsed) continue
+    const parts: string[] = []
+    if (parsed.ctrl || (parsed.mod && platform !== 'mac')) parts.push('Control')
+    if (parsed.alt) parts.push('Alt')
+    if (parsed.shift) parts.push('Shift')
+    if (parsed.meta || (parsed.mod && platform === 'mac')) parts.push('Meta')
+    parts.push(parsed.key)
+    const token = parts.join('+')
+    if (token && !out.includes(token)) out.push(token)
+  }
+  return out.join(' ')
 }
 
 export function registerHostShortcutDefinitions(definitions: readonly ShortcutDefinition[]): () => void {
@@ -494,24 +525,32 @@ export function matchesHostShortcutEvent(
   binding: string,
   platform?: ShortcutPlatform,
 ): boolean {
-  if (!binding.trim()) return false
+  const chords = splitHostShortcutBindings(binding)
+  if (chords.length === 0) return false
   if (isImeComposing(event)) return false
   const hostMatch = resolveHostShortcutRuntime().matchesShortcutEvent
   if (typeof hostMatch === 'function') {
     try {
-      return hostMatch(event, binding, platform)
+      return chords.some(chord => hostMatch(event, chord, platform))
     } catch { /* Fall back to pure-JS matcher on malformed Host implementations. */ }
   }
   return fallbackMatchesShortcutEvent(event, binding, platform)
 }
 
 export function formatHostShortcutLabel(binding: string, platform?: ShortcutPlatform): string {
-  if (!binding.trim()) return ''
+  const chords = splitHostShortcutBindings(binding)
+  if (chords.length === 0) return ''
   const hostFormat = resolveHostShortcutRuntime().formatShortcutLabel
   if (typeof hostFormat === 'function') {
     try {
-      const formatted = hostFormat(binding, platform)
-      if (typeof formatted === 'string' && formatted.trim()) return formatted
+      const formattedParts: string[] = []
+      for (const chord of chords) {
+        const formatted = hostFormat(chord, platform)
+        if (typeof formatted === 'string' && formatted.trim() && !formattedParts.includes(formatted.trim())) {
+          formattedParts.push(formatted.trim())
+        }
+      }
+      if (formattedParts.length > 0) return formattedParts.join(' / ')
     } catch { /* Fall back to pure-JS formatter. */ }
   }
   return fallbackFormatShortcutLabel(binding, platform)
@@ -585,7 +624,7 @@ export function buildComposerShortcutFallbacks(
   const queue = hasCustomQueue
     ? uiPrefs.queueShortcut!
     : queueDefault
-    ? 'Enter'
+    ? 'Enter | Mod+Enter'
     : DEFAULT_BINDING_BY_ID[COMPOSER_QUEUE_SHORTCUT_ID]
 
   return {
@@ -636,6 +675,17 @@ export function formatComposerShortcutHints(
     ? joinUniqueLabels([queueLabel, steerLabel])
     : queueLabel
 
+  const queueAria = steerFallsBackToQueue
+    ? [
+      ...new Set(
+        [
+          ...formatAriaKeyShortcuts(bindings.queue, platform).split(' '),
+          ...formatAriaKeyShortcuts(bindings.steer, platform).split(' '),
+        ].filter(Boolean),
+      ),
+    ].join(' ')
+    : formatAriaKeyShortcuts(bindings.queue, platform)
+
   return {
     labels: {
       send: sendLabel,
@@ -646,10 +696,7 @@ export function formatComposerShortcutHints(
     ariaKeyShortcuts: {
       send: formatAriaKeyShortcuts(bindings.send, platform),
       steer: formatAriaKeyShortcuts(bindings.steer, platform),
-      queue: formatAriaKeyShortcuts(
-        bindings.queue || (options?.canSteer === false ? bindings.steer : ''),
-        platform,
-      ),
+      queue: queueAria,
     },
   }
 }
