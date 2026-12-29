@@ -103,7 +103,7 @@ test('registers both composer scenarios (composer-send & composer-running) with 
 
   assert.equal(sendDef?.pluginId, 'conversations')
   assert.equal(sendDef?.scene.id, COMPOSER_SEND_SCENE.id)
-  assert.equal(sendDef?.defaultBinding, 'Enter')
+  assert.equal(sendDef?.defaultBinding, 'Enter | Mod+Enter')
   assert.deepEqual(sendDef?.allowedPresets, ['Enter', 'Mod+Enter', 'Ctrl+Enter'])
 
   assert.equal(newlineDef?.scene.id, 'composer-send')
@@ -111,7 +111,7 @@ test('registers both composer scenarios (composer-send & composer-running) with 
   assert.deepEqual(newlineDef?.allowedPresets, ['Shift+Enter', 'Enter', 'Alt+Enter'])
 
   assert.equal(steerDef?.scene.id, COMPOSER_RUNNING_SCENE.id)
-  assert.equal(steerDef?.defaultBinding, 'Enter')
+  assert.equal(steerDef?.defaultBinding, 'Enter | Mod+Enter')
   assert.deepEqual(steerDef?.allowedPresets, ['Enter', 'Mod+Enter', 'Alt+Enter', 'Shift+Enter'])
   assert.equal(steerDef?.allowEmpty, true)
 
@@ -166,18 +166,30 @@ test('registers both composer scenarios (composer-send & composer-running) with 
   }
 })
 
-test('default Enter send + Shift+Enter newline behavior handles submit, empty submit, and IME safely', () => {
+test('default Enter | Mod+Enter send + Shift+Enter newline behavior handles both triggers, empty submit, and IME safely', () => {
   setHostShortcutRuntimeOverrideForTests({})
   try {
-    const defaults = { send: 'Enter', newline: 'Shift+Enter' }
+    const defaults = { send: 'Enter | Mod+Enter', newline: 'Shift+Enter' }
 
-    // Bare Enter submits when canSubmit is true, and prevents stray blank newline when disabled/empty.
+    // Both bare Enter and Mod+Enter submit when canSubmit is true, and prevent stray blank newline when disabled/empty.
     assert.equal(
       resolveComposerIdleKeyAction({ key: 'Enter' }, defaults, { canSubmit: true, platform: 'mac' }),
       'submit',
     )
     assert.equal(
+      resolveComposerIdleKeyAction({ key: 'Enter', metaKey: true }, defaults, { canSubmit: true, platform: 'mac' }),
+      'submit',
+    )
+    assert.equal(
+      resolveComposerIdleKeyAction({ key: 'Enter', ctrlKey: true }, defaults, { canSubmit: true, platform: 'other' }),
+      'submit',
+    )
+    assert.equal(
       resolveComposerIdleKeyAction({ key: 'Enter' }, defaults, { canSubmit: false, platform: 'mac' }),
+      'prevent-empty-submit',
+    )
+    assert.equal(
+      resolveComposerIdleKeyAction({ key: 'Enter', metaKey: true }, defaults, { canSubmit: false, platform: 'mac' }),
       'prevent-empty-submit',
     )
     // Shift+Enter inserts newline natively without submitting.
@@ -185,9 +197,9 @@ test('default Enter send + Shift+Enter newline behavior handles submit, empty su
       resolveComposerIdleKeyAction({ key: 'Enter', shiftKey: true }, defaults, { canSubmit: true, platform: 'mac' }),
       'native',
     )
-    // Mod+Enter does NOT submit when send is bound to bare Enter.
+    // Ctrl+Enter does NOT submit for Mod+Enter on macOS.
     assert.equal(
-      resolveComposerIdleKeyAction({ key: 'Enter', metaKey: true }, defaults, { canSubmit: true, platform: 'mac' }),
+      resolveComposerIdleKeyAction({ key: 'Enter', ctrlKey: true }, defaults, { canSubmit: true, platform: 'mac' }),
       'native',
     )
     // IME composition is never hijacked.
@@ -201,6 +213,13 @@ test('default Enter send + Shift+Enter newline behavior handles submit, empty su
     )
     assert.equal(
       resolveComposerIdleKeyAction({ key: 'Process' }, defaults, { canSubmit: true, platform: 'mac' }),
+      'native',
+    )
+
+    // Single-chord Enter only still does not submit on Mod+Enter.
+    const enterOnly = { send: 'Enter', newline: 'Shift+Enter' }
+    assert.equal(
+      resolveComposerIdleKeyAction({ key: 'Enter', metaKey: true }, enterOnly, { canSubmit: true, platform: 'mac' }),
       'native',
     )
   } finally {
@@ -289,11 +308,15 @@ test('running turn custom steer & queue matching respects canSteer, runningSubmi
     const fullCaps = { canSteer: true, canSteerNow: true, canQueueNow: true }
     const interruptOnlyCaps = { canSteer: false, canSteerNow: false, canQueueNow: true }
     const emptyCaps = { canSteer: true, canSteerNow: false, canQueueNow: false }
-    const defaultRunning = { steer: 'Enter', queue: 'Alt+Enter', newline: 'Shift+Enter' }
+    const defaultRunning = { steer: 'Enter | Mod+Enter', queue: 'Alt+Enter', newline: 'Shift+Enter' }
 
-    // Default running: Enter -> steer, Alt+Enter -> queue, Shift+Enter -> native newline.
+    // Default running: Enter & Mod+Enter -> steer, Alt+Enter -> queue, Shift+Enter -> native newline.
     assert.equal(
       resolveComposerRunningKeyAction({ key: 'Enter' }, defaultRunning, fullCaps, { platform: 'mac' }),
+      'steer',
+    )
+    assert.equal(
+      resolveComposerRunningKeyAction({ key: 'Enter', metaKey: true }, defaultRunning, fullCaps, { platform: 'mac' }),
       'steer',
     )
     assert.equal(
@@ -351,9 +374,9 @@ test('running turn custom steer & queue matching respects canSteer, runningSubmi
 
     // Migration fallbacks preserve customized legacy uiPrefs.
     assert.deepEqual(buildComposerShortcutFallbacks(undefined), {
-      [COMPOSER_SEND_SHORTCUT_ID]: 'Enter',
+      [COMPOSER_SEND_SHORTCUT_ID]: 'Enter | Mod+Enter',
       [COMPOSER_NEWLINE_SHORTCUT_ID]: 'Shift+Enter',
-      [COMPOSER_STEER_SHORTCUT_ID]: 'Enter',
+      [COMPOSER_STEER_SHORTCUT_ID]: 'Enter | Mod+Enter',
       [COMPOSER_QUEUE_SHORTCUT_ID]: 'Alt+Enter',
     })
     assert.deepEqual(
@@ -363,10 +386,10 @@ test('running turn custom steer & queue matching respects canSteer, runningSubmi
         queueShortcut: 'Mod+Shift+Enter',
       }),
       {
-        [COMPOSER_SEND_SHORTCUT_ID]: 'Enter',
+        [COMPOSER_SEND_SHORTCUT_ID]: 'Enter | Mod+Enter',
         [COMPOSER_NEWLINE_SHORTCUT_ID]: 'Shift+Enter',
         [COMPOSER_STEER_SHORTCUT_ID]: 'Alt+Enter',
-        [COMPOSER_QUEUE_SHORTCUT_ID]: 'Enter',
+        [COMPOSER_QUEUE_SHORTCUT_ID]: 'Enter | Mod+Enter',
       },
     )
     assert.deepEqual(
@@ -376,7 +399,7 @@ test('running turn custom steer & queue matching respects canSteer, runningSubmi
         queueShortcut: 'Mod+Shift+K',
       }),
       {
-        [COMPOSER_SEND_SHORTCUT_ID]: 'Enter',
+        [COMPOSER_SEND_SHORTCUT_ID]: 'Enter | Mod+Enter',
         [COMPOSER_NEWLINE_SHORTCUT_ID]: 'Shift+Enter',
         [COMPOSER_STEER_SHORTCUT_ID]: 'Mod+K',
         [COMPOSER_QUEUE_SHORTCUT_ID]: 'Mod+Shift+K',
@@ -403,8 +426,12 @@ test('dynamic formatShortcutLabel tooltips and aria-keyshortcuts update live acr
     assert.equal(formatHostShortcutLabel('Ctrl+Enter', 'mac'), '⌃ ↵')
     assert.equal(formatHostShortcutLabel('Mod+Enter', 'other'), 'Ctrl + Enter')
     assert.equal(formatHostShortcutLabel('Alt+Enter', 'other'), 'Alt + Enter')
+    assert.equal(formatHostShortcutLabel('Enter | Mod+Enter', 'mac'), '↵ / ⌘ ↵')
+    assert.equal(formatHostShortcutLabel('Enter | Mod+Enter', 'other'), 'Enter / Ctrl + Enter')
     assert.equal(formatAriaKeyShortcuts('Mod+Enter', 'mac'), 'Meta+Enter')
     assert.equal(formatAriaKeyShortcuts('Mod+Enter', 'other'), 'Control+Enter')
+    assert.equal(formatAriaKeyShortcuts('Enter | Mod+Enter', 'mac'), 'Enter Meta+Enter')
+    assert.equal(formatAriaKeyShortcuts('Enter | Mod+Enter', 'other'), 'Enter Control+Enter')
     assert.equal(formatAriaKeyShortcuts('Enter', 'mac'), 'Enter')
 
     const customHints = formatComposerShortcutHints(
@@ -570,10 +597,10 @@ test('graceful fallback on older Hosts without shortcut exports preserves defaul
       return React.createElement('div', null, captured.hints.labels.send)
     }
     const html = renderToStaticMarkup(React.createElement(Probe))
-    assert.equal(html, '<div>↵</div>')
-    assert.equal(captured.bindings.send, 'Enter')
+    assert.equal(html, '<div>↵ / ⌘ ↵</div>')
+    assert.equal(captured.bindings.send, 'Enter | Mod+Enter')
     assert.equal(captured.bindings.newline, 'Shift+Enter')
-    assert.equal(captured.bindings.steer, 'Enter')
+    assert.equal(captured.bindings.steer, 'Enter | Mod+Enter')
     assert.equal(captured.bindings.queue, 'Alt+Enter')
 
     // On older Hosts, dispatchChatComposerSubmitKey handles new defaults AND falls back to legacy Mod+Alt+Enter / Mod+Shift+Enter.
@@ -653,17 +680,17 @@ test('PublicMarkdownEditor root capture onKeyDownCapture runs before target inse
   assert.equal(normalShiftEnter.defaultPrevented, false)
   assert.deepEqual(normalTrace, ['native-shift-enter-newline'])
 
-  // And verify Pure-JS matcher delegates to Host matchesShortcutEvent when provided.
-  let delegatedBinding = ''
+  // And verify Pure-JS matcher splits multi-chord bindings before delegating to older single-chord Host matchers.
+  const delegatedBindings = []
   setHostShortcutRuntimeOverrideForTests({
     matchesShortcutEvent(_ev, binding) {
-      delegatedBinding = binding
-      return true
+      delegatedBindings.push(binding)
+      return binding === 'Mod+Enter'
     },
   })
   try {
-    assert.equal(matchesHostShortcutEvent({ key: 'Enter' }, 'Mod+Enter'), true)
-    assert.equal(delegatedBinding, 'Mod+Enter')
+    assert.equal(matchesHostShortcutEvent({ key: 'Enter', metaKey: true }, 'Enter | Mod+Enter'), true)
+    assert.deepEqual(delegatedBindings, ['Enter', 'Mod+Enter'])
   } finally {
     setHostShortcutRuntimeOverrideForTests(undefined)
   }
