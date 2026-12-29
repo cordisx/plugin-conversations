@@ -573,5 +573,6 @@ test('sent quote messages render via SentQuoteChips in MessageContent across use
   // Flush-left quote alignment: no left margin after inline text, symmetric -4px/4px hover bleed.
   assert.doesNotMatch(chipsCss, /\.cx-sent-quote-text\s*\+\s*\.cx-sent-quote-chips/u)
   assert.match(chipsCss, /\.cx-sent-quote-break\s*\{[^}]*display:\s*block;/su)
-  assert.match(chipsCss, /\.cx-sent-quote-summary\s*\{[^}]*padding:\s*1px 4px;[^}]*margin-inline:\s*-4px;/su)
+  assert.match(chipsCss, /\.cx-sent-quote-item\s*\{[^}]*margin-inline:\s*-4px 0\.25em;/su)
+  assert.match(chipsCss, /\.cx-sent-quote-summary\s*\{[^}]*padding:\s*1px 4px;[^}]*margin-inline:\s*0;/su)
 })
