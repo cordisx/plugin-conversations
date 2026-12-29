@@ -200,8 +200,9 @@
   white-space: pre-wrap;
 }
 
-.cx-sent-quote-text + .cx-sent-quote-chips {
-  margin-inline-start: 0.35em;
+.cx-sent-quote-break {
+  display: block;
+  height: 4px;
 }
 
 .cx-sent-quote-block {
@@ -217,9 +218,9 @@
   display: inline-flex;
   align-items: center;
   vertical-align: baseline;
-  max-width: min(20rem, 100%);
+  max-width: min(24rem, 100%);
   min-width: 0;
-  margin-inline-end: 0.35em;
+  margin-inline-end: 0.4em;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -233,12 +234,12 @@
 .cx-sent-quote-summary {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   max-width: 100%;
   min-width: 0;
-  padding: 2px 6px;
-  margin-block: -2px;
-  margin-inline: -2px;
+  padding: 1px 4px;
+  margin-block: -1px;
+  margin-inline: -4px;
   border: 0;
   border-radius: 6px;
   background: transparent;

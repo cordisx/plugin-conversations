@@ -37,6 +37,7 @@ export interface MarkdownEditorInlineReplacementProps {
 }
 
 export const INLINE_QUOTE_LABEL_MAX_CHARS = 22
+export const SENT_QUOTE_DISPLAY_MAX_COLUMNS = 34
 export const MAX_INLINE_QUOTE_UNDO_CACHE = 32
 const DEFAULT_MAX_INLINE_QUOTES = 12
 
@@ -100,6 +101,14 @@ export function formatInlineQuoteToken(id: string): string {
   return `[[quote:${id}]]`
 }
 
+const WIDE_CHAR_RE = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]/u
+
+function charVisualColumns(char: string): number {
+  const codePoint = char.codePointAt(0)
+  if (codePoint !== undefined && codePoint > 0xffff) return 2
+  return WIDE_CHAR_RE.test(char) ? 2 : 1
+}
+
 /** Build a concise single-line pill label from quoted text without splitting UTF-16 surrogate pairs. */
 export function buildInlineQuoteLabel(
   fullText: string,
@@ -109,6 +118,32 @@ export function buildInlineQuoteLabel(
   if (!collapsed) return ''
   if (collapsed.length <= maxChars) return collapsed
   return `${sliceWellFormedUtf16(collapsed, Math.max(1, maxChars - 1)).trimEnd()}…`
+}
+
+/**
+ * Truncate sent-quote pill text by visual columns (CJK / full-width / emoji = 2, ASCII = 1)
+ * so wide Chinese labels end cleanly right after `…` with zero dead trailing gap inside hover highlights.
+ */
+export function buildSentQuoteDisplayLabel(
+  fullText: string,
+  maxVisualColumns = SENT_QUOTE_DISPLAY_MAX_COLUMNS,
+): string {
+  const collapsed = fullText.replace(/\s+/gu, ' ').trim()
+  if (!collapsed) return ''
+  const chars = [...collapsed]
+  let totalColumns = 0
+  for (const char of chars) totalColumns += charVisualColumns(char)
+  if (totalColumns <= maxVisualColumns) return collapsed
+  const budget = Math.max(2, maxVisualColumns - 2)
+  let used = 0
+  let out = ''
+  for (const char of chars) {
+    const width = charVisualColumns(char)
+    if (used + width > budget) break
+    out += char
+    used += width
+  }
+  return `${out.trimEnd()}…`
 }
 
 /** Build an informative hover tooltip combining role, optional origin, and snippet. */

@@ -1,4 +1,4 @@
-import { type MouseEvent as ReactMouseEvent, useEffect, useMemo, useState } from 'cordisx/react'
+import { Fragment, type MouseEvent as ReactMouseEvent, useEffect, useMemo, useState } from 'cordisx/react'
 import { MarkdownViewer } from 'cordisx/ui'
 import type { CordisXTaskContentItem, CordisXTurnProjection } from 'cordisx/contracts'
 import type { ActivityContextMenuRequest } from './activity-run-group.js'
@@ -10,7 +10,12 @@ import {
 } from './history-activity.js'
 import { type Copy, stateLabel } from './locales.js'
 import { prepareSafeMessageMarkdown } from './message-markdown.js'
-import { groupSentQuoteSegments, type ParsedSentQuote, parseSentQuoteMessage } from './quote-attachment.js'
+import {
+  groupSentQuoteSegments,
+  type ParsedSentQuote,
+  parseSentQuoteMessage,
+  type SentQuoteRenderBlock,
+} from './quote-attachment.js'
 import { ToolActivityBody } from './tool-activity-body.js'
 import { parseToolActivityDisplay } from './tool-activity-format.js'
 
@@ -67,6 +72,10 @@ function isInlinePlainQuoteAdjacentText(text: string): boolean {
   return true
 }
 
+function shouldBreakBeforeSentQuote(prevBlock: SentQuoteRenderBlock | undefined): boolean {
+  return prevBlock?.kind === 'text' && /[。！？.!?\n]\s*$/u.test(prevBlock.text)
+}
+
 export function MessageContent({
   text,
   literal,
@@ -99,13 +108,25 @@ export function MessageContent({
         <div className='cx-sent-quote-flow'>
           {sentQuoteBlocks.map((block, index) => {
             if (block.kind === 'quotes') {
+              const prevBlock = index > 0 ? sentQuoteBlocks[index - 1] : undefined
+              const prevIsInlineText = prevBlock !== undefined
+                && prevBlock.kind === 'text'
+                && !literal
+                && isInlinePlainQuoteAdjacentText(prevBlock.text)
+              const breakBefore = prevIsInlineText && shouldBreakBeforeSentQuote(prevBlock)
               return (
-                <SentQuoteChips
-                  key={`quotes-${index}`}
-                  t={t}
-                  quotes={block.quotes}
-                  onJumpToQuote={onJumpToQuote}
-                />
+                <Fragment key={`quotes-${index}`}>
+                  {breakBefore
+                    ? <span className='cx-sent-quote-break' aria-hidden='true' />
+                    : prevIsInlineText
+                    ? ' '
+                    : null}
+                  <SentQuoteChips
+                    t={t}
+                    quotes={block.quotes}
+                    onJumpToQuote={onJumpToQuote}
+                  />
+                </Fragment>
               )
             }
             if (!literal && isInlinePlainQuoteAdjacentText(block.text)) {

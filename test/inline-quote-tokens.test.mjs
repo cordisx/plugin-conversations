@@ -49,6 +49,7 @@ const {
   buildInlineQuoteLabel,
   buildInlineQuoteTitle,
   buildQuoteInlineReplacements,
+  buildSentQuoteDisplayLabel,
   extractInlineQuoteTokenIds,
   findInlineQuoteTokens,
   formatInlineQuoteToken,
@@ -58,6 +59,7 @@ const {
   isMcpAppContextChip,
   rememberQuoteInUndoCache,
   removeInlineQuoteToken,
+  SENT_QUOTE_DISPLAY_MAX_COLUMNS,
   serializeInlineDraftWithQuotes,
   syncQuotesWithDraftText,
 } = await import('../src/inline-quote-tokens.ts')
@@ -582,4 +584,30 @@ test('SSR rendering: zero user quote chips in attachment tray; MarkdownEditor re
     }),
   )
   assert.doesNotMatch(plainBlockquoteHtml, /cx-sent-quote-chips/u)
+
+  // 5. Visual-column truncation keeps wide CJK chips crisp without dead trailing ellipsis gaps,
+  //    and inserts a flush-left block break when a quote follows sentence-ending punctuation.
+  assert.equal(SENT_QUOTE_DISPLAY_MAX_COLUMNS, 34)
+  assert.equal(
+    buildSentQuoteDisplayLabel('CLI 自解释，直接提供参数含义、示例和下一步操作。'),
+    'CLI 自解释，直接提供参数含义、示…',
+  )
+  assert.equal(
+    buildSentQuoteDisplayLabel('1234567890123456789012345678901234567890'),
+    '12345678901234567890123456789012…',
+  )
+  assert.equal(buildSentQuoteDisplayLabel('简短引用'), '简短引用')
+
+  const multiLineQuoteHtml = renderToStaticMarkup(
+    React.createElement(MessageContent, {
+      t: tZh,
+      literal: false,
+      parseSentQuotes: true,
+      text:
+        '> [助手]\n> CLI 自解释，直接提供参数含义、示例和下一步操作。\n\n其实我们有这部分内容吧。\n\n> [助手]\n> 精简 Simple 模式，减少简单修改的前置工作。\n\n这个的关键点我感觉在于 simple 模式本身就已经很 simple 了。',
+    }),
+  )
+  assert.match(multiLineQuoteHtml, /cx-sent-quote-break/u)
+  assert.doesNotMatch(interleavedHtml, /cx-sent-quote-break/u)
+  assert.match(interleavedHtml, /<span class="cx-sent-quote-text">先看这段<\/span> <span class="cx-sent-quote-chips"/u)
 })

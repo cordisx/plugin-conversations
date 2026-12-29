@@ -1,7 +1,7 @@
 import { type CSSProperties, type RefObject, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import {
-  buildInlineQuoteLabel,
   buildQuoteInlineReplacements,
+  buildSentQuoteDisplayLabel,
   type MarkdownEditorInlineReplacement,
   type MarkdownEditorInlineReplacementRect,
   rememberQuoteInUndoCache,
@@ -17,7 +17,6 @@ const HOVER_CLOSE_DELAY_MS = 180
 const MAX_POPOVER_WIDTH_PX = 416
 const MIN_POPOVER_WIDTH_PX = 240
 const INLINE_POPOVER_GAP_PX = 8
-const SENT_QUOTE_DISPLAY_MAX_CHARS = 26
 
 type QuoteUiCopy = {
   readonly listLabel: string
@@ -623,7 +622,7 @@ export function SentQuoteChips({
             >
               <OpeningQuoteGlyph className='cx-quote-chip-glyph' />
               <span className='cx-quote-chip-text'>
-                {buildInlineQuoteLabel(quote.snippet, SENT_QUOTE_DISPLAY_MAX_CHARS)}
+                {buildSentQuoteDisplayLabel(quote.snippet)}
               </span>
             </button>
             {isOpen && (
