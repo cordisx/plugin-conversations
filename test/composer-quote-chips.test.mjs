@@ -570,4 +570,8 @@ test('sent quote messages render via SentQuoteChips in MessageContent across use
     chipsCss,
     /background:\s*color-mix\(in srgb,\s*var\(--cx-text,\s*currentColor\)\s*8%,\s*transparent\);/u,
   )
+  // Flush-left quote alignment: no left margin after inline text, symmetric -4px/4px hover bleed.
+  assert.doesNotMatch(chipsCss, /\.cx-sent-quote-text\s*\+\s*\.cx-sent-quote-chips/u)
+  assert.match(chipsCss, /\.cx-sent-quote-break\s*\{[^}]*display:\s*block;/su)
+  assert.match(chipsCss, /\.cx-sent-quote-summary\s*\{[^}]*padding:\s*1px 4px;[^}]*margin-inline:\s*-4px;/su)
 })
