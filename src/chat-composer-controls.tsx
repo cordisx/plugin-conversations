@@ -2,8 +2,16 @@ import type { Context } from '@deepseek-ai/cordis'
 import { type KeyboardEvent, type RefObject, useEffect, useRef, useState } from 'cordisx/react'
 import { Button } from 'cordisx/ui'
 import type { CordisXPlatform, CordisXSessionProjection } from 'cordisx/contracts'
+import type { MarkdownEditorHandle } from 'cordisx/ui'
 import { SendArrow } from './brand-icons.js'
-import type { RunningSubmitBehavior } from './composer-submit-preferences.js'
+import type { RunningSubmitBehavior, RunningSubmitCapabilities } from './composer-submit-preferences.js'
+import {
+  applyComposerNewlineToEditor,
+  hasHostShortcutsSdk,
+  resolveComposerIdleKeyAction,
+  resolveComposerRunningKeyAction,
+  type ResolvedComposerShortcutBindings,
+} from './host-shortcuts.js'
 import { reconcileConversationContinuation } from './continuation.js'
 import type { Copy } from './locales.js'
 import type { SelectableChatMessage } from './message-batch-export.js'
@@ -187,6 +195,153 @@ export function triggerSubmitShortcut(
   if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.nativeEvent.isComposing && enabled) {
     event.preventDefault()
     submit()
+  }
+}
+
+export function dispatchChatComposerSubmitKey(input: {
+  readonly event: KeyboardEvent<HTMLTextAreaElement>
+  readonly running: boolean
+  readonly bindings: ResolvedComposerShortcutBindings
+  readonly runningCaps: RunningSubmitCapabilities
+  readonly runningSubmitDefault: RunningSubmitBehavior
+  readonly canSubmitIdle: boolean
+  readonly onSteer: () => void
+  readonly onQueue: () => void
+  readonly onSubmitIdle: () => void
+  readonly onInsertNewline: () => void
+  readonly resolveLegacyRunningAction?: (caps: RunningSubmitCapabilities) => RunningSubmitBehavior | undefined
+}): void {
+  const { event } = input
+  if (input.running) {
+    const action = resolveComposerRunningKeyAction(event, input.bindings, input.runningCaps, {
+      runningSubmitDefault: input.runningSubmitDefault,
+    })
+    if (action === 'steer' || action === 'queue') {
+      event.preventDefault()
+      if (action === 'steer') input.onSteer()
+      else input.onQueue()
+      return
+    }
+    if (action === 'prevent-empty-submit') {
+      event.preventDefault()
+      return
+    }
+    if (action === 'insert-newline') {
+      event.preventDefault()
+      input.onInsertNewline()
+      return
+    }
+    if (!hasHostShortcutsSdk() && input.resolveLegacyRunningAction) {
+      const legacy = input.resolveLegacyRunningAction(input.runningCaps)
+      if (legacy) {
+        event.preventDefault()
+        if (legacy === 'steer') input.onSteer()
+        else input.onQueue()
+      }
+    }
+    return
+  }
+  const idleAction = resolveComposerIdleKeyAction(event, input.bindings, { canSubmit: input.canSubmitIdle })
+  if (idleAction === 'submit') {
+    event.preventDefault()
+    input.onSubmitIdle()
+  } else if (idleAction === 'prevent-empty-submit') {
+    event.preventDefault()
+  } else if (idleAction === 'insert-newline') {
+    event.preventDefault()
+    input.onInsertNewline()
+  }
+}
+
+export function createChatComposerSubmitHandler(input: {
+  readonly running: boolean
+  readonly bindings: ResolvedComposerShortcutBindings
+  readonly canSteerTurn: boolean
+  readonly steerDisabled: boolean
+  readonly submitDisabled: boolean
+  readonly canSubmitTurn: boolean
+  readonly canContinue: boolean
+  readonly runningSubmitDefault: RunningSubmitBehavior
+  readonly draftRef: RefObject<Draft>
+  readonly editorRef: RefObject<MarkdownEditorHandle | null>
+  readonly textareaRef: RefObject<HTMLTextAreaElement | null>
+  readonly noteRef: RefObject<HTMLTextAreaElement | null>
+  readonly useEditor: boolean
+  readonly onEditDraft: (next: Draft) => void
+  readonly onSteer: () => void
+  readonly onQueue: () => void
+  readonly onSend: () => void
+  readonly onContinue: () => void
+  readonly resolveLegacyRunningAction?: (
+    event: KeyboardEvent<HTMLTextAreaElement>,
+    caps: RunningSubmitCapabilities,
+  ) => RunningSubmitBehavior | undefined
+}) {
+  return (
+    event: KeyboardEvent<HTMLTextAreaElement>,
+    allowContinue: boolean,
+    readSel?: () => { readonly start: number; readonly end: number },
+  ) =>
+    dispatchChatComposerSubmitKey({
+      event,
+      running: input.running,
+      bindings: input.bindings,
+      runningCaps: {
+        canSteer: input.canSteerTurn,
+        canSteerNow: input.canSteerTurn && !input.steerDisabled,
+        canQueueNow: input.canSubmitTurn && !input.submitDisabled,
+      },
+      runningSubmitDefault: input.runningSubmitDefault,
+      canSubmitIdle: input.canSubmitTurn && (!input.submitDisabled || (allowContinue && input.canContinue)),
+      onSteer: input.onSteer,
+      onQueue: input.onQueue,
+      onSubmitIdle: () => (allowContinue && input.canContinue ? input.onContinue() : input.onSend()),
+      onInsertNewline: () =>
+        insertComposerTargetNewline({
+          event,
+          target: allowContinue ? 'text' : 'note',
+          draft: input.draftRef.current,
+          readSelection: readSel,
+          editorRef: input.editorRef,
+          textareaRef: input.textareaRef,
+          noteRef: input.noteRef,
+          useEditor: input.useEditor,
+          onEditDraft: input.onEditDraft,
+        }),
+      resolveLegacyRunningAction: input.resolveLegacyRunningAction
+        ? caps => input.resolveLegacyRunningAction?.(event, caps)
+        : undefined,
+    })
+}
+
+export function insertComposerTargetNewline(input: {
+  readonly event: KeyboardEvent<HTMLTextAreaElement>
+  readonly target: 'text' | 'note'
+  readonly draft: Draft
+  readonly readSelection?: () => { readonly start: number; readonly end: number }
+  readonly editorRef: RefObject<MarkdownEditorHandle | null>
+  readonly textareaRef: RefObject<HTMLTextAreaElement | null>
+  readonly noteRef: RefObject<HTMLTextAreaElement | null>
+  readonly useEditor: boolean
+  readonly onEditDraft: (next: Draft) => void
+}): void {
+  if (input.target === 'text') {
+    applyComposerNewlineToEditor({
+      event: input.event,
+      text: input.draft.text,
+      readSelection: input.readSelection,
+      editorRef: input.editorRef,
+      textareaRef: input.textareaRef,
+      useEditor: input.useEditor,
+      onChangeText: nextText => input.onEditDraft({ ...input.draft, text: nextText }),
+    })
+  } else {
+    applyComposerNewlineToEditor({
+      event: input.event,
+      text: input.draft.note,
+      textareaRef: input.noteRef,
+      onChangeText: nextNote => input.onEditDraft({ ...input.draft, note: nextNote }),
+    })
   }
 }
 
@@ -423,6 +578,7 @@ export function ChatComposerPrimaryAction({
   canContinue,
   runningSubmitDefault,
   shortcutLabels,
+  ariaKeyShortcuts,
   onSend,
   onSteer,
   onQueue,
@@ -441,6 +597,7 @@ export function ChatComposerPrimaryAction({
   readonly canContinue?: boolean
   readonly runningSubmitDefault?: RunningSubmitBehavior
   readonly shortcutLabels?: ComposerShortcutLabels
+  readonly ariaKeyShortcuts?: ComposerShortcutLabels
   readonly onSend: () => void
   readonly onSteer: () => void
   readonly onQueue: () => void
@@ -477,6 +634,13 @@ export function ChatComposerPrimaryAction({
     : action.mode === 'send' || action.mode === 'continue'
     ? (shortcutLabels?.send ?? t('shortcut.submit'))
     : ''
+  const ariaKeyShortcut = action.mode === 'steer'
+    ? ariaKeyShortcuts?.steer
+    : action.mode === 'queue'
+    ? ariaKeyShortcuts?.queue
+    : action.mode === 'send' || action.mode === 'continue'
+    ? ariaKeyShortcuts?.send
+    : undefined
   const title = action.mode === 'send' || action.mode === 'steer' || action.mode === 'queue'
       || action.mode === 'continue'
     ? (shortcutLabel ? `${label} (${shortcutLabel})` : label)
@@ -514,6 +678,7 @@ export function ChatComposerPrimaryAction({
         data-composer-action={action.mode}
         disabled={action.disabled}
         aria-label={label}
+        aria-keyshortcuts={ariaKeyShortcut || undefined}
         title={title}
         onClick={handlePrimaryClick}
       >

@@ -29,6 +29,11 @@ import {
   writeLastExecutionPreset,
 } from './execution-policy-preference.js'
 import { ComposerPopover, hasHostPopover } from './host-popover.js'
+import {
+  applyComposerNewlineToEditor,
+  resolveComposerIdleKeyAction,
+  useConversationsComposerShortcuts,
+} from './host-shortcuts.js'
 import type { Copy } from './locales.js'
 import { useLiveExternalMeshPeers } from './mesh-live-peers.js'
 import { buildMeshNodeCatalog, resolveModelMeshPeer, resolveTargetMeshPeer } from './mesh-peer-meta.js'
@@ -409,6 +414,7 @@ export function CreateComposer({
     draft.text.trim() || quotes.length > 0 || workspaceMentions.references.length > 0 || hasFiles || hasPathAttachments
       || effectivePendingReviewCount > 0,
   )
+  const { bindings: shortcutBindings, hints: shortcutHints } = useConversationsComposerShortcuts()
   const isSelectedMeshPeerOffline = Boolean(activeMeshPeer && !activeMeshPeer.available)
   const sendDisabled = busy || pending || !canCreateAndSend || !selectedModel || !runtimeMatched || !cwdValid
     || isSelectedMeshPeerOffline || !hasOutgoingContent || filesBlocked
@@ -417,9 +423,26 @@ export function CreateComposer({
     readSel?: () => { readonly start: number; readonly end: number },
   ) => {
     if (workspaceMentions.handleComposerKeyDown(e, readSel) || composerSkills.handleComposerKeyDown(e)) return
-    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing && !sendDisabled) {
+    const action = resolveComposerIdleKeyAction(e, shortcutBindings, { canSubmit: !sendDisabled })
+    if (action === 'submit') {
       e.preventDefault()
       onSend()
+    } else if (action === 'prevent-empty-submit') {
+      e.preventDefault()
+    } else if (action === 'insert-newline') {
+      e.preventDefault()
+      applyComposerNewlineToEditor({
+        event: e,
+        text: draft.text,
+        readSelection: readSel,
+        editorRef,
+        textareaRef,
+        useEditor: hasHostPopover(),
+        onChangeText: nextText => {
+          createInlineQuotes.syncWithDraftText(nextText)
+          onDraftChange({ ...draft, text: nextText })
+        },
+      })
     }
   }
   const attachHint = filesController.stagingMode === 'path-based'
@@ -704,8 +727,13 @@ export function CreateComposer({
                   className='cx-composer-send'
                   disabled={sendDisabled}
                   aria-label={canCreateAndSend ? t('create.send') : t('capability.missing')}
+                  aria-keyshortcuts={canCreateAndSend && shortcutHints.ariaKeyShortcuts.send
+                    ? shortcutHints.ariaKeyShortcuts.send
+                    : undefined}
                   title={canCreateAndSend
-                    ? `${t('create.send')} (${t('shortcut.submit')})`
+                    ? (shortcutHints.labels.send
+                      ? `${t('create.send')} (${shortcutHints.labels.send})`
+                      : t('create.send'))
                     : t('capability.missing')}
                   onClick={onSend}
                 >
