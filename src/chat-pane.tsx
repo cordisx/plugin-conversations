@@ -6,6 +6,7 @@ import {
   computeChatComposerGuards,
   createChatComposerSubmitHandler,
   createChatMessageActionHandlers,
+  createChatPaneWorkRunner,
   createChatTurnControlCallbacks,
   type FastOpState,
   findSelectedTargetModel,
@@ -66,6 +67,7 @@ import {
 } from './use-chat-pane-recovery.js'
 import { resolvePendingTargetInfo, useChatTargetState } from './pending-target-bar.js'
 import type { MarkdownEditorHandle } from 'cordisx/ui'
+import { type RefocusComposerOptions, useComposerFocusController } from './composer-focus.js'
 import { ComposerMarkdownEditor } from './composer-markdown-editor.js'
 import { hasHostPopover } from './host-popover.js'
 import { writeTextToClipboard } from './session-menu-actions.js'
@@ -151,12 +153,8 @@ export function ChatPane(
   })
   observeAcceptedRef.current = targetState.observeRead
   const messageAnnotations = useMessageAnnotations({ t, book, draftNote: draft.note, live: isLive, onError: showError })
-  const focusComposer = () => {
-    requestAnimationFrame(() => {
-      if (hasHostPopover()) editorRef.current?.focus()
-      else textareaRef.current?.focus()
-    })
-  }
+  const focusComposer = () => composerFocus.focusComposer()
+  const refocusComposerAfterSend = (o?: RefocusComposerOptions) => composerFocus.refocusComposerAfterSend(o)
   const saveDraftState = (d: Draft) => {
     draftRef.current = d
     setDraft(d)
@@ -202,23 +200,14 @@ export function ChatPane(
     showError,
     sync,
   })
-  async function work(run: () => Promise<void>) {
-    if (!alive.current || actions.current.pending) return
-    setBusy(true)
-    showError('')
-    try {
-      await actions.current.run(async () => {
-        if (alive.current) await run()
-      })
-    } catch (e) {
-      if (alive.current) showError(diagnostic(e, t))
-    } finally {
-      if (alive.current) {
-        setBusy(false)
-        sync()
-      }
-    }
-  }
+  const work = createChatPaneWorkRunner({
+    alive,
+    actions,
+    setBusy,
+    showError,
+    formatError: e => diagnostic(e, t),
+    sync,
+  })
   const prepareQueuedSend = createQueuedSendPreparer({
     platform,
     book,
@@ -405,6 +394,7 @@ export function ChatPane(
     resetRecall: recall.resetRecall,
     clearEditAsDraft: editAsDraft.clearAll,
     focusComposer,
+    refocusComposerAfterSend,
     sync,
     onContinuedSession,
   })
@@ -459,7 +449,7 @@ export function ChatPane(
     showError,
     sync,
   })
-  const composerDisabled = busy || isMeshPeerOffline
+  const composerDisabled = isMeshPeerOffline
   const composerPlaceholder = isMeshPeerOffline ? t('mesh.peer.offline.placeholder') : t('message.placeholder')
   const guards = computeChatComposerGuards({
     draft,
@@ -555,6 +545,18 @@ export function ChatPane(
     history.hasNewerTurns,
   ])
   const showTraceStage = tracePanel.open && !!displayedChat, multiSelect = useMessageMultiSelect(targetSessionKey)
+  const composerFocus = useComposerFocusController({
+    editorRef,
+    textareaRef,
+    composerBoxRef,
+    noteRef,
+    aliveRef: alive,
+    disabled: composerDisabled,
+    composerMounted: Boolean(book),
+    initialLiveTurn,
+    canAutoFocusHandoff: !composerDisabled && !showTraceStage && !multiSelect.active
+      && (!splitPaneActions?.isMultiPane || splitPaneActions.isFocused),
+  })
   const scrollSyncKey =
     `${scrollSig}|${historyNoticesSig}|${optimisticSends.signature}|${continuationChain.ancestorSignature}`
   const { selectableMessages, orderedSelectableIds } = continuationChain
@@ -905,7 +907,7 @@ export function ChatPane(
                                 <ChatComposerNotePanel
                                   t={t}
                                   draft={draft}
-                                  busy={busy}
+                                  busy={composerDisabled}
                                   noteRef={noteRef}
                                   onEditDraft={edit}
                                   onCloseNote={() => setNoteOpen(false)}
@@ -973,6 +975,7 @@ export function ChatPane(
                                   runningSubmitDefault={uiPrefs.runningSubmitDefault}
                                   shortcutLabels={shortcutLabels}
                                   ariaKeyShortcuts={shortcutHints.ariaKeyShortcuts}
+                                  onBeforeSubmit={composerFocus.onPrimaryActionSubmit}
                                   onSend={() => void send('send')}
                                   onSteer={() => void send('steer', run?.id)}
                                   onQueue={() => void send('queue')}

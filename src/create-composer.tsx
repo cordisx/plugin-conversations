@@ -354,8 +354,8 @@ export function CreateComposer({
     || (hasFiles && !filesController.sendEvaluation.allowed)
   const focusComposer = () => {
     requestAnimationFrame(() => {
-      if (hasHostPopover()) editorRef.current?.focus()
-      else textareaRef.current?.focus()
+      if (hasHostPopover()) editorRef.current?.focus({ preventScroll: true })
+      else textareaRef.current?.focus({ preventScroll: true })
     })
   }
   const createInlineQuotes = useCreateInlineQuotes({
@@ -735,6 +735,9 @@ export function CreateComposer({
                       ? `${t('create.send')} (${shortcutHints.labels.send})`
                       : t('create.send'))
                     : t('capability.missing')}
+                  onMouseDown={e => {
+                    if (!sendDisabled) e.preventDefault()
+                  }}
                   onClick={onSend}
                 >
                   <SendArrow />
