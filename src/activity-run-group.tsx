@@ -152,34 +152,42 @@ export function summarizeActivityRun(
     ...(!live && effectiveDurationMs !== undefined ? { durationMs: effectiveDurationMs } : {}),
     ...(!live && durationText ? { durationText } : {}),
   })
+  const finishSummary = (label: string) => {
+    if (!isLiveActiveRun) return withTiming(label, false)
+    const continuing = t('turn.running.continuing')
+    return withTiming(label ? `${label} · ${continuing}` : continuing, true)
+  }
 
-  if (isLiveActiveRun && latest) {
-    const latestPreview = stripMarkdownPreview(latest.item.text, 56)
-    const activeBase = latest.projection.kind === 'reasoning'
-      ? (latestPreview ? `${t('activity.run.thinking')} · ${latestPreview}` : `${t('activity.run.thinking')}…`)
-      : latest.projection.kind === 'tool'
-      ? (latest.projection.name
-        ? `${t('activity.run.running')} ${latest.projection.name}`
-        : `${t('activity.run.running')}…`)
-      : t('activity.compaction')
-    const suffix = entries.length > 1
-      ? (zh ? ` · ${entries.length} 步` : ` · ${entries.length} steps`)
-      : ''
-    return withTiming(`${activeBase}${suffix}`, true)
+  if (isLiveActiveRun) {
+    const activeEntry = [...entries].reverse().find(e => e.projection.state === 'in-progress')
+    if (activeEntry) {
+      const activePreview = stripMarkdownPreview(activeEntry.item.text, 56)
+      const activeBase = activeEntry.projection.kind === 'reasoning'
+        ? (activePreview ? `${t('activity.run.thinking')} · ${activePreview}` : `${t('activity.run.thinking')}…`)
+        : activeEntry.projection.kind === 'tool'
+        ? (activeEntry.projection.name
+          ? `${t('activity.run.running')} ${activeEntry.projection.name}`
+          : `${t('activity.run.running')}…`)
+        : t('activity.compaction')
+      const suffix = entries.length > 1
+        ? (zh ? ` · ${entries.length} 步` : ` · ${entries.length} steps`)
+        : ''
+      return withTiming(`${activeBase}${suffix}`, true)
+    }
   }
 
   if (entries.length === 1 && latest) {
     const preview = stripMarkdownPreview(latest.item.text, 64)
     if (latest.commentary) {
       const unit = zh ? t('activity.run.commentary.unit') : t('activity.run.commentary.one')
-      return withTiming(preview ? `1 ${unit} · ${preview}` : `1 ${unit}`, false)
+      return finishSummary(preview ? `1 ${unit} · ${preview}` : `1 ${unit}`)
     }
     if (latest.projection.kind === 'reasoning') {
       const prefix = turnState === 'completed' ? t('activity.run.thought') : t('reasoning.event')
-      return withTiming(preview ? `${prefix} · ${preview}` : prefix, false)
+      return finishSummary(preview ? `${prefix} · ${preview}` : prefix)
     }
     if (latest.projection.kind === 'compaction') {
-      return withTiming(t('activity.compaction'), false)
+      return finishSummary(t('activity.compaction'))
     }
     if (latest.stepSummary) {
       const customTitle = latest.stepSummary.resolved.match.title
@@ -195,7 +203,7 @@ export function summarizeActivityRun(
       const issueSuffix = latest.projection.state === 'failed' || latest.projection.state === 'declined'
         ? ` · ${formatActivityStatus(latest.projection.state, t)}`
         : ''
-      return withTiming(`${base}${argSuffix}${issueSuffix}`, false)
+      return finishSummary(`${base}${argSuffix}${issueSuffix}`)
     }
     const toolName = latest.projection.name
     const isCompleted = latest.projection.state === 'completed' || turnState === 'completed'
@@ -208,7 +216,7 @@ export function summarizeActivityRun(
     const issueSuffix = latest.projection.state === 'failed' || latest.projection.state === 'declined'
       ? ` · ${formatActivityStatus(latest.projection.state, t)}`
       : ''
-    return withTiming(`${base}${argSuffix}${issueSuffix}`, false)
+    return finishSummary(`${base}${argSuffix}${issueSuffix}`)
   }
 
   let toolCount = 0
@@ -258,10 +266,10 @@ export function summarizeActivityRun(
   }
 
   const allExplicitlyCompleted = entries.every(e => e.projection.state === 'completed')
-  const showCompletedPrefix = (turnState === 'completed' || allExplicitlyCompleted) && !hasIssue
+  const showCompletedPrefix = !isLiveActiveRun && (turnState === 'completed' || allExplicitlyCompleted) && !hasIssue
   const joined = parts.join(' · ')
   const label = showCompletedPrefix ? `${t('activity.run.completed')} ${joined}` : joined
-  return withTiming(label, false)
+  return finishSummary(label)
 }
 
 function RunChevron({ expanded }: { readonly expanded: boolean }) {

@@ -131,7 +131,26 @@ function buildScenarioChat(scenario) {
           { id: 'r-1', kind: 'reasoning', text: '先核对现有布局与状态机边界' },
           { id: 'a-1', kind: 'assistant-message', text: '我会按以下顺序修复运行态指示器与左侧基线对齐问题。', streaming: false, status: 'completed' },
           toolItem('t-1', 'read_file', 'completed', 'src/conversation.css', baseTime),
-          toolItem('t-2', 'exec_command', 'in-progress', 'npm test', baseTime + 5_000),
+          toolItem('t-2', 'read_file', 'completed', 'src/activity-run.css', baseTime + 3_000),
+          toolItem('t-3', 'read_file', 'completed', 'src/chat-turn-list.tsx', baseTime + 6_000),
+          toolItem('t-4', 'read_file', 'completed', 'src/turn-activity-segment.tsx', baseTime + 10_000),
+          toolItem('t-5', 'exec_command', 'in-progress', 'npm run check', baseTime + 15_000),
+        ],
+      }],
+    }
+  }
+
+  if (scenario === 'post-assistant-message-wait') {
+    return {
+      ...baseChat,
+      turns: [{
+        id: 'turn-post-assistant',
+        state: 'in-progress',
+        items: [
+          { id: 'u-1', kind: 'user-message', text: '请帮我核对当前工作区的测试状态并整理修复方案。' },
+          { id: 'r-1', kind: 'reasoning', text: '先核对现有布局与状态机边界' },
+          toolItem('t-1', 'read_file', 'completed', 'src/conversation.css', baseTime),
+          { id: 'a-1', kind: 'assistant-message', text: '我会按以下顺序修复运行态指示器与左侧基线对齐问题。', streaming: false, status: 'completed' },
         ],
       }],
     }
@@ -141,14 +160,13 @@ function buildScenarioChat(scenario) {
     return {
       ...baseChat,
       turns: [{
-        id: 'turn-tool-live',
+        id: 'turn-post-assistant',
         state: 'in-progress',
         items: [
           { id: 'u-1', kind: 'user-message', text: '请帮我核对当前工作区的测试状态并整理修复方案。' },
           { id: 'r-1', kind: 'reasoning', text: '先核对现有布局与状态机边界' },
-          { id: 'a-1', kind: 'assistant-message', text: '我会按以下顺序修复运行态指示器与左侧基线对齐问题。', streaming: false, status: 'completed' },
           toolItem('t-1', 'read_file', 'completed', 'src/conversation.css', baseTime),
-          toolItem('t-2', 'exec_command', 'completed', 'npm test', baseTime + 5_000),
+          { id: 'a-1', kind: 'assistant-message', text: '我会按以下顺序修复运行态指示器与左侧基线对齐问题。', streaming: false, status: 'completed' },
           { id: 'a-2', kind: 'assistant-message', text: '所有检查已通过，现在输出最终结论。', streaming: true, status: 'in-progress' },
         ],
       }],
@@ -451,7 +469,7 @@ async function launchChromeCdp(chromeBin, profileDir) {
   return { send, evalJson, close, exceptions }
 }
 
-test('Real Headless Chrome 2x Retina: running indicator aligns <= 0.5px with reasoning/prose/trace, suppresses duplicates, and enforces 300ms anti-flicker', async tCtx => {
+test('Real Headless Chrome 2x Retina: trailing ActivityRunGroup absorbs continuing state with 0px jump while initial/post-assistant indicators stay aligned <= 0.5px with 300ms hysteresis', async tCtx => {
   const chromeBin = findChromeBinary()
   if (!chromeBin) {
     tCtx.skip('Chrome/Chromium binary not available in this environment')
@@ -489,89 +507,172 @@ test('Real Headless Chrome 2x Retina: running indicator aligns <= 0.5px with rea
       throw new Error('Harness did not mount in time')
     }`)
 
-    const measurePostToolAxis = `async () => {
-      const runLabels = [...document.querySelectorAll('.cx-activity-run-label')]
-      const reasoningLabel = runLabels.find(el => el.textContent?.includes('模型推理'))
-      const completedToolsLabel = runLabels.find(el => el.textContent?.includes('已完成'))
+    const measureTurnState = `async () => {
+      const turnEl = document.querySelector('.cx-turn')
+      const runs = [...document.querySelectorAll('.cx-activity-run')]
+      const firstRunLabel = runs[0]?.querySelector('.cx-activity-run-label') ?? null
+      const liveRun = document.querySelector('.cx-activity-run[data-live="true"]')
+      const liveRunLabel = liveRun?.querySelector('.cx-activity-run-label') ?? null
+      const liveRunDot = liveRun?.querySelector('.cx-activity-live-dot') ?? null
       const assistantProse = document.querySelector('.cx-chat-message[data-role="assistant-message"] .cx-md-p')
       const runningLabel = document.querySelector('.cx-turn-running-label')
       const runningEl = document.querySelector('.cx-turn-running')
       return {
-        reasoningText: reasoningLabel?.textContent ?? null,
-        reasoningLeft: reasoningLabel?.getBoundingClientRect().left ?? null,
+        turnHeight: turnEl?.getBoundingClientRect().height ?? null,
+        firstRunText: firstRunLabel?.textContent ?? null,
+        firstRunLeft: firstRunLabel?.getBoundingClientRect().left ?? null,
         proseText: assistantProse?.textContent ?? null,
         proseLeft: assistantProse?.getBoundingClientRect().left ?? null,
-        completedToolsText: completedToolsLabel?.textContent ?? null,
-        completedToolsLeft: completedToolsLabel?.getBoundingClientRect().left ?? null,
+        liveRunText: liveRunLabel?.textContent ?? null,
+        liveRunHeight: liveRun?.getBoundingClientRect().height ?? null,
+        liveDotLeft: liveRunDot?.getBoundingClientRect().left ?? null,
+        liveDotCount: document.querySelectorAll('.cx-activity-live-dot').length,
+        liveRunCount: document.querySelectorAll('.cx-activity-run[data-live="true"]').length,
+        footerCount: document.querySelectorAll('.cx-turn-footer').length,
+        runningCount: document.querySelectorAll('.cx-turn-running').length,
         runningText: runningLabel?.textContent ?? null,
         runningPhase: runningEl?.dataset.phase ?? null,
         runningLeft: runningLabel?.getBoundingClientRect().left ?? null,
         runningAnimation: runningLabel ? getComputedStyle(runningLabel).animationName : null,
-        liveRunCount: document.querySelectorAll('.cx-activity-run[data-live="true"]').length,
-        runningCount: document.querySelectorAll('.cx-turn-running').length,
       }
     }`
 
-    // 1. Dark theme: wait >300ms for post-tool waiting indicator and assert ALL 4 left axes align within <= 0.5px.
+    // 1. Dark theme: post-tool-wait (>=300ms) keeps trailing ActivityRunGroup live with inline continuing label & ZERO footer.
     await cdp.evalJson(`async () => {
       window.__runningStatusHarness.setTheme('dark')
       window.__runningStatusHarness.setScenario('post-tool-wait')
       await new Promise(r => setTimeout(r, 420))
       return true
     }`)
-    const darkPostTool = await cdp.evalJson(measurePostToolAxis)
-    assert.equal(darkPostTool.runningCount, 1, 'Expected single dynamic running indicator after >=300ms post-tool gap')
-    assert.equal(darkPostTool.liveRunCount, 0, 'Completed tool run must not be live')
-    assert.equal(darkPostTool.runningPhase, 'continuing')
-    assert.equal(darkPostTool.runningText, '正在继续处理…')
-    assert.equal(darkPostTool.runningAnimation, 'cx-turn-running-shimmer')
-    const darkLefts = [
-      darkPostTool.reasoningLeft,
-      darkPostTool.proseLeft,
-      darkPostTool.completedToolsLeft,
-      darkPostTool.runningLeft,
-    ]
-    assert.ok(darkLefts.every(v => typeof v === 'number'), `Missing axis measurements: ${JSON.stringify(darkPostTool)}`)
-    const darkDelta = Math.max(...darkLefts) - Math.min(...darkLefts)
+    const darkPostTool = await cdp.evalJson(measureTurnState)
+    assert.equal(
+      darkPostTool.footerCount,
+      0,
+      'Must NOT mount .cx-turn-footer during trailing activity-run inter-step gap',
+    )
+    assert.equal(
+      darkPostTool.runningCount,
+      0,
+      'Must NOT mount .cx-turn-running during trailing activity-run inter-step gap',
+    )
+    assert.equal(
+      darkPostTool.liveRunCount,
+      1,
+      'Trailing activity-run must stay continuously live during inter-step gap',
+    )
+    assert.equal(darkPostTool.liveDotCount, 1, 'Trailing live activity-run must keep pulsing .cx-activity-live-dot')
+    assert.equal(darkPostTool.liveRunText, '5 项工具调用 · 正在继续处理…')
+    assert.doesNotMatch(darkPostTool.liveRunText, /已完成|用时/u)
+    const darkGapLefts = [darkPostTool.firstRunLeft, darkPostTool.proseLeft, darkPostTool.liveDotLeft]
     assert.ok(
-      darkDelta <= 0.5,
-      `Dark theme left axis delta ${darkDelta}px exceeds 0.5px: ${JSON.stringify(darkPostTool)}`,
+      darkGapLefts.every(v => typeof v === 'number'),
+      `Missing axis measurements: ${JSON.stringify(darkPostTool)}`,
+    )
+    const darkGapDelta = Math.max(...darkGapLefts) - Math.min(...darkGapLefts)
+    assert.ok(
+      darkGapDelta <= 0.5,
+      `Dark theme inter-step left axis delta ${darkGapDelta}px exceeds 0.5px: ${JSON.stringify(darkPostTool)}`,
     )
     await saveScreenshot('post-tool-wait-dark')
 
-    // 2. Light theme: assert exact same <= 0.5px alignment and capture screenshot.
+    // 2. Light theme: exact same merged live run bar & <= 0.5px left-axis alignment.
     await cdp.evalJson(`async () => {
       window.__runningStatusHarness.setTheme('light')
       await new Promise(r => setTimeout(r, 100))
       return true
     }`)
-    const lightPostTool = await cdp.evalJson(measurePostToolAxis)
-    const lightLefts = [
-      lightPostTool.reasoningLeft,
-      lightPostTool.proseLeft,
-      lightPostTool.completedToolsLeft,
-      lightPostTool.runningLeft,
-    ]
-    const lightDelta = Math.max(...lightLefts) - Math.min(...lightLefts)
+    const lightPostTool = await cdp.evalJson(measureTurnState)
+    assert.equal(lightPostTool.footerCount, 0)
+    assert.equal(lightPostTool.runningCount, 0)
+    assert.equal(lightPostTool.liveRunCount, 1)
+    assert.equal(lightPostTool.liveDotCount, 1)
+    const lightGapLefts = [lightPostTool.firstRunLeft, lightPostTool.proseLeft, lightPostTool.liveDotLeft]
+    const lightGapDelta = Math.max(...lightGapLefts) - Math.min(...lightGapLefts)
     assert.ok(
-      lightDelta <= 0.5,
-      `Light theme left axis delta ${lightDelta}px exceeds 0.5px: ${JSON.stringify(lightPostTool)}`,
+      lightGapDelta <= 0.5,
+      `Light theme inter-step left axis delta ${lightGapDelta}px exceeds 0.5px: ${JSON.stringify(lightPostTool)}`,
     )
     await saveScreenshot('post-tool-wait-light')
 
-    // 3. Active tool call running -> ONLY active tool row shows running state (ZERO duplicate bottom status).
+    // 3. Continuity & 0px height jump across active-tool <-> post-tool-wait (dark theme).
     await cdp.evalJson(`async () => {
       window.__runningStatusHarness.setTheme('dark')
       window.__runningStatusHarness.setScenario('active-tool')
       await new Promise(r => setTimeout(r, 420))
       return true
     }`)
-    const activeToolState = await cdp.evalJson(measurePostToolAxis)
+    const activeToolState = await cdp.evalJson(measureTurnState)
     assert.equal(activeToolState.liveRunCount, 1, 'Active tool row must show live running state')
-    assert.equal(activeToolState.runningCount, 0, 'Must suppress duplicate trailing status when tool call is running')
+    assert.equal(activeToolState.liveDotCount, 1, 'Active tool row must keep live pulse dot')
+    assert.equal(activeToolState.footerCount, 0)
+    assert.equal(activeToolState.runningCount, 0)
+    assert.equal(activeToolState.liveRunText, '正在执行 exec_command · 5 步')
     await saveScreenshot('active-tool-dark')
 
-    // 4. Anti-flicker 300ms threshold: active-tool -> post-tool-wait -> streaming-text within 150ms => NEVER appears!
+    const transitionResult = await cdp.evalJson(`async () => {
+      let sawFooterOrRunning = false
+      let lostLiveDot = false
+      const observer = new MutationObserver(() => {
+        if (document.querySelector('.cx-turn-footer') || document.querySelector('.cx-turn-running')) {
+          sawFooterOrRunning = true
+        }
+        if (!document.querySelector('.cx-activity-run[data-live="true"] .cx-activity-live-dot')) {
+          lostLiveDot = true
+        }
+      })
+      observer.observe(document.body, { childList: true, subtree: true, attributes: true })
+
+      const beforeTurnH = document.querySelector('.cx-turn')?.getBoundingClientRect().height ?? null
+      const beforeRunH = document.querySelector('.cx-activity-run[data-live="true"]')?.getBoundingClientRect().height ?? null
+
+      window.__runningStatusHarness.setScenario('post-tool-wait')
+      await new Promise(r => setTimeout(r, 420))
+      const gapTurnH = document.querySelector('.cx-turn')?.getBoundingClientRect().height ?? null
+      const gapRunH = document.querySelector('.cx-activity-run[data-live="true"]')?.getBoundingClientRect().height ?? null
+      const gapText = document.querySelector('.cx-activity-run[data-live="true"] .cx-activity-run-label')?.textContent ?? null
+
+      window.__runningStatusHarness.setScenario('active-tool')
+      await new Promise(r => setTimeout(r, 120))
+      const afterTurnH = document.querySelector('.cx-turn')?.getBoundingClientRect().height ?? null
+      const afterRunH = document.querySelector('.cx-activity-run[data-live="true"]')?.getBoundingClientRect().height ?? null
+
+      observer.disconnect()
+      return { sawFooterOrRunning, lostLiveDot, beforeTurnH, gapTurnH, afterTurnH, beforeRunH, gapRunH, afterRunH, gapText }
+    }`)
+    assert.equal(
+      transitionResult.sawFooterOrRunning,
+      false,
+      'Must NEVER mount footer/running indicator across active-tool <-> post-tool-wait',
+    )
+    assert.equal(
+      transitionResult.lostLiveDot,
+      false,
+      'Live pulse dot must stay continuously mounted across active-tool <-> post-tool-wait',
+    )
+    assert.equal(transitionResult.gapText, '5 项工具调用 · 正在继续处理…')
+    assert.equal(
+      Math.abs(transitionResult.gapTurnH - transitionResult.beforeTurnH),
+      0,
+      `Expected 0px turn height jump across active-tool -> post-tool-wait: ${JSON.stringify(transitionResult)}`,
+    )
+    assert.equal(
+      Math.abs(transitionResult.afterTurnH - transitionResult.beforeTurnH),
+      0,
+      `Expected 0px turn height jump across post-tool-wait -> active-tool: ${JSON.stringify(transitionResult)}`,
+    )
+    assert.equal(
+      Math.abs(transitionResult.gapRunH - transitionResult.beforeRunH),
+      0,
+      `Expected 0px activity-run height jump: ${JSON.stringify(transitionResult)}`,
+    )
+
+    // 4. Post-assistant-message wait (last segment is completed assistant message):
+    //    4a. 300ms anti-flicker hysteresis: streaming-text -> post-assistant-message-wait (120ms) -> streaming-text => NEVER flickers!
+    await cdp.evalJson(`async () => {
+      window.__runningStatusHarness.setScenario('streaming-text')
+      await new Promise(r => setTimeout(r, 80))
+      return true
+    }`)
     const flickerResult = await cdp.evalJson(`async () => {
       let sawRunningDuringFastGap = false
       const observer = new MutationObserver(() => {
@@ -579,7 +680,7 @@ test('Real Headless Chrome 2x Retina: running indicator aligns <= 0.5px with rea
       })
       observer.observe(document.body, { childList: true, subtree: true })
 
-      window.__runningStatusHarness.setScenario('post-tool-wait')
+      window.__runningStatusHarness.setScenario('post-assistant-message-wait')
       await new Promise(r => setTimeout(r, 120))
       const visibleAt120ms = document.querySelectorAll('.cx-turn-running').length > 0
       window.__runningStatusHarness.setScenario('streaming-text')
@@ -592,6 +693,45 @@ test('Real Headless Chrome 2x Retina: running indicator aligns <= 0.5px with rea
     assert.equal(flickerResult.sawRunningDuringFastGap, false, 'Waiting indicator must NEVER flicker during <300ms gap')
     assert.equal(flickerResult.visibleAfterStreaming, false, 'Waiting indicator must stay suppressed during streaming')
 
+    //    4b. Sustained post-assistant-message-wait (>=300ms) -> shows 正在继续处理… aligned <= 0.5px with prior run & prose.
+    await cdp.evalJson(`async () => {
+      window.__runningStatusHarness.setTheme('dark')
+      window.__runningStatusHarness.setScenario('post-assistant-message-wait')
+      await new Promise(r => setTimeout(r, 420))
+      return true
+    }`)
+    const darkPostAssistant = await cdp.evalJson(measureTurnState)
+    assert.equal(
+      darkPostAssistant.runningCount,
+      1,
+      'Expected continuing footer when trailing segment is completed assistant message',
+    )
+    assert.equal(
+      darkPostAssistant.liveRunCount,
+      0,
+      'Prior completed activity-run must not stay live once assistant message follows',
+    )
+    assert.equal(darkPostAssistant.runningPhase, 'continuing')
+    assert.equal(darkPostAssistant.runningText, '正在继续处理…')
+    assert.equal(darkPostAssistant.runningAnimation, 'cx-turn-running-shimmer')
+    const postAssistantLefts = [
+      darkPostAssistant.firstRunLeft,
+      darkPostAssistant.proseLeft,
+      darkPostAssistant.runningLeft,
+    ]
+    assert.ok(
+      postAssistantLefts.every(v => typeof v === 'number'),
+      `Missing axis measurements: ${JSON.stringify(darkPostAssistant)}`,
+    )
+    const postAssistantDelta = Math.max(...postAssistantLefts) - Math.min(...postAssistantLefts)
+    assert.ok(
+      postAssistantDelta <= 0.5,
+      `Post-assistant-message wait left axis delta ${postAssistantDelta}px exceeds 0.5px: ${
+        JSON.stringify(darkPostAssistant)
+      }`,
+    )
+    await saveScreenshot('post-assistant-message-wait-dark')
+
     // 5. Initial wait (no output yet) -> hidden at 100ms, appears after >=300ms with 正在思考…, disappears on completion.
     const initialResult = await cdp.evalJson(`async () => {
       window.__runningStatusHarness.setScenario('initial-wait')
@@ -601,15 +741,19 @@ test('Real Headless Chrome 2x Retina: running indicator aligns <= 0.5px with rea
       const el = document.querySelector('.cx-turn-running')
       const phase = el?.dataset.phase ?? null
       const text = document.querySelector('.cx-turn-running-label')?.textContent ?? null
-      window.__runningStatusHarness.setScenario('completed')
-      await new Promise(r => setTimeout(r, 50))
-      const countAfterCompleted = document.querySelectorAll('.cx-turn-running').length
-      return { countAt100ms, phase, text, countAfterCompleted }
+      return { countAt100ms, phase, text }
     }`)
     assert.equal(initialResult.countAt100ms, 0)
     assert.equal(initialResult.phase, 'initial')
     assert.equal(initialResult.text, '正在思考…')
-    assert.equal(initialResult.countAfterCompleted, 0)
+    await saveScreenshot('initial-wait-dark')
+
+    const completedCount = await cdp.evalJson(`async () => {
+      window.__runningStatusHarness.setScenario('completed')
+      await new Promise(r => setTimeout(r, 50))
+      return document.querySelectorAll('.cx-turn-running').length
+    }`)
+    assert.equal(completedCount, 0)
 
     assert.deepEqual(cdp.exceptions, [], `Unexpected runtime exceptions: ${cdp.exceptions.join('; ')}`)
   } finally {

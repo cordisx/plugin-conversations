@@ -24,6 +24,7 @@ type Props = {
   readonly segment: NonMessageSegment
   readonly segmentIndex: number
   readonly lastRunIndex: number
+  readonly isTrailingSegment?: boolean
   readonly turn: CordisXTurnProjection
   readonly isHeadSegment: boolean
   readonly highlightedStepId?: string
@@ -43,6 +44,7 @@ export function TurnActivitySegment({
   segment,
   segmentIndex,
   lastRunIndex,
+  isTrailingSegment = false,
   turn,
   isHeadSegment,
   highlightedStepId,
@@ -57,7 +59,7 @@ export function TurnActivitySegment({
   if (segment.kind === 'activity-run') {
     const isLiveActiveRun = turn.state === 'in-progress'
       && segmentIndex === lastRunIndex
-      && segment.entries.some(entry => entry.projection.state === 'in-progress')
+      && (isTrailingSegment || segment.entries.some(entry => entry.projection.state === 'in-progress'))
     const stepSummaryRenderer: ActivityRunStepSummaryRenderer = {
       resolveLabel(entry: ActivityRunEntry) {
         if (!entry.stepSummary) return undefined

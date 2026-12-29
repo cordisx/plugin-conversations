@@ -357,9 +357,74 @@ test('Addendum #462: ActivityRunGroup computes and formats real elapsed duration
   assert.equal(untimedLabelZh, '已完成 1 项工具调用 · 1 步推理')
   assert.doesNotMatch(untimedLabelZh, /用时/u)
 
-  // 5. Live in-progress run does not append completed duration suffix
-  const liveLabel = summarizeActivityRun(runSegment.entries, 'in-progress', true, tZh, 12_000).label
-  assert.doesNotMatch(liveLabel, /用时/u)
+  // 5. Live in-progress run during inter-step gap keeps live: true, omits 已完成 and 用时, and appends continuing label
+  const liveGapZh = summarizeActivityRun(runSegment.entries, 'in-progress', true, tZh, 12_000)
+  const liveGapEn = summarizeActivityRun(runSegment.entries, 'in-progress', true, tEn, 12_000)
+  assert.equal(liveGapZh.live, true)
+  assert.equal(liveGapZh.label, '1 项工具调用 · 1 步推理 · 1 条过程说明 · 正在继续处理…')
+  assert.equal(liveGapZh.durationMs, undefined)
+  assert.equal(liveGapZh.durationText, undefined)
+  assert.doesNotMatch(liveGapZh.label, /已完成|用时/u)
+  assert.equal(liveGapEn.live, true)
+  assert.equal(liveGapEn.label, '1 tool call · 1 reasoning step · 1 progress update · Continuing…')
+  assert.equal(liveGapEn.durationMs, undefined)
+  assert.equal(liveGapEn.durationText, undefined)
+
+  // 6. Live inter-step gap for multi-entry (6 tools + 1 reasoning) and single-entry completed tool vs active step
+  const sixToolsPlusReasoning = foldFinishedTurnSegments(
+    [
+      { id: 'r-gap', kind: 'reasoning', text: 'Inspecting files' },
+      makeToolItem('tg-1', 'read_file', 'a.ts'),
+      makeToolItem('tg-2', 'read_file', 'b.ts'),
+      makeToolItem('tg-3', 'read_file', 'c.ts'),
+      makeToolItem('tg-4', 'read_file', 'd.ts'),
+      makeToolItem('tg-5', 'read_file', 'e.ts'),
+      makeToolItem('tg-6', 'exec_command', 'npm test'),
+    ],
+    'in-progress',
+  )[0]
+  const multiGapZh = summarizeActivityRun(sixToolsPlusReasoning.entries, 'in-progress', true, tZh, 8_400)
+  const multiGapEn = summarizeActivityRun(sixToolsPlusReasoning.entries, 'in-progress', true, tEn, 8_400)
+  assert.equal(multiGapZh.live, true)
+  assert.equal(multiGapZh.label, '6 项工具调用 · 1 步推理 · 正在继续处理…')
+  assert.equal(multiGapZh.durationMs, undefined)
+  assert.equal(multiGapEn.live, true)
+  assert.equal(multiGapEn.label, '6 tool calls · 1 reasoning step · Continuing…')
+
+  const singleCompletedRun = foldFinishedTurnSegments(
+    [makeToolItem('ts-1', 'read_file', 'src/index.ts')],
+    'in-progress',
+  )[0]
+  const singleGapZh = summarizeActivityRun(singleCompletedRun.entries, 'in-progress', true, tZh, 500)
+  const singleGapEn = summarizeActivityRun(singleCompletedRun.entries, 'in-progress', true, tEn, 500)
+  assert.equal(singleGapZh.live, true)
+  assert.equal(singleGapZh.label, '已调用 read_file · src/index.ts · 正在继续处理…')
+  assert.equal(singleGapZh.durationMs, undefined)
+  assert.equal(singleGapEn.live, true)
+  assert.equal(singleGapEn.label, 'Ran read_file · src/index.ts · Continuing…')
+
+  const activeStepRun = foldFinishedTurnSegments(
+    [
+      makeToolItem('ta-1', 'read_file', 'src/index.ts'),
+      {
+        id: 'ta-2',
+        kind: 'tool',
+        text: 'npm test',
+        activity: {
+          contract: HISTORY_ACTIVITY_CONTRACT_V1,
+          schemaVersion: 1,
+          kind: 'tool',
+          state: 'in-progress',
+          name: 'exec_command',
+        },
+      },
+    ],
+    'in-progress',
+  )[0]
+  const activeStepZh = summarizeActivityRun(activeStepRun.entries, 'in-progress', true, tZh, 900)
+  assert.equal(activeStepZh.live, true)
+  assert.equal(activeStepZh.label, '正在执行 exec_command · 2 步')
+  assert.doesNotMatch(activeStepZh.label, /正在继续处理/u)
 })
 
 test('Bug 2: ActivityRunGroup and standalone tool cards stretch to 100% of .cx-log-inner while preserving bubble layouts and CSS rules', async () => {
