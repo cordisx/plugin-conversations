@@ -138,6 +138,34 @@ export function computeChatComposerGuards(input: {
   }
 }
 
+/** Serialized action runner for a mounted `ChatPane` backed by `SessionActions`. */
+export function createChatPaneWorkRunner(input: {
+  readonly alive: RefObject<boolean>
+  readonly actions: RefObject<{ readonly pending: boolean; run: (fn: () => Promise<void>) => Promise<void> }>
+  readonly setBusy: (busy: boolean) => void
+  readonly showError: (message: string) => void
+  readonly formatError: (err: unknown) => string
+  readonly sync: () => void
+}): (run: () => Promise<void>) => Promise<void> {
+  return async (run: () => Promise<void>) => {
+    if (!input.alive.current || input.actions.current.pending) return
+    input.setBusy(true)
+    input.showError('')
+    try {
+      await input.actions.current.run(async () => {
+        if (input.alive.current) await run()
+      })
+    } catch (e) {
+      if (input.alive.current) input.showError(input.formatError(e))
+    } finally {
+      if (input.alive.current) {
+        input.setBusy(false)
+        input.sync()
+      }
+    }
+  }
+}
+
 /** Transient toast/feedback state with automatic unmount cleanup. */
 export function useTransientFeedback(live: () => boolean, durationMs = 2600): readonly [string, (msg: string) => void] {
   const [feedback, setFeedback] = useState('')
@@ -584,6 +612,7 @@ export function ChatComposerPrimaryAction({
   onQueue,
   onStop,
   onContinue,
+  onBeforeSubmit,
 }: {
   readonly t: Copy
   readonly running: boolean
@@ -603,6 +632,7 @@ export function ChatComposerPrimaryAction({
   readonly onQueue: () => void
   readonly onStop: () => void
   readonly onContinue?: () => void
+  readonly onBeforeSubmit?: () => void
 }) {
   const action = resolveComposerPrimaryAction({
     running,
@@ -648,8 +678,12 @@ export function ChatComposerPrimaryAction({
 
   const handlePrimaryClick = () => {
     if (action.disabled) return
-    if (action.mode === 'stop') onStop()
-    else if (action.mode === 'steer') onSteer()
+    if (action.mode === 'stop') {
+      onStop()
+      return
+    }
+    onBeforeSubmit?.()
+    if (action.mode === 'steer') onSteer()
     else if (action.mode === 'queue') onQueue()
     else if (action.mode === 'continue') onContinue?.()
     else if (action.mode === 'send') onSend()
@@ -680,6 +714,9 @@ export function ChatComposerPrimaryAction({
         aria-label={label}
         aria-keyshortcuts={ariaKeyShortcut || undefined}
         title={title}
+        onMouseDown={e => {
+          if (action.mode !== 'stop' && !action.disabled) e.preventDefault()
+        }}
         onClick={handlePrimaryClick}
       >
         {action.mode === 'pending'

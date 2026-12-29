@@ -10,6 +10,7 @@ import {
   useSyncExternalStore,
 } from 'cordisx/react'
 import type { ChatPaneUiReviewCommentsBinding } from './use-ui-review-comments.js'
+import type { RefocusComposerOptions } from './composer-focus.js'
 import type { StagedTurnFile } from './composer-attachments.js'
 import type { PendingFileHandoffCallbacks } from './file-handoff-store.js'
 import type { useLiveSessionTurn } from './live-session-poll.js'
@@ -192,6 +193,7 @@ export function useOptimisticSends(input: {
   readonly resetRecall: () => void
   readonly clearEditAsDraft: () => void
   readonly focusComposer: () => void
+  readonly refocusComposerAfterSend?: (options?: RefocusComposerOptions) => void
   readonly sync: () => void
   readonly onContinuedSession?: (destination: CordisXSessionProjection, notice?: string) => void
 }) {
@@ -327,8 +329,16 @@ export function useOptimisticSends(input: {
     }
   }
 
-  const send = (mode: 'send' | 'steer' | 'queue', expectedTurnId?: string, overrideText?: string) =>
-    input.work(async () => {
+  const refocusAfterSend = (options?: RefocusComposerOptions) => {
+    if (input.refocusComposerAfterSend) input.refocusComposerAfterSend(options)
+    else input.focusComposer()
+  }
+
+  const send = (mode: 'send' | 'steer' | 'queue', expectedTurnId?: string, overrideText?: string) => {
+    if (input.book && !input.book.data.creationUnverified && !input.book.data.receipt) {
+      refocusAfterSend({ allowNoteFocus: true })
+    }
+    return input.work(async () => {
       const book = input.book
       if (!book) return
       if (book.data.creationUnverified) throw Error('unverified.session')
@@ -366,49 +376,53 @@ export function useOptimisticSends(input: {
 
       // Queue mode preserves the existing queue tray behavior unchanged.
       if (mode === 'queue') {
-        await dispatchComposedChatSend({
-          t: input.t,
-          platform: input.platform,
-          documents: input.documents,
-          book,
-          target: input.target,
-          chat: input.chat,
-          draft: input.draft,
-          source: composed.source,
-          mode,
-          expectedTurnId,
-          overrideText,
-          hasFiles,
-          quotesSnapshot,
-          annotationsSnapshot,
-          reviewCommentsSnapshot: reviewSnapshot,
-          fileReferences: composed.fileReferences,
-          models: input.models,
-          runtimeTargets: input.runtimeTargets,
-          targetState: input.targetState,
-          activeSelection: input.activeSelection,
-          latestSelectionRef: input.latestSelectionRef,
-          composerFiles: input.composerFiles,
-          composerQuotes: input.composerQuotes,
-          messageAnnotations: input.messageAnnotations,
-          fileReceiptReconciliation: input.fileReceiptReconciliation,
-          liveTurn: input.liveTurn,
-          fileHandoffCallbacks: input.fileHandoffCallbacks,
-          read: input.read,
-          live: () => input.aliveRef.current,
-          setDraft: input.setDraft,
-          showError: input.showError,
-          onClearSentMeta: () => {
-            input.messageAnnotations.clearSentAnnotations(annotationsSnapshot)
-            input.composerQuotes.clearSentQuotes(quotesSnapshot)
-            clearSentRefs()
-          },
-          onClearSentFileReferences: clearSentRefs,
-          onClearSentReviewComments: input.uiReviewComments?.clearSent,
-          onReviewImageWarning: () =>
-            void pushToast({ tone: 'info', message: input.t('right.dock.review.image.failed') }),
-          onContinuedSession: input.onContinuedSession,
-        })
+        try {
+          await dispatchComposedChatSend({
+            t: input.t,
+            platform: input.platform,
+            documents: input.documents,
+            book,
+            target: input.target,
+            chat: input.chat,
+            draft: input.draft,
+            source: composed.source,
+            mode,
+            expectedTurnId,
+            overrideText,
+            hasFiles,
+            quotesSnapshot,
+            annotationsSnapshot,
+            reviewCommentsSnapshot: reviewSnapshot,
+            fileReferences: composed.fileReferences,
+            models: input.models,
+            runtimeTargets: input.runtimeTargets,
+            targetState: input.targetState,
+            activeSelection: input.activeSelection,
+            latestSelectionRef: input.latestSelectionRef,
+            composerFiles: input.composerFiles,
+            composerQuotes: input.composerQuotes,
+            messageAnnotations: input.messageAnnotations,
+            fileReceiptReconciliation: input.fileReceiptReconciliation,
+            liveTurn: input.liveTurn,
+            fileHandoffCallbacks: input.fileHandoffCallbacks,
+            read: input.read,
+            live: () => input.aliveRef.current,
+            setDraft: input.setDraft,
+            showError: input.showError,
+            onClearSentMeta: () => {
+              input.messageAnnotations.clearSentAnnotations(annotationsSnapshot)
+              input.composerQuotes.clearSentQuotes(quotesSnapshot)
+              clearSentRefs()
+            },
+            onClearSentFileReferences: clearSentRefs,
+            onClearSentReviewComments: input.uiReviewComments?.clearSent,
+            onReviewImageWarning: () =>
+              void pushToast({ tone: 'info', message: input.t('right.dock.review.image.failed') }),
+            onContinuedSession: input.onContinuedSession,
+          })
+        } finally {
+          refocusAfterSend()
+        }
         return
       }
 
@@ -492,6 +506,7 @@ export function useOptimisticSends(input: {
         if (reviewSnapshot.length > 0) {
           input.uiReviewComments?.clearSent(reviewSnapshot.map(item => item.id))
         }
+        refocusAfterSend({ allowNoteFocus: true })
         const sentQuoteIds = new Set(quotesSnapshot.map(item => item.id))
         const sentAnnotationIds = new Set(annotationsSnapshot.map(item => item.id))
         const clearRecordPromise = book.change(d => {
@@ -517,14 +532,19 @@ export function useOptimisticSends(input: {
       }
 
       // 3. Dispatch real RPC asynchronously; errors update the bubble in-place.
-      await executeOptimisticEntry({
-        entry,
-        mode,
-        expectedTurnId: steerTurnId,
-        legacyFiles: legacyFilesSnapshot,
-        book,
-      })
+      try {
+        await executeOptimisticEntry({
+          entry,
+          mode,
+          expectedTurnId: steerTurnId,
+          legacyFiles: legacyFilesSnapshot,
+          book,
+        })
+      } finally {
+        refocusAfterSend()
+      }
     })
+  }
 
   const retryOptimisticSend = (entryId: string) =>
     void input.work(async () => {
