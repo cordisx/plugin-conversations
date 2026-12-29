@@ -34,6 +34,7 @@ import {
   resolveComposerIdleKeyAction,
   useConversationsComposerShortcuts,
 } from './host-shortcuts.js'
+import { useImeCompositionGuard } from './ime-composition.js'
 import type { Copy } from './locales.js'
 import { useLiveExternalMeshPeers } from './mesh-live-peers.js'
 import { buildMeshNodeCatalog, resolveModelMeshPeer, resolveTargetMeshPeer } from './mesh-peer-meta.js'
@@ -415,6 +416,7 @@ export function CreateComposer({
       || effectivePendingReviewCount > 0,
   )
   const { bindings: shortcutBindings, hints: shortcutHints } = useConversationsComposerShortcuts()
+  const composerIme = useImeCompositionGuard()
   const isSelectedMeshPeerOffline = Boolean(activeMeshPeer && !activeMeshPeer.available)
   const sendDisabled = busy || pending || !canCreateAndSend || !selectedModel || !runtimeMatched || !cwdValid
     || isSelectedMeshPeerOffline || !hasOutgoingContent || filesBlocked
@@ -422,6 +424,7 @@ export function CreateComposer({
     e: ReactKeyboardEvent<HTMLTextAreaElement>,
     readSel?: () => { readonly start: number; readonly end: number },
   ) => {
+    if (composerIme.isComposingKeyDown(e)) return
     if (workspaceMentions.handleComposerKeyDown(e, readSel) || composerSkills.handleComposerKeyDown(e)) return
     const action = resolveComposerIdleKeyAction(e, shortcutBindings, { canSubmit: !sendDisabled })
     if (action === 'submit') {
@@ -468,6 +471,7 @@ export function CreateComposer({
             ref={composerBoxRef}
             className='cx-composer-box'
             onPaste={filesController.handlePaste}
+            {...composerIme.boxProps}
             {...(filesController.dropZoneProps ?? {})}
           >
             <WorkspaceMentionOverlay t={t} controller={workspaceMentions} disabled={busy} />
@@ -515,6 +519,7 @@ export function CreateComposer({
                     workspaceMentions.handleSelectionChange(selection)
                     composerSkills.handleSelectionChange(selection)
                   }}
+                  {...composerIme.editorProps}
                   onKeyDown={e =>
                     handleComposerKeyDown(
                       e,
@@ -542,6 +547,7 @@ export function CreateComposer({
                     workspaceMentions.handleTextareaSelect(e)
                     composerSkills.handleTextareaSelect(e)
                   }}
+                  {...composerIme.textareaProps}
                   onKeyDown={e => handleComposerKeyDown(e)}
                 />
               )}
@@ -565,6 +571,7 @@ export function CreateComposer({
                 <textarea
                   ref={noteRef}
                   className='cx-chat-input cx-note-textarea'
+                  data-composer-note='true'
                   aria-label={t('note')}
                   placeholder={t('note.placeholder')}
                   disabled={busy}

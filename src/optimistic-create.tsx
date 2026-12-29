@@ -15,6 +15,7 @@ import { ComposerStatusDock } from './composer-status-dock.js'
 import { ComposerSubcard, renderRuntimeDetailCard, renderWorkspaceDetailCard } from './composer-subcard.js'
 import { ComposerWorkspaceBadge } from './composer-workspace-badge.js'
 import { RightDockToggleIcon } from './conversation-pane-runtime-context.js'
+import { useImeCompositionGuard } from './ime-composition.js'
 import type { Copy } from './locales.js'
 import { MessageContent } from './message-content.js'
 import { formatDescriptorModelDisplay } from './model-display.js'
@@ -105,6 +106,7 @@ export function OptimisticCreateChatPane({
   const status = optimistic.status ?? 'creating'
   const isCreating = status === 'creating'
   const [editedText, setEditedText] = useState(optimistic.messageText)
+  const retryIme = useImeCompositionGuard()
   useEffect(() => {
     setEditedText(optimistic.messageText)
   }, [optimistic.id, optimistic.messageText])
@@ -312,8 +314,10 @@ export function OptimisticCreateChatPane({
                 onChange={event => {
                   if (!isCreating) setEditedText(event.target.value)
                 }}
+                {...retryIme.textareaProps}
                 onKeyDown={event => {
-                  if (!isCreating && event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  if (retryIme.isComposingKeyDown(event)) return
+                  if (!isCreating && event.key === 'Enter' && !event.shiftKey) {
                     event.preventDefault()
                     handleRetrySubmit()
                   }

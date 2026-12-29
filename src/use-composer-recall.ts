@@ -1,4 +1,5 @@
 import { type KeyboardEvent, useRef, useState } from 'cordisx/react'
+import { isImeComposingEvent } from './ime-composition.js'
 
 export type SelectionReader = () => { readonly start: number; readonly end: number }
 
@@ -93,7 +94,7 @@ export function useComposerRecall({
     event: KeyboardEvent<HTMLTextAreaElement>,
     readSelection?: SelectionReader,
   ): boolean => {
-    if (disabled || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) {
+    if (disabled || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || isImeComposingEvent(event)) {
       return false
     }
     if (event.key === 'ArrowUp') {

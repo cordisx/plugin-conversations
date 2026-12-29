@@ -1,6 +1,7 @@
 import type { CordisXPlatform, CordisXSessionProjection } from 'cordisx/contracts'
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from 'cordisx/react'
 import { SendArrow } from './brand-icons.js'
+import { useImeCompositionGuard } from './ime-composition.js'
 import type { Copy } from './locales.js'
 import { CheckGlyphIcon, CloseSmallIcon, DeleteTrashIcon, EditDraftIcon } from './message-action-icons.js'
 import { dispatch, type Draft, type Entry, type Notebook, observe, removeQueued, updateQueued } from './session.js'
@@ -157,6 +158,7 @@ export function ChatQueueTray({
     return queue.find(q => q.id === initialEditingId)?.draft.text ?? ''
   })
   const editTextareaRef = useRef<HTMLTextAreaElement>(null)
+  const editIme = useImeCompositionGuard()
 
   useEffect(() => {
     if (editingId && !queue.some(q => q.id === editingId)) {
@@ -198,7 +200,7 @@ export function ChatQueueTray({
   }
 
   const handleEditKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>, entry: Entry) => {
-    if (event.nativeEvent.isComposing) return
+    if (editIme.isComposingKeyDown(event)) return
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
@@ -254,6 +256,7 @@ export function ChatQueueTray({
                       rows={2}
                       value={editValue}
                       onChange={e => setEditValue(e.currentTarget.value)}
+                      {...editIme.textareaProps}
                       onKeyDown={e => handleEditKeyDown(e, q)}
                     />
                   )

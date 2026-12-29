@@ -522,6 +522,7 @@ export function ChatPane(
     onContinue: () => void send('send', undefined, continuePrompt),
     resolveLegacyRunningAction: (e, runningCaps) => resolveRunningSubmitShortcutAction(e, uiPrefs, runningCaps),
   })
+  const readEditorSelection = () => editorRef.current?.getSelection() ?? { start: 0, end: 0 }
   const handleComposerKeyDown = (
     e: KeyboardEvent<HTMLTextAreaElement>,
     readSel?: () => { readonly start: number; readonly end: number },
@@ -819,8 +820,7 @@ export function ChatPane(
                               targetEfforts: targetState.targetEfforts,
                               canControl: caps.includes('tasks.control'),
                             })}
-                          onSelectionChange={next =>
-                            targetState.handleSelectionChange(next)}
+                          onSelectionChange={targetState.handleSelectionChange}
                         >
                           <div className='cx-composer-stack'>
                             <ComposerTopStatusBar t={t} session={target} chat={displayedChat} />
@@ -828,6 +828,7 @@ export function ChatPane(
                               ref={composerBoxRef}
                               className='cx-composer-box'
                               onPaste={composerFiles.handlePaste}
+                              {...composerSkills.boxImeProps}
                               {...composerFiles.dropZoneProps}
                             >
                               <WorkspaceMentionOverlay t={t} controller={workspaceMentions} disabled={busy} />
@@ -850,7 +851,8 @@ export function ChatPane(
                                 openAddSeq={messageAnnotations.openAddSeq}
                                 disabled={busy}
                                 onOpenChange={messageAnnotations.setPopoverOpen}
-                                onClearPendingTarget={() => messageAnnotations.setPendingTarget(undefined)}
+                                onClearPendingTarget={() =>
+                                  messageAnnotations.setPendingTarget(undefined)}
                                 onAddAnnotation={messageAnnotations.addAnnotation}
                                 onUpdateAnnotation={messageAnnotations.updateAnnotation}
                                 onDeleteAnnotation={messageAnnotations.deleteAnnotation}
@@ -883,11 +885,7 @@ export function ChatPane(
                                     onInlineReplacementClick={quoteJump.handleInlineQuoteClick}
                                     onInlineReplacementRemove={composerQuotes.handleRemoveQuote}
                                     {...composerSkills.editorHandlers}
-                                    onKeyDown={e =>
-                                      handleComposerKeyDown(
-                                        e,
-                                        () => editorRef.current?.getSelection() ?? { start: 0, end: 0 },
-                                      )}
+                                    onKeyDown={e => handleComposerKeyDown(e, readEditorSelection)}
                                   />
                                 )
                                 : (

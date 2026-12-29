@@ -10,6 +10,7 @@ import {
   useState,
 } from 'cordisx/react'
 import type { MarkdownEditorHandle } from 'cordisx/ui'
+import { isImeComposingEvent, useImeCompositionGuard } from './ime-composition.js'
 import {
   type ActiveSkillTrigger,
   applySkillSelection,
@@ -294,7 +295,8 @@ export function useComposerSkills(input: {
   }
 
   const handleComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
-    if (!activeRef.current || disabled || suppressed || !hasWorkspaceSkillsBridge() || event.nativeEvent.isComposing) {
+    const composing = isImeComposingEvent(event)
+    if (!activeRef.current || disabled || suppressed || !hasWorkspaceSkillsBridge() || composing) {
       return false
     }
     const list = skillsRef.current
@@ -306,7 +308,7 @@ export function useComposerSkills(input: {
       ctrlKey: event.ctrlKey,
       altKey: event.altKey,
       shiftKey: event.shiftKey,
-      isComposing: event.nativeEvent.isComposing,
+      isComposing: composing,
     })
     if (!action) return false
     event.preventDefault()
@@ -349,11 +351,14 @@ export interface SessionComposerSkillsController extends ComposerSkillsControlle
   readonly editorHandlers: {
     readonly onValueChange: (text: string) => void
     readonly onSelectionChange: (selection: { readonly start: number; readonly end: number }) => void
+    readonly onCompositionStart: ReturnType<typeof useImeCompositionGuard>['editorProps']['onCompositionStart']
+    readonly onCompositionEnd: ReturnType<typeof useImeCompositionGuard>['editorProps']['onCompositionEnd']
   }
   readonly textareaHandlers: {
     readonly onChange: (event: ChangeEvent<HTMLTextAreaElement>) => void
     readonly onSelect: (event: SyntheticEvent<HTMLTextAreaElement>) => void
-  }
+  } & ReturnType<typeof useImeCompositionGuard>['textareaProps']
+  readonly boxImeProps: ReturnType<typeof useImeCompositionGuard>['boxProps']
   readonly handleCombinedKeyDown: (
     event: KeyboardEvent<HTMLTextAreaElement>,
     readSelection?: () => { readonly start: number; readonly end: number },
@@ -391,6 +396,7 @@ export function useSessionComposerSkills(
     editorRef: composer.editorRef,
     textareaRef: composer.textareaRef,
   })
+  const composerIme = useImeCompositionGuard()
   return {
     ...skills,
     editorHandlers: {
@@ -403,6 +409,7 @@ export function useSessionComposerSkills(
         workspaceMentions.handleSelectionChange(selection)
         skills.handleSelectionChange(selection)
       },
+      ...composerIme.editorProps,
     },
     textareaHandlers: {
       onChange: (event: ChangeEvent<HTMLTextAreaElement>) => {
@@ -414,8 +421,12 @@ export function useSessionComposerSkills(
         workspaceMentions.handleTextareaSelect(event)
         skills.handleTextareaSelect(event)
       },
+      ...composerIme.textareaProps,
     },
+    boxImeProps: composerIme.boxProps,
     handleCombinedKeyDown: (event, readSel) =>
-      workspaceMentions.handleComposerKeyDown(event, readSel) || skills.handleComposerKeyDown(event),
+      composerIme.isComposingKeyDown(event)
+      || workspaceMentions.handleComposerKeyDown(event, readSel)
+      || skills.handleComposerKeyDown(event),
   }
 }
