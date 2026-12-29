@@ -57,6 +57,11 @@ const {
 } = await import('../src/chat-composer-controls.tsx')
 
 const { resolveRunningSubmitShortcutAction } = await import('../src/composer-submit-preferences.ts')
+const {
+  createImeCompositionGuard,
+  IME_COMPOSING_KEYDOWN_SYMBOL,
+  isImeComposingEvent,
+} = await import('../src/ime-composition.ts')
 const { CreateComposer } = await import('../src/create-composer.tsx')
 const { messages } = await import('../src/locales.ts')
 
@@ -691,6 +696,140 @@ test('PublicMarkdownEditor root capture onKeyDownCapture runs before target inse
   try {
     assert.equal(matchesHostShortcutEvent({ key: 'Enter', metaKey: true }, 'Enter | Mod+Enter'), true)
     assert.deepEqual(delegatedBindings, ['Enter', 'Mod+Enter'])
+  } finally {
+    setHostShortcutRuntimeOverrideForTests(undefined)
+  }
+})
+
+test('IME composition guard blocks idle send, running steer/queue, and legacy running shortcuts across all macOS IME event orderings', () => {
+  setHostShortcutRuntimeOverrideForTests({})
+  try {
+    const bindings = {
+      send: 'Enter | Mod+Enter',
+      newline: 'Shift+Enter',
+      steer: 'Enter | Mod+Enter',
+      queue: 'Alt+Enter',
+    }
+    const queueOnEnterBindings = {
+      send: 'Enter | Mod+Enter',
+      newline: 'Shift+Enter',
+      steer: 'Alt+Enter',
+      queue: 'Enter | Mod+Enter',
+    }
+
+    // 1. Direct event flags: isComposing, nativeEvent.isComposing, keyCode 229, nativeEvent.keyCode 229, key Process, symbol
+    for (
+      const init of [
+        { key: 'Enter', isComposing: true },
+        { key: 'Enter', nativeEvent: { isComposing: true } },
+        { key: 'Enter', keyCode: 229 },
+        { key: 'Enter', nativeEvent: { keyCode: 229 } },
+        { key: 'Process', code: 'Enter' },
+        { key: 'Enter', [IME_COMPOSING_KEYDOWN_SYMBOL]: true },
+      ]
+    ) {
+      assert.equal(isImeComposingEvent(init), true)
+      const idleEv = makeFakeEvent(init)
+      assert.equal(resolveComposerIdleKeyAction(idleEv, bindings, { canSubmit: true, platform: 'mac' }), 'native')
+      assert.equal(
+        resolveComposerRunningKeyAction(
+          idleEv,
+          bindings,
+          { canSteer: true, canSteerNow: true, canQueueNow: true },
+          { platform: 'mac' },
+        ),
+        'native',
+      )
+      assert.equal(
+        resolveComposerRunningKeyAction(
+          idleEv,
+          queueOnEnterBindings,
+          { canSteer: true, canSteerNow: true, canQueueNow: true },
+          { platform: 'mac', runningSubmitDefault: 'queue' },
+        ),
+        'native',
+      )
+      assert.equal(
+        resolveRunningSubmitShortcutAction(
+          { key: 'Enter', metaKey: true, ...init },
+          undefined,
+          { canSteer: true, canSteerNow: true, canQueueNow: true },
+        ),
+        undefined,
+      )
+    }
+
+    // 2. macOS WebKit/Chromium: compositionstart -> compositionupdate -> compositionend -> confirming keydown(Enter, isComposing: false)
+    let clock = 1_000
+    const guard = createImeCompositionGuard({ graceMs: 100, now: () => clock })
+    guard.onCompositionStart()
+    guard.onCompositionUpdate()
+    guard.onCompositionEnd()
+    clock += 15
+
+    const confirmEnter = makeFakeEvent({ key: 'Enter', code: 'Enter', keyCode: 13, isComposing: false })
+    assert.equal(guard.onKeyDown(confirmEnter), true)
+    assert.equal(confirmEnter.nativeEvent.isComposing, true)
+    // Subsequent dispatch on the exact same marked event does not send/steer/queue or preventDefault.
+    const calls = []
+    dispatchChatComposerSubmitKey({
+      event: confirmEnter,
+      running: false,
+      bindings,
+      runningCaps: { canSteer: true, canSteerNow: true, canQueueNow: true },
+      runningSubmitDefault: 'steer',
+      canSubmitIdle: true,
+      onSteer: () => calls.push('steer'),
+      onQueue: () => calls.push('queue'),
+      onSubmitIdle: () => calls.push('send'),
+      onInsertNewline: () => calls.push('newline'),
+    })
+    assert.equal(confirmEnter.defaultPrevented, false)
+    assert.deepEqual(calls, [])
+
+    // Running turn steer/queue also ignores the confirming Enter.
+    dispatchChatComposerSubmitKey({
+      event: confirmEnter,
+      running: true,
+      bindings,
+      runningCaps: { canSteer: true, canSteerNow: true, canQueueNow: true },
+      runningSubmitDefault: 'steer',
+      canSubmitIdle: true,
+      onSteer: () => calls.push('steer'),
+      onQueue: () => calls.push('queue'),
+      onSubmitIdle: () => calls.push('send'),
+      onInsertNewline: () => calls.push('newline'),
+    })
+    assert.equal(confirmEnter.defaultPrevented, false)
+    assert.deepEqual(calls, [])
+
+    // Immediate next physical Enter (after confirming Enter was consumed) submits cleanly with zero sluggishness.
+    clock += 10
+    const realEnter = makeFakeEvent({ key: 'Enter', code: 'Enter', keyCode: 13, isComposing: false })
+    assert.equal(guard.onKeyDown(realEnter), false)
+    dispatchChatComposerSubmitKey({
+      event: realEnter,
+      running: false,
+      bindings,
+      runningCaps: { canSteer: true, canSteerNow: true, canQueueNow: true },
+      runningSubmitDefault: 'steer',
+      canSubmitIdle: true,
+      onSteer: () => calls.push('steer'),
+      onQueue: () => calls.push('queue'),
+      onSubmitIdle: () => calls.push('send'),
+      onInsertNewline: () => calls.push('newline'),
+    })
+    assert.equal(realEnter.defaultPrevented, true)
+    assert.deepEqual(calls, ['send'])
+
+    // 3. Active composition Enter with isComposing: false -> blocked; next Enter after compositionend submits immediately.
+    clock = 2_000
+    guard.onCompositionStart()
+    const inCompEnter = makeFakeEvent({ key: 'Enter', code: 'Enter', keyCode: 13, isComposing: false })
+    assert.equal(guard.onKeyDown(inCompEnter), true)
+    guard.onCompositionEnd()
+    const afterActiveEnter = makeFakeEvent({ key: 'Enter', code: 'Enter', keyCode: 13, isComposing: false })
+    assert.equal(guard.onKeyDown(afterActiveEnter), false)
   } finally {
     setHostShortcutRuntimeOverrideForTests(undefined)
   }

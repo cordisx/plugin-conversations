@@ -8,6 +8,7 @@ import {
   type RunningSubmitBehavior,
   type RunningSubmitCapabilities,
 } from './composer-submit-preferences.js'
+import { isImeComposingEvent } from './ime-composition.js'
 
 export type ShortcutPlatform = 'mac' | 'other'
 
@@ -309,7 +310,7 @@ const ALLOWED_PUNCTUATION = new Set([',', '.', '/', ';', '[', ']', '\\', '-', '=
 
 function normalizeKeyToken(rawKey: string, code?: string): string | undefined {
   const trimmed = rawKey === ' ' ? ' ' : rawKey.trim()
-  if (!trimmed) return undefined
+  if (!trimmed || trimmed === 'Process' || trimmed === 'Dead' || trimmed === 'Unidentified') return undefined
   const lower = trimmed.toLowerCase()
   if (lower === 'enter' || lower === 'return' || trimmed === '↵') return 'Enter'
   if (lower === 'tab' || trimmed === '⇥') return 'Tab'
@@ -383,13 +384,7 @@ export function parseHostShortcutBinding(raw: string): ParsedHostShortcut | unde
 }
 
 function isImeComposing(event: ShortcutKeyboardEventLike): boolean {
-  return Boolean(
-    event.isComposing
-      || event.nativeEvent?.isComposing
-      || event.keyCode === 229
-      || event.nativeEvent?.keyCode === 229
-      || event.key === 'Process',
-  )
+  return isImeComposingEvent(event)
 }
 
 export function splitHostShortcutBindings(raw: string): readonly string[] {

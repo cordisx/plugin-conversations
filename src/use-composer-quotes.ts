@@ -1,6 +1,7 @@
 import { type KeyboardEvent, type RefObject, useMemo, useRef, useState } from 'cordisx/react'
 import type { MarkdownEditorHandle } from 'cordisx/ui'
 import { hasHostPopover } from './host-popover.js'
+import { isImeComposingEvent } from './ime-composition.js'
 import {
   buildQuoteInlineReplacements,
   extractInlineQuoteTokenIds,
@@ -414,7 +415,7 @@ export function useComposerQuotes(input: {
       ctrlKey: event.ctrlKey,
       metaKey: event.metaKey,
       shiftKey: event.shiftKey,
-      isComposing: event.nativeEvent.isComposing,
+      isComposing: isImeComposingEvent(event),
     })
     if (!shouldRemove) return false
     event.preventDefault()

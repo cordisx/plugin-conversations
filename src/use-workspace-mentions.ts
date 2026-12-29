@@ -11,6 +11,7 @@ import {
 import type { MarkdownEditorHandle } from 'cordisx/ui'
 import { resolveComposerWorkspace } from './composer-workspace.js'
 import { hasHostPopover } from './host-popover.js'
+import { isImeComposingEvent } from './ime-composition.js'
 import type { Copy } from './locales.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import { type Draft, key, type Ref } from './session.js'
@@ -348,7 +349,8 @@ export function useWorkspaceMentions(input: {
     event: KeyboardEvent<HTMLTextAreaElement>,
     readSel?: () => { readonly start: number; readonly end: number },
   ): boolean => {
-    if (disabled || event.nativeEvent.isComposing) return false
+    const composing = isImeComposingEvent(event)
+    if (disabled || composing) return false
     if (modeRef.current === 'at') {
       const list = entriesRef.current
       const action = resolveMentionPickerKeyAction({
@@ -358,7 +360,7 @@ export function useWorkspaceMentions(input: {
         metaKey: event.metaKey,
         ctrlKey: event.ctrlKey,
         altKey: event.altKey,
-        isComposing: event.nativeEvent.isComposing,
+        isComposing: composing,
       })
       if (!action) return false
       event.preventDefault()
@@ -388,7 +390,7 @@ export function useWorkspaceMentions(input: {
         ctrlKey: event.ctrlKey,
         metaKey: event.metaKey,
         shiftKey: event.shiftKey,
-        isComposing: event.nativeEvent.isComposing,
+        isComposing: composing,
       })
     ) {
       event.preventDefault()

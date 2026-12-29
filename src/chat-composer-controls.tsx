@@ -13,6 +13,7 @@ import {
   type ResolvedComposerShortcutBindings,
 } from './host-shortcuts.js'
 import { reconcileConversationContinuation } from './continuation.js'
+import { isImeComposingEvent, useImeCompositionGuard } from './ime-composition.js'
 import type { Copy } from './locales.js'
 import type { SelectableChatMessage } from './message-batch-export.js'
 import type { QuoteChip } from './quote-attachment.js'
@@ -220,7 +221,7 @@ export function triggerSubmitShortcut(
   enabled: boolean,
   submit: () => void,
 ): void {
-  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.nativeEvent.isComposing && enabled) {
+  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !isImeComposingEvent(event) && enabled) {
     event.preventDefault()
     submit()
   }
@@ -240,6 +241,7 @@ export function dispatchChatComposerSubmitKey(input: {
   readonly resolveLegacyRunningAction?: (caps: RunningSubmitCapabilities) => RunningSubmitBehavior | undefined
 }): void {
   const { event } = input
+  if (isImeComposingEvent(event)) return
   if (input.running) {
     const action = resolveComposerRunningKeyAction(event, input.bindings, input.runningCaps, {
       runningSubmitDefault: input.runningSubmitDefault,
@@ -451,6 +453,7 @@ export function ChatComposerNotePanel({
   onCloseNote: () => void
   onShortcutKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void
 }) {
+  const noteIme = useImeCompositionGuard()
   return (
     <div className='cx-note-panel'>
       <div className='cx-note-header'>
@@ -471,13 +474,18 @@ export function ChatComposerNotePanel({
       <textarea
         ref={noteRef}
         className='cx-chat-input cx-note-textarea'
+        data-composer-note='true'
         aria-label={t('note')}
         placeholder={t('note.placeholder')}
         disabled={busy}
         value={draft.note}
         maxLength={4000}
         onChange={e => onEditDraft({ ...draft, note: e.currentTarget.value })}
-        onKeyDown={onShortcutKeyDown}
+        {...noteIme.textareaProps}
+        onKeyDown={e => {
+          if (noteIme.isComposingKeyDown(e)) return
+          onShortcutKeyDown(e)
+        }}
       />
     </div>
   )

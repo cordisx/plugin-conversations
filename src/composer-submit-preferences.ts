@@ -1,3 +1,5 @@
+import { isImeComposingEvent } from './ime-composition.js'
+
 export type RunningSubmitBehavior = 'steer' | 'queue'
 
 export const DEFAULT_RUNNING_SUBMIT_BEHAVIOR: RunningSubmitBehavior = 'steer'
@@ -23,12 +25,13 @@ export const DEFAULT_COMPOSER_SUBMIT_SHORTCUT_CONFIG: ComposerSubmitShortcutConf
 export type ShortcutKeyboardEventLike = {
   readonly key: string
   readonly code?: string
+  readonly keyCode?: number
   readonly metaKey?: boolean
   readonly ctrlKey?: boolean
   readonly altKey?: boolean
   readonly shiftKey?: boolean
   readonly isComposing?: boolean
-  readonly nativeEvent?: { readonly isComposing?: boolean }
+  readonly nativeEvent?: { readonly isComposing?: boolean; readonly keyCode?: number; readonly key?: string }
 }
 
 export type RunningSubmitCapabilities = {
@@ -274,7 +277,7 @@ export function hasSubmitShortcutConflict(steerShortcut: string, queueShortcut: 
 }
 
 function isEventComposing(event: ShortcutKeyboardEventLike): boolean {
-  return Boolean(event.isComposing || event.nativeEvent?.isComposing)
+  return isImeComposingEvent(event)
 }
 
 /**
