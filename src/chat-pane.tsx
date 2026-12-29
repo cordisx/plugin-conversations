@@ -1,14 +1,14 @@
 import { type Copy, diagnostic } from './locales.js'
-import { type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from 'cordisx/react'
+import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'cordisx/react'
 import {
   ChatComposerNotePanel,
   ChatComposerPrimaryAction,
   computeChatComposerGuards,
+  createChatComposerSubmitHandler,
   createChatMessageActionHandlers,
   createChatTurnControlCallbacks,
   type FastOpState,
   findSelectedTargetModel,
-  triggerSubmitShortcut,
   useTransientFeedback,
 } from './chat-composer-controls.js'
 import type { ChatPaneProps } from './chat-pane-types.js'
@@ -24,10 +24,8 @@ import { ChatHeader } from './chat-header.js'
 import { historyNoticesSignature, useChatHistoryNotices } from './chat-history-error.js'
 import { createChatQueueHandlers } from './chat-queue-tray.js'
 import { ChatStatusTray } from './chat-status-tray.js'
-import {
-  formatComposerPrimaryShortcutLabels,
-  resolveRunningSubmitShortcutAction,
-} from './composer-submit-preferences.js'
+import { resolveRunningSubmitShortcutAction } from './composer-submit-preferences.js'
+import { useConversationsComposerShortcuts } from './host-shortcuts.js'
 import { useConversationsUiPreferences } from './conversations-ui-preferences.js'
 import { pushToast } from './toast-notifications.js'
 import { useExecutionPolicyRecovery } from './use-execution-policy-recovery.js'
@@ -415,10 +413,10 @@ export function ChatPane(
     models.find(m => m.ref.providerId === chat?.ref.providerId && m.ref.modelId === chat.model.modelId)?.features ?? []
   const canSteer = !runtimeFeatures.includes('interrupt-only/v1')
   const canSteerTurn = canSteer && caps.includes('turns.control')
-  const shortcutLabels = useMemo(
-    () => formatComposerPrimaryShortcutLabels(uiPrefs, { canSteer: canSteerTurn }),
-    [uiPrefs.runningSubmitDefault, uiPrefs.steerShortcut, uiPrefs.queueShortcut, canSteerTurn],
-  )
+  const { bindings: shortcutBindings, hints: shortcutHints } = useConversationsComposerShortcuts(uiPrefs, {
+    canSteer: canSteerTurn,
+  })
+  const shortcutLabels = shortcutHints.labels
   const queueHandlers = createChatQueueHandlers({
     platform,
     book,
@@ -513,24 +511,27 @@ export function ChatPane(
     },
   })
   const showNote = noteOpen || !!draft.note
-  const handleSubmitKey = (e: KeyboardEvent<HTMLTextAreaElement>, allowContinue: boolean) => {
-    if (run) {
-      const action = resolveRunningSubmitShortcutAction(e, uiPrefs, {
-        canSteer: canSteerTurn,
-        canSteerNow: canSteerTurn && !steerDisabled,
-        canQueueNow: caps.includes('turns.submit') && !submitDisabled,
-      })
-      if (!action) return
-      e.preventDefault()
-      void (action === 'steer' ? send('steer', run.id) : send('queue'))
-      return
-    }
-    triggerSubmitShortcut(
-      e,
-      caps.includes('turns.submit') && (!submitDisabled || (allowContinue && canContinue)),
-      () => allowContinue && canContinue ? void send('send', undefined, continuePrompt) : void send('send'),
-    )
-  }
+  const handleSubmitKey = createChatComposerSubmitHandler({
+    running: !!run,
+    bindings: shortcutBindings,
+    canSteerTurn,
+    steerDisabled,
+    submitDisabled,
+    canSubmitTurn: caps.includes('turns.submit'),
+    canContinue,
+    runningSubmitDefault: uiPrefs.runningSubmitDefault,
+    draftRef,
+    editorRef,
+    textareaRef,
+    noteRef,
+    useEditor: hasHostPopover(),
+    onEditDraft: edit,
+    onSteer: () => void send('steer', run?.id),
+    onQueue: () => void send('queue'),
+    onSend: () => void send('send'),
+    onContinue: () => void send('send', undefined, continuePrompt),
+    resolveLegacyRunningAction: (e, runningCaps) => resolveRunningSubmitShortcutAction(e, uiPrefs, runningCaps),
+  })
   const handleComposerKeyDown = (
     e: KeyboardEvent<HTMLTextAreaElement>,
     readSel?: () => { readonly start: number; readonly end: number },
@@ -539,7 +540,7 @@ export function ChatPane(
       composerSkills.handleCombinedKeyDown(e, readSel) || composerQuotes.handleBackspaceKeyDown(e, readSel)
       || recall.handleRecallKeyDown(e, readSel)
     ) return
-    handleSubmitKey(e, true)
+    handleSubmitKey(e, true, readSel)
   }
   const scrollSig = streamScrollSignature(displayedChat), historyNoticesSig = historyNoticesSignature(historyNotices)
   useLayoutEffect(() => {
@@ -971,6 +972,7 @@ export function ChatPane(
                                   canContinue={canContinue}
                                   runningSubmitDefault={uiPrefs.runningSubmitDefault}
                                   shortcutLabels={shortcutLabels}
+                                  ariaKeyShortcuts={shortcutHints.ariaKeyShortcuts}
                                   onSend={() => void send('send')}
                                   onSteer={() => void send('steer', run?.id)}
                                   onQueue={() => void send('queue')}

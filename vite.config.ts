@@ -21,6 +21,13 @@ const PUBLIC_HOST_UI_COMPAT_EXPORTS = [
   'IconButton',
   'Input',
   'Switch',
+  'registerShortcutDefinitions',
+  'useRegisteredShortcuts',
+  'getShortcutBinding',
+  'useShortcutBinding',
+  'useShortcutBindings',
+  'matchesShortcutEvent',
+  'formatShortcutLabel',
 ] as const
 
 const baseConfig: ReturnType<typeof cordisXPluginViteConfig> = cordisXPluginViteConfig({

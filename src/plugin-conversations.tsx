@@ -72,6 +72,7 @@ import {
 } from './conversation-sidebar-filter-contract.js'
 import { LAZY_SIDE_CONVERSATION_PANE_PROVIDER } from './side-conversation-pane-builtin.js'
 import { HostLoadingState } from './host-loading-state.js'
+import { registerConversationsShortcuts } from './host-shortcuts.js'
 import {
   createSettingsHeaderBridge,
   createWebChatHeaderBridge,
@@ -422,6 +423,7 @@ export function apply(ctx: Context) {
   const stopGlobalSidebarFilterBridge = attachGlobalConversationSidebarFilterBridge(sidebarFilterBacking)
   const stopSlotSidebarFilterBridge = bindSlotConversationSidebarFilterDiscovery(ctx.slots, sidebarFilterBacking)
   const conversationsSidebarFilters = createScopedConversationSidebarFilterService(sidebarFilterBacking)
+  const unregisterShortcuts = registerConversationsShortcuts()
   try {
     const reflect = Reflect.get(ctx, 'reflect') as
       | {
@@ -445,6 +447,7 @@ export function apply(ctx: Context) {
       stopSlotPaneBridge()
       stopGlobalSidebarFilterBridge()
       stopSlotSidebarFilterBridge()
+      unregisterShortcuts()
       toolRenderers.dispose()
       composerStatusBar.dispose()
       conversationsPanes.dispose()
