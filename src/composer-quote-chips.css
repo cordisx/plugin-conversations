@@ -218,9 +218,9 @@
   display: inline-flex;
   align-items: center;
   vertical-align: baseline;
-  max-width: min(24rem, 100%);
+  max-width: min(24rem, calc(100% + 8px));
   min-width: 0;
-  margin-inline-end: 0.4em;
+  margin-inline: -4px 0.25em;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -228,7 +228,7 @@
 }
 
 .cx-sent-quote-chips:last-child .cx-sent-quote-item:last-child {
-  margin-inline-end: 0;
+  margin-inline-end: -4px;
 }
 
 .cx-sent-quote-summary {
@@ -239,7 +239,7 @@
   min-width: 0;
   padding: 1px 4px;
   margin-block: -1px;
-  margin-inline: -4px;
+  margin-inline: 0;
   border: 0;
   border-radius: 6px;
   background: transparent;
