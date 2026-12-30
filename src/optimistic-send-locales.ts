@@ -1,5 +1,6 @@
 export const optimisticSendStrings = {
   'optimistic.send.sending': ['发送中…', 'Sending…'],
+  'optimistic.send.retrying': ['重试中…', 'Retrying…'],
   'optimistic.send.sent': ['已发送', 'Sent'],
   'optimistic.send.failed': [
     '消息发送失败，请重试或放回编辑。',
