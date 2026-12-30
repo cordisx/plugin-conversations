@@ -38,6 +38,7 @@ import { ChatStage } from './chat-stage.js'
 import { resolveContinuationService } from './continuation.js'
 import { ComposerAnnotationsBar } from './message-action-bar.js'
 import type { MessageCommentTarget } from './message-interactions.js'
+import { buildContinueInterruptedNotice as buildContinueNotice } from './message-envelope.js'
 import { MessageMultiSelectBar } from './message-multiselect-bar.js'
 import { ChatComposerQuoteSurface, useInlineQuotePreview } from './composer-quote-chips.js'
 import { createQuoteJumpHandlers } from './quote-jump-target.js'
@@ -470,7 +471,8 @@ export function ChatPane(
     lastTurnState: displayedChat?.turns.at(-1)?.state,
   })
   const { hasFiles, hasOutgoingContent, hasOutstanding, submitDisabled, steerDisabled, canSendMcpDirect } = guards
-  const canContinue = guards.canContinueInterrupted, continuePrompt = t('continue.interrupted.prompt')
+  const canContinue = guards.canContinueInterrupted
+  const onContinue = () => void send('send', undefined, buildContinueNotice(t('continue.interrupted.prompt')))
   const attachHint = composerFiles.stagingMode === 'path-based' ? t('attach.hint.path.files') : undefined
   const unsupportedQuestion = !!(
     questions?.unsupported || (!!questions?.requests.length && !caps.includes('turns.control'))
@@ -519,7 +521,7 @@ export function ChatPane(
     onSteer: () => void send('steer', run?.id),
     onQueue: () => void send('queue'),
     onSend: () => void send('send'),
-    onContinue: () => void send('send', undefined, continuePrompt),
+    onContinue,
     resolveLegacyRunningAction: (e, runningCaps) => resolveRunningSubmitShortcutAction(e, uiPrefs, runningCaps),
   })
   const readEditorSelection = () => editorRef.current?.getSelection() ?? { start: 0, end: 0 }
@@ -978,7 +980,7 @@ export function ChatPane(
                                   onSteer={() => void send('steer', run?.id)}
                                   onQueue={() => void send('queue')}
                                   onStop={turnControls.onStop}
-                                  onContinue={() => void send('send', undefined, continuePrompt)}
+                                  onContinue={onContinue}
                                 />
                               </ChatToolbar>
                             </div>

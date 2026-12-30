@@ -1,6 +1,7 @@
 import type { CordisXTurnProjection } from 'cordisx/contracts'
 import type { UnifiedTimelineEntry } from './continuation-history.js'
 import type { StitchedContinuationSegment } from './continuation-timeline.js'
+import { isSystemNoticeEnvelope, parseMessageEnvelope } from './message-envelope.js'
 import { buildSessionTimeline, extractMessageCopyBody, type SessionTimelineEntry } from './message-interactions.js'
 
 export const INITIAL_CHAT_TURNS_LIMIT = 20
@@ -121,11 +122,16 @@ export function indexedTurnEntryId(entry: Pick<TimelineTurnIndexEntry, 'index' |
 }
 
 function previewFromTurnProjection(turn: CordisXTurnProjection): string {
-  const userItem = turn.items.find(item => item.kind === 'user-message' && item.text?.trim())
+  const userItem = turn.items.find(item => {
+    if (item.kind !== 'user-message' || !item.text?.trim()) return false
+    return !isSystemNoticeEnvelope(parseMessageEnvelope(item.text))
+  })
   const assistantItem = turn.items.find(item => item.kind === 'assistant-message' && item.text?.trim())
   const raw = userItem?.text ?? assistantItem?.text
   if (!raw) return ''
-  return cleanPreviewText(extractMessageCopyBody(raw).body || raw)
+  const parsed = parseMessageEnvelope(raw)
+  if (isSystemNoticeEnvelope(parsed)) return ''
+  return cleanPreviewText(extractMessageCopyBody(raw).body || (parsed.version === 'plain' ? raw : ''))
 }
 
 /**

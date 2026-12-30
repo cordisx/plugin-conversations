@@ -9,6 +9,7 @@ import { LONE_SURROGATE_RE, UNSAFE_CHAR_RE, validateEnvelopeHeader } from './mes
 export const MESSAGE_ENVELOPE_PREFIX = '@cordisx/message/2 ' as const
 export const MESSAGE_ENVELOPE_CONTRACT = 'cordisx.message-envelope/v1' as const
 export const MESSAGE_ENVELOPE_MAX_HEADER_LENGTH = 16_384 as const
+export const CONTINUE_INTERRUPTED_NOTICE_CODE = 'turn.continue-interrupted' as const
 
 export type MessageEnvelopeKindV1 =
   | 'channel-incoming'
@@ -244,9 +245,10 @@ export function formatMessageEnvelope(input: MessageEnvelopeFormatInputV1): stri
   if (typeof body !== 'string') throw new TypeError('Expected message body string')
 
   const wireHeader: Record<string, unknown> = {
-    ...input.header,
     v: 1,
+    ...input.header,
   }
+  wireHeader.v = 1
   delete wireHeader.contextLength
   if (normalizedContext.length > 0) {
     wireHeader.contextLength = normalizedContext.length
@@ -411,6 +413,52 @@ export function isSystemNoticeEnvelope(parsed: ParsedMessageEnvelope): boolean {
     || parsed.header.kind === 'continuation'
     || parsed.header.kind === 'channel-reaction'
   )
+}
+
+/** Build a canonical `@cordisx/message/2` `host-notice` envelope for continuing an interrupted turn. */
+export function buildContinueInterruptedEnvelope(
+  promptText: string,
+  options?: { readonly operationId?: string },
+): string {
+  const operationId = options?.operationId?.trim()
+  return formatMessageEnvelope({
+    header: {
+      kind: 'host-notice',
+      ...(operationId ? { operationId } : {}),
+      notice: { code: CONTINUE_INTERRUPTED_NOTICE_CODE },
+      summary: { tone: 'neutral' },
+    },
+    body: promptText,
+  })
+}
+
+/** Build a continue-interrupted notice envelope stamped with a fresh `operationId`. */
+export const buildContinueInterruptedNotice = (promptText: string): string =>
+  buildContinueInterruptedEnvelope(promptText, { operationId: crypto.randomUUID() })
+
+/** True when a parsed envelope is a `host-notice` with `notice.code === 'turn.continue-interrupted'`. */
+export function isContinueInterruptedEnvelope(parsed: ParsedMessageEnvelope): boolean {
+  return (
+    parsed.version !== 'plain'
+    && parsed.header.kind === 'host-notice'
+    && parsed.header.notice?.code === CONTINUE_INTERRUPTED_NOTICE_CODE
+  )
+}
+
+/** Extract the structured `notice.code` and optional `operationId` from a system notice message. */
+export function readSystemNoticeMatchKey(raw: string | undefined): {
+  readonly code: string
+  readonly operationId?: string
+} | undefined {
+  if (!raw) return undefined
+  const parsed = parseMessageEnvelope(raw)
+  if (!isSystemNoticeEnvelope(parsed) || parsed.version === 'plain') return undefined
+  const code = parsed.header.notice?.code
+  if (!code) return undefined
+  return {
+    code,
+    ...(parsed.header.operationId ? { operationId: parsed.header.operationId } : {}),
+  }
 }
 
 /** True when a parsed envelope carries provenance metadata (keeps intermediate messages visible in turn folding). */

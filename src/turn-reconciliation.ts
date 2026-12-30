@@ -1,7 +1,7 @@
 import type { CordisXSessionProjection, CordisXTaskContentItem, CordisXTurnProjection } from 'cordisx/contracts'
 import { stripInlineCodexImageTags } from './codex-structured-comments.js'
 import { parseUserAttachmentSummary } from './history-activity.js'
-import { isSystemNoticeEnvelope, parseMessageEnvelope } from './message-envelope.js'
+import { isSystemNoticeEnvelope, parseMessageEnvelope, readSystemNoticeMatchKey } from './message-envelope.js'
 import type { Draft, Receipt } from './session.js'
 
 const TIMESTAMP_PROXIMITY_MS = 10 * 60_000
@@ -613,6 +613,19 @@ export function reconcileHostTurns(
   return changed ? result : turns
 }
 
+function turnMatchesSystemNotice(
+  turn: CordisXTurnProjection,
+  notice: { readonly code: string; readonly operationId?: string },
+): boolean {
+  return turn.items.some(item => {
+    if (item.kind !== 'user-message') return false
+    const itemNotice = readSystemNoticeMatchKey(item.text)
+    if (!itemNotice || itemNotice.code !== notice.code) return false
+    if (notice.operationId && itemNotice.operationId && itemNotice.operationId !== notice.operationId) return false
+    return true
+  })
+}
+
 /** Check whether an optimistic pending turn is already represented by a real Host-returned turn. */
 export function isOptimisticTurnReconciled(
   turns: readonly CordisXTurnProjection[],
@@ -633,10 +646,31 @@ export function isOptimisticTurnReconciled(
     return true
   }
 
-  const expectedPrompt = normalizeTurnPromptText(formatDraftTextSafe(pending.draft))
-  if (!expectedPrompt) return false
+  const rawDraft = formatDraftTextSafe(pending.draft)
+  const expectedNotice = readSystemNoticeMatchKey(rawDraft)
   const startIdx = Math.max(0, Math.min(pending.baselineTurnCount, turns.length))
   const candidates = startIdx < turns.length ? turns.slice(startIdx) : turns.slice(-1)
+  if (expectedNotice) {
+    if (expectedNotice.operationId) {
+      if (
+        turns.some(turn =>
+          turn.items.some(item => {
+            if (item.kind !== 'user-message') return false
+            const itemNotice = readSystemNoticeMatchKey(item.text)
+            return itemNotice?.code === expectedNotice.code
+              && itemNotice.operationId === expectedNotice.operationId
+          })
+        )
+      ) return true
+    }
+    if (startIdx >= turns.length) return false
+    return candidates.some(turn =>
+      withinTimestampProximity(turn, pending.createdAt) && turnMatchesSystemNotice(turn, expectedNotice)
+    )
+  }
+
+  const expectedPrompt = normalizeTurnPromptText(rawDraft)
+  if (!expectedPrompt) return false
   return candidates.some(turn => {
     if (!withinTimestampProximity(turn, pending.createdAt)) return false
     const sig = extractTurnUserSignature(turn)
@@ -699,23 +733,25 @@ export function findReconciledPlainSendTurn(
     if (byInputId.length === 1) return byInputId[0]
   }
 
-  const expectedPrompt = normalizeTurnPromptText(formatDraftTextSafe(receipt.draft))
-  if (!expectedPrompt) return undefined
+  const rawDraft = formatDraftTextSafe(receipt.draft)
+  const expectedNotice = readSystemNoticeMatchKey(rawDraft)
+  const expectedPrompt = expectedNotice ? '' : normalizeTurnPromptText(rawDraft)
+  if (!expectedNotice && !expectedPrompt) return undefined
+
+  const matches = (turn: CordisXTurnProjection) =>
+    expectedNotice
+      ? turnMatchesSystemNotice(turn, expectedNotice)
+      : extractTurnUserSignature(turn).prompt === expectedPrompt
 
   const prevIds = receipt.previousTurns ? new Set(receipt.previousTurns) : undefined
   if (prevIds) {
-    return chat.turns.find(turn => {
-      if (prevIds.has(turn.id)) return false
-      return extractTurnUserSignature(turn).prompt === expectedPrompt
-    })
+    return chat.turns.find(turn => !prevIds.has(turn.id) && matches(turn))
   }
 
   const historySource = Reflect.get(chat, 'historySource')
   if (historySource === 'raw-transcript') {
     const latest = chat.turns.at(-1)
-    if (latest && extractTurnUserSignature(latest).prompt === expectedPrompt) {
-      return latest
-    }
+    if (latest && matches(latest)) return latest
   }
   return undefined
 }

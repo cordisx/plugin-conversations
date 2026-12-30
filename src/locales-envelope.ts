@@ -27,6 +27,7 @@ export const envelopeStrings = {
   'envelope.continuation': ['会话续接', 'Continuation'],
   'envelope.notice.progress': ['Host 进度提醒', 'Host progress reminder'],
   'envelope.notice.progress.waiting': ['等待回复确认', 'Awaiting confirmed reply'],
+  'envelope.notice.continue.interrupted': ['已继续上一轮', 'Continued previous turn'],
   'envelope.notice.generic': ['Host 系统通知', 'Host system notice'],
   'envelope.continuation.preparation': ['准备阶段', 'Preparation'],
   'envelope.continuation.live': ['实时交接', 'Live handoff'],
