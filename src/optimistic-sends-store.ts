@@ -102,6 +102,7 @@ export type OptimisticSendEntry = {
   readonly baselineTurnIds: readonly string[]
   readonly baselineUserItemIds: readonly string[]
   readonly status: OptimisticSendStatus
+  readonly retrying?: boolean
   readonly errorMessage?: string
   readonly errorCode?: string
   readonly snapshot: OptimisticSendSnapshot
@@ -243,6 +244,7 @@ export function markOptimisticSendSent(
   return updateOptimisticSend(sessionKey, id, entry => ({
     ...entry,
     status: 'sent',
+    retrying: undefined,
     updatedAt: Date.now(),
     ...(receipt?.turnId ? { turnId: receipt.turnId } : {}),
     ...(receipt?.inputId ? { inputId: receipt.inputId } : {}),
@@ -263,6 +265,7 @@ export function markOptimisticSendFailed(
   return updateOptimisticSend(sessionKey, id, entry => ({
     ...entry,
     status: detail.status,
+    retrying: undefined,
     updatedAt: Date.now(),
     errorMessage: detail.errorMessage,
     ...(detail.errorCode ? { errorCode: detail.errorCode } : { errorCode: undefined }),
@@ -285,6 +288,7 @@ export function markOptimisticSendRetrying(
     return {
       ...entry,
       status: 'sending',
+      retrying: true,
       createdAt: now,
       updatedAt: now,
       ...(nextContext?.mode ? { mode: nextContext.mode } : {}),
@@ -554,5 +558,8 @@ export function classifyOptimisticSendFailure(input: {
 
 export function optimisticSendsSignature(entries: readonly OptimisticSendEntry[]): string {
   if (entries.length === 0) return ''
-  return entries.map(item => `${item.id}:${item.status}:${item.errorMessage ?? ''}`).join('|')
+  return entries.map(item => `${item.id}:${item.status}:${item.retrying ? 'retry' : ''}:${item.errorMessage ?? ''}`)
+    .join(
+      '|',
+    )
 }

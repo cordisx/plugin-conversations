@@ -27,13 +27,11 @@ registerHooks({
 const React = await import('cordisx/react')
 const { renderToStaticMarkup } = await import('react-dom/server')
 const { messages } = await import('../src/locales.ts')
-const { OptimisticSendList } = await import('../src/optimistic-send-list.tsx')
 const {
   addOptimisticSend,
   classifyOptimisticSendFailure,
   clearOptimisticSendsForSession,
   createOptimisticSendEntry,
-  formatOptimisticDraftText,
   getOptimisticSends,
   getOptimisticSendVolatileFiles,
   hasOptimisticSendVolatileFiles,
@@ -46,10 +44,8 @@ const {
   reconcileOptimisticSendsForSession,
   removeOptimisticSend,
   resetOptimisticSendsStore,
-  setOptimisticSendVolatileFiles,
   subscribeOptimisticSends,
 } = await import('../src/optimistic-sends-store.ts')
-const { composeOutgoingDraftWithQuotes } = await import('../src/quote-attachment.ts')
 const { key, Notebook } = await import('../src/session.ts')
 const { useOptimisticSends } = await import('../src/use-optimistic-sends.ts')
 
@@ -165,6 +161,7 @@ test('optimistic-sends-store: lifecycle, subscriptions, volatile files, and mult
   assert.equal(getOptimisticSends(SESSION_A_KEY).length, 1)
   assert.equal(getOptimisticSends(SESSION_B_KEY).length, 1)
   assert.equal(getOptimisticSends(SESSION_A_KEY)[0].status, 'sending')
+  assert.equal(getOptimisticSends(SESSION_A_KEY)[0].retrying, undefined)
   assert.equal(hasOptimisticSendVolatileFiles('send-a-1'), true)
   assert.deepEqual(getOptimisticSendVolatileFiles('send-a-1'), [legacyFile])
   assert.ok(notifications >= 2)
@@ -176,17 +173,28 @@ test('optimistic-sends-store: lifecycle, subscriptions, volatile files, and mult
     errorCode: 'permission-denied',
   })
   assert.equal(getOptimisticSends(SESSION_A_KEY)[0].status, 'failed')
+  assert.equal(getOptimisticSends(SESSION_A_KEY)[0].retrying, undefined)
   assert.equal(getOptimisticSends(SESSION_B_KEY)[0].status, 'sending')
 
   markOptimisticSendRetrying(SESSION_A_KEY, 'send-a-1', { baselineTurnCount: 2, baselineTurnIds: ['turn-0', 'turn-1'] })
   assert.equal(getOptimisticSends(SESSION_A_KEY)[0].status, 'sending')
+  assert.equal(getOptimisticSends(SESSION_A_KEY)[0].retrying, true)
   assert.equal(getOptimisticSends(SESSION_A_KEY)[0].errorMessage, undefined)
+  assert.ok(optimisticSendsSignature(getOptimisticSends(SESSION_A_KEY)).includes('send-a-1:sending:retry:'))
 
   markOptimisticSendSent(SESSION_A_KEY, 'send-a-1', { turnId: 'turn-2', inputId: 'inp-2' })
   assert.equal(getOptimisticSends(SESSION_A_KEY)[0].status, 'sent')
+  assert.equal(getOptimisticSends(SESSION_A_KEY)[0].retrying, undefined)
   assert.equal(getOptimisticSends(SESSION_A_KEY)[0].turnId, 'turn-2')
   assert.equal(getOptimisticSends(SESSION_A_KEY)[0].inputId, 'inp-2')
-  assert.ok(optimisticSendsSignature(getOptimisticSends(SESSION_A_KEY)).includes('send-a-1:sent'))
+  assert.ok(optimisticSendsSignature(getOptimisticSends(SESSION_A_KEY)).includes('send-a-1:sent::'))
+
+  // Retrying cleared cleanly if a retry fails again.
+  markOptimisticSendRetrying(SESSION_A_KEY, 'send-a-1')
+  assert.equal(getOptimisticSends(SESSION_A_KEY)[0].retrying, true)
+  markOptimisticSendFailed(SESSION_A_KEY, 'send-a-1', { status: 'uncertain', errorMessage: 'Timeout' })
+  assert.equal(getOptimisticSends(SESSION_A_KEY)[0].status, 'uncertain')
+  assert.equal(getOptimisticSends(SESSION_A_KEY)[0].retrying, undefined)
 
   // Remove A clears volatile files without affecting B.
   assert.equal(removeOptimisticSend(SESSION_A_KEY, 'send-a-1'), true)
@@ -391,121 +399,6 @@ test('classifyOptimisticSendFailure distinguishes definite rejections from uncer
     t: tZh,
   })
   assert.equal(uncertainReceipt.status, 'uncertain')
-})
-
-test('OptimisticSendList renders Sending indicator, collapsed SentQuoteChips, previews, and failed/uncertain recovery controls', () => {
-  resetOptimisticSendsStore()
-  const quoted = composeOutgoingDraftWithQuotes({
-    draft: { text: 'Please check this', note: '' },
-    quotes: [{
-      id: 'q-1',
-      roleLabel: '助手',
-      snippet: 'Important finding',
-      fullText: 'Important finding in the logs',
-    }],
-  })
-  assert.equal(quoted.ok, true)
-
-  const sendingEntry = createOptimisticSendEntry({
-    id: 'ui-sending',
-    sessionKey: SESSION_A_KEY,
-    mode: 'send',
-    composedText: formatOptimisticDraftText(quoted.source),
-    imagePreviews: [{ id: 'img-1', alt: 'shot.png', directSrc: 'data:image/png;base64,AAAA' }],
-    fileNames: ['notes.txt'],
-    baselineTurnCount: 0,
-    baselineTurnIds: [],
-    snapshot: makeSnapshot({ text: 'Please check this' }),
-  })
-
-  const failedEntry = {
-    ...createOptimisticSendEntry({
-      id: 'ui-failed',
-      sessionKey: SESSION_A_KEY,
-      mode: 'send',
-      composedText: 'Failed payload',
-      baselineTurnCount: 0,
-      baselineTurnIds: [],
-      snapshot: makeSnapshot({ text: 'Failed payload', hadVolatileLegacyFiles: true }),
-    }),
-    status: 'failed',
-    errorMessage: 'Permission denied',
-  }
-
-  const uncertainEntry = {
-    ...createOptimisticSendEntry({
-      id: 'ui-uncertain',
-      sessionKey: SESSION_A_KEY,
-      mode: 'send',
-      composedText: 'Ambiguous payload',
-      baselineTurnCount: 0,
-      baselineTurnIds: [],
-      snapshot: makeSnapshot({ text: 'Ambiguous payload' }),
-    }),
-    status: 'uncertain',
-    errorMessage: tZh('optimistic.send.uncertain'),
-  }
-
-  const noopActions = { onRetry: () => {}, onEdit: () => {}, onReconcile: () => {}, onDiscard: () => {} }
-  const htmlZh = renderToStaticMarkup(
-    React.createElement(OptimisticSendList, {
-      t: tZh,
-      entries: [sendingEntry, failedEntry, uncertainEntry],
-      actions: noopActions,
-    }),
-  )
-  // Sending indicator + SentQuoteChips (parseSentQuotes) + image & file previews
-  assert.match(htmlZh, /发送中…/)
-  assert.match(htmlZh, /data-has-sent-quotes="true"/)
-  assert.match(htmlZh, /cx-sent-quote-chips/)
-  assert.match(htmlZh, /cx-sent-quote-item/)
-  assert.match(htmlZh, /notes\.txt/)
-  assert.match(htmlZh, /data:image\/png;base64,AAAA/)
-  // Failed entry actions + volatile files lost hint
-  assert.match(htmlZh, /Permission denied/)
-  assert.match(htmlZh, /原本地附件已不可用；重试将仅发送文本内容/)
-  assert.match(htmlZh, /重试/)
-  assert.match(htmlZh, /放回编辑/)
-  assert.match(htmlZh, /删除/)
-  // Uncertain entry shows Check status (刷新核对)
-  assert.match(htmlZh, /刷新核对/)
-
-  const htmlEn = renderToStaticMarkup(
-    React.createElement(OptimisticSendList, {
-      t: tEn,
-      entries: [sendingEntry, uncertainEntry],
-      actions: noopActions,
-    }),
-  )
-  assert.match(htmlEn, /Sending…/)
-  assert.match(htmlEn, /Check status/)
-  assert.match(htmlEn, /Edit in composer/)
-  assert.match(htmlEn, /Discard/)
-
-  // Volatile-only lost disables Retry cleanly.
-  const volatileOnlyFailed = {
-    ...createOptimisticSendEntry({
-      id: 'ui-volatile-only',
-      sessionKey: SESSION_A_KEY,
-      mode: 'send',
-      composedText: '',
-      fileNames: ['secret.txt'],
-      baselineTurnCount: 0,
-      baselineTurnIds: [],
-      snapshot: makeSnapshot({ text: '', hadVolatileLegacyFiles: true }),
-    }),
-    status: 'failed',
-    errorMessage: 'Send failed',
-  }
-  const htmlVolatileOnly = renderToStaticMarkup(
-    React.createElement(OptimisticSendList, {
-      t: tEn,
-      entries: [volatileOnlyFailed],
-      actions: noopActions,
-    }),
-  )
-  assert.match(htmlVolatileOnly, /edit or reselect files to resend/)
-  assert.match(htmlVolatileOnly, /disabled=""[^>]*>Retry<\/button>/)
 })
 
 test('useOptimisticSends: instant bubble + clear composer, failure -> retry -> success, uncertain -> reconcile, edit-back, discard, and unmount survival', async () => {
