@@ -2,7 +2,7 @@ import { Icon } from 'cordisx/ui'
 import { ChatHistoryErrorMessage, type ChatHistoryNoticeEntry, type HistoryNoticeAction } from './chat-history-error.js'
 import type { Copy } from './locales.js'
 import { MessageContent } from './message-content.js'
-import { isSystemNoticeEnvelope, parseMessageEnvelope } from './message-envelope.js'
+import { isContinueInterruptedEnvelope, isSystemNoticeEnvelope, parseMessageEnvelope } from './message-envelope.js'
 import { MessageEnvelopeNoticeRow } from './message-envelope-ui.js'
 import {
   hasOptimisticSendVolatileFiles,
@@ -226,17 +226,19 @@ export function OptimisticSendList({
   t,
   entries,
   busy = false,
+  lastTurnInterrupted = false,
   actions,
 }: {
   readonly t: Copy
   readonly entries: readonly OptimisticSendEntry[]
   readonly busy?: boolean
+  readonly lastTurnInterrupted?: boolean
   readonly actions?: OptimisticSendActions
 }) {
   if (entries.length === 0) return null
   return (
     <>
-      {entries.map(entry => {
+      {entries.map((entry, index) => {
         const imageDescriptors = toImageDescriptors(entry.imagePreviews)
         const hasText = entry.composedText.trim().length > 0
         const hasImages = imageDescriptors.length > 0
@@ -278,7 +280,12 @@ export function OptimisticSendList({
                     data-optimistic-status={entry.status}
                     data-optimistic-retrying={isRetrying ? 'true' : undefined}
                   >
-                    <MessageEnvelopeNoticeRow parsed={noticeEnvelope} t={t} />
+                    <MessageEnvelopeNoticeRow
+                      parsed={noticeEnvelope}
+                      t={t}
+                      continuedFromInterrupted={lastTurnInterrupted && index === 0
+                        && isContinueInterruptedEnvelope(noticeEnvelope)}
+                    />
                   </article>
                 )
                 : (

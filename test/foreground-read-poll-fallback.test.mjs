@@ -589,9 +589,15 @@ test('interrupted and failed historical turn footers render only a minimal muted
     }),
   )
 
+  const interruptedDividers = [
+    ...htmlZh.matchAll(/<div class="cx-turn-divider"[^>]*>([\s\S]*?)<\/div>/gu),
+  ].map(m => m[1])
+  assert.equal(interruptedDividers.length, 1)
+  assert.match(interruptedDividers[0], /<span class="cx-turn-state" data-state="interrupted">已中断<\/span>/u)
+  assert.doesNotMatch(interruptedDividers[0], /<button\b/u)
+
   const footers = [...htmlZh.matchAll(/<div class="cx-turn-footer">([\s\S]*?)<\/div>/gu)].map(m => m[1])
   assert.deepEqual(footers, [
-    '<span class="cx-turn-state" data-state="interrupted">已中断</span>',
     '<span class="cx-turn-state" data-state="failed">失败</span>',
   ])
   for (const footerHtml of footers) {

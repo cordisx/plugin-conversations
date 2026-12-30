@@ -16,6 +16,7 @@ import { reconcileConversationContinuation } from './continuation.js'
 import { isImeComposingEvent, useImeCompositionGuard } from './ime-composition.js'
 import type { Copy } from './locales.js'
 import type { SelectableChatMessage } from './message-batch-export.js'
+import { buildContinueInterruptedNotice } from './message-envelope.js'
 import type { QuoteChip } from './quote-attachment.js'
 import { configureSessionFastMode, type FastModeControlPlatform } from './reasoning-effort.js'
 import type { RuntimeTarget } from './runtime-targets.js'
@@ -91,6 +92,8 @@ export function computeChatComposerGuards(input: {
   readonly running: boolean
   readonly resumeNeeded: boolean
   readonly canControlTasks: boolean
+  readonly canSubmitTurn?: boolean
+  readonly hasActiveOptimisticSend?: boolean
   readonly meshPeerOffline?: boolean
   readonly lastTurnState?: string
 }) {
@@ -123,10 +126,12 @@ export function computeChatComposerGuards(input: {
     && input.hasSelectedModel && !book?.data.creationUnverified && !hasFiles && !hasPathAttachments
     && input.quoteCount === 0 && input.annotationCount === 0 && !hasReviewComments
   const resolvedLastTurnState = input.lastTurnState ?? chat?.turns?.at(-1)?.state
-  const canContinueInterrupted = resolvedLastTurnState === 'interrupted'
+  const canContinueFromDivider = resolvedLastTurnState === 'interrupted'
     && !input.busy && !input.meshPeerOffline && !input.running && !hasOutstanding
-    && !hasOutgoingContent && chat?.state === 'active' && input.hasSelectedModel
+    && !input.hasActiveOptimisticSend && input.canSubmitTurn !== false
+    && chat?.state === 'active' && input.hasSelectedModel
     && !book?.data.creationUnverified && !(input.resumeNeeded && !input.canControlTasks)
+  const canContinueInterrupted = canContinueFromDivider && !hasOutgoingContent
   return {
     hasFiles,
     hasPathAttachments,
@@ -136,6 +141,72 @@ export function computeChatComposerGuards(input: {
     steerDisabled,
     canSendMcpDirect,
     canContinueInterrupted,
+    canContinueFromDivider,
+  }
+}
+
+/** Convenience wrapper bundling composer guards, continue callbacks, placeholder, and attachment hint for `ChatPane`. */
+export function computeChatPaneContinueAndGuards(input: {
+  readonly draft: Draft
+  readonly book: Notebook | undefined
+  readonly chat: CordisXSessionProjection | undefined
+  readonly displayedChat: CordisXSessionProjection | undefined
+  readonly hasSelectedModel: boolean
+  readonly composerQuotes: { readonly quotes: readonly unknown[] }
+  readonly messageAnnotations: { readonly annotations: readonly unknown[] }
+  readonly workspaceMentions: { readonly references: readonly unknown[] }
+  readonly uiReviewComments?: { readonly items: readonly unknown[] }
+  readonly hasReviewScreenshots?: boolean
+  readonly composerFiles: {
+    readonly files: readonly unknown[]
+    readonly readyStagedAttachments: readonly unknown[]
+    readonly reading: boolean
+    readonly stagedUploading: boolean
+    readonly pasteRejectionBlocked: boolean
+    readonly sendEvaluation: { readonly allowed: boolean }
+    readonly steerEvaluation: { readonly allowed: boolean }
+    readonly stagingMode?: string
+  }
+  readonly busy: boolean
+  readonly running: boolean
+  readonly resumeNeeded: boolean
+  readonly caps: readonly string[]
+  readonly meshPeerOffline?: boolean
+  readonly hasActiveOptimisticSend?: boolean
+  readonly send: (mode: 'send', expectedTurnId?: string, overrideText?: string) => Promise<void> | void
+  readonly t: Copy
+}) {
+  const guards = computeChatComposerGuards({
+    draft: input.draft,
+    book: input.book,
+    chat: input.chat,
+    hasSelectedModel: input.hasSelectedModel,
+    quoteCount: input.composerQuotes.quotes.length,
+    annotationCount: input.messageAnnotations.annotations.length,
+    fileRefCount: input.workspaceMentions.references.length,
+    reviewCommentCount: input.uiReviewComments?.items.length ?? 0,
+    hasReviewScreenshots: Boolean(input.hasReviewScreenshots),
+    files: input.composerFiles,
+    busy: input.busy,
+    running: input.running,
+    resumeNeeded: input.resumeNeeded,
+    canControlTasks: input.caps.includes('tasks.control'),
+    canSubmitTurn: input.caps.includes('turns.submit'),
+    hasActiveOptimisticSend: input.hasActiveOptimisticSend,
+    meshPeerOffline: input.meshPeerOffline,
+    lastTurnState: input.displayedChat?.turns.at(-1)?.state,
+  })
+  const onContinue = () =>
+    void input.send('send', undefined, buildContinueInterruptedNotice(input.t('continue.interrupted.prompt')))
+  return {
+    ...guards,
+    canContinue: guards.canContinueInterrupted,
+    onContinue,
+    onContinueDivider: guards.canContinueFromDivider ? onContinue : undefined,
+    attachHint: input.composerFiles.stagingMode === 'path-based' ? input.t('attach.hint.path.files') : undefined,
+    composerPlaceholder: input.meshPeerOffline
+      ? input.t('mesh.peer.offline.placeholder')
+      : input.t('message.placeholder'),
   }
 }
 

@@ -15,7 +15,7 @@ import { MessageActionBar } from './message-action-bar.js'
 import { CheckGlyphIcon } from './message-action-icons.js'
 import { buildWholeMessageAnnotationTarget } from './message-annotations.js'
 import { MessageContent } from './message-content.js'
-import { isSystemNoticeEnvelope, parseMessageEnvelope } from './message-envelope.js'
+import { isContinueInterruptedEnvelope, isSystemNoticeEnvelope, parseMessageEnvelope } from './message-envelope.js'
 import { MessageEnvelopeHeader, MessageEnvelopeNoticeRow } from './message-envelope-ui.js'
 import { extractMessageCopyBody, type MessageCommentTarget } from './message-interactions.js'
 import { type LongPressPointerEvent, measureSelectionRange } from './message-selection-helpers.js'
@@ -82,6 +82,10 @@ export type ChatTurnItemProps = {
   readonly turn: CordisXSessionProjection['turns'][number]
   readonly scopedTurnId: string
   readonly showFooter: boolean
+  readonly suppressInterruptedFooter?: boolean
+  readonly canContinueInterrupted?: boolean
+  readonly continuedFromInterrupted?: boolean
+  readonly onContinueInterrupted?: () => void
   readonly segments: readonly FoldedTurnSegment[]
   readonly codexUserViews: ReadonlyMap<string, ResolvedTurnCodexUserItem>
   readonly highlighted: boolean
@@ -138,6 +142,10 @@ export const ChatTurnItem = memo(function ChatTurnItem({
   turn,
   scopedTurnId,
   showFooter,
+  suppressInterruptedFooter = false,
+  canContinueInterrupted = false,
+  continuedFromInterrupted = false,
+  onContinueInterrupted,
   segments,
   codexUserViews,
   highlighted,
@@ -175,6 +183,7 @@ export const ChatTurnItem = memo(function ChatTurnItem({
   const dockRuntime = useConversationDockRuntime()
   const lastRunIndex = segments.findLastIndex(segment => segment.kind === 'activity-run')
   const lastTurnMessageId = resolveLastTurnMessageItemId(turn.items)
+  const firstUserItemId = turn.items.find(item => item.kind === 'user-message')?.id
 
   return (
     <section
@@ -247,6 +256,9 @@ export const ChatTurnItem = memo(function ChatTurnItem({
                 <MessageEnvelopeNoticeRow
                   parsed={envelope}
                   t={t}
+                  continuedFromInterrupted={continuedFromInterrupted
+                    && item.id === firstUserItemId
+                    && isContinueInterruptedEnvelope(envelope)}
                   onCopyRedacted={onCopyMessage}
                 />
               </article>
@@ -606,7 +618,16 @@ export const ChatTurnItem = memo(function ChatTurnItem({
           )
         })}
       </div>
-      {showFooter && <TurnRunningIndicator prepared={prepared} t={t} />}
+      {showFooter && (
+        <TurnRunningIndicator
+          prepared={prepared}
+          t={t}
+          suppressInterrupted={suppressInterruptedFooter}
+          canContinueInterrupted={canContinueInterrupted}
+          busy={busy}
+          onContinueInterrupted={onContinueInterrupted}
+        />
+      )}
     </section>
   )
 })
