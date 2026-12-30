@@ -50,6 +50,7 @@ export interface MessageEnvelopeSenderV1 {
 export interface MessageEnvelopeOriginSessionV1 {
   readonly runtimeId?: string
   readonly providerId?: string
+  readonly nodeId?: string
   readonly sessionId: string
   readonly turnId?: string
   readonly label?: string

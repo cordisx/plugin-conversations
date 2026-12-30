@@ -606,3 +606,113 @@ test('kind "cordisx-user" parses full, minimal, and future-extended envelopes cl
     assert.ok(dictEn[key] && !dictEn[key].startsWith('[['), `missing en key ${key}`)
   }
 })
+
+test('agent-delegated @cordisx/message/2 validates cross-node mesh providerId and optional nodeId', () => {
+  const nodeId = 'node_c6a633b89cd4e9d54f395ac9'
+  const meshProviderId = `mesh:${nodeId}:openai`
+  const wire = formatMessageEnvelope({
+    header: {
+      kind: 'agent-delegated',
+      operationId: 'op-mesh-1',
+      source: {
+        originSession: {
+          runtimeId: 'codex',
+          providerId: meshProviderId,
+          nodeId,
+          sessionId: 'sess-mesh-origin-1',
+          label: 'Remote Coordinator',
+        },
+      },
+    },
+    body: '请执行跨节点检查',
+  })
+
+  const parsed = parseMessageEnvelope(wire, { legacy: false })
+  assert.equal(parsed.version, 2)
+  assert.equal(parsed.header.kind, 'agent-delegated')
+  assert.equal(parsed.header.source?.originSession?.providerId, meshProviderId)
+  assert.equal(parsed.header.source?.originSession?.nodeId, nodeId)
+  assert.equal(parsed.header.source?.originSession?.sessionId, 'sess-mesh-origin-1')
+  assert.equal(parsed.body, '请执行跨节点检查')
+
+  // Long valid mesh:<nodeId>:<provider> (>120 chars, <=512 chars) is accepted cleanly
+  const longNodeId = `node_${'a'.repeat(80)}`
+  const longProviderId = `mesh:${longNodeId}:acp:${'p'.repeat(80)}`
+  const longWire = formatMessageEnvelope({
+    header: {
+      kind: 'agent-delegated',
+      source: {
+        originSession: {
+          providerId: longProviderId,
+          nodeId: longNodeId,
+          sessionId: 'sess-mesh-long',
+        },
+      },
+    },
+    body: 'ok',
+  })
+  const parsedLong = parseMessageEnvelope(longWire, { legacy: false })
+  assert.equal(parsedLong.version, 2)
+  assert.equal(parsedLong.header.source?.originSession?.providerId, longProviderId)
+  assert.equal(parsedLong.header.source?.originSession?.nodeId, longNodeId)
+
+  // Backward compatibility: omitting nodeId and providerId still works identically
+  const minimalWire = formatMessageEnvelope({
+    header: {
+      kind: 'agent-delegated',
+      source: { originSession: { sessionId: 'sess-local-only' } },
+    },
+    body: 'local',
+  })
+  const parsedMinimal = parseMessageEnvelope(minimalWire, { legacy: false })
+  assert.equal(parsedMinimal.version, 2)
+  assert.equal(parsedMinimal.header.source?.originSession?.nodeId, undefined)
+  assert.equal(parsedMinimal.header.source?.originSession?.providerId, undefined)
+
+  // Detail sections surface Origin node for cross-node envelopes and omit it for local ones
+  const meshSections = buildEnvelopeDetailSections(parsed.header, tZh)
+  const delegatedSection = meshSections.find(s => s.id === 'delegated')
+  assert.ok(delegatedSection)
+  assert.equal(
+    delegatedSection.entries.find(e => e.key === dictZh['envelope.field.origin.node'])?.value,
+    nodeId,
+  )
+  const derivedNodeWire = formatMessageEnvelope({
+    header: {
+      kind: 'agent-delegated',
+      source: { originSession: { providerId: meshProviderId, sessionId: 'sess-mesh-derived' } },
+    },
+    body: 'derived',
+  })
+  const parsedDerived = parseMessageEnvelope(derivedNodeWire, { legacy: false })
+  assert.equal(parsedDerived.version, 2)
+  const derivedSection = buildEnvelopeDetailSections(parsedDerived.header, tZh).find(s => s.id === 'delegated')
+  assert.equal(
+    derivedSection?.entries.find(e => e.key === dictZh['envelope.field.origin.node'])?.value,
+    nodeId,
+  )
+  const localSection = buildEnvelopeDetailSections(parsedMinimal.header, tZh).find(s => s.id === 'delegated')
+  assert.equal(
+    localSection?.entries.some(e => e.key === dictZh['envelope.field.origin.node']),
+    false,
+  )
+
+  // Fail-closed rejection for invalid providerId / nodeId (oversized, empty, non-string, unsafe chars)
+  const invalidCases = [
+    { sessionId: 's1', providerId: 'a'.repeat(513) },
+    { sessionId: 's1', providerId: '   ' },
+    { sessionId: 's1', providerId: `mesh:${nodeId}:bad\u0007id` },
+    { sessionId: 's1', nodeId: 'n'.repeat(257) },
+    { sessionId: 's1', nodeId: '' },
+    { sessionId: 's1', nodeId: 12345 },
+    { sessionId: 's1', nodeId: 'node_\u202Ebad' },
+  ]
+  for (const originSession of invalidCases) {
+    const badRaw = `${MESSAGE_ENVELOPE_PREFIX}${
+      JSON.stringify({ v: 1, kind: 'agent-delegated', source: { originSession } })
+    }\nhi`
+    const res = parseMessageEnvelope(badRaw, { legacy: false })
+    assert.equal(res.version, 'plain')
+    assert.equal(res.malformed, true)
+  }
+})

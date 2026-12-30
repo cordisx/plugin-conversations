@@ -740,7 +740,8 @@ function parseLegacyDelegatedInput(normalized: string): LegacyEnvelopeMatch | un
   const sessionId = cleanText(jsonPayload?.sessionId, 256) ?? fromSessionId
   const operationId = cleanText(jsonPayload?.operationId, 256)
   const runtimeId = cleanText(jsonPayload?.runtimeId, 120)
-  const providerId = cleanText(jsonPayload?.providerId, 120)
+  const providerId = cleanText(jsonPayload?.providerId, 512)
+  const nodeId = cleanText(jsonPayload?.nodeId, 256)
   const label = cleanText(jsonPayload?.label ?? jsonPayload?.source, 256)
 
   const header: MessageEnvelopeHeaderV1 = {
@@ -754,6 +755,7 @@ function parseLegacyDelegatedInput(normalized: string): LegacyEnvelopeMatch | un
             sessionId,
             ...(runtimeId ? { runtimeId } : {}),
             ...(providerId ? { providerId } : {}),
+            ...(nodeId ? { nodeId } : {}),
             ...(label ? { label } : {}),
           },
         },

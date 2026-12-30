@@ -8,6 +8,7 @@ import {
   resolveDelegatedSessionTarget,
 } from './delegated-session-target.js'
 import type { Copy } from './locales.js'
+import { defaultMeshNodeDisplayName } from './mesh-peer-meta.js'
 import type { Ref } from './session.js'
 import {
   buildEnvelopeDetailSections,
@@ -260,6 +261,9 @@ export function MessageEnvelopeDetailPopover({
   const accountCopyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const detailViewLabel = t('envelope.details.view')
   const canJumpDelegated = Boolean(delegatedTarget && !delegatedTarget.isCurrentSession && onOpenSession)
+  const delegatedPeerHint = delegatedTarget?.nodeId
+    ? (delegatedTarget.peerLabel ?? defaultMeshNodeDisplayName(delegatedTarget.nodeId))
+    : undefined
 
   useEffect(() => () => {
     if (copyTimerRef.current !== undefined) clearTimeout(copyTimerRef.current)
@@ -456,9 +460,10 @@ export function MessageEnvelopeDetailPopover({
                                   type='button'
                                   className='cx-envelope-session-link'
                                   data-envelope-delegated-popover-jump='true'
+                                  data-envelope-delegated-node={delegatedTarget.nodeId}
                                   aria-label={`${t('envelope.delegated.open.prefix')}${
                                     delegatedTarget.title ?? delegatedTarget.sessionId
-                                  }`}
+                                  }${delegatedPeerHint ? ` · ${delegatedPeerHint}` : ''}`}
                                   onClick={event => {
                                     event.stopPropagation()
                                     setOpen(false)
@@ -569,8 +574,13 @@ export function MessageEnvelopeHeader({
     })
     : undefined
   const canJumpDelegated = Boolean(delegatedTarget && !delegatedTarget.isCurrentSession && onOpenSession)
+  const delegatedPeerHint = delegatedTarget?.nodeId
+    ? (delegatedTarget.peerLabel ?? defaultMeshNodeDisplayName(delegatedTarget.nodeId))
+    : undefined
   const delegatedJumpLabel = delegatedTarget
-    ? `${t('envelope.delegated.open.prefix')}${delegatedTarget.title ?? truncateEnvelopeId(delegatedTarget.sessionId)}`
+    ? `${t('envelope.delegated.open.prefix')}${delegatedTarget.title ?? truncateEnvelopeId(delegatedTarget.sessionId)}${
+      delegatedPeerHint ? ` · ${delegatedPeerHint}` : ''
+    }`
     : undefined
 
   const channelLabel = ch?.platform ?? ch?.adapterId
@@ -662,6 +672,7 @@ export function MessageEnvelopeHeader({
                       className='cx-envelope-glyph cx-envelope-glyph-action'
                       data-envelope-delegated-icon='true'
                       data-envelope-delegated-jump='true'
+                      data-envelope-delegated-node={delegatedTarget.nodeId}
                       aria-label={delegatedJumpLabel}
                       aria-describedby={tooltipId}
                       onClick={event => {
@@ -679,19 +690,20 @@ export function MessageEnvelopeHeader({
                   label={originSession
                     ? `${t('envelope.delegated')} · ${
                       delegatedTarget?.title ?? originSession.label ?? originSession.sessionId
-                    }`
+                    }${delegatedPeerHint ? ` · ${delegatedPeerHint}` : ''}`
                     : t('envelope.delegated')}
                 >
                   {tooltipId => (
                     <span
                       className='cx-envelope-glyph'
                       data-envelope-delegated-icon='true'
+                      data-envelope-delegated-node={delegatedTarget?.nodeId}
                       role='img'
                       tabIndex={0}
                       aria-label={originSession
                         ? `${t('envelope.delegated')} · ${
                           delegatedTarget?.title ?? originSession.label ?? truncateEnvelopeId(originSession.sessionId)
-                        }`
+                        }${delegatedPeerHint ? ` · ${delegatedPeerHint}` : ''}`
                         : t('envelope.delegated')}
                       aria-describedby={tooltipId}
                     >

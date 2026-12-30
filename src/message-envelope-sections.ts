@@ -1,4 +1,5 @@
 import type { Copy } from './locales.js'
+import { parseMeshProviderId } from './mesh-peer-meta.js'
 import type { MessageEnvelopeDetailEntryV1, MessageEnvelopeHeaderV1 } from './message-envelope.js'
 
 export type EnvelopeDetailSection = {
@@ -222,6 +223,8 @@ export function buildEnvelopeDetailSections(
       { key: t('envelope.field.origin.session'), value: os.sessionId, mono: true },
     ]
     if (os.label) osEntries.push({ key: t('origin.source'), value: os.label })
+    const originNodeId = os.nodeId ?? parseMeshProviderId(os.providerId)?.nodeId
+    if (originNodeId) osEntries.push({ key: t('envelope.field.origin.node'), value: originNodeId, mono: true })
     if (os.runtimeId) osEntries.push({ key: t('envelope.field.origin.runtime'), value: os.runtimeId, mono: true })
     if (os.providerId) osEntries.push({ key: t('envelope.field.origin.provider'), value: os.providerId, mono: true })
     if (os.turnId) osEntries.push({ key: t('envelope.field.origin.turn'), value: os.turnId, mono: true })
