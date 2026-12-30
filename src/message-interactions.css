@@ -38,7 +38,8 @@ svg.cx-msg-icon {
   justify-content: flex-end;
 }
 
-.cx-chat-message[data-role="user-message"] > .cx-message-selectable {
+.cx-chat-message[data-role="user-message"] > .cx-message-selectable,
+.cx-chat-message[data-role="user-message"] > .cx-user-bubble-collapsible {
   align-self: flex-end;
   max-width: 100%;
 }

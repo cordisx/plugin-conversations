@@ -217,9 +217,11 @@ test('CollapsibleUserBubble and MessageFullscreenModal render accessible markup 
   assert.ok(assistantModalHtml.includes(tZh('message.fullscreen.title.assistant')))
   assert.ok(!assistantModalHtml.includes('Line A  \nLine B'))
 
-  const [collapseCss, fullscreenCss] = await Promise.all([
+  const [collapseCss, fullscreenCss, interactionsCss, multiselectCss] = await Promise.all([
     readFile(new URL('../src/message-bubble-collapse.css', import.meta.url), 'utf8'),
     readFile(new URL('../src/message-fullscreen.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/message-interactions.css', import.meta.url), 'utf8'),
+    readFile(new URL('../src/message-multiselect.css', import.meta.url), 'utf8'),
   ])
   assert.equal(collapseCss.includes('!important'), false)
   assert.equal(fullscreenCss.includes('!important'), false)
@@ -227,4 +229,9 @@ test('CollapsibleUserBubble and MessageFullscreenModal render accessible markup 
   assert.ok(fullscreenCss.includes('@media (max-width: 640px)'))
   assert.ok(fullscreenCss.includes('100dvh'))
   assert.ok(fullscreenCss.includes('safe-area-inset-bottom'))
+  assert.ok(collapseCss.includes('align-self: flex-end;'))
+  assert.ok(collapseCss.includes('align-items: flex-end;'))
+  assert.match(collapseCss, /\.cx-user-bubble-body\s*\{[^}]*max-width:\s*100%;/)
+  assert.ok(interactionsCss.includes('.cx-chat-message[data-role="user-message"] > .cx-user-bubble-collapsible'))
+  assert.ok(multiselectCss.includes('.cx-msg-select-content[data-role="user-message"] > .cx-user-bubble-collapsible'))
 })

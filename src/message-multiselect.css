@@ -91,7 +91,8 @@
   max-width: min(38rem, 86%);
 }
 
-.cx-msg-select-content[data-role="user-message"] > .cx-message-selectable {
+.cx-msg-select-content[data-role="user-message"] > .cx-message-selectable,
+.cx-msg-select-content[data-role="user-message"] > .cx-user-bubble-collapsible {
   align-self: flex-end;
   max-width: 100%;
 }

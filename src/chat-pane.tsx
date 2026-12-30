@@ -488,7 +488,7 @@ export function ChatPane(
     meshPeerName: sessionMeshPeer?.displayName,
     omittedImageCount: editAsDraft.omittedImageCount,
     hasMemoryFiles: hasFiles,
-    suppressDispatchingReceiptNotice: optimisticSends.hasUncertainOptimisticSend,
+    suppressDispatchingReceiptNotice: optimisticSends.suppressDispatchingReceiptNotice,
     busy,
     work,
     read,
