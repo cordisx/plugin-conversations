@@ -36,6 +36,12 @@ const {
 } = await import('../src/message-envelope.ts')
 const { resolveEnvelopeKindTitle } = await import('../src/message-envelope-sections.ts')
 const { MessageEnvelopeNoticeRow } = await import('../src/message-envelope-ui.tsx')
+const { computeChatComposerGuards } = await import('../src/chat-composer-controls.tsx')
+const { ChatTurnList } = await import('../src/chat-turn-list.tsx')
+const {
+  resolveInterruptedTurnPresentation,
+  TurnRunningIndicator,
+} = await import('../src/turn-running-indicator.tsx')
 const { cleanDelegatedMessageText } = await import('../src/message-batch-export.ts')
 const { extractMessageCopyBody } = await import('../src/message-interactions.ts')
 const { OptimisticSendList } = await import('../src/optimistic-send-list.tsx')
@@ -380,4 +386,315 @@ test('copy, export, title, and timeline previews never leak raw @cordisx/message
   )
   assert.equal(timeline?.turns.find(t => t.turnId === 't2')?.preview, '')
   assert.equal(timeline?.turns.find(t => t.turnId === 't3')?.preview, 'Finished step 2 cleanly.')
+})
+
+test('resolveInterruptedTurnPresentation and TurnRunningIndicator unify interrupted/continued dividers with inline continue strictly on last turn', () => {
+  const continueWire = buildContinueInterruptedEnvelope('继续', { operationId: 'op-uni-1' })
+  const t1 = { id: 't1', state: 'interrupted', items: [{ id: 'a1', kind: 'assistant-message', text: 'Stopped early' }] }
+  const t2Continue = {
+    id: 't2',
+    state: 'completed',
+    items: [
+      { id: 'u2', kind: 'user-message', text: continueWire },
+      { id: 'a2', kind: 'assistant-message', text: 'Resumed cleanly' },
+    ],
+  }
+  const t3LastInterrupted = {
+    id: 't3',
+    state: 'interrupted',
+    items: [{ id: 'a3', kind: 'assistant-message', text: 'Stopped again' }],
+  }
+  const t4Regular = { id: 't4', state: 'completed', items: [{ id: 'u4', kind: 'user-message', text: 'New question' }] }
+
+  // Adjacent interrupted + continue notice -> suppress t1 footer, label t2 as unified.
+  assert.deepEqual(
+    resolveInterruptedTurnPresentation({
+      turn: t1,
+      nextTurn: t2Continue,
+      isHeadSegment: true,
+      hasNewerTurns: false,
+      isLastSegment: true,
+      isLastTurnInSegment: false,
+      hasContinueAction: true,
+    }),
+    { suppressInterruptedFooter: true, canContinueInline: false, continuedFromInterrupted: false },
+  )
+  assert.deepEqual(
+    resolveInterruptedTurnPresentation({
+      turn: t2Continue,
+      prevTurn: t1,
+      isHeadSegment: true,
+      hasNewerTurns: false,
+      isLastSegment: true,
+      isLastTurnInSegment: true,
+      hasContinueAction: true,
+    }),
+    { suppressInterruptedFooter: false, canContinueInline: false, continuedFromInterrupted: true },
+  )
+
+  // Standalone continue notice (no preceding interrupted turn) stays "已继续上一轮".
+  assert.equal(
+    resolveInterruptedTurnPresentation({
+      turn: t2Continue,
+      isHeadSegment: true,
+      hasNewerTurns: false,
+      isLastSegment: true,
+      isLastTurnInSegment: true,
+      hasContinueAction: true,
+    }).continuedFromInterrupted,
+    false,
+  )
+
+  // Historical interrupted turn followed by regular turn -> visible divider, NO button.
+  assert.deepEqual(
+    resolveInterruptedTurnPresentation({
+      turn: t1,
+      nextTurn: t4Regular,
+      isHeadSegment: true,
+      hasNewerTurns: false,
+      isLastSegment: true,
+      isLastTurnInSegment: false,
+      hasContinueAction: true,
+    }),
+    { suppressInterruptedFooter: false, canContinueInline: false, continuedFromInterrupted: false },
+  )
+
+  // Paginated older window (hasNewerTurns) or non-head segment -> NO button.
+  assert.equal(
+    resolveInterruptedTurnPresentation({
+      turn: t3LastInterrupted,
+      isHeadSegment: true,
+      hasNewerTurns: true,
+      isLastSegment: true,
+      isLastTurnInSegment: true,
+      hasContinueAction: true,
+    }).canContinueInline,
+    false,
+  )
+  assert.equal(
+    resolveInterruptedTurnPresentation({
+      turn: t3LastInterrupted,
+      isHeadSegment: false,
+      hasNewerTurns: false,
+      isLastSegment: true,
+      isLastTurnInSegment: true,
+      hasContinueAction: true,
+    }).canContinueInline,
+    false,
+  )
+
+  // Very last interrupted turn in live head -> show inline continue button.
+  assert.deepEqual(
+    resolveInterruptedTurnPresentation({
+      turn: t3LastInterrupted,
+      isHeadSegment: true,
+      hasNewerTurns: false,
+      isLastSegment: true,
+      isLastTurnInSegment: true,
+      hasContinueAction: true,
+    }),
+    { suppressInterruptedFooter: false, canContinueInline: true, continuedFromInterrupted: false },
+  )
+
+  // Pending optimistic continue send suppresses last interrupted divider.
+  assert.deepEqual(
+    resolveInterruptedTurnPresentation({
+      turn: t3LastInterrupted,
+      isHeadSegment: true,
+      hasNewerTurns: false,
+      isLastSegment: true,
+      isLastTurnInSegment: true,
+      optimisticSends: [{ composedText: continueWire }],
+      hasContinueAction: true,
+    }),
+    { suppressInterruptedFooter: true, canContinueInline: false, continuedFromInterrupted: false },
+  )
+
+  // Direct SSR checks on TurnRunningIndicator.
+  const withButtonHtml = renderToStaticMarkup(
+    React.createElement(TurnRunningIndicator, {
+      prepared: { turn: t3LastInterrupted, scopedTurnId: 't3', segments: [] },
+      t: tZh,
+      canContinueInterrupted: true,
+      onContinueInterrupted: () => {},
+    }),
+  )
+  assert.match(withButtonHtml, /class="cx-turn-divider"/)
+  assert.match(withButtonHtml, /data-turn-divider="interrupted"/)
+  assert.match(withButtonHtml, /已中断/)
+  assert.match(withButtonHtml, /data-action="continue-interrupted"/)
+  assert.match(withButtonHtml, /aria-label="继续"/)
+
+  const noButtonHtml = renderToStaticMarkup(
+    React.createElement(TurnRunningIndicator, {
+      prepared: { turn: t1, scopedTurnId: 't1', segments: [] },
+      t: tZh,
+      canContinueInterrupted: false,
+      onContinueInterrupted: () => {},
+    }),
+  )
+  assert.match(noButtonHtml, /class="cx-turn-divider"/)
+  assert.doesNotMatch(noButtonHtml, /data-action="continue-interrupted"/)
+
+  const suppressedHtml = renderToStaticMarkup(
+    React.createElement(TurnRunningIndicator, {
+      prepared: { turn: t1, scopedTurnId: 't1', segments: [] },
+      t: tZh,
+      suppressInterrupted: true,
+      canContinueInterrupted: true,
+      onContinueInterrupted: () => {},
+    }),
+  )
+  assert.equal(suppressedHtml, '')
+
+  // End-to-end ChatTurnList SSR: 1) historical interrupted + regular turn (divider, no btn)
+  // 2) interrupted + continued turn (single unified divider)
+  // 3) last interrupted turn (divider WITH inline continue btn)
+  const chat = {
+    ref: { providerId: 'codex', remoteSessionId: 's-unified' },
+    state: 'active',
+    turns: [
+      { id: 'h1', state: 'interrupted', items: [{ id: 'ha1', kind: 'assistant-message', text: 'First stop' }] },
+      { id: 'h2', state: 'completed', items: [{ id: 'hu2', kind: 'user-message', text: 'Move on' }] },
+      { id: 'h3', state: 'interrupted', items: [{ id: 'ha3', kind: 'assistant-message', text: 'Second stop' }] },
+      {
+        id: 'h4',
+        state: 'completed',
+        items: [
+          { id: 'hu4', kind: 'user-message', text: continueWire },
+          { id: 'ha4', kind: 'assistant-message', text: 'Continued ok' },
+        ],
+      },
+      { id: 'h5', state: 'interrupted', items: [{ id: 'ha5', kind: 'assistant-message', text: 'Final stop' }] },
+    ],
+  }
+  const listHtml = renderToStaticMarkup(
+    React.createElement(ChatTurnList, {
+      t: tZh,
+      chat,
+      error: '',
+      logRef: { current: null },
+      busy: false,
+      onScrollStickChange: () => {},
+      onCopyMessage: () => {},
+      onContinueInterrupted: () => {},
+    }),
+  )
+  const interruptedDividers = [...listHtml.matchAll(/data-turn-divider="interrupted"/gu)]
+  assert.equal(interruptedDividers.length, 2, 'h3 footer must be suppressed when followed by h4 continue notice')
+  assert.equal((listHtml.match(/data-action="continue-interrupted"/gu) ?? []).length, 1)
+  assert.match(listHtml, /已中断 · 已继续/)
+  assert.match(listHtml, /data-continued-from-interrupted="true"/)
+  assert.doesNotMatch(listHtml, /已继续上一轮/)
+
+  // With optimistic continue send pending: h5 divider is suppressed and optimistic row shows unified label.
+  const optEntry = createOptimisticSendEntry({
+    id: 'opt-uni',
+    sessionKey: SESSION_KEY,
+    mode: 'send',
+    composedText: continueWire,
+    baselineTurnCount: 5,
+    baselineTurnIds: ['h1', 'h2', 'h3', 'h4', 'h5'],
+    snapshot: makeSnapshot(continueWire),
+  })
+  const listWithOptHtml = renderToStaticMarkup(
+    React.createElement(ChatTurnList, {
+      t: tZh,
+      chat,
+      error: '',
+      optimisticSends: [optEntry],
+      logRef: { current: null },
+      busy: false,
+      onScrollStickChange: () => {},
+      onCopyMessage: () => {},
+      onContinueInterrupted: () => {},
+    }),
+  )
+  assert.equal(
+    (listWithOptHtml.match(/data-turn-divider="interrupted"/gu) ?? []).length,
+    1,
+    'h5 suppressed by optimistic continue',
+  )
+  assert.equal((listWithOptHtml.match(/data-action="continue-interrupted"/gu) ?? []).length, 0)
+  assert.equal(
+    (listWithOptHtml.match(/<span class="cx-envelope-continue-label">已中断 · 已继续<\/span>/gu) ?? []).length,
+    2,
+  )
+  assert.doesNotMatch(listWithOptHtml, /已继续上一轮/)
+
+  // Standalone English label check on MessageEnvelopeNoticeRow.
+  const parsedContinue = parseMessageEnvelope(continueWire)
+  assert.notEqual(parsedContinue.version, 'plain')
+  const unifiedEnHtml = renderToStaticMarkup(
+    React.createElement(MessageEnvelopeNoticeRow, {
+      parsed: parsedContinue,
+      t: tEn,
+      continuedFromInterrupted: true,
+    }),
+  )
+  assert.match(unifiedEnHtml, /Interrupted · Continued/)
+})
+
+test('computeChatComposerGuards exposes canContinueFromDivider independent of draft content', () => {
+  const baseFiles = {
+    files: [],
+    readyStagedAttachments: [],
+    reading: false,
+    stagedUploading: false,
+    pasteRejectionBlocked: false,
+    sendEvaluation: { allowed: true },
+    steerEvaluation: { allowed: true },
+  }
+  const base = {
+    book: { data: { queue: [] } },
+    chat: { state: 'active', turns: [{ id: 't1', state: 'interrupted', items: [] }] },
+    hasSelectedModel: true,
+    quoteCount: 0,
+    annotationCount: 0,
+    fileRefCount: 0,
+    files: baseFiles,
+    busy: false,
+    running: false,
+    resumeNeeded: false,
+    canControlTasks: true,
+    canSubmitTurn: true,
+    hasActiveOptimisticSend: false,
+  }
+  const withDraft = computeChatComposerGuards({ ...base, draft: { text: 'unrelated draft', note: '' } })
+  assert.equal(withDraft.canContinueInterrupted, false)
+  assert.equal(withDraft.canContinueFromDivider, true)
+
+  const emptyDraft = computeChatComposerGuards({ ...base, draft: { text: '', note: '' } })
+  assert.equal(emptyDraft.canContinueInterrupted, true)
+  assert.equal(emptyDraft.canContinueFromDivider, true)
+
+  assert.equal(
+    computeChatComposerGuards({ ...base, draft: { text: '', note: '' }, busy: true }).canContinueFromDivider,
+    false,
+  )
+  assert.equal(
+    computeChatComposerGuards({ ...base, draft: { text: '', note: '' }, running: true }).canContinueFromDivider,
+    false,
+  )
+  assert.equal(
+    computeChatComposerGuards({ ...base, draft: { text: '', note: '' }, meshPeerOffline: true }).canContinueFromDivider,
+    false,
+  )
+  assert.equal(
+    computeChatComposerGuards({ ...base, draft: { text: '', note: '' }, canSubmitTurn: false }).canContinueFromDivider,
+    false,
+  )
+  assert.equal(
+    computeChatComposerGuards({ ...base, draft: { text: '', note: '' }, hasActiveOptimisticSend: true })
+      .canContinueFromDivider,
+    false,
+  )
+  assert.equal(
+    computeChatComposerGuards({
+      ...base,
+      draft: { text: '', note: '' },
+      chat: { state: 'archived', turns: [{ id: 't1', state: 'interrupted', items: [] }] },
+    }).canContinueFromDivider,
+    false,
+  )
 })

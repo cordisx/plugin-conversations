@@ -78,6 +78,7 @@ export type ChatStageProps = {
     req: McpAppUiMessageRequest,
   ) => Promise<{ readonly isError?: boolean; readonly _meta?: Readonly<Record<string, unknown>> } | void> | void
   readonly onMcpAppModelContext?: (req: McpAppModelContextUpdateRequest) => Promise<void> | void
+  readonly onContinueInterrupted?: () => void
   readonly multiSelect?: MessageMultiSelectController
   readonly orderedSelectableIds?: readonly string[]
 }
@@ -134,6 +135,7 @@ export function ChatStage(props: ChatStageProps) {
     onLocateStepInTrace,
     onMcpAppMessage,
     onMcpAppModelContext,
+    onContinueInterrupted,
     multiSelect,
     orderedSelectableIds,
   } = props
@@ -246,6 +248,7 @@ export function ChatStage(props: ChatStageProps) {
         onLocateStepInTrace={onLocateStepInTrace}
         onMcpAppMessage={onMcpAppMessage}
         onMcpAppModelContext={onMcpAppModelContext}
+        onContinueInterrupted={onContinueInterrupted}
         multiSelect={multiSelect}
         orderedSelectableIds={orderedSelectableIds}
       />

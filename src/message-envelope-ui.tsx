@@ -897,20 +897,26 @@ export function MessageEnvelopeHeader({
 export function MessageEnvelopeNoticeRow({
   parsed,
   t,
+  continuedFromInterrupted = false,
   onCopyRedacted,
 }: {
   readonly parsed: StructuredEnvelope
   readonly t: Copy
+  readonly continuedFromInterrupted?: boolean
   readonly onCopyRedacted?: (text: string) => void
 }) {
   const { header } = parsed
   if (header.kind === 'host-notice' && header.notice?.code === CONTINUE_INTERRUPTED_NOTICE_CODE) {
-    const label = header.summary?.title || t('envelope.notice.continue.interrupted')
+    const label = header.summary?.title
+      || (continuedFromInterrupted
+        ? t('envelope.notice.interrupted.continued')
+        : t('envelope.notice.continue.interrupted'))
     return (
       <div
         className='cx-envelope-notice-row cx-envelope-continue-divider'
         data-envelope-kind={header.kind}
         data-notice-code={CONTINUE_INTERRUPTED_NOTICE_CODE}
+        data-continued-from-interrupted={continuedFromInterrupted ? 'true' : undefined}
         data-tone='neutral'
         role='note'
         aria-label={label}

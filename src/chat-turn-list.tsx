@@ -52,6 +52,7 @@ import { type PluginHydrationTracker, usePluginHydrationPending } from './plugin
 import { useToolRenderersState } from './tool-presentation-ui.js'
 import type { ConversationsToolRenderersService } from './tool-renderers.js'
 import type { MessageMultiSelectController } from './use-message-multiselect.js'
+import { resolveInterruptedTurnPresentation } from './turn-running-indicator.js'
 import {
   isExactToolKeptUnfolded,
   readTurnFoldingRules,
@@ -116,6 +117,7 @@ type Props = {
     req: McpAppUiMessageRequest,
   ) => Promise<{ readonly isError?: boolean; readonly _meta?: Readonly<Record<string, unknown>> } | void> | void
   readonly onMcpAppModelContext?: (req: McpAppModelContextUpdateRequest) => Promise<void> | void
+  readonly onContinueInterrupted?: () => void
   readonly multiSelect?: MessageMultiSelectController
   readonly orderedSelectableIds?: readonly string[]
   readonly toolRenderers?: ConversationsToolRenderersService
@@ -161,6 +163,7 @@ export const ChatTurnList = memo(function ChatTurnList({
   onLocateStepInTrace,
   onMcpAppMessage,
   onMcpAppModelContext,
+  onContinueInterrupted,
   multiSelect,
   orderedSelectableIds,
   toolRenderers,
@@ -226,6 +229,7 @@ export const ChatTurnList = memo(function ChatTurnList({
     onLocateStepInTrace,
     onMcpAppMessage,
     onMcpAppModelContext,
+    onContinueInterrupted,
   })
   latestStateRef.current = {
     t,
@@ -243,6 +247,7 @@ export const ChatTurnList = memo(function ChatTurnList({
     onLocateStepInTrace,
     onMcpAppMessage,
     onMcpAppModelContext,
+    onContinueInterrupted,
   }
 
   useEffect(() => {
@@ -664,8 +669,17 @@ export const ChatTurnList = memo(function ChatTurnList({
   const handleEnterMultiSelectStable = useCallback((scopedItemId: string) => {
     multiSelectRef.current?.enter(scopedItemId)
   }, [])
+  const handleContinueInterruptedStable = useCallback(() => {
+    latestStateRef.current.onContinueInterrupted?.()
+  }, [])
 
   const hasAnyTurns = preparedSegments.some(item => item.turns.length > 0)
+  const lastPreparedSegment = preparedSegments.at(-1)
+  const lastTurnInterrupted = Boolean(
+    lastPreparedSegment?.segment.isHead
+      && !hasNewerTurns
+      && lastPreparedSegment.turns.at(-1)?.turn.state === 'interrupted',
+  )
   const resolvedHistoryNotices: readonly ChatHistoryNoticeEntry[] = historyNotices
     ?? (error.trim()
       ? [{
@@ -743,7 +757,7 @@ export const ChatTurnList = memo(function ChatTurnList({
                     {t('continuation.history.truncated')}
                   </p>
                 )}
-                {preparedSegments.map(({ segment: seg, turns: segTurns }) => (
+                {preparedSegments.map(({ segment: seg, turns: segTurns }, segIdx) => (
                   <Fragment key={seg.segmentKey}>
                     {seg.leadingEvents.map(event => (
                       <ContinuationEventCard
@@ -756,8 +770,19 @@ export const ChatTurnList = memo(function ChatTurnList({
                         onOpenPeer={onOpenContinuationPeer}
                       />
                     ))}
-                    {segTurns.map(prepared => {
+                    {segTurns.map((prepared, turnIdx) => {
                       const { turn, scopedTurnId, showFooter, segments, codexUserViews } = prepared
+                      const interruptedPres = resolveInterruptedTurnPresentation({
+                        turn,
+                        prevTurn: segTurns[turnIdx - 1]?.turn,
+                        nextTurn: segTurns[turnIdx + 1]?.turn,
+                        isHeadSegment: seg.isHead,
+                        hasNewerTurns,
+                        isLastSegment: segIdx === preparedSegments.length - 1,
+                        isLastTurnInSegment: turnIdx === segTurns.length - 1,
+                        optimisticSends,
+                        hasContinueAction: Boolean(onContinueInterrupted),
+                      })
                       return (
                         <ChatTurnItem
                           key={scopedTurnId}
@@ -768,6 +793,12 @@ export const ChatTurnList = memo(function ChatTurnList({
                           turn={turn}
                           scopedTurnId={scopedTurnId}
                           showFooter={showFooter}
+                          suppressInterruptedFooter={interruptedPres.suppressInterruptedFooter}
+                          canContinueInterrupted={interruptedPres.canContinueInline}
+                          continuedFromInterrupted={interruptedPres.continuedFromInterrupted}
+                          onContinueInterrupted={interruptedPres.canContinueInline
+                            ? handleContinueInterruptedStable
+                            : undefined}
                           segments={segments}
                           codexUserViews={codexUserViews}
                           highlighted={highlightedEntryId === scopedTurnId}
@@ -837,6 +868,7 @@ export const ChatTurnList = memo(function ChatTurnList({
             t={t}
             entries={optimisticSends}
             busy={busy}
+            lastTurnInterrupted={lastTurnInterrupted}
             actions={optimisticSendActions}
           />
           <ChatHistoryNoticeList entries={resolvedHistoryNotices} />

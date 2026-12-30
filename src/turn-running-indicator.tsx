@@ -2,6 +2,7 @@ import type { CordisXTurnProjection } from 'cordisx/contracts'
 import { useEffect, useRef, useState } from 'cordisx/react'
 import { resolveActivityProjection } from './history-activity.js'
 import { type Copy, stateLabel } from './locales.js'
+import { isContinueInterruptedEnvelope, parseMessageEnvelope } from './message-envelope.js'
 import type { FoldedTurnSegment } from './turn-process-folding.js'
 import './turn-running-indicator.css'
 
@@ -196,6 +197,78 @@ export function useDelayedTurnWaiting(
   return shouldWait && visible
 }
 
+export type InterruptedTurnPresentation = {
+  readonly suppressInterruptedFooter: boolean
+  readonly canContinueInline: boolean
+  readonly continuedFromInterrupted: boolean
+}
+
+/** True when the turn's first user-message item is a structured `turn.continue-interrupted` notice. */
+export function turnStartsWithContinueNotice(turn: Pick<CordisXTurnProjection, 'items'>): boolean {
+  const firstUser = turn.items.find(item => item.kind === 'user-message')
+  if (!firstUser?.text) return false
+  return isContinueInterruptedEnvelope(parseMessageEnvelope(firstUser.text))
+}
+
+/** True when an optimistic send entry carries a `turn.continue-interrupted` system notice. */
+export function optimisticSendIsContinueNotice(composedText: string | undefined): boolean {
+  if (!composedText) return false
+  return isContinueInterruptedEnvelope(parseMessageEnvelope(composedText))
+}
+
+/**
+ * Compute unified divider presentation & inline-continue eligibility for one turn:
+ * - Suppresses an interrupted turn's standalone divider when immediately followed by a continue notice.
+ * - Enables inline continue strictly on the very last interrupted turn in the live head window.
+ * - Marks a leading continue notice as `continuedFromInterrupted` when immediately preceded by an interrupted turn.
+ */
+export function resolveInterruptedTurnPresentation(input: {
+  readonly turn: Pick<CordisXTurnProjection, 'state' | 'items'>
+  readonly prevTurn?: Pick<CordisXTurnProjection, 'state'>
+  readonly nextTurn?: Pick<CordisXTurnProjection, 'items'>
+  readonly isHeadSegment: boolean
+  readonly hasNewerTurns: boolean
+  readonly isLastSegment: boolean
+  readonly isLastTurnInSegment: boolean
+  readonly optimisticSends?: readonly { readonly composedText?: string }[]
+  readonly hasContinueAction: boolean
+}): InterruptedTurnPresentation {
+  const {
+    turn,
+    prevTurn,
+    nextTurn,
+    isHeadSegment,
+    hasNewerTurns,
+    isLastSegment,
+    isLastTurnInSegment,
+    optimisticSends = [],
+    hasContinueAction,
+  } = input
+  const isTailOfLiveHead = isHeadSegment && !hasNewerTurns && isLastSegment && isLastTurnInSegment
+  const followedByOptimisticContinue = isTailOfLiveHead && optimisticSends.length > 0
+    && optimisticSendIsContinueNotice(optimisticSends[0]?.composedText)
+  const suppressInterruptedFooter = turn.state === 'interrupted'
+    && (nextTurn ? turnStartsWithContinueNotice(nextTurn) : followedByOptimisticContinue)
+  const canContinueInline = turn.state === 'interrupted'
+    && !suppressInterruptedFooter
+    && isTailOfLiveHead
+    && optimisticSends.length === 0
+    && hasContinueAction
+  const continuedFromInterrupted = prevTurn?.state === 'interrupted' && turnStartsWithContinueNotice(turn)
+  return { suppressInterruptedFooter, canContinueInline, continuedFromInterrupted }
+}
+
+function ContinueDividerPlayIcon() {
+  return (
+    <svg className='cx-turn-continue-icon' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M5.25 3.65c0-.62.68-1 1.21-.68l6.2 3.85c.5.31.5 1.05 0 1.36l-6.2 3.85a.79.79 0 0 1-1.21-.68V3.65Z'
+        fill='currentColor'
+      />
+    </svg>
+  )
+}
+
 export type TurnRunningIndicatorTarget = {
   readonly turn: Pick<CordisXTurnProjection, 'state'>
   readonly scopedTurnId: string
@@ -207,6 +280,10 @@ export type TurnRunningIndicatorProps = {
   readonly lastRunIndex?: number
   readonly t: Copy
   readonly waitDelayMs?: number
+  readonly suppressInterrupted?: boolean
+  readonly canContinueInterrupted?: boolean
+  readonly busy?: boolean
+  readonly onContinueInterrupted?: () => void
 }
 
 export function TurnRunningIndicator({
@@ -214,6 +291,10 @@ export function TurnRunningIndicator({
   lastRunIndex,
   t,
   waitDelayMs = TURN_RUNNING_WAIT_DELAY_MS,
+  suppressInterrupted = false,
+  canContinueInterrupted = false,
+  busy = false,
+  onContinueInterrupted,
 }: TurnRunningIndicatorProps) {
   const { turn, scopedTurnId, segments } = prepared
   const resolvedLastRunIndex = lastRunIndex ?? segments.findLastIndex(segment => segment.kind === 'activity-run')
@@ -226,6 +307,39 @@ export function TurnRunningIndicator({
   }
 
   if (decision.kind === 'terminal') {
+    if (decision.state === 'interrupted') {
+      if (suppressInterrupted) return null
+      const interruptedLabel = stateLabel('interrupted', t)
+      const showContinue = canContinueInterrupted && Boolean(onContinueInterrupted)
+      return (
+        <div
+          className='cx-turn-divider'
+          data-turn-divider='interrupted'
+          data-state='interrupted'
+          role='note'
+          aria-label={interruptedLabel}
+        >
+          <span className='cx-turn-divider-line' aria-hidden='true' />
+          <span className='cx-turn-divider-center'>
+            <span className='cx-turn-state' data-state='interrupted'>{interruptedLabel}</span>
+            {showContinue && (
+              <button
+                type='button'
+                className='cx-turn-continue-btn'
+                data-action='continue-interrupted'
+                aria-label={t('continue.interrupted')}
+                title={t('continue.interrupted')}
+                disabled={busy}
+                onClick={onContinueInterrupted}
+              >
+                <ContinueDividerPlayIcon />
+              </button>
+            )}
+          </span>
+          <span className='cx-turn-divider-line' aria-hidden='true' />
+        </div>
+      )
+    }
     return (
       <div className='cx-turn-footer'>
         <span className='cx-turn-state' data-state={decision.state}>{stateLabel(decision.state, t)}</span>

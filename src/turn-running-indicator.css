@@ -25,6 +25,80 @@
   opacity: 0.62;
 }
 
+.cx-turn-divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.7rem;
+  padding: 0.35rem 0;
+  color: var(--cx-muted, inherit);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.cx-turn-divider-line {
+  flex: 1 1 0;
+  min-width: 1.5rem;
+  height: 1px;
+  background: color-mix(
+    in srgb,
+    var(--cx-border, currentColor) 68%,
+    transparent
+  );
+}
+
+.cx-turn-divider-center {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex: 0 0 auto;
+}
+
+.cx-turn-divider .cx-turn-state[data-state="interrupted"] {
+  font-size: inherit;
+  opacity: 1;
+  color: color-mix(in srgb, var(--cx-muted, currentColor) 88%, transparent);
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.cx-turn-continue-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cx-muted, currentColor);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.cx-turn-continue-btn:hover:not(:disabled) {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+  color: var(--cx-text, currentColor);
+}
+
+.cx-turn-continue-btn:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 1px;
+}
+
+.cx-turn-continue-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.cx-turn-continue-icon {
+  width: 12px;
+  height: 12px;
+  display: block;
+}
+
 .cx-turn-running {
   display: inline-flex;
   align-items: center;
@@ -71,6 +145,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .cx-turn-continue-btn {
+    transition: none;
+  }
+
   .cx-turn-running {
     animation: none;
   }

@@ -3,7 +3,7 @@ import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'cordisx/r
 import {
   ChatComposerNotePanel,
   ChatComposerPrimaryAction,
-  computeChatComposerGuards,
+  computeChatPaneContinueAndGuards,
   createChatComposerSubmitHandler,
   createChatMessageActionHandlers,
   createChatPaneWorkRunner,
@@ -38,7 +38,6 @@ import { ChatStage } from './chat-stage.js'
 import { resolveContinuationService } from './continuation.js'
 import { ComposerAnnotationsBar } from './message-action-bar.js'
 import type { MessageCommentTarget } from './message-interactions.js'
-import { buildContinueInterruptedNotice as buildContinueNotice } from './message-envelope.js'
 import { MessageMultiSelectBar } from './message-multiselect-bar.js'
 import { ChatComposerQuoteSurface, useInlineQuotePreview } from './composer-quote-chips.js'
 import { createQuoteJumpHandlers } from './quote-jump-target.js'
@@ -451,29 +450,29 @@ export function ChatPane(
     sync,
   })
   const composerDisabled = isMeshPeerOffline
-  const composerPlaceholder = isMeshPeerOffline ? t('mesh.peer.offline.placeholder') : t('message.placeholder')
-  const guards = computeChatComposerGuards({
+  const guards = computeChatPaneContinueAndGuards({
     draft,
     book,
     chat,
+    displayedChat,
     hasSelectedModel: Boolean(activeSelection?.modelId),
-    quoteCount: composerQuotes.quotes.length,
-    annotationCount: messageAnnotations.annotations.length,
-    fileRefCount: workspaceMentions.references.length,
-    reviewCommentCount: uiReviewComments?.items.length ?? 0,
+    composerQuotes,
+    messageAnnotations,
+    workspaceMentions,
+    uiReviewComments,
     hasReviewScreenshots: hasPendingUiReviewScreenshots(uiReviewComments?.items ?? []),
-    files: composerFiles,
+    composerFiles,
     busy,
     running: !!run,
     resumeNeeded,
-    canControlTasks: caps.includes('tasks.control'),
+    caps,
     meshPeerOffline: isMeshPeerOffline,
-    lastTurnState: displayedChat?.turns.at(-1)?.state,
+    hasActiveOptimisticSend: optimisticSends.hasActiveOptimisticSend,
+    send,
+    t,
   })
   const { hasFiles, hasOutgoingContent, hasOutstanding, submitDisabled, steerDisabled, canSendMcpDirect } = guards
-  const canContinue = guards.canContinueInterrupted
-  const onContinue = () => void send('send', undefined, buildContinueNotice(t('continue.interrupted.prompt')))
-  const attachHint = composerFiles.stagingMode === 'path-based' ? t('attach.hint.path.files') : undefined
+  const { canContinue, onContinue, onContinueDivider, attachHint, composerPlaceholder } = guards
   const unsupportedQuestion = !!(
     questions?.unsupported || (!!questions?.requests.length && !caps.includes('turns.control'))
   )
@@ -711,6 +710,7 @@ export function ChatPane(
               onLocateStepInTrace={tracePanel.locateStepInTrace}
               onMcpAppMessage={mcpAppHandlers.onMcpAppMessage}
               onMcpAppModelContext={mcpAppHandlers.onMcpAppModelContext}
+              onContinueInterrupted={onContinueDivider}
               multiSelect={multiSelect}
               orderedSelectableIds={orderedSelectableIds}
             />
