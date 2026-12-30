@@ -4,6 +4,7 @@ import type { StagedTurnFile } from './composer-attachments.js'
 import { parseUserAttachmentSummary } from './history-activity.js'
 import type { Copy } from './locales.js'
 import { diagnostic } from './locales.js'
+import { readSystemNoticeMatchKey } from './message-envelope.js'
 import type { QuoteChip } from './quote-attachment.js'
 import type { Draft, DraftAnnotation } from './session.js'
 import type { CordisXStagedAttachment } from './staged-attachments.js'
@@ -396,23 +397,40 @@ function extractRealUserTurnSignature(turn: CordisXTurnProjection): {
   }
 }
 
-/**
- * Determine whether an optimistic send entry is already represented by a real `user-message`
- * in the session's live or host turns (handles both RPC-first and SSE-first arrival orders,
- * as well as both `'send'` and `'steer'` modes).
- */
-export function isOptimisticSendReconciled(
+function turnMatchesSystemNotice(
+  turn: CordisXTurnProjection,
+  notice: { readonly code: string; readonly operationId?: string },
+  requireOperationIdMatch: boolean,
+): boolean {
+  for (const item of turn.items) {
+    if (!isRealUserMessageItem(item)) continue
+    const itemNotice = readSystemNoticeMatchKey(item.text)
+    if (!itemNotice || itemNotice.code !== notice.code) continue
+    if (requireOperationIdMatch) {
+      if (notice.operationId && itemNotice.operationId === notice.operationId) return true
+      continue
+    }
+    if (notice.operationId && itemNotice.operationId && itemNotice.operationId !== notice.operationId) {
+      continue
+    }
+    return true
+  }
+  return false
+}
+
+function findOptimisticSendReconciledTurnId(
   turns: readonly CordisXTurnProjection[],
   entry: OptimisticSendEntry,
-): boolean {
-  if (turns.length === 0) return false
+  claimedNoticeTurnIds?: ReadonlySet<string>,
+): string | undefined {
+  if (turns.length === 0) return undefined
   const realTurns = turns.filter(turn => turn.id !== 'pending-optimistic-turn')
-  if (realTurns.length === 0) return false
+  if (realTurns.length === 0) return undefined
 
   // 1. Exact inputId match (unambiguous for both send and steer).
   if (entry.inputId) {
     for (const turn of realTurns) {
-      if (turn.items.some(item => readUserItemInputId(item) === entry.inputId)) return true
+      if (turn.items.some(item => readUserItemInputId(item) === entry.inputId)) return turn.id
     }
   }
 
@@ -429,7 +447,7 @@ export function isOptimisticSendReconciled(
         if (!isRealUserMessageItem(item)) continue
         if (baselineItemSet.has(item.id)) continue
         const normalized = normalizeTurnPromptText(item.text)
-        if (entry.normalizedText.length > 0 && normalized === entry.normalizedText) return true
+        if (entry.normalizedText.length > 0 && normalized === entry.normalizedText) return turn.id
         if (entry.normalizedText.length === 0 && entry.imagePreviews.length > 0) {
           const itemImages = Math.max(
             parseUserAttachmentSummary(item)?.images ?? 0,
@@ -438,11 +456,11 @@ export function isOptimisticSendReconciled(
               ? (Reflect.get(item, 'imageAttachments') as unknown[]).length
               : 0,
           )
-          if (itemImages > 0) return true
+          if (itemImages > 0) return turn.id
         }
       }
     }
-    return false
+    return undefined
   }
 
   // 3. Send mode: exact turnId match once the real turn contains a real user-message item.
@@ -450,29 +468,54 @@ export function isOptimisticSendReconciled(
     const exactTurn = realTurns.find(turn => turn.id === entry.turnId)
     if (exactTurn) {
       const sig = extractRealUserTurnSignature(exactTurn)
-      if (sig.hasRealUserItem) return true
+      if (sig.hasRealUserItem) return exactTurn.id
       // File-only sends with empty text may project without user text once turn has items.
-      if (entry.normalizedText.length === 0 && exactTurn.items.length > 0) return true
+      if (entry.normalizedText.length === 0 && exactTurn.items.length > 0) return exactTurn.id
     }
   }
 
-  // 4. Send mode SSE-first / synthetic-turn-ID fallback: match a newly appeared turn by prompt + recency.
+  // 4. Send mode system-notice exact operationId match (unambiguous across consecutive notices).
+  const entryNotice = readSystemNoticeMatchKey(entry.composedText)
+  if (entryNotice?.operationId) {
+    for (const turn of realTurns) {
+      if (turnMatchesSystemNotice(turn, entryNotice, true)) return turn.id
+    }
+  }
+
+  // 5. Send mode SSE-first / synthetic-turn-ID fallback: match a newly appeared turn by notice/prompt + recency.
   const newTurns = baselineTurnSet.size > 0
     ? realTurns.filter(turn => !baselineTurnSet.has(turn.id))
     : realTurns.slice(Math.max(0, Math.min(entry.baselineTurnCount, realTurns.length)))
 
   for (const turn of newTurns) {
     if (!withinProximity(turn, entry.createdAt)) continue
+    if (entryNotice) {
+      if (claimedNoticeTurnIds?.has(turn.id)) continue
+      if (turnMatchesSystemNotice(turn, entryNotice, false)) return turn.id
+      continue
+    }
     const sig = extractRealUserTurnSignature(turn)
     if (!sig.hasRealUserItem) continue
     if (entry.normalizedText.length > 0) {
-      if (sig.prompt === entry.normalizedText || sig.itemPrompts.includes(entry.normalizedText)) return true
+      if (sig.prompt === entry.normalizedText || sig.itemPrompts.includes(entry.normalizedText)) return turn.id
     } else if (entry.imagePreviews.length > 0 && sig.imageCount >= entry.imagePreviews.length) {
-      return true
+      return turn.id
     }
   }
 
-  return false
+  return undefined
+}
+
+/**
+ * Determine whether an optimistic send entry is already represented by a real `user-message`
+ * in the session's live or host turns (handles both RPC-first and SSE-first arrival orders,
+ * system notices, and both `'send'` and `'steer'` modes).
+ */
+export function isOptimisticSendReconciled(
+  turns: readonly CordisXTurnProjection[],
+  entry: OptimisticSendEntry,
+): boolean {
+  return findOptimisticSendReconciledTurnId(turns, entry) !== undefined
 }
 
 /**
@@ -507,8 +550,13 @@ export function reconcileOptimisticSendsForSession(
   if (!current || current.length === 0 || turns.length === 0) return []
   const removedIds: string[] = []
   const remaining: OptimisticSendEntry[] = []
+  const claimedNoticeTurnIds = new Set<string>()
   for (const entry of current) {
-    if (entry.status !== 'failed' && isOptimisticSendReconciled(turns, entry)) {
+    const matchedTurnId = entry.status !== 'failed'
+      ? findOptimisticSendReconciledTurnId(turns, entry, claimedNoticeTurnIds)
+      : undefined
+    if (matchedTurnId !== undefined) {
+      if (readSystemNoticeMatchKey(entry.composedText)) claimedNoticeTurnIds.add(matchedTurnId)
       removedIds.push(entry.id)
       clearOptimisticSendVolatileFiles(entry.id)
     } else {

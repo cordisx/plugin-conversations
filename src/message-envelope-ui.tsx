@@ -20,7 +20,12 @@ import {
   resolveEnvelopeKindTitle,
   truncateEnvelopeId,
 } from './message-envelope-sections.js'
-import { type MessageEnvelopeSenderV1, type ParsedMessageEnvelope, redactEnvelopeContext } from './message-envelope.js'
+import {
+  CONTINUE_INTERRUPTED_NOTICE_CODE,
+  type MessageEnvelopeSenderV1,
+  type ParsedMessageEnvelope,
+  redactEnvelopeContext,
+} from './message-envelope.js'
 import { useResolvedChannelSenderAvatar } from './channel-sender-avatar.js'
 import './message-envelope.css'
 
@@ -899,6 +904,23 @@ export function MessageEnvelopeNoticeRow({
   readonly onCopyRedacted?: (text: string) => void
 }) {
   const { header } = parsed
+  if (header.kind === 'host-notice' && header.notice?.code === CONTINUE_INTERRUPTED_NOTICE_CODE) {
+    const label = header.summary?.title || t('envelope.notice.continue.interrupted')
+    return (
+      <div
+        className='cx-envelope-notice-row cx-envelope-continue-divider'
+        data-envelope-kind={header.kind}
+        data-notice-code={CONTINUE_INTERRUPTED_NOTICE_CODE}
+        data-tone='neutral'
+        role='note'
+        aria-label={label}
+      >
+        <span className='cx-envelope-continue-line' aria-hidden='true' />
+        <span className='cx-envelope-continue-label'>{label}</span>
+        <span className='cx-envelope-continue-line' aria-hidden='true' />
+      </div>
+    )
+  }
   const tone = header.summary?.tone ?? (header.kind === 'host-notice' ? 'info' : 'neutral')
 
   let iconNode = <Icon name='host:info' className='cx-envelope-notice-icon' aria-hidden='true' />

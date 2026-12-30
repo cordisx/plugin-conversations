@@ -2,6 +2,8 @@ import { Icon } from 'cordisx/ui'
 import { ChatHistoryErrorMessage, type ChatHistoryNoticeEntry, type HistoryNoticeAction } from './chat-history-error.js'
 import type { Copy } from './locales.js'
 import { MessageContent } from './message-content.js'
+import { isSystemNoticeEnvelope, parseMessageEnvelope } from './message-envelope.js'
+import { MessageEnvelopeNoticeRow } from './message-envelope-ui.js'
 import {
   hasOptimisticSendVolatileFiles,
   type OptimisticSendEntry,
@@ -170,8 +172,9 @@ function buildRecoveryNotice(input: {
   readonly t: Copy
   readonly busy: boolean
   readonly actions?: OptimisticSendActions
+  readonly isSystemNotice?: boolean
 }): ChatHistoryNoticeEntry | undefined {
-  const { entry, recovery, t, busy, actions } = input
+  const { entry, recovery, t, busy, actions, isSystemNotice = false } = input
   if (entry.status !== 'failed' && entry.status !== 'uncertain') return undefined
   const { volatileLost, hasResendablePayload, baseMessage } = recovery
   const volatileNote = volatileLost
@@ -195,12 +198,14 @@ function buildRecoveryNotice(input: {
       disabled: busy || !hasResendablePayload,
       onClick: () => actions.onRetry(entry.id),
     })
-    noticeActions.push({
-      label: t('optimistic.send.action.edit'),
-      variant: 'secondary',
-      disabled: busy,
-      onClick: () => actions.onEdit(entry.id),
-    })
+    if (!isSystemNotice) {
+      noticeActions.push({
+        label: t('optimistic.send.action.edit'),
+        variant: 'secondary',
+        disabled: busy,
+        onClick: () => actions.onEdit(entry.id),
+      })
+    }
     noticeActions.push({
       label: t('optimistic.send.action.discard'),
       variant: 'secondary',
@@ -242,9 +247,14 @@ export function OptimisticSendList({
             ? t('message.images.one')
             : `${imageDescriptors.length} ${t('message.images.many')}`)
           : undefined
+        const parsedEnvelope = parseMessageEnvelope(entry.composedText)
+        const noticeEnvelope = parsedEnvelope.version !== 'plain' && isSystemNoticeEnvelope(parsedEnvelope)
+          ? parsedEnvelope
+          : undefined
+        const isSystemNotice = Boolean(noticeEnvelope)
         const recovery = resolveOptimisticEntryRecoveryState(entry, t)
         const sideIndicator = renderSideIndicator({ entry, recovery, t, busy, actions })
-        const recoveryNotice = buildRecoveryNotice({ entry, recovery, t, busy, actions })
+        const recoveryNotice = buildRecoveryNotice({ entry, recovery, t, busy, actions, isSystemNotice })
 
         return (
           <section
@@ -254,43 +264,59 @@ export function OptimisticSendList({
             data-optimistic-send-status={entry.status}
             data-optimistic-send-retrying={isRetrying ? 'true' : undefined}
             data-optimistic-send-mode={entry.mode}
+            data-envelope-notice={isSystemNotice ? 'true' : undefined}
           >
-            <div className='cx-optimistic-send-row'>
+            <div className='cx-optimistic-send-row' data-envelope-notice={isSystemNotice ? 'true' : undefined}>
               {sideIndicator}
-              <article
-                className='cx-chat-message cx-optimistic-send-message'
-                data-role='user-message'
-                data-optimistic-status={entry.status}
-                data-optimistic-retrying={isRetrying ? 'true' : undefined}
-                aria-label={t('user')}
-              >
-                {hasImages && (
-                  <UserMessageImages
-                    descriptors={imageDescriptors}
-                    fallbackLabel={imageCountLabel}
-                    fallbackA11y={imageCountLabel}
-                    galleryLabel={imageCountLabel ?? t('message.images.one')}
-                    closeLabel={t('message.images.lightbox.close')}
-                    imagesOnlyBubble={!hasText && !hasFiles}
-                  />
+              {noticeEnvelope
+                ? (
+                  <article
+                    className='cx-chat-message cx-optimistic-send-notice'
+                    data-role='user-message'
+                    data-envelope-notice='true'
+                    data-envelope-kind={noticeEnvelope.header.kind}
+                    data-optimistic-status={entry.status}
+                    data-optimistic-retrying={isRetrying ? 'true' : undefined}
+                  >
+                    <MessageEnvelopeNoticeRow parsed={noticeEnvelope} t={t} />
+                  </article>
+                )
+                : (
+                  <article
+                    className='cx-chat-message cx-optimistic-send-message'
+                    data-role='user-message'
+                    data-optimistic-status={entry.status}
+                    data-optimistic-retrying={isRetrying ? 'true' : undefined}
+                    aria-label={t('user')}
+                  >
+                    {hasImages && (
+                      <UserMessageImages
+                        descriptors={imageDescriptors}
+                        fallbackLabel={imageCountLabel}
+                        fallbackA11y={imageCountLabel}
+                        galleryLabel={imageCountLabel ?? t('message.images.one')}
+                        closeLabel={t('message.images.lightbox.close')}
+                        imagesOnlyBubble={!hasText && !hasFiles}
+                      />
+                    )}
+                    {hasFiles && (
+                      <div className='cx-user-attachment-summary'>
+                        <Icon name='file' className='cx-attachment-summary-icon' aria-hidden='true' />
+                        <span>{entry.fileNames.join(', ')}</span>
+                      </div>
+                    )}
+                    {hasText && (
+                      <div className='cx-message-selectable'>
+                        <MessageContent
+                          text={entry.composedText}
+                          literal={false}
+                          parseSentQuotes
+                          t={t}
+                        />
+                      </div>
+                    )}
+                  </article>
                 )}
-                {hasFiles && (
-                  <div className='cx-user-attachment-summary'>
-                    <Icon name='file' className='cx-attachment-summary-icon' aria-hidden='true' />
-                    <span>{entry.fileNames.join(', ')}</span>
-                  </div>
-                )}
-                {hasText && (
-                  <div className='cx-message-selectable'>
-                    <MessageContent
-                      text={entry.composedText}
-                      literal={false}
-                      parseSentQuotes
-                      t={t}
-                    />
-                  </div>
-                )}
-              </article>
             </div>
             {recoveryNotice && (
               <div className='cx-optimistic-send-recovery'>

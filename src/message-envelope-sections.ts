@@ -1,6 +1,10 @@
 import type { Copy } from './locales.js'
 import { parseMeshProviderId } from './mesh-peer-meta.js'
-import type { MessageEnvelopeDetailEntryV1, MessageEnvelopeHeaderV1 } from './message-envelope.js'
+import {
+  CONTINUE_INTERRUPTED_NOTICE_CODE,
+  type MessageEnvelopeDetailEntryV1,
+  type MessageEnvelopeHeaderV1,
+} from './message-envelope.js'
 
 export type EnvelopeDetailSection = {
   readonly id: string
@@ -86,7 +90,9 @@ export function resolveEnvelopeKindTitle(header: MessageEnvelopeHeaderV1, t: Cop
     case 'channel-reaction':
       return t('envelope.section.reaction')
     case 'host-notice':
-      return header.notice?.code === 'channel-progress-reminder'
+      return header.notice?.code === CONTINUE_INTERRUPTED_NOTICE_CODE
+        ? t('envelope.notice.continue.interrupted')
+        : header.notice?.code === 'channel-progress-reminder'
         ? t('envelope.notice.progress')
         : t('envelope.notice.generic')
     case 'agent-delegated':

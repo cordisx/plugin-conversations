@@ -20,6 +20,21 @@
   flex: 0 1 auto;
 }
 
+.cx-optimistic-send-row[data-envelope-notice="true"] {
+  justify-content: center;
+}
+
+.cx-optimistic-send-row[data-envelope-notice="true"]
+  > .cx-chat-message[data-role="user-message"][data-envelope-notice="true"] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.cx-optimistic-send-notice[data-optimistic-retrying="true"] {
+  opacity: 0.72;
+  transition: opacity 150ms ease;
+}
+
 .cx-optimistic-send-message[data-optimistic-retrying="true"] .cx-chat-bubble {
   opacity: 0.88;
   transition: opacity 150ms ease, border-color 150ms ease;
@@ -139,7 +154,8 @@
     animation: none;
   }
 
-  .cx-optimistic-send-message[data-optimistic-retrying="true"] .cx-chat-bubble {
+  .cx-optimistic-send-message[data-optimistic-retrying="true"] .cx-chat-bubble,
+  .cx-optimistic-send-notice[data-optimistic-retrying="true"] {
     transition: none;
   }
 
