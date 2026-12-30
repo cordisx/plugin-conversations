@@ -1,0 +1,126 @@
+.cx-user-bubble-collapsible {
+  --cx-user-bubble-collapsed-max-height: 220px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cx-user-bubble-body {
+  position: relative;
+  min-width: 0;
+}
+
+.cx-user-bubble-collapsible[data-collapsed="true"] .cx-user-bubble-body {
+  max-height: var(--cx-user-bubble-collapsed-max-height);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 calc(100% - 44px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 calc(100% - 44px),
+    transparent 100%
+  );
+}
+
+.cx-user-bubble-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 4px;
+  padding-inline: 2px;
+}
+
+.cx-user-bubble-toggle,
+.cx-user-bubble-fullscreen-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cx-text, inherit);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.25;
+  opacity: 0.72;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, opacity 140ms ease, color 140ms ease;
+}
+
+.cx-user-bubble-fullscreen-btn {
+  width: 26px;
+  padding: 0;
+}
+
+.cx-user-bubble-toggle:hover,
+.cx-user-bubble-fullscreen-btn:hover {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+  opacity: 1;
+}
+
+.cx-user-bubble-toggle:focus-visible,
+.cx-user-bubble-fullscreen-btn:focus-visible {
+  outline: 2px solid var(--cx-focus, currentColor);
+  outline-offset: 1px;
+  opacity: 1;
+}
+
+.cx-user-bubble-toggle .cx-msg-icon,
+.cx-user-bubble-fullscreen-btn .cx-msg-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  .cx-user-bubble-collapsible {
+    --cx-user-bubble-collapsed-max-height: 180px;
+  }
+
+  .cx-user-bubble-footer {
+    gap: 8px;
+    margin-top: 6px;
+  }
+
+  .cx-user-bubble-toggle,
+  .cx-user-bubble-fullscreen-btn {
+    min-height: 36px;
+    font-size: 0.8rem;
+    padding-inline: 10px;
+  }
+
+  .cx-user-bubble-fullscreen-btn {
+    width: 36px;
+    padding: 0;
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .cx-user-bubble-toggle,
+  .cx-user-bubble-fullscreen-btn {
+    min-height: 36px;
+    opacity: 0.86;
+  }
+
+  .cx-user-bubble-fullscreen-btn {
+    width: 36px;
+    padding: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-user-bubble-toggle,
+  .cx-user-bubble-fullscreen-btn {
+    transition: none;
+  }
+}

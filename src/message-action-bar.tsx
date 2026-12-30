@@ -10,6 +10,7 @@ import {
   CopyIcon,
   DeleteTrashIcon,
   EditDraftIcon,
+  FullscreenIcon,
   MoreDotsIcon,
   MultiSelectIcon,
   NewChatBranchIcon,
@@ -40,6 +41,7 @@ type Props = {
   readonly onEditAsDraft?: () => void
   readonly onEnterMultiSelect?: () => void
   readonly onViewInTrace?: () => void
+  readonly onViewFullscreen?: () => void
 }
 
 export function MessageActionBar({
@@ -58,6 +60,7 @@ export function MessageActionBar({
   onEditAsDraft,
   onEnterMultiSelect,
   onViewInTrace,
+  onViewFullscreen,
 }: Props) {
   const [moreOpen, setMoreOpen] = useState(false)
   const [timestampDetailOpen, setTimestampDetailOpen] = useState(false)
@@ -89,6 +92,7 @@ export function MessageActionBar({
   })
   const hasMoreMenuItems = codeBlocks.length > 0
     || onEnterMultiSelect !== undefined
+    || onViewFullscreen !== undefined
     || onViewInTrace !== undefined
     || overflow.length > 0
 
@@ -246,9 +250,26 @@ export function MessageActionBar({
                     <span className='cx-context-menu-label'>{t('message.copy.code')}</span>
                   </button>
                 )}
+                {onViewFullscreen && (
+                  <button
+                    type='button'
+                    role='menuitem'
+                    className='cx-context-menu-item'
+                    data-menu-action='view-fullscreen'
+                    onClick={() => {
+                      closeMore(false)
+                      onViewFullscreen()
+                    }}
+                  >
+                    <span className='cx-context-menu-icon' aria-hidden='true'>
+                      <FullscreenIcon />
+                    </span>
+                    <span className='cx-context-menu-label'>{t('message.fullscreen')}</span>
+                  </button>
+                )}
                 {onViewInTrace && (
                   <>
-                    {(onEnterMultiSelect || codeBlocks.length > 0) && (
+                    {(onEnterMultiSelect || codeBlocks.length > 0 || onViewFullscreen) && (
                       <div className='cx-context-menu-divider' role='separator' />
                     )}
                     <button

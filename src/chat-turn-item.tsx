@@ -14,9 +14,11 @@ import type { McpAppModelContextUpdateRequest, McpAppUiMessageRequest, ResolvedM
 import { MessageActionBar } from './message-action-bar.js'
 import { CheckGlyphIcon } from './message-action-icons.js'
 import { buildWholeMessageAnnotationTarget } from './message-annotations.js'
+import { CollapsibleUserBubble } from './collapsible-user-bubble.js'
 import { MessageContent } from './message-content.js'
 import { isContinueInterruptedEnvelope, isSystemNoticeEnvelope, parseMessageEnvelope } from './message-envelope.js'
 import { MessageEnvelopeHeader, MessageEnvelopeNoticeRow } from './message-envelope-ui.js'
+import type { FullscreenMessagePayload } from './message-fullscreen-modal.js'
 import { extractMessageCopyBody, type MessageCommentTarget } from './message-interactions.js'
 import { type LongPressPointerEvent, measureSelectionRange } from './message-selection-helpers.js'
 import { resolveMessageTimestamp } from './message-timestamp.js'
@@ -56,6 +58,8 @@ export type OpenMessageContextMenuInput = {
   readonly role: 'user-message' | 'assistant-message'
   readonly roleLabel: string
   readonly body: string
+  readonly displayBody: string
+  readonly literal: boolean
   readonly markdownBody: string
   readonly originSummary?: string
   readonly timestampMs?: number
@@ -128,6 +132,9 @@ export type ChatTurnItemProps = {
   readonly delegatedSessionLookup?: DelegatedSessionLookup
   readonly onOpenSession?: (ref: Ref) => Promise<void> | void
   readonly onInspectTurnInTrace?: (turnId: string, preferredStepId?: string) => void
+  readonly expandedUserBubbleIds?: ReadonlySet<string>
+  readonly onToggleUserBubbleExpanded?: (scopedItemId: string, expanded: boolean) => void
+  readonly onOpenMessageFullscreen?: (payload: FullscreenMessagePayload) => void
   readonly onMcpAppMessage?: (
     req: McpAppUiMessageRequest,
   ) => Promise<{ readonly isError?: boolean; readonly _meta?: Readonly<Record<string, unknown>> } | void> | void
@@ -177,6 +184,9 @@ export const ChatTurnItem = memo(function ChatTurnItem({
   delegatedSessionLookup,
   onOpenSession,
   onInspectTurnInTrace,
+  expandedUserBubbleIds,
+  onToggleUserBubbleExpanded,
+  onOpenMessageFullscreen,
   onMcpAppMessage,
   onMcpAppModelContext,
 }: ChatTurnItemProps) {
@@ -356,6 +366,8 @@ export const ChatTurnItem = memo(function ChatTurnItem({
               role: messageRole,
               roleLabel,
               body,
+              displayBody,
+              literal,
               markdownBody,
               originSummary,
               timestampMs: messageTimestampMs,
@@ -366,6 +378,20 @@ export const ChatTurnItem = memo(function ChatTurnItem({
                 : event.currentTarget,
             })
           }
+
+          const openFullscreen = hasTextBody && onOpenMessageFullscreen
+            ? (returnFocusEl: HTMLElement | null) =>
+              onOpenMessageFullscreen({
+                id: scopedItemId,
+                role: messageRole,
+                displayBody,
+                copyBody: body,
+                literal,
+                originSummary,
+                timestampMs: messageTimestampMs,
+                returnFocusEl,
+              })
+            : undefined
 
           const isSelected = selectedIds?.has(scopedItemId) ?? false
           const canMultiSelectItem = multiSelectActive && hasTextBody
@@ -448,7 +474,7 @@ export const ChatTurnItem = memo(function ChatTurnItem({
                           })
                         }
                       }
-                      return (
+                      const selectableNode = (
                         <div
                           className='cx-message-selectable'
                           onMouseUp={e => onCapture(e.currentTarget)}
@@ -459,6 +485,7 @@ export const ChatTurnItem = memo(function ChatTurnItem({
                             text={displayBody}
                             literal={literal}
                             streaming={isStreaming}
+                            preserveLineBreaks={item.kind === 'user-message' && !literal}
                             parseSentQuotes={item.kind === 'user-message' && !literal}
                             onJumpToQuote={onJumpToQuote
                               ? quote => onJumpToQuote(quote, scopedTurnId)
@@ -467,6 +494,21 @@ export const ChatTurnItem = memo(function ChatTurnItem({
                           />
                         </div>
                       )
+                      return item.kind === 'user-message'
+                        ? (
+                          <CollapsibleUserBubble
+                            messageId={scopedItemId}
+                            expanded={expandedUserBubbleIds?.has(scopedItemId) ?? false}
+                            onToggleExpanded={next => onToggleUserBubbleExpanded?.(scopedItemId, next)}
+                            autoExpand={highlighted || highlightedStepId === item.id}
+                            onOpenFullscreen={openFullscreen}
+                            multiSelectActive={multiSelectActive}
+                            t={t}
+                          >
+                            {selectableNode}
+                          </CollapsibleUserBubble>
+                        )
+                        : selectableNode
                     })()}
                   </>
                 )}
@@ -524,6 +566,7 @@ export const ChatTurnItem = memo(function ChatTurnItem({
                   onViewInTrace={isHeadSegment && onInspectTurnInTrace
                     ? () => onInspectTurnInTrace(turn.id, item.id)
                     : undefined}
+                  onViewFullscreen={openFullscreen ? () => openFullscreen(null) : undefined}
                 />
               )}
             </>
@@ -579,6 +622,8 @@ export const ChatTurnItem = memo(function ChatTurnItem({
                   role: messageRole,
                   roleLabel,
                   body,
+                  displayBody,
+                  literal,
                   markdownBody,
                   originSummary,
                   timestampMs: messageTimestampMs,

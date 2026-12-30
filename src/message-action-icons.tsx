@@ -168,3 +168,48 @@ export function JsonBracesIcon({ className = 'cx-msg-icon' }: { readonly classNa
     </svg>
   )
 }
+
+/** Crisp expand-to-fullscreen icon for message bubbles and context menu. */
+export function FullscreenIcon({ className = 'cx-msg-icon' }: { readonly className?: string }) {
+  return (
+    <svg className={className} width='15' height='15' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M2.75 6V3.5C2.75 3.09 3.09 2.75 3.5 2.75H6M10 2.75H12.5C12.91 2.75 13.25 3.09 13.25 3.5V6M13.25 10V12.5C13.25 12.91 12.91 13.25 12.5 13.25H10M6 13.25H3.5C3.09 13.25 2.75 12.91 2.75 12.5V10'
+        stroke='currentColor'
+        strokeWidth='1.45'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}
+
+/** Compact downward chevron for expanding collapsed user bubbles. */
+export function ChevronDownIcon({ className = 'cx-msg-icon' }: { readonly className?: string }) {
+  return (
+    <svg className={className} width='14' height='14' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M4 6.25L8 10.25L12 6.25'
+        stroke='currentColor'
+        strokeWidth='1.5'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}
+
+/** Compact upward chevron for collapsing expanded user bubbles. */
+export function ChevronUpIcon({ className = 'cx-msg-icon' }: { readonly className?: string }) {
+  return (
+    <svg className={className} width='14' height='14' viewBox='0 0 16 16' fill='none' aria-hidden='true'>
+      <path
+        d='M4 9.75L8 5.75L12 9.75'
+        stroke='currentColor'
+        strokeWidth='1.5'
+        strokeLinecap='round'
+        strokeLinejoin='round'
+      />
+    </svg>
+  )
+}
