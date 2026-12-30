@@ -10,19 +10,23 @@ import {
   useSyncExternalStore,
 } from 'cordisx/react'
 import type { ChatPaneUiReviewCommentsBinding } from './use-ui-review-comments.js'
+import type { RunningSubmitBehavior } from './composer-submit-preferences.js'
 import type { RefocusComposerOptions } from './composer-focus.js'
 import type { StagedTurnFile } from './composer-attachments.js'
 import type { PendingFileHandoffCallbacks } from './file-handoff-store.js'
 import type { useLiveSessionTurn } from './live-session-poll.js'
-import type { Copy } from './locales.js'
+import { type Copy, diagnostic } from './locales.js'
 import type { OptimisticSendActions } from './optimistic-send-list.js'
 import {
   addOptimisticSend,
   classifyOptimisticSendFailure,
+  computeOptimisticReceiptState,
   createOptimisticSendEntry,
+  enqueueOptimisticDispatch,
   formatOptimisticDraftText,
   getOptimisticSends,
   getOptimisticSendVolatileFiles,
+  hasPendingOptimisticDispatch,
   isOptimisticSendCoveredByDisplayedChat,
   isOptimisticSendReconciled,
   markOptimisticSendFailed,
@@ -34,13 +38,18 @@ import {
   reconcileOptimisticSendsForSession,
   removeOptimisticSend,
   subscribeOptimisticSends,
+  updateOptimisticSend,
 } from './optimistic-sends-store.js'
 import type { useChatTargetState } from './pending-target-bar.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import { active, type Draft, key, type Notebook, observe, type Ref, releaseReviewedReceipt } from './session.js'
 import type { CordisXStagedAttachment } from './staged-attachments.js'
 import { pushToast } from './toast-notifications.js'
-import { type PendingUiReviewComment, spliceUiReviewCommentsIntoText } from './ui-review-comments.js'
+import {
+  hasPendingUiReviewScreenshots,
+  type PendingUiReviewComment,
+  spliceUiReviewCommentsIntoText,
+} from './ui-review-comments.js'
 import { dispatchComposedChatSend } from './use-chat-send.js'
 import type { ComposerFilesController } from './use-composer-files.js'
 import { composeOutgoingDraftForSend, type useComposerQuotes } from './use-composer-quotes.js'
@@ -127,6 +136,8 @@ export type StaleDraftEchoGuard = {
   readonly until: number
 }
 
+export { computeOptimisticReceiptState }
+
 export function shouldIgnoreStaleDraftEcho(
   guardRef: { current: StaleDraftEchoGuard | undefined },
   incoming: Draft,
@@ -184,6 +195,8 @@ export function useOptimisticSends(input: {
   readonly fileHandoffCallbacks?: PendingFileHandoffCallbacks
   readonly hasNewerTurns: boolean
   readonly returnToLatestWindow: () => void
+  readonly canSteerTurn?: boolean
+  readonly runningSubmitDefault?: RunningSubmitBehavior
   readonly work: (run: () => Promise<void>) => Promise<void>
   readonly read: () => Promise<CordisXSessionProjection>
   readonly setDraft: Dispatch<SetStateAction<Draft>>
@@ -217,24 +230,23 @@ export function useOptimisticSends(input: {
     return rawEntries.filter(entry => !isOptimisticSendCoveredByDisplayedChat(displayedTurns, entry))
   }, [rawEntries, input.displayedChat?.turns])
 
-  const hasActiveOptimisticSend = useMemo(
-    () => rawEntries.some(entry => entry.status === 'sending' || entry.status === 'sent'),
-    [rawEntries],
+  const receiptState = useMemo(
+    () => computeOptimisticReceiptState(input.book?.data.receipt, rawEntries),
+    [input.book?.data.receipt, rawEntries],
   )
-  const hasUncertainOptimisticSend = useMemo(
-    () => rawEntries.some(entry => entry.status === 'uncertain'),
-    [rawEntries],
-  )
+  const { hasActiveOptimisticSend, hasUncertainOptimisticSend, hasBlockingReceipt } = receiptState
   const signature = useMemo(() => optimisticSendsSignature(visibleEntries), [visibleEntries])
 
   const executeOptimisticEntry = async (args: {
     readonly entry: OptimisticSendEntry
-    readonly mode: 'send' | 'steer'
+    readonly mode: 'send' | 'steer' | 'queue'
     readonly expectedTurnId?: string
     readonly legacyFiles: readonly StagedTurnFile[]
     readonly book: Notebook
+    readonly chatSnapshot?: CordisXSessionProjection
   }) => {
-    const { entry, mode, expectedTurnId, legacyFiles, book } = args
+    const { entry, mode, expectedTurnId, legacyFiles, book, chatSnapshot } = args
+    const queueIdsBefore = mode === 'queue' ? new Set(book.data.queue.map(q => q.id)) : undefined
     let reachedDispatch = false
     let settled = false
     try {
@@ -244,7 +256,7 @@ export function useOptimisticSends(input: {
         documents: input.documents,
         book,
         target: input.target,
-        chat: input.liveChat ?? input.chat,
+        chat: chatSnapshot ?? input.liveChat ?? input.chat,
         draft: entry.snapshot.editorDraft,
         source: entry.snapshot.sourceDraft,
         mode,
@@ -280,8 +292,9 @@ export function useOptimisticSends(input: {
         },
         onAccepted: receipt => {
           settled = true
-          if (receipt.continued) {
+          if (receipt.continued || mode === 'queue') {
             removeOptimisticSend(sessionKey, entry.id)
+            if (input.aliveRef.current) input.sync()
             return
           }
           markOptimisticSendSent(sessionKey, entry.id, {
@@ -310,6 +323,11 @@ export function useOptimisticSends(input: {
         },
         onContinuedSession: input.onContinuedSession,
       })
+      if (!settled && mode === 'queue' && queueIdsBefore && book.data.queue.some(q => !queueIdsBefore.has(q.id))) {
+        settled = true
+        removeOptimisticSend(sessionKey, entry.id)
+        if (input.aliveRef.current) input.sync()
+      }
       if (!settled) {
         const isUncertain = book.data.receipt?.state === 'dispatching' || reachedDispatch
         markOptimisticSendFailed(sessionKey, entry.id, {
@@ -329,53 +347,81 @@ export function useOptimisticSends(input: {
     }
   }
 
+  const releaseOwnedReceiptIfNeeded = async (
+    book: Notebook,
+    priorFreshChat?: CordisXSessionProjection,
+  ): Promise<
+    { readonly blocked: boolean; readonly freshChat?: CordisXSessionProjection; readonly error?: unknown }
+  > => {
+    const receipt = book.data.receipt
+    if (!receipt) return { blocked: false, freshChat: priorFreshChat }
+    if (receipt.withFiles) return { blocked: true, freshChat: priorFreshChat }
+    const trackedEntries = getOptimisticSends(sessionKey)
+    const isOwnedByOptimistic = trackedEntries.some(
+      item => item.status === 'sending' || item.status === 'sent' || item.status === 'uncertain',
+    )
+    if (!isOwnedByOptimistic) return { blocked: true, freshChat: priorFreshChat }
+    try {
+      const freshChat = priorFreshChat ?? await input.read()
+      await observe(book, freshChat)
+      if (book.data.receipt && !book.data.receipt.withFiles) {
+        await releaseReviewedReceipt(book, book.data.receipt.id)
+      }
+      return { blocked: Boolean(book.data.receipt), freshChat }
+    } catch (error) {
+      return { blocked: true, freshChat: priorFreshChat, error }
+    }
+  }
+
   const refocusAfterSend = (options?: RefocusComposerOptions) => {
     if (input.refocusComposerAfterSend) input.refocusComposerAfterSend(options)
     else input.focusComposer()
   }
 
   const send = (mode: 'send' | 'steer' | 'queue', expectedTurnId?: string, overrideText?: string) => {
-    if (input.book && !input.book.data.creationUnverified && !input.book.data.receipt) {
-      refocusAfterSend({ allowNoteFocus: true })
-    }
-    return input.work(async () => {
-      const book = input.book
-      if (!book) return
-      if (book.data.creationUnverified) throw Error('unverified.session')
-      if (book.data.receipt) throw Error('outstanding')
-      const useDraft = overrideText === undefined
-      if (
-        useDraft
-        && (input.composerFiles.reading || input.composerFiles.stagedUploading
-          || input.composerFiles.pasteRejectionBlocked)
-      ) return
-      if (input.hasNewerTurns) input.returnToLatestWindow()
-      input.setReselectNotice(false)
-      input.resetRecall()
-      input.clearEditAsDraft()
-      const hasFiles = useDraft && input.composerFiles.files.length > 0
-      const stagedSnapshot = useDraft ? [...input.composerFiles.readyStagedAttachments] : []
-      const hasStaged = stagedSnapshot.length > 0
-      const quotesSnapshot = useDraft ? [...input.composerQuotes.quotes] : []
-      const annotationsSnapshot = useDraft ? [...input.messageAnnotations.annotations] : []
-      const reviewSnapshot = useDraft ? [...(input.uiReviewComments?.getItems() ?? [])] : []
-      const fileRefsSnapshot = useDraft ? [...input.workspaceMentions.references] : []
-      const composed = composeOutgoingDraftForSend({
-        draft: overrideText !== undefined ? { text: overrideText, note: '' } : input.draft,
-        quotes: quotesSnapshot,
-        annotations: annotationsSnapshot,
-        hasFiles: hasFiles || hasStaged,
-        hasLegacyFiles: hasFiles,
-        annotationLabels: input.messageAnnotations.labels,
-        fileReferences: fileRefsSnapshot,
-        platform: input.platform,
-        t: input.t,
-      })
-      if (!composed.ok) return input.showError(composed.error)
-      const clearSentRefs = () => void (fileRefsSnapshot.length && input.workspaceMentions.clearReferences())
+    const book = input.book
+    if (!book) return Promise.resolve()
+    const currentEntries = getOptimisticSends(sessionKey)
+    const syncReceiptState = computeOptimisticReceiptState(book.data.receipt, currentEntries)
 
-      // Queue mode preserves the existing queue tray behavior unchanged.
-      if (mode === 'queue') {
+    // Queue mode preserves the existing blocking work() / queue tray behavior unchanged.
+    if (mode === 'queue') {
+      if (!book.data.creationUnverified && !book.data.receipt) {
+        refocusAfterSend({ allowNoteFocus: true })
+      }
+      return input.work(async () => {
+        if (book.data.creationUnverified) throw Error('unverified.session')
+        if (book.data.receipt) throw Error('outstanding')
+        const useDraft = overrideText === undefined
+        if (
+          useDraft
+          && (input.composerFiles.reading || input.composerFiles.stagedUploading
+            || input.composerFiles.pasteRejectionBlocked)
+        ) return
+        if (input.hasNewerTurns) input.returnToLatestWindow()
+        input.setReselectNotice(false)
+        input.resetRecall()
+        input.clearEditAsDraft()
+        const hasFiles = useDraft && input.composerFiles.files.length > 0
+        const stagedSnapshot = useDraft ? [...input.composerFiles.readyStagedAttachments] : []
+        const hasStaged = stagedSnapshot.length > 0
+        const quotesSnapshot = useDraft ? [...input.composerQuotes.quotes] : []
+        const annotationsSnapshot = useDraft ? [...input.messageAnnotations.annotations] : []
+        const reviewSnapshot = useDraft ? [...(input.uiReviewComments?.getItems() ?? [])] : []
+        const fileRefsSnapshot = useDraft ? [...input.workspaceMentions.references] : []
+        const composed = composeOutgoingDraftForSend({
+          draft: overrideText !== undefined ? { text: overrideText, note: '' } : input.draft,
+          quotes: quotesSnapshot,
+          annotations: annotationsSnapshot,
+          hasFiles: hasFiles || hasStaged,
+          hasLegacyFiles: hasFiles,
+          annotationLabels: input.messageAnnotations.labels,
+          fileReferences: fileRefsSnapshot,
+          platform: input.platform,
+          t: input.t,
+        })
+        if (!composed.ok) return input.showError(composed.error)
+        const clearSentRefs = () => void (fileRefsSnapshot.length && input.workspaceMentions.clearReferences())
         try {
           await dispatchComposedChatSend({
             t: input.t,
@@ -423,186 +469,297 @@ export function useOptimisticSends(input: {
         } finally {
           refocusAfterSend()
         }
+      })
+    }
+
+    // Optimistic non-blocking send/steer: validate synchronously, never wrap in work() / busy.
+    if (book.data.creationUnverified) {
+      input.showError(diagnostic(Error('unverified.session'), input.t))
+      return Promise.resolve()
+    }
+    if (syncReceiptState.hasBlockingReceipt) {
+      input.showError(diagnostic(Error('outstanding'), input.t))
+      return Promise.resolve()
+    }
+    const useDraft = overrideText === undefined
+    if (
+      useDraft
+      && (input.composerFiles.reading || input.composerFiles.stagedUploading
+        || input.composerFiles.pasteRejectionBlocked)
+    ) return Promise.resolve()
+    const hasFiles = useDraft && input.composerFiles.files.length > 0
+    const stagedSnapshot = useDraft ? [...input.composerFiles.readyStagedAttachments] : []
+    const hasStaged = stagedSnapshot.length > 0
+    const quotesSnapshot = useDraft ? [...input.composerQuotes.quotes] : []
+    const annotationsSnapshot = useDraft ? [...input.messageAnnotations.annotations] : []
+    const reviewSnapshot = useDraft ? [...(input.uiReviewComments?.getItems() ?? [])] : []
+    const fileRefsSnapshot = useDraft ? [...input.workspaceMentions.references] : []
+    const composed = composeOutgoingDraftForSend({
+      draft: overrideText !== undefined ? { text: overrideText, note: '' } : input.draft,
+      quotes: quotesSnapshot,
+      annotations: annotationsSnapshot,
+      hasFiles: hasFiles || hasStaged,
+      hasLegacyFiles: hasFiles,
+      annotationLabels: input.messageAnnotations.labels,
+      fileReferences: fileRefsSnapshot,
+      platform: input.platform,
+      t: input.t,
+    })
+    if (!composed.ok) {
+      input.showError(composed.error)
+      return Promise.resolve()
+    }
+    if (input.hasNewerTurns) input.returnToLatestWindow()
+    input.setReselectNotice(false)
+    input.resetRecall()
+    input.clearEditAsDraft()
+    const clearSentRefs = () => void (fileRefsSnapshot.length && input.workspaceMentions.clearReferences())
+
+    const legacyFilesSnapshot = hasFiles ? [...input.composerFiles.files] : []
+    const editorDraftSnapshot: Draft = overrideText !== undefined
+      ? { text: overrideText, note: '' }
+      : { ...input.draft }
+    const displayDraft: Draft = reviewSnapshot.length > 0
+      ? { ...composed.source, text: spliceUiReviewCommentsIntoText(composed.source.text, reviewSnapshot) }
+      : composed.source
+    const composedText = formatOptimisticDraftText(displayDraft)
+    const { imagePreviews, fileNames } = buildOptimisticAttachmentPreviews({
+      legacyFiles: legacyFilesSnapshot,
+      stagedAttachments: stagedSnapshot,
+      fileReferences: fileRefsSnapshot,
+      reviewComments: reviewSnapshot,
+      fallbackImageAlt: input.t('message.images.one'),
+    })
+    const baseChat = input.liveChat ?? input.chat
+    const baseTurns = baseChat?.turns ?? []
+    const runningTurn = baseChat ? active(baseChat) : undefined
+    const steerTurnId = mode === 'steer' ? (expectedTurnId ?? runningTurn?.id) : undefined
+    const baselineUserItemIds = mode === 'steer' && steerTurnId
+      ? (baseTurns.find(turn => turn.id === steerTurnId)?.items
+        .filter(item => item.kind === 'user-message')
+        .map(item => item.id) ?? [])
+      : []
+
+    const entry = createOptimisticSendEntry({
+      sessionKey,
+      mode,
+      composedText,
+      imagePreviews,
+      fileNames,
+      ...(steerTurnId ? { turnId: steerTurnId } : {}),
+      baselineTurnCount: baseTurns.length,
+      baselineTurnIds: baseTurns.map(turn => turn.id),
+      baselineUserItemIds,
+      snapshot: {
+        editorDraft: editorDraftSnapshot,
+        sourceDraft: composed.source,
+        quotes: quotesSnapshot,
+        annotations: annotationsSnapshot,
+        reviewComments: reviewSnapshot,
+        fileReferences: fileRefsSnapshot,
+        ...(composed.fileReferences ? { fileReferencesPayload: composed.fileReferences } : {}),
+        stagedAttachments: stagedSnapshot,
+        ...(steerTurnId ? { expectedTurnId: steerTurnId } : {}),
+        ...(overrideText !== undefined ? { overrideText } : {}),
+        ...(legacyFilesSnapshot.length > 0 ? { hadVolatileLegacyFiles: true } : {}),
+      },
+    })
+
+    // 1. Instantly insert optimistic user bubble into timeline & keep bottom pinned.
+    addOptimisticSend(entry, legacyFilesSnapshot)
+    input.stickBottomRef.current = true
+
+    // 2. Instantly clear composer inputs while preserving full snapshot inside `entry`.
+    let clearDraftPromise: Promise<unknown> = Promise.resolve()
+    if (useDraft) {
+      const preSendEditVersion = book.currentDraftEditVersion()
+      if (input.staleDraftEchoGuardRef && editorDraftSnapshot.text.length > 0) {
+        input.staleDraftEchoGuardRef.current = {
+          text: editorDraftSnapshot.text,
+          until: Date.now() + STALE_DRAFT_ECHO_WINDOW_MS,
+        }
+      }
+      const emptyDraft: Draft = { text: '', note: '' }
+      input.draftRef.current = emptyDraft
+      input.setDraft(emptyDraft)
+      input.composerQuotes.clearSentQuotes(quotesSnapshot, { skipPersist: true })
+      input.messageAnnotations.clearSentAnnotations(annotationsSnapshot, { skipPersist: true })
+      clearSentRefs()
+      if (stagedSnapshot.length > 0) {
+        input.composerFiles.consumeStagedAttachments(stagedSnapshot.map(item => item.id))
+      }
+      if (legacyFilesSnapshot.length > 0) {
+        input.composerFiles.detachLocalFiles(legacyFilesSnapshot.map(file => file.id))
+      }
+      if (reviewSnapshot.length > 0) {
+        input.uiReviewComments?.clearSent(reviewSnapshot.map(item => item.id))
+      }
+      refocusAfterSend({ allowNoteFocus: true })
+      const sentQuoteIds = new Set(quotesSnapshot.map(item => item.id))
+      const sentAnnotationIds = new Set(annotationsSnapshot.map(item => item.id))
+      const clearRecordPromise = book.change(d => {
+        if (book.currentDraftEditVersion() === preSendEditVersion) {
+          d.draft = { text: '', note: '' }
+        }
+        if (sentQuoteIds.size > 0 && d.quotes) {
+          const remainingQuotes = d.quotes.filter(item => !sentQuoteIds.has(item.id))
+          if (remainingQuotes.length > 0) d.quotes = remainingQuotes
+          else delete d.quotes
+        }
+        if (sentAnnotationIds.size > 0 && d.annotations) {
+          const remainingAnnotations = d.annotations.filter(item => !sentAnnotationIds.has(item.id))
+          if (remainingAnnotations.length > 0) d.annotations = remainingAnnotations
+          else delete d.annotations
+        }
+      })
+      const saveEmptyDraftPromise = book.currentDraftEditVersion() === preSendEditVersion
+        ? book.saveDraft({ text: '', note: '' }, 'system')
+        : Promise.resolve()
+      clearDraftPromise = Promise.allSettled([clearRecordPromise, saveEmptyDraftPromise])
+    } else {
+      refocusAfterSend({ allowNoteFocus: true })
+    }
+
+    // 3. Serialize background RPC dispatches per session in FIFO order without blocking UI.
+    const hadPriorFifoSend = hasPendingOptimisticDispatch(sessionKey)
+    return enqueueOptimisticDispatch(sessionKey, async () => {
+      await clearDraftPromise
+      const receiptRelease = await releaseOwnedReceiptIfNeeded(book)
+      if (receiptRelease.blocked) {
+        if (receiptRelease.error !== undefined) {
+          const errorCode = receiptRelease.error instanceof Error ? receiptRelease.error.message.trim() : ''
+          markOptimisticSendFailed(sessionKey, entry.id, {
+            status: 'failed',
+            errorMessage: diagnostic(receiptRelease.error, input.t),
+            ...(errorCode ? { errorCode } : {}),
+          })
+        } else {
+          markOptimisticSendFailed(sessionKey, entry.id, {
+            status: 'failed',
+            errorMessage: diagnostic(Error('outstanding'), input.t),
+            errorCode: 'outstanding',
+          })
+        }
         return
       }
-
-      const legacyFilesSnapshot = hasFiles ? [...input.composerFiles.files] : []
-      const editorDraftSnapshot: Draft = overrideText !== undefined
-        ? { text: overrideText, note: '' }
-        : { ...input.draft }
-      const displayDraft: Draft = reviewSnapshot.length > 0
-        ? { ...composed.source, text: spliceUiReviewCommentsIntoText(composed.source.text, reviewSnapshot) }
-        : composed.source
-      const composedText = formatOptimisticDraftText(displayDraft)
-      const { imagePreviews, fileNames } = buildOptimisticAttachmentPreviews({
+      let freshChat = receiptRelease.freshChat
+      let effectiveMode: 'send' | 'steer' | 'queue' = mode
+      let effectiveExpectedTurnId = steerTurnId
+      let activeEntry = entry
+      const currentBaseChat = input.liveChat ?? input.chat
+      if (effectiveMode === 'send' && (hadPriorFifoSend || (currentBaseChat && active(currentBaseChat)))) {
+        if (!freshChat) {
+          freshChat = await input.read().catch(() => undefined)
+        }
+        const activeTurn = freshChat ? active(freshChat) : (currentBaseChat ? active(currentBaseChat) : undefined)
+        if (activeTurn) {
+          const caps = input.platform.status().supportedCapabilities
+          const isTextOnly = legacyFilesSnapshot.length === 0
+            && stagedSnapshot.length === 0
+            && !hasPendingUiReviewScreenshots(reviewSnapshot)
+          if (input.canSteerTurn && input.runningSubmitDefault !== 'queue') {
+            effectiveMode = 'steer'
+            effectiveExpectedTurnId = activeTurn.id
+            const nextBaselineUserIds = activeTurn.items
+              .filter(item => item.kind === 'user-message')
+              .map(item => item.id)
+            const adapted = updateOptimisticSend(sessionKey, entry.id, cur => ({
+              ...cur,
+              mode: 'steer',
+              turnId: activeTurn.id,
+              baselineUserItemIds: nextBaselineUserIds,
+              snapshot: { ...cur.snapshot, expectedTurnId: activeTurn.id },
+            }))
+            if (adapted) activeEntry = adapted
+          } else if (caps.includes('turns.submit') && isTextOnly) {
+            effectiveMode = 'queue'
+          }
+        }
+      }
+      await executeOptimisticEntry({
+        entry: activeEntry,
+        mode: effectiveMode,
+        expectedTurnId: effectiveExpectedTurnId,
         legacyFiles: legacyFilesSnapshot,
-        stagedAttachments: stagedSnapshot,
-        fileReferences: fileRefsSnapshot,
-        reviewComments: reviewSnapshot,
-        fallbackImageAlt: input.t('message.images.one'),
+        book,
+        chatSnapshot: freshChat,
       })
-      const baseChat = input.liveChat ?? input.chat
-      const baseTurns = baseChat?.turns ?? []
-      const runningTurn = baseChat ? active(baseChat) : undefined
-      const steerTurnId = mode === 'steer' ? (expectedTurnId ?? runningTurn?.id) : undefined
-      const baselineUserItemIds = mode === 'steer' && steerTurnId
-        ? (baseTurns.find(turn => turn.id === steerTurnId)?.items
-          .filter(item => item.kind === 'user-message')
-          .map(item => item.id) ?? [])
-        : []
-
-      const entry = createOptimisticSendEntry({
-        sessionKey,
-        mode,
-        composedText,
-        imagePreviews,
-        fileNames,
-        ...(steerTurnId ? { turnId: steerTurnId } : {}),
-        baselineTurnCount: baseTurns.length,
-        baselineTurnIds: baseTurns.map(turn => turn.id),
-        baselineUserItemIds,
-        snapshot: {
-          editorDraft: editorDraftSnapshot,
-          sourceDraft: composed.source,
-          quotes: quotesSnapshot,
-          annotations: annotationsSnapshot,
-          reviewComments: reviewSnapshot,
-          fileReferences: fileRefsSnapshot,
-          ...(composed.fileReferences ? { fileReferencesPayload: composed.fileReferences } : {}),
-          stagedAttachments: stagedSnapshot,
-          ...(steerTurnId ? { expectedTurnId: steerTurnId } : {}),
-          ...(overrideText !== undefined ? { overrideText } : {}),
-          ...(legacyFilesSnapshot.length > 0 ? { hadVolatileLegacyFiles: true } : {}),
-        },
-      })
-
-      // 1. Instantly insert optimistic user bubble into timeline & keep bottom pinned.
-      addOptimisticSend(entry, legacyFilesSnapshot)
-      input.stickBottomRef.current = true
-
-      // 2. Instantly clear composer inputs while preserving full snapshot inside `entry`.
-      // Atomically clear persisted `book.data.draft`, sent `quotes`, and sent `annotations`
-      // without ever writing serialized `composed.source` (`> [Role]...`) into `book.data.draft`.
-      if (useDraft) {
-        const preSendEditVersion = book.currentDraftEditVersion()
-        if (input.staleDraftEchoGuardRef && editorDraftSnapshot.text.length > 0) {
-          input.staleDraftEchoGuardRef.current = {
-            text: editorDraftSnapshot.text,
-            until: Date.now() + STALE_DRAFT_ECHO_WINDOW_MS,
-          }
-        }
-        const emptyDraft: Draft = { text: '', note: '' }
-        input.draftRef.current = emptyDraft
-        input.setDraft(emptyDraft)
-        input.composerQuotes.clearSentQuotes(quotesSnapshot, { skipPersist: true })
-        input.messageAnnotations.clearSentAnnotations(annotationsSnapshot, { skipPersist: true })
-        clearSentRefs()
-        if (stagedSnapshot.length > 0) {
-          input.composerFiles.consumeStagedAttachments(stagedSnapshot.map(item => item.id))
-        }
-        if (legacyFilesSnapshot.length > 0) {
-          input.composerFiles.detachLocalFiles(legacyFilesSnapshot.map(file => file.id))
-        }
-        if (reviewSnapshot.length > 0) {
-          input.uiReviewComments?.clearSent(reviewSnapshot.map(item => item.id))
-        }
-        refocusAfterSend({ allowNoteFocus: true })
-        const sentQuoteIds = new Set(quotesSnapshot.map(item => item.id))
-        const sentAnnotationIds = new Set(annotationsSnapshot.map(item => item.id))
-        const clearRecordPromise = book.change(d => {
-          if (book.currentDraftEditVersion() === preSendEditVersion) {
-            d.draft = { text: '', note: '' }
-          }
-          if (sentQuoteIds.size > 0 && d.quotes) {
-            const remainingQuotes = d.quotes.filter(item => !sentQuoteIds.has(item.id))
-            if (remainingQuotes.length > 0) d.quotes = remainingQuotes
-            else delete d.quotes
-          }
-          if (sentAnnotationIds.size > 0 && d.annotations) {
-            const remainingAnnotations = d.annotations.filter(item => !sentAnnotationIds.has(item.id))
-            if (remainingAnnotations.length > 0) d.annotations = remainingAnnotations
-            else delete d.annotations
-          }
-        })
-        // Immediately supersede any in-flight `saveDraft` loop iteration and track atomic clear in `activeDrafts`.
-        const clearDraftPromise = book.currentDraftEditVersion() === preSendEditVersion
-          ? book.saveDraft({ text: '', note: '' }, 'system')
-          : Promise.resolve()
-        await Promise.allSettled([clearRecordPromise, clearDraftPromise])
-      }
-
-      // 3. Dispatch real RPC asynchronously; errors update the bubble in-place.
-      try {
-        await executeOptimisticEntry({
-          entry,
-          mode,
-          expectedTurnId: steerTurnId,
-          legacyFiles: legacyFilesSnapshot,
-          book,
-        })
-      } finally {
-        refocusAfterSend()
-      }
     })
   }
 
-  const retryOptimisticSend = (entryId: string) =>
-    void input.work(async () => {
-      const book = input.book
-      if (!book) return
-      const entry = getOptimisticSends(sessionKey).find(item => item.id === entryId)
-      if (!entry || entry.status === 'sending') return
+  const retryOptimisticSend = (entryId: string) => {
+    const book = input.book
+    if (!book) return Promise.resolve()
+    const entry = getOptimisticSends(sessionKey).find(item => item.id === entryId)
+    if (!entry || entry.status === 'sending') return Promise.resolve()
 
-      if (book.data.receipt?.state === 'dispatching') {
-        await releaseReviewedReceipt(book, book.data.receipt.id)
-      }
+    const volatileFiles = getOptimisticSendVolatileFiles(entry.id) ?? []
+    const volatileLost = Boolean(entry.snapshot.hadVolatileLegacyFiles && volatileFiles.length === 0)
+    const hasResendable = Boolean(
+      entry.composedText.trim()
+        || entry.snapshot.stagedAttachments.length > 0
+        || (entry.snapshot.fileReferencesPayload?.length ?? 0) > 0
+        || !volatileLost,
+    )
+    if (!hasResendable) {
+      markOptimisticSendFailed(sessionKey, entry.id, {
+        status: 'failed',
+        errorMessage: input.t('optimistic.send.volatile.files.only.lost'),
+        errorCode: 'volatile.files.lost',
+      })
+      return Promise.resolve()
+    }
 
-      const volatileFiles = getOptimisticSendVolatileFiles(entry.id) ?? []
-      const volatileLost = Boolean(entry.snapshot.hadVolatileLegacyFiles && volatileFiles.length === 0)
-      const hasResendable = Boolean(
-        entry.composedText.trim()
-          || entry.snapshot.stagedAttachments.length > 0
-          || (entry.snapshot.fileReferencesPayload?.length ?? 0) > 0
-          || !volatileLost,
-      )
-      if (!hasResendable) {
-        markOptimisticSendFailed(sessionKey, entry.id, {
-          status: 'failed',
-          errorMessage: input.t('optimistic.send.volatile.files.only.lost'),
-          errorCode: 'volatile.files.lost',
-        })
+    const baseChat = input.liveChat ?? input.chat
+    const baseTurns = baseChat?.turns ?? []
+    const runningTurn = baseChat ? active(baseChat) : undefined
+    const retryMode: 'send' | 'steer' = entry.mode === 'steer' && runningTurn ? 'steer' : 'send'
+    const retryTurnId = retryMode === 'steer' ? runningTurn?.id : undefined
+    const baselineUserItemIds = retryMode === 'steer' && retryTurnId
+      ? (baseTurns.find(turn => turn.id === retryTurnId)?.items
+        .filter(item => item.kind === 'user-message')
+        .map(item => item.id) ?? [])
+      : []
+
+    const updated = markOptimisticSendRetrying(sessionKey, entry.id, {
+      mode: retryMode,
+      turnId: retryTurnId,
+      baselineTurnCount: baseTurns.length,
+      baselineTurnIds: baseTurns.map(turn => turn.id),
+      baselineUserItemIds,
+    })
+    if (!updated) return Promise.resolve()
+    input.stickBottomRef.current = true
+
+    return enqueueOptimisticDispatch(sessionKey, async () => {
+      const receiptRelease = await releaseOwnedReceiptIfNeeded(book)
+      if (receiptRelease.blocked) {
+        if (receiptRelease.error !== undefined) {
+          const errorCode = receiptRelease.error instanceof Error ? receiptRelease.error.message.trim() : ''
+          markOptimisticSendFailed(sessionKey, entry.id, {
+            status: 'failed',
+            errorMessage: diagnostic(receiptRelease.error, input.t),
+            ...(errorCode ? { errorCode } : {}),
+          })
+        } else {
+          markOptimisticSendFailed(sessionKey, entry.id, {
+            status: 'failed',
+            errorMessage: diagnostic(Error('outstanding'), input.t),
+            errorCode: 'outstanding',
+          })
+        }
         return
       }
-
-      const baseChat = input.liveChat ?? input.chat
-      const baseTurns = baseChat?.turns ?? []
-      const runningTurn = baseChat ? active(baseChat) : undefined
-      const retryMode: 'send' | 'steer' = entry.mode === 'steer' && runningTurn ? 'steer' : 'send'
-      const retryTurnId = retryMode === 'steer' ? runningTurn?.id : undefined
-      const baselineUserItemIds = retryMode === 'steer' && retryTurnId
-        ? (baseTurns.find(turn => turn.id === retryTurnId)?.items
-          .filter(item => item.kind === 'user-message')
-          .map(item => item.id) ?? [])
-        : []
-
-      const updated = markOptimisticSendRetrying(sessionKey, entry.id, {
-        mode: retryMode,
-        turnId: retryTurnId,
-        baselineTurnCount: baseTurns.length,
-        baselineTurnIds: baseTurns.map(turn => turn.id),
-        baselineUserItemIds,
-      })
-      if (!updated) return
-      input.stickBottomRef.current = true
-
       await executeOptimisticEntry({
         entry: updated,
         mode: retryMode,
         expectedTurnId: retryTurnId,
         legacyFiles: volatileFiles,
         book,
+        chatSnapshot: receiptRelease.freshChat,
       })
     })
+  }
 
   const editOptimisticSend = (entryId: string) => {
     const entry = getOptimisticSends(sessionKey).find(item => item.id === entryId)
@@ -686,6 +843,7 @@ export function useOptimisticSends(input: {
     entries: visibleEntries,
     hasActiveOptimisticSend,
     hasUncertainOptimisticSend,
+    hasBlockingReceipt,
     signature,
     send,
     actions,

@@ -10,6 +10,7 @@ import {
   createChatTurnControlCallbacks,
   type FastOpState,
   findSelectedTargetModel,
+  resolveChatSteerCapabilities,
   useTransientFeedback,
 } from './chat-composer-controls.js'
 import type { ChatPaneProps } from './chat-pane-types.js'
@@ -46,6 +47,7 @@ import { ComposerSkillMenu, useSessionComposerSkills } from './composer-skill-me
 import { useSessionWorkspaceMentions, WorkspaceMentionOverlay } from './workspace-mention-picker.js'
 import { createQueuedSendPreparer } from './chat-send.js'
 import {
+  computeOptimisticReceiptState,
   shouldIgnoreStaleDraftEcho,
   type StaleDraftEchoGuard,
   useOptimisticSendEntries,
@@ -219,9 +221,7 @@ export function ChatPane(
   })
   const targetSessionKey = key(target)
   const rawOptimisticSends = useOptimisticSendEntries(targetSessionKey)
-  const hasActiveOptimisticSend = rawOptimisticSends.some(
-    entry => entry.status === 'sending' || entry.status === 'sent',
-  )
+  const receiptState = computeOptimisticReceiptState(book?.data.receipt, rawOptimisticSends)
   const liveTurn = useLiveSessionTurnWithStream({
     t,
     platform,
@@ -229,7 +229,7 @@ export function ChatPane(
     book,
     chat,
     initialLiveTurn,
-    suppressTrailingPendingTurn: hasActiveOptimisticSend,
+    suppressTrailingPendingTurn: receiptState.hasActiveOptimisticSend,
     actionsRef: actions,
     aliveRef: alive,
     beginReadTicket: history.beginReadTicket,
@@ -321,7 +321,7 @@ export function ChatPane(
     targetChangePending:
       (pendingTargetInfo?.kind === 'configure' && selectedTargetModel?.ref.modelId !== chat?.model.modelId)
       || !!book?.data.modelChange,
-    disabled: busy || !!book?.data.receipt,
+    disabled: busy || receiptState.hasBlockingReceipt,
     initialFiles: initialMemoryFiles,
   })
   const { recall, editAsDraft, matchedFileBatch, fileReceiptReconciliation } = useChatPaneDraftLifecycle({
@@ -355,6 +355,7 @@ export function ChatPane(
   const mentionComposer = { draft, edit, busy, focusComposer, editorRef, textareaRef }
   const workspaceMentions = useSessionWorkspaceMentions(mentionCtx, mentionComposer)
   const composerSkills = useSessionComposerSkills(workspaceMentions, mentionComposer, mentionCtx)
+  const { canSteer, canSteerTurn } = resolveChatSteerCapabilities(models, chat, caps)
   const optimisticSends = useOptimisticSends({
     t,
     entries: rawOptimisticSends,
@@ -385,6 +386,8 @@ export function ChatPane(
     fileHandoffCallbacks,
     hasNewerTurns: history.hasNewerTurns,
     returnToLatestWindow: history.returnToLatestWindow,
+    canSteerTurn,
+    runningSubmitDefault: uiPrefs.runningSubmitDefault,
     work,
     read,
     setDraft,
@@ -399,10 +402,6 @@ export function ChatPane(
     onContinuedSession,
   })
   const send = optimisticSends.send
-  const runtimeFeatures =
-    models.find(m => m.ref.providerId === chat?.ref.providerId && m.ref.modelId === chat.model.modelId)?.features ?? []
-  const canSteer = !runtimeFeatures.includes('interrupt-only/v1')
-  const canSteerTurn = canSteer && caps.includes('turns.control')
   const { bindings: shortcutBindings, hints: shortcutHints } = useConversationsComposerShortcuts(uiPrefs, {
     canSteer: canSteerTurn,
   })
@@ -468,6 +467,7 @@ export function ChatPane(
     caps,
     meshPeerOffline: isMeshPeerOffline,
     hasActiveOptimisticSend: optimisticSends.hasActiveOptimisticSend,
+    receiptOwnedByOptimisticSend: receiptState.receiptOwnedByOptimisticSend,
     send,
     t,
   })
@@ -942,9 +942,9 @@ export function ChatPane(
                                   recall.recallPrevious()
                                   focusComposer()
                                 }}
-                                canAttachFiles={composerFiles.capability.canSelectText && !book.data.receipt}
+                                canAttachFiles={guards.canAttachFiles}
                                 attachHint={attachHint}
-                                attachDisabledReason={composerFiles.capability.canSelectText && book.data.receipt
+                                attachDisabledReason={composerFiles.capability.canSelectText && guards.blockedByReceipt
                                   ? t('outstanding')
                                   : t(attachUnavailableNoteKey(composerFiles.capability.unavailableReason))}
                                 onAttachFiles={composerFiles.openFilePicker}

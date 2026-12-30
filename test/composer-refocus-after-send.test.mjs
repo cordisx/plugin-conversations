@@ -548,13 +548,13 @@ test('useOptimisticSends + focus restoration: keyboard send, button-click send, 
     }
     const refresh = () => renderToStaticMarkup(React.createElement(Harness))
 
-    // 1. Keyboard send: editor already focused -> stays focused throughout busy=true -> busy=false with ZERO redundant focus calls!
+    // 1. Keyboard send: editor already focused -> stays non-blocking (busy stays false) with ZERO redundant focus calls!
     dom.doc.activeElement = dom.editorInput
     const gate1 = deferred()
     submitImpl = async () => await gate1.promise
     refresh()
     const p1 = sendsCtrl.send('send')
-    assert.equal(busy, true)
+    assert.equal(busy, false)
     assert.equal(dom.editorInput.disabled, false)
     assert.equal(dom.doc.activeElement, dom.editorInput)
     assert.equal(editorFocusSpy.length, 0, 'already-focused composer should not receive redundant DOM focus calls')
