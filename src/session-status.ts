@@ -50,7 +50,7 @@ function readBoolField(obj: unknown, keys: readonly string[]): boolean {
   return false
 }
 
-const STATUS_FIELD_KEYS = [
+const EXECUTION_STATUS_FIELD_KEYS = [
   'runState',
   'activeTurn',
   'isRunning',
@@ -59,9 +59,15 @@ const STATUS_FIELD_KEYS = [
   'waitingForApproval',
   'hasPendingApproval',
   'lastTurnState',
+] as const
+
+const STATUS_FIELD_KEYS = [
+  ...EXECUTION_STATUS_FIELD_KEYS,
   'connectionState',
   'historySource',
 ] as const
+
+export { EXECUTION_STATUS_FIELD_KEYS }
 
 function readRawStringField(obj: unknown, keyName: string): string | undefined {
   if (!obj || typeof obj !== 'object') return undefined
@@ -77,13 +83,16 @@ function resolveToneFromProjection(projection: CordisXSessionProjection): Sessio
 
   const pendingApproval = (questionCatalog(projection)?.requests.length ?? 0) > 0
     || readBoolField(projection, ['pendingApproval', 'waitingForApproval', 'hasPendingApproval'])
-  const rawStatus = readStringField(projection, ['runState', 'turnState', 'lastTurnState', 'activityState', 'status'])
+  const runStatus = readStringField(projection, ['runState', 'turnState', 'activityState', 'status'])
+  const lastTurnStatus = readStringField(projection, ['lastTurnState'])
+  const effectiveFallbackStatus = projection.turns.length === 0 ? lastTurnStatus : undefined
+  const activeStatus = runStatus ?? effectiveFallbackStatus
   if (
     pendingApproval
-    || rawStatus === 'waiting-approval'
-    || rawStatus === 'awaiting-approval'
-    || rawStatus === 'waiting'
-    || rawStatus === 'approval'
+    || activeStatus === 'waiting-approval'
+    || activeStatus === 'awaiting-approval'
+    || activeStatus === 'waiting'
+    || activeStatus === 'approval'
   ) {
     return 'waiting'
   }
@@ -93,8 +102,9 @@ function resolveToneFromProjection(projection: CordisXSessionProjection): Sessio
   if (
     activeTurnInProjection
     || hasActiveTurnFlag
-    || (projection.turns.length === 0
-      && (rawStatus === 'running' || rawStatus === 'in-progress' || rawStatus === 'streaming'))
+    || activeStatus === 'running'
+    || activeStatus === 'in-progress'
+    || activeStatus === 'streaming'
   ) {
     return 'running'
   }
@@ -102,13 +112,14 @@ function resolveToneFromProjection(projection: CordisXSessionProjection): Sessio
   const lastProjectionTurn = projection.turns.at(-1)?.state
   if (
     lastProjectionTurn === 'failed'
-    || (projection.turns.length === 0 && (rawStatus === 'failed' || rawStatus === 'error'))
+    || activeStatus === 'failed'
+    || activeStatus === 'error'
   ) {
     return 'error'
   }
   if (
     lastProjectionTurn === 'interrupted'
-    || (projection.turns.length === 0 && rawStatus === 'interrupted')
+    || activeStatus === 'interrupted'
   ) {
     return 'interrupted'
   }
@@ -184,6 +195,12 @@ export function resolveSessionIndicatorTone(
   return 'idle'
 }
 
+/** Whether a hydrated session projection is currently executing or awaiting approval. */
+export function isSessionProjectionRunning(projection: CordisXSessionProjection): boolean {
+  const tone = resolveToneFromProjection(projection)
+  return tone === 'running' || tone === 'waiting'
+}
+
 /** Derive normalized summary status fields from a hydrated session projection. */
 export function extractSessionStatusFields(
   projection: CordisXSessionProjection,
@@ -199,9 +216,7 @@ export function extractSessionStatusFields(
     ? 'error'
     : tone === 'interrupted'
     ? 'interrupted'
-    : tone === 'idle'
-    ? 'idle'
-    : undefined
+    : 'idle'
   const lastTurnState = projection.turns.at(-1)?.state
     ?? (isRunning
       ? 'in-progress'
@@ -213,7 +228,7 @@ export function extractSessionStatusFields(
   const connectionState = readRawStringField(projection, 'connectionState')
   const historySource = readRawStringField(projection, 'historySource')
   return {
-    ...(runState !== undefined ? { runState } : {}),
+    runState,
     activeTurn: isRunning,
     isRunning,
     running: isRunning,
@@ -235,6 +250,11 @@ export function readSessionStatusFields(session: unknown): SessionStatusSummaryF
     if (value !== undefined) fields[field] = value
   }
   return fields as SessionStatusSummaryFields
+}
+
+export function hasExplicitExecutionStatusFields(session: unknown): boolean {
+  if (!session || typeof session !== 'object') return false
+  return EXECUTION_STATUS_FIELD_KEYS.some(field => Reflect.get(session, field) !== undefined)
 }
 
 export function hasExplicitSessionStatusFields(session: unknown): boolean {

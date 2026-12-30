@@ -5,7 +5,9 @@ import { readNativeSessionMetadata } from './native-session-metadata.js'
 import { normalizeSupportedControlActions } from './session-menu-actions.js'
 import {
   areSessionStatusFieldsEqual,
+  EXECUTION_STATUS_FIELD_KEYS,
   extractSessionStatusFields,
+  hasExplicitExecutionStatusFields,
   hasExplicitSessionStatusFields,
   readSessionStatusFields,
 } from './session-status.js'
@@ -572,8 +574,25 @@ export function patchSessionSummaryList(
   const currentChannelTask = readChannelTaskProjection(current)
   const nextChannelTask = incomingChannelTask ?? currentChannelTask
   const sameChannelTask = JSON.stringify(currentChannelTask ?? null) === JSON.stringify(nextChannelTask ?? null)
+  const incomingHasExecStatus = hasExplicitExecutionStatusFields(summary)
   const incomingStatus = hasExplicitSessionStatusFields(summary) ? readSessionStatusFields(summary) : undefined
-  const sameStatus = incomingStatus === undefined || areSessionStatusFieldsEqual(current, incomingStatus)
+  const mergedStatus = incomingStatus === undefined
+    ? undefined
+    : {
+      ...(incomingHasExecStatus ? {} : Object.fromEntries(
+        EXECUTION_STATUS_FIELD_KEYS
+          .map(field => [field, Reflect.get(current, field)] as const)
+          .filter(([, value]) => value !== undefined),
+      )),
+      ...(incomingStatus.connectionState === undefined && Reflect.get(current, 'connectionState') !== undefined
+        ? { connectionState: Reflect.get(current, 'connectionState') }
+        : {}),
+      ...(incomingStatus.historySource === undefined && Reflect.get(current, 'historySource') !== undefined
+        ? { historySource: Reflect.get(current, 'historySource') }
+        : {}),
+      ...incomingStatus,
+    }
+  const sameStatus = mergedStatus === undefined || areSessionStatusFieldsEqual(current, mergedStatus)
   const nextUpdatedAt = (() => {
     if (!summary.updatedAt) return current.updatedAt
     if (!current.updatedAt) return summary.updatedAt
@@ -594,21 +613,28 @@ export function patchSessionSummaryList(
     && sameChannelTask
     && sameStatus
   ) return rows
-  return rows.map(row =>
-    row === current
-      ? {
-        ...row,
-        title: summary.title,
-        model: summary.model,
-        state: summary.state,
-        ...(nextUpdatedAt ? { updatedAt: nextUpdatedAt } : {}),
-        ...(nextActions !== undefined ? { supportedControlActions: nextActions } : {}),
-        ...(nextContinuationEvents !== undefined ? { continuationEvents: nextContinuationEvents } : {}),
-        ...(nextChannelTask !== undefined ? { channelTask: nextChannelTask } : {}),
-        ...(incomingStatus ?? {}),
+  return rows.map(row => {
+    if (row !== current) return row
+    const base: Record<string, unknown> = {
+      ...row,
+      title: summary.title,
+      model: summary.model,
+      state: summary.state,
+    }
+    if (nextUpdatedAt) base.updatedAt = nextUpdatedAt
+    if (nextActions !== undefined) base.supportedControlActions = nextActions
+    if (nextContinuationEvents !== undefined) base.continuationEvents = nextContinuationEvents
+    if (nextChannelTask !== undefined) base.channelTask = nextChannelTask
+    if (mergedStatus !== undefined) {
+      if (incomingHasExecStatus) {
+        for (const field of EXECUTION_STATUS_FIELD_KEYS) {
+          delete base[field]
+        }
       }
-      : row
-  )
+      Object.assign(base, mergedStatus)
+    }
+    return base as unknown as SessionWithOptionalRuntime
+  })
 }
 
 /**

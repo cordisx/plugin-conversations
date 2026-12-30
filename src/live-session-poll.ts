@@ -7,7 +7,8 @@ import { type Copy, diagnostic } from './locales.js'
 import { type PaginatedSessionProjection, readTaskPaginated } from './native-session-metadata.js'
 import type { SessionActions } from './session-actions.js'
 import { CHAT_TURNS_PAGE_LIMIT } from './session-cache.js'
-import { active, dispatch, type Draft, nextQueued, type Notebook, observe, type Ref, same } from './session.js'
+import { isSessionProjectionRunning } from './session-status.js'
+import { dispatch, type Draft, nextQueued, type Notebook, observe, type Ref, same } from './session.js'
 import {
   applyOptimisticPendingTurn,
   buildOptimisticPendingTurn,
@@ -473,7 +474,7 @@ export function useLiveSessionTurn(input: UseLiveSessionTurnInput) {
     [effectiveBaseChat, effectivePendingTurn, fallbackProjection, suppressTrailingPendingTurn],
   )
 
-  const pollRunning = !!(effectiveBaseChat && active(effectiveBaseChat))
+  const pollRunning = !!(effectiveBaseChat && isSessionProjectionRunning(effectiveBaseChat))
     || (book?.data.receipt?.state === 'accepted' && !book.data.receipt.turnOutcome)
     || (book?.data.queue.length ?? 0) > 0
     || Boolean(effectivePendingTurn)

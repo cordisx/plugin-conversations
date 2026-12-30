@@ -34,18 +34,26 @@ import {
 } from './session-cache.js'
 import type { ServerFilteredCatalogMeta } from './use-sidebar-filters.js'
 import { type NormalizedServerFilterQuery, normalizeServerFilterQuery } from './server-filter-query.js'
+import {
+  resolveSidebarRealtimeSyncConfig,
+  SIDEBAR_CONNECTED_ACTIVE_POLL_MS,
+  SIDEBAR_CONNECTED_IDLE_POLL_MS,
+  SIDEBAR_DISCONNECTED_FALLBACK_POLL_MS,
+  SIDEBAR_FOCUS_REFRESH_COOLDOWN_MS,
+  SIDEBAR_SILENT_SYNC_DEBOUNCE_MS,
+  type SidebarRealtimeSyncOptions,
+  startForegroundSidebarPoll,
+} from './sidebar-refresh-schedule.js'
 import { key } from './session.js'
 import { type SidebarCatalogChangeSignal, useLiveSidebarStatusStream } from './live-session-stream.js'
 
-export const SIDEBAR_SILENT_SYNC_DEBOUNCE_MS = 200
-export const SIDEBAR_FOCUS_REFRESH_COOLDOWN_MS = 3_000
-export const SIDEBAR_DISCONNECTED_FALLBACK_POLL_MS = 15_000
-
-export type SidebarRealtimeSyncOptions = {
-  readonly debounceMs?: number
-  readonly focusCooldownMs?: number
-  readonly disconnectedPollMs?: number
-  readonly now?: () => number
+export {
+  SIDEBAR_CONNECTED_ACTIVE_POLL_MS,
+  SIDEBAR_CONNECTED_IDLE_POLL_MS,
+  SIDEBAR_DISCONNECTED_FALLBACK_POLL_MS,
+  SIDEBAR_FOCUS_REFRESH_COOLDOWN_MS,
+  SIDEBAR_SILENT_SYNC_DEBOUNCE_MS,
+  type SidebarRealtimeSyncOptions,
 }
 
 type Params = {
@@ -162,20 +170,9 @@ export function useOverviewCatalog({
   const silentRefreshPendingRef = useRef(false)
   const lastSilentRefreshAtRef = useRef(0)
   const pendingRemovedKeysRef = useRef<Set<string>>(new Set())
-  const realtimeSyncRef = useRef({
-    debounceMs: realtimeSync?.debounceMs ?? SIDEBAR_SILENT_SYNC_DEBOUNCE_MS,
-    focusCooldownMs: realtimeSync?.focusCooldownMs ?? SIDEBAR_FOCUS_REFRESH_COOLDOWN_MS,
-    disconnectedPollMs: realtimeSync?.disconnectedPollMs ?? SIDEBAR_DISCONNECTED_FALLBACK_POLL_MS,
-    now: realtimeSync?.now ?? Date.now,
-    caps,
-  })
-  realtimeSyncRef.current = {
-    debounceMs: realtimeSync?.debounceMs ?? SIDEBAR_SILENT_SYNC_DEBOUNCE_MS,
-    focusCooldownMs: realtimeSync?.focusCooldownMs ?? SIDEBAR_FOCUS_REFRESH_COOLDOWN_MS,
-    disconnectedPollMs: realtimeSync?.disconnectedPollMs ?? SIDEBAR_DISCONNECTED_FALLBACK_POLL_MS,
-    now: realtimeSync?.now ?? Date.now,
-    caps,
-  }
+  const resolvedRealtimeSync = { ...resolveSidebarRealtimeSyncConfig(realtimeSync), caps }
+  const realtimeSyncRef = useRef(resolvedRealtimeSync)
+  realtimeSyncRef.current = resolvedRealtimeSync
   const scheduleSilentRefreshRef = useRef<
     (signal: SidebarCatalogChangeSignal | { readonly reason: 'focus' | 'fallback-poll' }) => void
   >(() => {})
@@ -493,16 +490,16 @@ export function useOverviewCatalog({
   }, [platform, hostId])
 
   useEffect(() => {
-    if (statusStreamConnected || !caps.includes('tasks.catalog.read')) return
-    const pollMs = Math.max(100, realtimeSyncRef.current.disconnectedPollMs)
-    const timer = setInterval(() => {
-      if (!liveRef.current) return
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-      scheduleSilentRefreshRef.current({ reason: 'fallback-poll' })
-    }, pollMs)
-    return () => {
-      clearInterval(timer)
-    }
+    if (!caps.includes('tasks.catalog.read')) return
+    return startForegroundSidebarPoll({
+      statusStreamConnected,
+      getSessions: () => sessionsRef.current,
+      isLive: () => liveRef.current,
+      disconnectedPollMs: realtimeSyncRef.current.disconnectedPollMs,
+      connectedActivePollMs: realtimeSyncRef.current.connectedActivePollMs,
+      connectedIdlePollMs: realtimeSyncRef.current.connectedIdlePollMs,
+      onPoll: () => scheduleSilentRefreshRef.current({ reason: 'fallback-poll' }),
+    })
   }, [statusStreamConnected, platform, hostId, caps.includes('tasks.catalog.read')])
 
   const refresh = async (append = false, options?: RefreshCatalogOptions) => {
