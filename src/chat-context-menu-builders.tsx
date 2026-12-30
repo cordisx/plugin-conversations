@@ -8,6 +8,7 @@ import {
   CopyIcon,
   EditDraftIcon,
   ExpandToggleIcon,
+  FullscreenIcon,
   MarkdownIcon,
   MultiSelectIcon,
   QuoteIcon,
@@ -46,6 +47,7 @@ export type MessageContextMenuInput = {
   readonly onEditAsDraft?: (candidate: HistoricalDraftCandidate) => void
   readonly onEnterMultiSelect?: (itemId: string) => void
   readonly onInspectTurnInTrace?: (turnId: string, preferredStepId?: string) => void
+  readonly onViewFullscreen?: () => void
 }
 
 /** Build right-click context menu actions for any user or assistant message inside a turn. */
@@ -70,6 +72,7 @@ export function buildMessageContextMenuItems(input: MessageContextMenuInput): re
     onEditAsDraft,
     onEnterMultiSelect,
     onInspectTurnInTrace,
+    onViewFullscreen,
   } = input
 
   const codeBlocks = extractFencedCodeBlocks(body)
@@ -201,6 +204,15 @@ export function buildMessageContextMenuItems(input: MessageContextMenuInput): re
         icon: <TraceAnalyticsIcon />,
         dividerBefore: !onEnterMultiSelect,
         onSelect: () => onInspectTurnInTrace(turnId, itemId),
+      }]
+      : []),
+    ...(onViewFullscreen
+      ? [{
+        id: 'view-fullscreen',
+        label: t('message.fullscreen'),
+        icon: <FullscreenIcon />,
+        dividerBefore: !onEnterMultiSelect && !onInspectTurnInTrace,
+        onSelect: onViewFullscreen,
       }]
       : []),
   )

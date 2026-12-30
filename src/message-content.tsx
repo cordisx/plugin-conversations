@@ -48,16 +48,20 @@ function MessageTextSegment({
   text,
   literal,
   streaming = false,
+  preserveLineBreaks = false,
   t,
 }: {
   readonly text: string
   readonly literal: boolean
   readonly streaming?: boolean
+  readonly preserveLineBreaks?: boolean
   readonly t: Copy
 }) {
   const prepared = useMemo(
-    () => (literal ? { renderAsMarkdown: false, source: text } : prepareSafeMessageMarkdown(text, { streaming })),
-    [text, literal, streaming],
+    () => (literal
+      ? { renderAsMarkdown: false, source: text }
+      : prepareSafeMessageMarkdown(text, { streaming, preserveLineBreaks })),
+    [text, literal, streaming, preserveLineBreaks],
   )
   return prepared.renderAsMarkdown
     ? <MarkdownViewer source={prepared.source} />
@@ -80,6 +84,7 @@ export function MessageContent({
   text,
   literal,
   streaming = false,
+  preserveLineBreaks = false,
   parseSentQuotes = false,
   onJumpToQuote,
   t,
@@ -87,6 +92,7 @@ export function MessageContent({
   readonly text: string
   readonly literal: boolean
   readonly streaming?: boolean
+  readonly preserveLineBreaks?: boolean
   readonly parseSentQuotes?: boolean
   readonly onJumpToQuote?: (quote: ParsedSentQuote) => boolean | void
   readonly t: Copy
@@ -142,6 +148,7 @@ export function MessageContent({
                   text={block.text}
                   literal={literal}
                   streaming={streaming}
+                  preserveLineBreaks={preserveLineBreaks}
                   t={t}
                 />
               </div>
@@ -154,7 +161,13 @@ export function MessageContent({
 
   return (
     <div className='cx-chat-bubble' data-streaming={streaming ? 'true' : undefined}>
-      <MessageTextSegment text={text} literal={literal} streaming={streaming} t={t} />
+      <MessageTextSegment
+        text={text}
+        literal={literal}
+        streaming={streaming}
+        preserveLineBreaks={preserveLineBreaks}
+        t={t}
+      />
     </div>
   )
 }

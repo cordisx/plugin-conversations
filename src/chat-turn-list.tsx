@@ -29,6 +29,7 @@ import {
   useMcpAppTurnResolver,
 } from './mcp-app-composer.js'
 import { type ContextMenuAction, MessageContextMenu } from './message-context-menu.js'
+import { type FullscreenMessagePayload, MessageFullscreenModal } from './message-fullscreen-modal.js'
 import {
   type MessageCommentTarget,
   type ResolvedSelectionAnchor,
@@ -253,6 +254,7 @@ export const ChatTurnList = memo(function ChatTurnList({
   useEffect(() => {
     setSelection(undefined)
     setContextMenu(undefined)
+    setFullscreenMessage(undefined)
   }, [chat?.ref.providerId, chat?.ref.remoteSessionId])
 
   useEffect(() => {
@@ -562,6 +564,17 @@ export const ChatTurnList = memo(function ChatTurnList({
         }
         : undefined,
       onInspectTurnInTrace: input.isHeadSegment ? s.onInspectTurnInTrace : undefined,
+      onViewFullscreen: () =>
+        setFullscreenMessage({
+          id: input.scopedItemId,
+          role: input.role,
+          displayBody: input.displayBody,
+          copyBody: input.body,
+          literal: input.literal,
+          originSummary: input.originSummary,
+          timestampMs: input.timestampMs,
+          returnFocusEl: input.returnFocusEl,
+        }),
     })
 
     const metaHeader = buildMessageContextMetaHeader({
@@ -611,6 +624,21 @@ export const ChatTurnList = memo(function ChatTurnList({
 
   const handleRegisterItemMeta = useCallback((scopedItemId: string, meta: TurnMessageMeta) => {
     itemMetaRef.current.set(scopedItemId, meta)
+  }, [])
+  const [fullscreenMessage, setFullscreenMessage] = useState<FullscreenMessagePayload | undefined>(undefined)
+  const [expandedUserBubbleIds, setExpandedUserBubbleIds] = useState<ReadonlySet<string>>(() => new Set())
+  const handleToggleUserBubbleExpanded = useCallback((scopedItemId: string, nextExpanded: boolean) => {
+    setExpandedUserBubbleIds(current => {
+      const has = current.has(scopedItemId)
+      if (nextExpanded === has) return current
+      const next = new Set(current)
+      if (nextExpanded) next.add(scopedItemId)
+      else next.delete(scopedItemId)
+      return next
+    })
+  }, [])
+  const handleOpenMessageFullscreen = useCallback((payload: FullscreenMessagePayload) => {
+    setFullscreenMessage(payload)
   }, [])
   const handleCopyStable = useCallback((text: string) => latestStateRef.current.onCopyMessage(text), [])
   const handleQuoteStable = useCallback(
@@ -832,6 +860,9 @@ export const ChatTurnList = memo(function ChatTurnList({
                           delegatedSessionLookup={delegatedSessionLookup}
                           onOpenSession={onOpenSession ? handleOpenSessionStable : undefined}
                           onInspectTurnInTrace={onInspectTurnInTrace ? handleInspectTurnInTraceStable : undefined}
+                          expandedUserBubbleIds={expandedUserBubbleIds}
+                          onToggleUserBubbleExpanded={handleToggleUserBubbleExpanded}
+                          onOpenMessageFullscreen={handleOpenMessageFullscreen}
                           onMcpAppMessage={onMcpAppMessage ? handleMcpAppMessageStable : undefined}
                           onMcpAppModelContext={onMcpAppModelContext ? handleMcpAppModelContextStable : undefined}
                         />
@@ -870,6 +901,9 @@ export const ChatTurnList = memo(function ChatTurnList({
             busy={busy}
             lastTurnInterrupted={lastTurnInterrupted}
             actions={optimisticSendActions}
+            expandedUserBubbleIds={expandedUserBubbleIds}
+            onToggleUserBubbleExpanded={handleToggleUserBubbleExpanded}
+            onOpenMessageFullscreen={handleOpenMessageFullscreen}
           />
           <ChatHistoryNoticeList entries={resolvedHistoryNotices} />
         </div>
@@ -919,6 +953,12 @@ export const ChatTurnList = memo(function ChatTurnList({
         open={foldingDialogOpen}
         initialTab='folding'
         onClose={() => setFoldingDialogOpen(false)}
+      />
+      <MessageFullscreenModal
+        t={t}
+        message={fullscreenMessage}
+        onCopy={handleCopyStable}
+        onClose={() => setFullscreenMessage(undefined)}
       />
     </>
   )

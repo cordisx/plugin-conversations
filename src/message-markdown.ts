@@ -128,15 +128,88 @@ function hasUnsafeAstNodes(root: Root): boolean {
 }
 
 /**
+ * Convert single soft line breaks inside `paragraph` nodes into CommonMark hard breaks (`  \n`)
+ * so user-typed line breaks (including lines ending right after bare URLs) stay visually intact
+ * while leaving blank-line paragraph breaks, fenced code blocks, inline code, tables, and
+ * `[label](url)` link destinations untouched.
+ */
+function convertSingleLineBreaksToHardBreaks(source: string, root: Root): string {
+  const excludedRanges: Array<{ readonly start: number; readonly end: number }> = []
+  const paragraphRanges: Array<{ readonly start: number; readonly end: number }> = []
+
+  const collect = (node: Root | RootContent, inExcludedContainer: boolean) => {
+    const excluded = inExcludedContainer || node.type === 'code' || node.type === 'table' || node.type === 'html'
+    if (excluded) return
+    if (node.type === 'inlineCode') {
+      const start = node.position?.start.offset
+      const end = node.position?.end.offset
+      if (start !== undefined && end !== undefined) excludedRanges.push({ start, end })
+      return
+    }
+    if (node.type === 'paragraph') {
+      const start = node.position?.start.offset
+      const end = node.position?.end.offset
+      if (start !== undefined && end !== undefined) paragraphRanges.push({ start, end })
+    }
+    if (node.type === 'link') {
+      const start = node.position?.start.offset
+      const end = node.position?.end.offset
+      if (start !== undefined && end !== undefined) {
+        const raw = source.slice(start, end)
+        // Only exclude explicit markdown `[label](url)` destination segments; bare autolinks may end right before `\n`.
+        if (raw.startsWith('[') && raw.includes('](')) {
+          excludedRanges.push({ start, end })
+          return
+        }
+      }
+    }
+    if ('children' in node && Array.isArray(node.children)) {
+      for (const child of node.children) collect(child as RootContent, false)
+    }
+  }
+
+  collect(root, false)
+  if (paragraphRanges.length === 0) return source
+
+  const edits: SourceEdit[] = []
+  const isExcluded = (idx: number) => excludedRanges.some(r => idx >= r.start && idx < r.end)
+
+  for (const para of paragraphRanges) {
+    for (let i = para.start; i < para.end; i += 1) {
+      if (source[i] !== '\n') continue
+      if (isExcluded(i)) continue
+      const prev = i > 0 ? source[i - 1] : ''
+      const prev2 = i > 1 ? source[i - 2] : ''
+      const next = i + 1 < source.length ? source[i + 1] : ''
+      if (prev === '\n' || prev === '\r' || next === '\n' || next === '\r') continue
+      if (prev === '\\' || (prev === ' ' && prev2 === ' ')) continue
+      edits.push({ start: i, end: i + 1, replacement: '  \n' })
+    }
+  }
+
+  if (edits.length === 0) return source
+  edits.sort((a, b) => b.start - a.start)
+  let out = source
+  let lastStart = Infinity
+  for (const edit of edits) {
+    if (edit.end > lastStart) continue
+    out = out.slice(0, edit.start) + edit.replacement + out.slice(edit.end)
+    lastStart = edit.start
+  }
+  return out
+}
+
+/**
  * Prepare chat Markdown for the public Host `MarkdownViewer`:
  * - Neutralizes raw HTML, Markdown image/media fetches, and untrusted link protocols
  *   while preserving tables, nested lists, blockquotes, safe links, and fenced code blocks.
  * - Optionally stabilizes unclosed streaming tokens while a turn is in progress.
+ * - Optionally preserves single soft line breaks inside paragraphs (used for user-authored bubbles).
  * - Fails closed to literal plain text if any unsafe AST construct remains after rewriting.
  */
 export function prepareSafeMessageMarkdown(
   rawText: string,
-  options?: { readonly streaming?: boolean },
+  options?: { readonly streaming?: boolean; readonly preserveLineBreaks?: boolean },
 ): PreparedMessageMarkdown {
   if (!rawText || rawText.length > MAX_MARKDOWN_LENGTH) {
     return { renderAsMarkdown: false, source: rawText }
@@ -216,6 +289,11 @@ export function prepareSafeMessageMarkdown(
         transformed = transformed.slice(0, edit.start) + edit.replacement + transformed.slice(edit.end)
         lastStart = edit.start
       }
+    }
+
+    if (options?.preserveLineBreaks) {
+      const preBreakAst = parseGfmAst(transformed)
+      transformed = convertSingleLineBreaksToHardBreaks(transformed, preBreakAst)
     }
 
     const verified = parseGfmAst(transformed)

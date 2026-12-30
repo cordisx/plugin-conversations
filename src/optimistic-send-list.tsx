@@ -1,9 +1,11 @@
 import { Icon } from 'cordisx/ui'
 import { ChatHistoryErrorMessage, type ChatHistoryNoticeEntry, type HistoryNoticeAction } from './chat-history-error.js'
+import { CollapsibleUserBubble } from './collapsible-user-bubble.js'
 import type { Copy } from './locales.js'
 import { MessageContent } from './message-content.js'
 import { isContinueInterruptedEnvelope, isSystemNoticeEnvelope, parseMessageEnvelope } from './message-envelope.js'
 import { MessageEnvelopeNoticeRow } from './message-envelope-ui.js'
+import type { FullscreenMessagePayload } from './message-fullscreen-modal.js'
 import {
   hasOptimisticSendVolatileFiles,
   type OptimisticSendEntry,
@@ -228,12 +230,18 @@ export function OptimisticSendList({
   busy = false,
   lastTurnInterrupted = false,
   actions,
+  expandedUserBubbleIds,
+  onToggleUserBubbleExpanded,
+  onOpenMessageFullscreen,
 }: {
   readonly t: Copy
   readonly entries: readonly OptimisticSendEntry[]
   readonly busy?: boolean
   readonly lastTurnInterrupted?: boolean
   readonly actions?: OptimisticSendActions
+  readonly expandedUserBubbleIds?: ReadonlySet<string>
+  readonly onToggleUserBubbleExpanded?: (scopedItemId: string, expanded: boolean) => void
+  readonly onOpenMessageFullscreen?: (payload: FullscreenMessagePayload) => void
 }) {
   if (entries.length === 0) return null
   return (
@@ -313,14 +321,33 @@ export function OptimisticSendList({
                       </div>
                     )}
                     {hasText && (
-                      <div className='cx-message-selectable'>
-                        <MessageContent
-                          text={entry.composedText}
-                          literal={false}
-                          parseSentQuotes
-                          t={t}
-                        />
-                      </div>
+                      <CollapsibleUserBubble
+                        messageId={`optimistic:${entry.id}`}
+                        expanded={expandedUserBubbleIds?.has(`optimistic:${entry.id}`) ?? false}
+                        onToggleExpanded={next => onToggleUserBubbleExpanded?.(`optimistic:${entry.id}`, next)}
+                        onOpenFullscreen={onOpenMessageFullscreen
+                          ? returnFocusEl =>
+                            onOpenMessageFullscreen({
+                              id: `optimistic:${entry.id}`,
+                              role: 'user-message',
+                              displayBody: entry.composedText,
+                              copyBody: entry.composedText,
+                              literal: false,
+                              returnFocusEl,
+                            })
+                          : undefined}
+                        t={t}
+                      >
+                        <div className='cx-message-selectable'>
+                          <MessageContent
+                            text={entry.composedText}
+                            literal={false}
+                            preserveLineBreaks
+                            parseSentQuotes
+                            t={t}
+                          />
+                        </div>
+                      </CollapsibleUserBubble>
                     )}
                   </article>
                 )}
