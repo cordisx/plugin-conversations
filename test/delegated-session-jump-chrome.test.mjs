@@ -91,10 +91,19 @@ const CATALOG_SESSIONS = [
     state: 'active',
     updatedAt: '2026-12-12T10:05:00.000Z',
   },
+  {
+    ref: { providerId: 'mesh:node_mac_studio:openai', remoteSessionId: 'sess-mesh-known' },
+    title: '远端性能分析',
+    mesh: { nodeId: 'node_mac_studio', displayName: 'Mac Studio' },
+    state: 'active',
+    updatedAt: '2026-12-12T10:06:00.000Z',
+  },
 ]
 
 const DELEGATED_KNOWN_RAW = '[CordisX delegated input {"kind":"agent-delegated","sessionId":"019d6cd6-93c6-7733-b7c2","operationId":"op-del-known"}]\\n\\n请根据上一轮数据分析结果生成 API 下线影响清单。'
 const DELEGATED_OFFPAGE_RAW = '[CordisX delegated input {"kind":"agent-delegated","sessionId":"sess-offpage-9876543210","operationId":"op-del-offpage"}]\\n\\n检查尚未加载到侧栏的历史来源会话。'
+const DELEGATED_MESH_KNOWN_RAW = '@cordisx/message/2 {"v":1,"kind":"agent-delegated","source":{"originSession":{"providerId":"mesh:node_mac_studio:openai","nodeId":"node_mac_studio","sessionId":"sess-mesh-known"}}}\\n\\n汇总 Mac Studio 节点上的性能分析结果。'
+const DELEGATED_MESH_OFFPAGE_RAW = '@cordisx/message/2 {"v":1,"kind":"agent-delegated","source":{"originSession":{"providerId":"mesh:node_c6a633b89cd4e9d54f395ac9:openai","sessionId":"sess-mesh-offpage"}}}\\n\\n检查未预加载的远端节点会话。'
 const DELEGATED_SELF_RAW = '[CordisX delegated input {"kind":"agent-delegated","sessionId":"sess-current"}]\\n\\n指向当前会话自身的委派输入应保持不可点击。'
 const DELEGATED_BARE_RAW = '[CordisX delegated input]\\n\\n无 sessionId 的委派输入应保持不可点击。'
 
@@ -118,6 +127,20 @@ const SAMPLE_CHAT = {
       state: 'completed',
       items: [
         { id: 'u-offpage', kind: 'user-message', text: DELEGATED_OFFPAGE_RAW },
+      ],
+    },
+    {
+      id: 'turn-mesh-known',
+      state: 'completed',
+      items: [
+        { id: 'u-mesh-known', kind: 'user-message', text: DELEGATED_MESH_KNOWN_RAW },
+      ],
+    },
+    {
+      id: 'turn-mesh-offpage',
+      state: 'completed',
+      items: [
+        { id: 'u-mesh-offpage', kind: 'user-message', text: DELEGATED_MESH_OFFPAGE_RAW },
       ],
     },
     {
@@ -386,6 +409,7 @@ test('Headless Chrome E2E: delegated badge and detail popover source session jum
             tagName: el.tagName,
             type: el.getAttribute('type'),
             isJump: el.getAttribute('data-envelope-delegated-jump'),
+            delegatedNode: el.getAttribute('data-envelope-delegated-node'),
             ariaLabel: el.getAttribute('aria-label'),
             cursor: style.cursor,
             width: Math.round(rect.width),
@@ -397,6 +421,8 @@ test('Headless Chrome E2E: delegated badge and detail popover source session jum
         return {
           known: inspect('u-known'),
           offpage: inspect('u-offpage'),
+          meshKnown: inspect('u-mesh-known'),
+          meshOffpage: inspect('u-mesh-offpage'),
           self: inspect('u-self'),
           bare: inspect('u-bare'),
         }
@@ -412,7 +438,18 @@ test('Headless Chrome E2E: delegated badge and detail popover source session jum
 
       assert.equal(domAudit.offpage.tagName, 'BUTTON')
       assert.equal(domAudit.offpage.isJump, 'true')
+      assert.equal(domAudit.offpage.delegatedNode, null)
       assert.match(domAudit.offpage.ariaLabel, /^前往委派来源会话：sess-offpage-/u)
+
+      assert.equal(domAudit.meshKnown.tagName, 'BUTTON')
+      assert.equal(domAudit.meshKnown.isJump, 'true')
+      assert.equal(domAudit.meshKnown.delegatedNode, 'node_mac_studio')
+      assert.equal(domAudit.meshKnown.ariaLabel, '前往委派来源会话：远端性能分析 · Mac Studio')
+
+      assert.equal(domAudit.meshOffpage.tagName, 'BUTTON')
+      assert.equal(domAudit.meshOffpage.isJump, 'true')
+      assert.equal(domAudit.meshOffpage.delegatedNode, 'node_c6a633b89cd4e9d54f395ac9')
+      assert.equal(domAudit.meshOffpage.ariaLabel, '前往委派来源会话：sess-mesh-offpage · node_c6a633b89')
 
       assert.equal(domAudit.self.tagName, 'SPAN')
       assert.equal(domAudit.self.isJump, null)
@@ -523,6 +560,36 @@ test('Headless Chrome E2E: delegated badge and detail popover source session jum
         providerId: 'claude',
         remoteSessionId: '019d6cd6-93c6-7733-b7c2',
       })
+
+      // 5b. Cross-node Mesh jump buttons navigate with exact mesh:<nodeId>:<provider> providerId
+      await evalJson(
+        `document.querySelector('[data-item-id="u-mesh-known"] [data-envelope-delegated-jump="true"]').click()`,
+      )
+      await evalJson(
+        `document.querySelector('[data-item-id="u-mesh-offpage"] [data-envelope-delegated-jump="true"]').click()`,
+      )
+      const afterMeshClicks = await evalJson(`window.__openedSessions.slice()`)
+      assert.deepEqual(afterMeshClicks[3], {
+        providerId: 'mesh:node_mac_studio:openai',
+        remoteSessionId: 'sess-mesh-known',
+      })
+      assert.deepEqual(afterMeshClicks[4], {
+        providerId: 'mesh:node_c6a633b89cd4e9d54f395ac9:openai',
+        remoteSessionId: 'sess-mesh-offpage',
+      })
+
+      await evalJson(
+        `document.querySelector('[data-item-id="u-mesh-known"] [data-envelope-detail-trigger="true"]').click()`,
+      )
+      await evalJson(`new Promise(r => setTimeout(r, 80))`)
+      const meshPopoverText = await evalJson(
+        `document.querySelector('[data-item-id="u-mesh-known"] [data-envelope-detail-card="true"]')?.textContent ?? ''`,
+      )
+      assert.match(meshPopoverText, /来源节点/u)
+      assert.match(meshPopoverText, /node_mac_studio/u)
+      await evalJson(
+        `document.querySelector('[data-item-id="u-mesh-known"] [data-envelope-detail-trigger="true"]').click()`,
+      )
 
       // 6. Switch to light theme, hover badge & open popover, capture 2x Retina light screenshots
       await evalJson(`document.documentElement.setAttribute('data-theme', 'light')`)

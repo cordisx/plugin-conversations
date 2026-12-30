@@ -83,6 +83,7 @@ export const envelopeStrings = {
   'envelope.field.cont.goal': ['续接目标', 'Goal'],
   'envelope.field.cont.remaining': ['待办事项', 'Remaining'],
   'envelope.field.origin.session': ['来源会话', 'Origin session'],
+  'envelope.field.origin.node': ['来源节点', 'Origin node'],
   'envelope.field.origin.runtime': ['来源运行时', 'Origin runtime'],
   'envelope.field.origin.provider': ['来源提供方', 'Origin provider'],
   'envelope.field.origin.turn': ['来源轮次', 'Origin turn'],

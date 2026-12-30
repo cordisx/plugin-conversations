@@ -195,14 +195,16 @@ function validateSource(raw: unknown): MessageEnvelopeSourceV1 | undefined {
     const os = raw.originSession
     if (!isRecord(os) || !isSafeString(os.sessionId, 256)) return undefined
     const runtimeId = readOptionalString(os, 'runtimeId', 120)
-    const providerId = readOptionalString(os, 'providerId', 120)
+    const providerId = readOptionalString(os, 'providerId', 512)
+    const nodeId = readOptionalString(os, 'nodeId', 256)
     const turnId = readOptionalString(os, 'turnId', 256)
     const label = readOptionalString(os, 'label', 256)
-    if (!runtimeId.ok || !providerId.ok || !turnId.ok || !label.ok) return undefined
+    if (!runtimeId.ok || !providerId.ok || !nodeId.ok || !turnId.ok || !label.ok) return undefined
     originSession = {
       sessionId: os.sessionId,
       ...(runtimeId.value ? { runtimeId: runtimeId.value } : {}),
       ...(providerId.value ? { providerId: providerId.value } : {}),
+      ...(nodeId.value ? { nodeId: nodeId.value } : {}),
       ...(turnId.value ? { turnId: turnId.value } : {}),
       ...(label.value ? { label: label.value } : {}),
     }
