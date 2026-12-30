@@ -527,6 +527,7 @@ test('Fix 2: remote Mesh rows resolve human peer names from compound serviceLabe
   })
 
   // 1. Remote conversation rows render compact MeshNodeBadge with cloud icon + human display name + full tooltip.
+  //    Explicitly offline peers auto-fold into the per-section `已离线` subgroup by default and show the human name badge when expanded or flat.
   const recentBlock = extractSectionBlock(html, 'ungrouped', '最近')
   assert.ok(recentBlock)
   assert.match(
@@ -534,7 +535,25 @@ test('Fix 2: remote Mesh rows resolve human peer names from compound serviceLabe
     /Remote Cloud Task[\s\S]*?data-mesh-badge="true"[\s\S]*?cx-mesh-node-cloud-icon[\s\S]*?>二介</u,
   )
   assert.match(recentBlock, /title="云端节点: 二介/u)
-  assert.match(recentBlock, /Offline Node History[\s\S]*?data-mesh-badge="true"[\s\S]*?>三介</u)
+  assert.match(recentBlock, /data-offline-subgroup="custom:::__offline__"/u)
+
+  const htmlWithOfflineExpanded = renderSidebar({
+    sessions: [
+      localSession,
+      erjieRecentSession,
+      remoteOnlyGroupSession,
+      mixedLocalSession,
+      mixedRemoteSession,
+      hostIdOnlyRemoteSession,
+    ],
+    runtimeTargets: [erjieTarget],
+    models: [erjieTarget.model],
+    sidebarFilterRegistry: registry,
+    selected: hostIdOnlyRemoteSession.ref,
+  })
+  const expandedRecentBlock = extractSectionBlock(htmlWithOfflineExpanded, 'ungrouped', '最近')
+  assert.ok(expandedRecentBlock)
+  assert.match(expandedRecentBlock, /Offline Node History[\s\S]*?data-mesh-badge="true"[\s\S]*?>三介</u)
 
   // 2. Local conversation rows stay ultra-clean with ZERO remote badge!
   const projectTree = html.slice(html.indexOf('<div class="cx-project-tree-children">'))

@@ -306,6 +306,45 @@ export async function fetchLiveMeshStatusPeers(options?: {
 }
 
 /**
+ * Lightweight React hook subscribing to live `/api/mesh/status` peer health snapshots
+ * (no-ops cleanly in non-HTTP/SSR/guest environments).
+ */
+export function useLiveMeshStatusPeers(enabled: boolean): readonly ExternalMeshPeerHint[] {
+  const [statusPeers, setStatusPeers] = useState<readonly ExternalMeshPeerHint[]>(getCachedLiveMeshStatusPeers)
+
+  useEffect(() => {
+    setStatusPeers(getCachedLiveMeshStatusPeers())
+    return subscribeLiveMeshStatusPeers(() => {
+      setStatusPeers(getCachedLiveMeshStatusPeers())
+    })
+  }, [])
+
+  useEffect(() => {
+    if (!enabled) return
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined
+    const refresh = () => {
+      void fetchLiveMeshStatusPeers({
+        ...(controller ? { signal: controller.signal } : {}),
+      })
+    }
+    refresh()
+    if (typeof window !== 'undefined') {
+      window.addEventListener('cordisx:reconnected', refresh)
+      window.addEventListener('online', refresh)
+    }
+    return () => {
+      controller?.abort()
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('cordisx:reconnected', refresh)
+        window.removeEventListener('online', refresh)
+      }
+    }
+  }, [enabled])
+
+  return statusPeers
+}
+
+/**
  * React hook combining connected Mesh peer hints from both the Host `mesh:device` sidebar filter
  * contribution and lightweight `/api/mesh/status` revalidation.
  */

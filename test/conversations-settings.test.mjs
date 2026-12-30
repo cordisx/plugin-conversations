@@ -342,6 +342,7 @@ test('ConversationsSettingsPage delegates all 6 standard fields to Host declarat
           'defaultBottomCollapsed',
           'groupMode',
           'defaultCollapsed',
+          'autoCollapseOffline',
           'listCollapsed',
           'showSessionTimeline',
           'showRightDockHideButton',
@@ -356,6 +357,7 @@ test('ConversationsSettingsPage delegates all 6 standard fields to Host declarat
         [
           'dock-defaults',
           'dock-defaults',
+          'conversation-layout',
           'conversation-layout',
           'conversation-layout',
           'conversation-layout',
@@ -378,6 +380,8 @@ test('ConversationsSettingsPage delegates all 6 standard fields to Host declarat
       assert.equal(byKey.get('groupMode')?.disabled, true)
       assert.equal(byKey.get('defaultCollapsed')?.disabled, true)
       assert.equal(byKey.get('listCollapsed')?.disabled, true)
+      assert.equal(byKey.get('autoCollapseOffline')?.disabled, undefined)
+      assert.equal(byKey.get('autoCollapseOffline')?.defaultValue, true)
       assert.equal(byKey.get('showSessionTimeline')?.disabled, undefined)
       assert.equal(byKey.get('showRightDockHideButton')?.disabled, undefined)
       assert.equal(byKey.get('defaultCloneDir')?.disabled, undefined)
@@ -387,6 +391,7 @@ test('ConversationsSettingsPage delegates all 6 standard fields to Host declarat
       assert.equal(props.value.defaultTopCollapsed, true)
       assert.equal(props.value.defaultBottomCollapsed, false)
       assert.equal(props.value.groupMode, 'custom')
+      assert.equal(props.value.autoCollapseOffline, true)
       assert.equal(props.value.showSessionTimeline, true)
       assert.equal(props.value.showRightDockHideButton, true)
       assert.equal(props.value.defaultCloneDir, '~/Projects')
@@ -417,6 +422,7 @@ test('ConversationsSettingsPage delegates all 6 standard fields to Host declarat
           groupMode: 'project',
           defaultCollapsed: true,
           listCollapsed: true,
+          autoCollapseOffline: true,
           showSessionTimeline: false,
           showRightDockHideButton: true,
           defaultCloneDir: '~/Projects',
@@ -434,6 +440,7 @@ test('ConversationsSettingsPage delegates all 6 standard fields to Host declarat
         ...captured[0].value,
         defaultTopCollapsed: false,
         defaultBottomCollapsed: true,
+        autoCollapseOffline: false,
         showSessionTimeline: false,
         showRightDockHideButton: false,
         defaultCloneDir: '~/Workspaces',
@@ -444,6 +451,7 @@ test('ConversationsSettingsPage delegates all 6 standard fields to Host declarat
     const persistedLayout = readPersistedStatusLayout(storage)
     assert.equal(persistedLayout.defaultTopCollapsed, false)
     assert.equal(persistedLayout.defaultBottomCollapsed, true)
+    assert.equal(readConversationsUiPreferences(storage).autoCollapseOffline, false)
     assert.equal(readConversationsUiPreferences(storage).showSessionTimeline, false)
     assert.equal(readConversationsUiPreferences(storage).showRightDockHideButton, false)
     assert.equal(readConversationsUiPreferences(storage).defaultCloneDir, '~/Workspaces')

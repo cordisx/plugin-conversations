@@ -898,3 +898,37 @@ export function unhideAllInSection(
   }
   return next
 }
+
+export function addQuickActivityRuleToState(
+  current: SidebarRulesState,
+  section: ConversationSection,
+  match: 'within_days' | 'older_than_days',
+  days: number,
+  action: 'only' | 'subgroup',
+): SidebarRulesState | undefined {
+  if (isNonHideableSection(section)) return undefined
+  const pattern = String(days)
+  const existing = current.rules.find(
+    r =>
+      r.scope === section.id
+      && r.target === 'activity'
+      && r.match === match
+      && r.action === action
+      && r.pattern.trim() === pattern,
+  )
+  if (existing) {
+    if (existing.enabled) return undefined
+    return {
+      mode: current.mode,
+      rules: current.rules.map(r => (r.id === existing.id ? { ...r, enabled: true } : r)),
+    }
+  }
+  if (current.rules.length >= MAX_SIDEBAR_RULES) return undefined
+  return {
+    mode: current.mode,
+    rules: [
+      ...current.rules,
+      { id: createSidebarRuleId(), enabled: true, scope: section.id, target: 'activity', match, pattern, action },
+    ],
+  }
+}

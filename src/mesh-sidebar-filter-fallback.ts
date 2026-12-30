@@ -6,6 +6,7 @@ import type {
 import {
   buildMeshNodeCatalog,
   DEFAULT_MESH_NODE_FILTER,
+  markFallbackMeshDeviceContribution,
   type MeshNodeCatalog,
   type MeshNodeFilter,
   parseMeshProviderId,
@@ -57,7 +58,7 @@ function mapStatusTone(status: string): 'online' | 'offline' | 'degraded' {
 export function createFallbackMeshDeviceFilterContribution(
   precomputedCatalog?: MeshNodeCatalog,
 ): ConversationSidebarFilterContribution<readonly string[]> {
-  return {
+  return markFallbackMeshDeviceContribution({
     id: MESH_DEVICE_SIDEBAR_FILTER_ID,
     label: locale => (locale === 'zh-CN' ? '设备' : 'Device'),
     icon: 'host:network',
@@ -155,5 +156,5 @@ export function createFallbackMeshDeviceFilterContribution(
       if (nodeIds.size === 0) return {}
       return { nodeIds: [...nodeIds].sort((a, b) => a.localeCompare(b)) }
     },
-  }
+  })
 }
