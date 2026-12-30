@@ -69,6 +69,20 @@ export function copyChatMessageText(input: {
   )
 }
 
+export function resolveChatSteerCapabilities(
+  models: readonly {
+    readonly ref: { readonly providerId: string; readonly modelId: string }
+    readonly features?: readonly string[]
+  }[],
+  chat: CordisXSessionProjection | undefined,
+  caps: readonly string[],
+): { readonly canSteer: boolean; readonly canSteerTurn: boolean } {
+  const runtimeFeatures =
+    models.find(m => m.ref.providerId === chat?.ref.providerId && m.ref.modelId === chat.model.modelId)?.features ?? []
+  const canSteer = !runtimeFeatures.includes('interrupt-only/v1')
+  return { canSteer, canSteerTurn: canSteer && caps.includes('turns.control') }
+}
+
 export function computeChatComposerGuards(input: {
   readonly draft: Draft
   readonly book: Notebook | undefined
@@ -94,6 +108,7 @@ export function computeChatComposerGuards(input: {
   readonly canControlTasks: boolean
   readonly canSubmitTurn?: boolean
   readonly hasActiveOptimisticSend?: boolean
+  readonly receiptOwnedByOptimisticSend?: boolean
   readonly meshPeerOffline?: boolean
   readonly lastTurnState?: string
 }) {
@@ -109,7 +124,7 @@ export function computeChatComposerGuards(input: {
     draft.text.trim() || input.quoteCount > 0 || input.annotationCount > 0 || hasFiles || hasPathAttachments
       || input.fileRefCount > 0 || hasReviewComments,
   )
-  const hasReceipt = !!book?.data.receipt
+  const hasReceipt = !!book?.data.receipt && !input.receiptOwnedByOptimisticSend
   const hasModelChange = !!book?.data.modelChange
   const hasContinuation = !!book?.data.continuation
   const hasQueue = !!book?.data.queue.length
@@ -166,6 +181,7 @@ export function computeChatPaneContinueAndGuards(input: {
     readonly sendEvaluation: { readonly allowed: boolean }
     readonly steerEvaluation: { readonly allowed: boolean }
     readonly stagingMode?: string
+    readonly capability?: { readonly canSelectText: boolean; readonly unavailableReason?: string }
   }
   readonly busy: boolean
   readonly running: boolean
@@ -173,6 +189,7 @@ export function computeChatPaneContinueAndGuards(input: {
   readonly caps: readonly string[]
   readonly meshPeerOffline?: boolean
   readonly hasActiveOptimisticSend?: boolean
+  readonly receiptOwnedByOptimisticSend?: boolean
   readonly send: (mode: 'send', expectedTurnId?: string, overrideText?: string) => Promise<void> | void
   readonly t: Copy
 }) {
@@ -193,17 +210,21 @@ export function computeChatPaneContinueAndGuards(input: {
     canControlTasks: input.caps.includes('tasks.control'),
     canSubmitTurn: input.caps.includes('turns.submit'),
     hasActiveOptimisticSend: input.hasActiveOptimisticSend,
+    receiptOwnedByOptimisticSend: input.receiptOwnedByOptimisticSend,
     meshPeerOffline: input.meshPeerOffline,
     lastTurnState: input.displayedChat?.turns.at(-1)?.state,
   })
   const onContinue = () =>
     void input.send('send', undefined, buildContinueInterruptedNotice(input.t('continue.interrupted.prompt')))
+  const blockedByReceipt = Boolean(input.book?.data.receipt && !input.receiptOwnedByOptimisticSend)
   return {
     ...guards,
     canContinue: guards.canContinueInterrupted,
     onContinue,
     onContinueDivider: guards.canContinueFromDivider ? onContinue : undefined,
     attachHint: input.composerFiles.stagingMode === 'path-based' ? input.t('attach.hint.path.files') : undefined,
+    blockedByReceipt,
+    canAttachFiles: Boolean(input.composerFiles.capability?.canSelectText && !blockedByReceipt),
     composerPlaceholder: input.meshPeerOffline
       ? input.t('mesh.peer.offline.placeholder')
       : input.t('message.placeholder'),

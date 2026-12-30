@@ -113,7 +113,58 @@ const EMPTY_LIST: readonly OptimisticSendEntry[] = []
 
 const entriesBySession = new Map<string, readonly OptimisticSendEntry[]>()
 const volatileFilesBySendId = new Map<string, readonly StagedTurnFile[]>()
+const dispatchQueueTailBySession = new Map<string, Promise<unknown>>()
 const listeners = new Set<() => void>()
+
+/** Whether an optimistic dispatch task is currently running or queued for `sessionKey`. */
+export function hasPendingOptimisticDispatch(sessionKey: string): boolean {
+  return dispatchQueueTailBySession.has(sessionKey)
+}
+
+/**
+ * Serialize background optimistic RPC dispatches per session in FIFO order.
+ * Survives unmount/remount so switching chats never drops or reorders in-flight sends.
+ */
+export function enqueueOptimisticDispatch<T>(
+  sessionKey: string,
+  task: () => Promise<T>,
+): Promise<T> {
+  const prev = dispatchQueueTailBySession.get(sessionKey) ?? Promise.resolve()
+  const next = prev.catch(() => {}).then(task)
+  const tracked = next.then(() => undefined, () => undefined).finally(() => {
+    if (dispatchQueueTailBySession.get(sessionKey) === tracked) {
+      dispatchQueueTailBySession.delete(sessionKey)
+    }
+  })
+  dispatchQueueTailBySession.set(sessionKey, tracked)
+  return next
+}
+
+/**
+ * Classify whether `book.data.receipt` genuinely blocks composer actions or is already
+ * owned by an active/uncertain optimistic send bubble in `optimistic-sends-store`.
+ */
+export function computeOptimisticReceiptState(
+  receipt: { readonly withFiles?: true } | null | undefined,
+  entries: readonly OptimisticSendEntry[],
+): {
+  readonly hasActiveOptimisticSend: boolean
+  readonly hasUncertainOptimisticSend: boolean
+  readonly hasBlockingReceipt: boolean
+  readonly receiptOwnedByOptimisticSend: boolean
+} {
+  const hasActiveOptimisticSend = entries.some(entry => entry.status === 'sending' || entry.status === 'sent')
+  const hasUncertainOptimisticSend = entries.some(entry => entry.status === 'uncertain')
+  const hasBlockingReceipt = Boolean(
+    receipt && (receipt.withFiles || (!hasActiveOptimisticSend && !hasUncertainOptimisticSend)),
+  )
+  return {
+    hasActiveOptimisticSend,
+    hasUncertainOptimisticSend,
+    hasBlockingReceipt,
+    receiptOwnedByOptimisticSend: Boolean(receipt && !hasBlockingReceipt),
+  }
+}
 
 function emitChange(): void {
   for (const listener of listeners) {
@@ -329,6 +380,7 @@ export function clearOptimisticSendsForSession(sessionKey: string): void {
 export function resetOptimisticSendsStore(): void {
   entriesBySession.clear()
   volatileFilesBySendId.clear()
+  dispatchQueueTailBySession.clear()
   emitChange()
 }
 
