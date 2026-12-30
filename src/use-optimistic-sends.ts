@@ -215,11 +215,12 @@ export function useOptimisticSends(input: {
   const subscribedEntries = useOptimisticSendEntries(sessionKey)
   const rawEntries = input.entries ?? subscribedEntries
 
-  const liveTurnsRef = useRef<readonly CordisXSessionProjection['turns'][number][]>([])
-  liveTurnsRef.current = (input.liveChat ?? input.chat)?.turns ?? []
+  const authoritativeTurnsRef = useRef<readonly CordisXSessionProjection['turns'][number][]>([])
+  authoritativeTurnsRef.current = input.chat?.turns ?? []
 
-  // Auto-reconcile whenever real turns arrive via SSE stream or Host read/poll.
-  const reconcileTurns = (input.liveChat ?? input.chat)?.turns
+  // Authoritatively clear optimistic entries only once confirmed in `input.chat` (not volatile SSE overlays),
+  // while `visibleEntries` below hides duplicates already rendered in `displayedChat`.
+  const reconcileTurns = input.chat?.turns
   useEffect(() => {
     if (!reconcileTurns || reconcileTurns.length === 0) return
     reconcileOptimisticSendsForSession(sessionKey, reconcileTurns)
@@ -302,7 +303,7 @@ export function useOptimisticSends(input: {
             ...(receipt.turnId ? { turnId: receipt.turnId } : {}),
             ...(receipt.inputId ? { inputId: receipt.inputId } : {}),
           })
-          reconcileOptimisticSendsForSession(sessionKey, liveTurnsRef.current)
+          reconcileOptimisticSendsForSession(sessionKey, authoritativeTurnsRef.current)
         },
         onOutcomeError: detail => {
           settled = true
