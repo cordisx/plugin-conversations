@@ -18,7 +18,7 @@ import { type Copy, diagnostic } from './locales.js'
 import type { MeshPeerDescriptor } from './mesh-peer-meta.js'
 import { MeshNodeBadge } from './mesh-peer-ui.js'
 import { TraceAnalyticsIcon } from './message-action-icons.js'
-import { collectAllTags, isSessionPinned, type OrganizationState } from './organization.js'
+import { collectAllTags, hasNativeBucketMetadata, isSessionPinned, type OrganizationState } from './organization.js'
 import { resolveSessionDisplayTitle } from './prefix.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import { SessionHeaderMenu } from './session-header-menu.js'
@@ -57,6 +57,8 @@ type Props = {
   readonly resolveSessionLink?: (ref: Ref) => Promise<string | undefined>
   readonly org?: OrganizationState
   readonly onTogglePin?: (ref: Ref) => void
+  readonly onHideSession?: (ref: Ref) => void
+  readonly onUnhideSession?: (ref: Ref) => void
   readonly onSetCustomTitle?: (ref: Ref, title: string) => void
   readonly onSetSessionGroup?: (ref: Ref, groupId: string | null) => void
   readonly onCreateGroupAndMove?: (name: string, ref: Ref) => void
@@ -113,6 +115,8 @@ export function ChatHeader({
   resolveSessionLink,
   org,
   onTogglePin,
+  onHideSession,
+  onUnhideSession,
   onSetCustomTitle,
   onSetSessionGroup,
   onCreateGroupAndMove,
@@ -162,6 +166,10 @@ export function ChatHeader({
   const customTitle = targetOrg?.customTitle
   const titleText = customTitle || (chat ? resolveSessionDisplayTitle(chat) : '')
   const isPinned = chat && org ? isSessionPinned(org, chat) : false
+  const isHiddenInSection = targetOrg?.hidden === true
+  const hasActiveNativeBucket = Boolean(
+    chat && hasNativeBucketMetadata(chat) && !targetOrg?.groupId && !targetOrg?.unassignedGroup,
+  )
 
   useEffect(() => () => {
     if (linkCopiedTimerRef.current !== undefined) clearTimeout(linkCopiedTimerRef.current)
@@ -517,9 +525,17 @@ export function ChatHeader({
                 customTitle={customTitle}
                 groups={org?.groups ?? []}
                 currentGroupId={targetOrg?.groupId ?? null}
+                hasActiveNativeBucket={hasActiveNativeBucket}
+                isPinned={isPinned}
+                isHiddenInSection={isHiddenInSection}
                 tags={targetOrg?.tags ?? []}
                 allTags={allTags}
                 busy={busy}
+                resolveSessionLink={resolveSessionLink}
+                onOpenInRightDock={openTaskInRightDock ? () => openTaskInRightDock(chat) : undefined}
+                onTogglePin={onTogglePin ? () => onTogglePin(chat.ref) : undefined}
+                onHideSession={onHideSession ? () => onHideSession(chat.ref) : undefined}
+                onUnhideSession={onUnhideSession ? () => onUnhideSession(chat.ref) : undefined}
                 onSetCustomTitle={onSetCustomTitle
                   ? next => onSetCustomTitle(chat.ref, next)
                   : undefined}

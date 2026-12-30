@@ -142,6 +142,8 @@ export function ConversationList({
   onRenameSessionNative,
   onForkSession,
   onDeleteSession,
+  onCopySessionMarkdown,
+  onMenuFeedback,
   onSetSessionCustomTitle,
   onMenuError,
   onGroupModeChange,
@@ -971,6 +973,8 @@ export function ConversationList({
         onForkSession={onForkSession}
         onArchiveOrRestore={onArchiveOrRestore}
         onDeleteSession={onDeleteSession}
+        onCopySessionMarkdown={onCopySessionMarkdown}
+        onMenuFeedback={onMenuFeedback}
         onMenuError={onMenuError}
         onRefreshList={onRefreshList}
         onBatchHideSessions={onBatchHideSessions}

@@ -47,6 +47,8 @@ export function ConversationListCardMenuHost({
   onForkSession,
   onArchiveOrRestore,
   onRequestDelete,
+  onCopySessionMarkdown,
+  onMenuFeedback,
   onMenuError,
 }: {
   readonly t: Copy
@@ -81,6 +83,8 @@ export function ConversationListCardMenuHost({
   readonly onForkSession?: (session: CordisXSessionSummary) => void
   readonly onArchiveOrRestore: (session: CordisXSessionSummary) => void
   readonly onRequestDelete?: (session: CordisXSessionSummary) => void
+  readonly onCopySessionMarkdown?: (session: CordisXSessionSummary) => Promise<void> | void
+  readonly onMenuFeedback?: (message: string) => void
   readonly onMenuError?: (error: unknown) => void
 }) {
   const canonical = key(openCardMenu.session.ref)
@@ -169,6 +173,13 @@ export function ConversationListCardMenuHost({
       onFork={onForkSession ? () => onForkSession(openCardMenu.session) : undefined}
       onArchiveOrRestore={() => onArchiveOrRestore(openCardMenu.session)}
       onRequestDelete={onRequestDelete ? () => onRequestDelete(openCardMenu.session) : undefined}
+      onCopyMarkdown={onCopySessionMarkdown
+        ? async () => {
+          await onCopySessionMarkdown(openCardMenu.session)
+          onMenuFeedback?.(t('session.copied.markdown'))
+        }
+        : undefined}
+      onFeedback={onMenuFeedback}
       onError={onMenuError}
     />
   )

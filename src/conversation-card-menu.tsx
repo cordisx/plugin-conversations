@@ -22,6 +22,8 @@ const VIEWPORT_EDGE = 8
 export type CardMenuAnchor = {
   readonly x: number
   readonly y: number
+  readonly align?: 'start' | 'end'
+  readonly triggerEl?: HTMLElement | null
   readonly restoreFocus?: () => void
 }
 
@@ -48,17 +50,20 @@ type Props = {
   readonly onClose: (restoreFocus: boolean) => void
   readonly onOpenInRightDock?: () => void
   readonly onOpenInSplit?: (zone: 'left' | 'right' | 'top' | 'bottom') => void
-  readonly onTogglePin: () => void
+  readonly onTogglePin?: () => void
   readonly onHideSession?: () => void
   readonly onUnhideSession?: () => void
   readonly onSetCustomTitle?: (title: string) => void
-  readonly onSetGroup: (groupId: string | null) => void
-  readonly onCreateGroupAndMove: (name: string) => void
-  readonly onSetTags: (tags: readonly string[]) => void
-  readonly onMoveDelta: (delta: -1 | 1) => void
+  readonly onSetGroup?: (groupId: string | null) => void
+  readonly onCreateGroupAndMove?: (name: string) => void
+  readonly onSetTags?: (tags: readonly string[]) => void
+  readonly onMoveDelta?: (delta: -1 | 1) => void
+  readonly onCopyMarkdown?: () => Promise<void> | void
+  readonly onFeedback?: (message: string) => void
+  readonly ariaLabel?: string
   readonly onRenameNative?: (title: string) => void
   readonly onFork?: () => void
-  readonly onArchiveOrRestore: () => void
+  readonly onArchiveOrRestore?: () => void
   readonly onRequestDelete?: () => void
   readonly onError?: (error: unknown) => void
 }
@@ -94,6 +99,9 @@ export function ConversationCardMenu({
   onCreateGroupAndMove,
   onSetTags,
   onMoveDelta,
+  onCopyMarkdown,
+  onFeedback,
+  ariaLabel,
   onRenameNative,
   onFork,
   onArchiveOrRestore,
@@ -142,7 +150,11 @@ export function ConversationCardMenu({
       const rect = panel.getBoundingClientRect()
       const vw = window.innerWidth || document.documentElement.clientWidth
       const vh = window.innerHeight || document.documentElement.clientHeight
-      const left = Math.min(Math.max(VIEWPORT_EDGE, anchor.x), Math.max(VIEWPORT_EDGE, vw - rect.width - VIEWPORT_EDGE))
+      const desiredLeft = anchor.align === 'end' ? anchor.x - rect.width : anchor.x
+      const left = Math.min(
+        Math.max(VIEWPORT_EDGE, desiredLeft),
+        Math.max(VIEWPORT_EDGE, vw - rect.width - VIEWPORT_EDGE),
+      )
       const top = Math.min(Math.max(VIEWPORT_EDGE, anchor.y), Math.max(VIEWPORT_EDGE, vh - rect.height - VIEWPORT_EDGE))
       panel.style.left = `${Math.round(left)}px`
       panel.style.top = `${Math.round(top)}px`
@@ -151,7 +163,7 @@ export function ConversationCardMenu({
     position()
     window.addEventListener('resize', position)
     return () => window.removeEventListener('resize', position)
-  }, [anchor.x, anchor.y, mode, creatingGroup, tags.length, groups.length, safeSessionUrl])
+  }, [anchor.x, anchor.y, anchor.align, mode, creatingGroup, tags.length, groups.length, safeSessionUrl])
 
   useEffect(() => {
     setActiveSubmenu(null)
@@ -161,6 +173,7 @@ export function ConversationCardMenu({
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Element | null
       if (target?.closest?.('[data-context-submenu-panel="true"]')) return
+      if (anchor.triggerEl?.contains(target as Node)) return
       if (panelRef.current && !panelRef.current.contains(target as Node)) {
         onClose(false)
       }
@@ -230,6 +243,7 @@ export function ConversationCardMenu({
   }
 
   const addTag = (raw: string) => {
+    if (!onSetTags) return
     const clean = normalizeTag(raw)
     if (!clean) return
     if (tags.some(item => item.toLocaleLowerCase() === clean.toLocaleLowerCase())) {
@@ -241,6 +255,7 @@ export function ConversationCardMenu({
   }
 
   const toggleTag = (tag: string) => {
+    if (!onSetTags) return
     const lower = tag.toLocaleLowerCase()
     const exists = tags.some(item => item.toLocaleLowerCase() === lower)
     onSetTags(exists ? tags.filter(item => item.toLocaleLowerCase() !== lower) : [...tags, tag])
@@ -263,6 +278,7 @@ export function ConversationCardMenu({
   }
 
   const submitNewGroup = () => {
+    if (!onCreateGroupAndMove) return
     const clean = newGroupName.trim()
     if (!clean) return
     onCreateGroupAndMove(clean)
@@ -270,14 +286,24 @@ export function ConversationCardMenu({
   }
 
   const hasCwd = Boolean(session.cwd?.trim())
-  const hasLinkSection = Boolean(safeSessionUrl || resolveSessionLink || hasCwd)
+  const hasLinkSection = Boolean(safeSessionUrl || resolveSessionLink || onCopyMarkdown || hasCwd)
   const showRenameNative = capabilities.canRenameNative && Boolean(onRenameNative)
   const showFork = capabilities.canFork && Boolean(onFork)
-  const showArchiveOrRestore = capabilities.canArchive || capabilities.canRestore
-  const showLocalArchiveOrRestore = !showArchiveOrRestore && Boolean(localArchiveAction)
+  const showArchiveOrRestore = Boolean(onArchiveOrRestore) && (capabilities.canArchive || capabilities.canRestore)
+  const showLocalArchiveOrRestore = !showArchiveOrRestore && Boolean(onArchiveOrRestore) && Boolean(localArchiveAction)
   const showDelete = capabilities.canDelete && Boolean(onRequestDelete)
-  const hasMoveActions = !isNestedChannelTask && (canMoveUp || canMoveDown)
-  const hasOrganizeSubmenu = !isNestedChannelTask || Boolean(onSetCustomTitle)
+  const hasMoveActions = !isNestedChannelTask && Boolean(onMoveDelta) && (canMoveUp || canMoveDown)
+  const hasTopSection = Boolean(
+    onOpenInSplit
+      || onOpenInRightDock
+      || (!isNestedChannelTask && onTogglePin)
+      || (isHiddenInSection ? onUnhideSession : onHideSession),
+  )
+  const hasOrganizeSubmenu = Boolean(
+    (!isNestedChannelTask && (onSetGroup || onSetTags || hasMoveActions))
+      || onSetCustomTitle
+      || (!isNestedChannelTask && onSetTags),
+  )
   const hasNativeSubmenu = showRenameNative || showFork
   const hasBottomSection = showLocalArchiveOrRestore || showArchiveOrRestore || hasNativeSubmenu || showDelete
   const clearSubmenu = () => setActiveSubmenu(null)
@@ -288,7 +314,7 @@ export function ConversationCardMenu({
         ref={panelRef}
         className='cx-card-menu'
         role={mode === 'alias' || mode === 'native-rename' || mode === 'tags' ? 'dialog' : 'menu'}
-        aria-label={mode === 'tags' ? t('card.edit.tags') : t('card.actions')}
+        aria-label={ariaLabel ?? (mode === 'tags' ? t('card.edit.tags') : t('card.actions'))}
         onKeyDown={handleMenuKeyDown}
         onClick={event => event.stopPropagation()}
         onPointerDown={event => event.stopPropagation()}
@@ -347,7 +373,7 @@ export function ConversationCardMenu({
                 <span className='cx-card-menu-label'>{t('card.open.right.dock')}</span>
               </button>
             )}
-            {!isNestedChannelTask && (
+            {!isNestedChannelTask && onTogglePin && (
               <button
                 type='button'
                 role='menuitem'
@@ -384,7 +410,9 @@ export function ConversationCardMenu({
               </button>
             )}
 
-            {(hasOrganizeSubmenu || hasLinkSection) && <div className='cx-card-menu-sep' role='separator' />}
+            {hasTopSection && (hasOrganizeSubmenu || hasLinkSection) && (
+              <div className='cx-card-menu-sep' role='separator' />
+            )}
 
             {hasOrganizeSubmenu && (
               <ContextMenuSubmenu
@@ -398,7 +426,7 @@ export function ConversationCardMenu({
                 actionAttr='data-card-menu-action'
                 actionValue='organize-submenu'
               >
-                {!isNestedChannelTask && (
+                {!isNestedChannelTask && onSetGroup && (
                   <button
                     type='button'
                     role='menuitem'
@@ -413,19 +441,21 @@ export function ConversationCardMenu({
                     <span className='cx-card-menu-chevron' aria-hidden='true'>›</span>
                   </button>
                 )}
-                <button
-                  type='button'
-                  role='menuitem'
-                  className='cx-card-menu-item'
-                  onClick={() => {
-                    clearSubmenu()
-                    setMode('tags')
-                  }}
-                >
-                  <Icon name='host:tags' className='cx-menu-icon' aria-hidden='true' />
-                  <span className='cx-card-menu-label'>{t('card.edit.tags')}</span>
-                  {tags.length > 0 && <span className='cx-card-menu-count'>{tags.length}</span>}
-                </button>
+                {!isNestedChannelTask && onSetTags && (
+                  <button
+                    type='button'
+                    role='menuitem'
+                    className='cx-card-menu-item'
+                    onClick={() => {
+                      clearSubmenu()
+                      setMode('tags')
+                    }}
+                  >
+                    <Icon name='host:tags' className='cx-menu-icon' aria-hidden='true' />
+                    <span className='cx-card-menu-label'>{t('card.edit.tags')}</span>
+                    {tags.length > 0 && <span className='cx-card-menu-count'>{tags.length}</span>}
+                  </button>
+                )}
                 {onSetCustomTitle && (
                   <button
                     type='button'
@@ -443,7 +473,7 @@ export function ConversationCardMenu({
                   </button>
                 )}
                 {hasMoveActions && <div className='cx-card-menu-sep' role='separator' />}
-                {!isNestedChannelTask && canMoveUp && (
+                {!isNestedChannelTask && onMoveDelta && canMoveUp && (
                   <button
                     type='button'
                     role='menuitem'
@@ -457,7 +487,7 @@ export function ConversationCardMenu({
                     <span>{t('card.move.up')}</span>
                   </button>
                 )}
-                {!isNestedChannelTask && canMoveDown && (
+                {!isNestedChannelTask && onMoveDelta && canMoveDown && (
                   <button
                     type='button'
                     role='menuitem'
@@ -510,11 +540,27 @@ export function ConversationCardMenu({
                           ?? validateSameOriginSessionUrl(await resolveSessionLink(session.ref))
                         if (!url) throw Error('session.link.unavailable')
                         await writeTextToClipboard(url)
+                        onFeedback?.(t('session.copied.link'))
                       })().catch(err => onError?.(err))
                     }}
                   >
                     <Icon name='host:link' className='cx-menu-icon' aria-hidden='true' />
                     <span className='cx-card-menu-label'>{t('session.copy.link')}</span>
+                  </button>
+                )}
+                {onCopyMarkdown && (
+                  <button
+                    type='button'
+                    role='menuitem'
+                    className='cx-card-menu-item'
+                    data-card-menu-action='copy-markdown'
+                    onClick={() => {
+                      onClose(true)
+                      void Promise.resolve(onCopyMarkdown()).catch(err => onError?.(err))
+                    }}
+                  >
+                    <Icon name='file' className='cx-menu-icon' aria-hidden='true' />
+                    <span className='cx-card-menu-label'>{t('session.copy.markdown')}</span>
                   </button>
                 )}
                 {hasCwd && (
@@ -524,7 +570,9 @@ export function ConversationCardMenu({
                     className='cx-card-menu-item'
                     onClick={() => {
                       onClose(true)
-                      void writeTextToClipboard(session.cwd).catch(err => onError?.(err))
+                      void writeTextToClipboard(session.cwd)
+                        .then(() => onFeedback?.(t('session.copied.cwd')))
+                        .catch(err => onError?.(err))
                     }}
                   >
                     <Icon name='folder' className='cx-menu-icon' aria-hidden='true' />
@@ -536,7 +584,9 @@ export function ConversationCardMenu({
 
             {hasBottomSection && (
               <>
-                <div className='cx-card-menu-sep' role='separator' />
+                {(hasTopSection || hasOrganizeSubmenu || hasLinkSection) && (
+                  <div className='cx-card-menu-sep' role='separator' />
+                )}
                 {showLocalArchiveOrRestore && (
                   <button
                     type='button'
@@ -546,7 +596,7 @@ export function ConversationCardMenu({
                     onMouseEnter={clearSubmenu}
                     onClick={() => {
                       onClose(true)
-                      onArchiveOrRestore()
+                      onArchiveOrRestore?.()
                     }}
                   >
                     <Icon
@@ -566,7 +616,7 @@ export function ConversationCardMenu({
                     onMouseEnter={clearSubmenu}
                     onClick={() => {
                       onClose(true)
-                      onArchiveOrRestore()
+                      onArchiveOrRestore?.()
                     }}
                   >
                     <Icon
@@ -753,7 +803,7 @@ export function ConversationCardMenu({
           </div>
         )}
 
-        {mode === 'groups' && (
+        {mode === 'groups' && onSetGroup && (
           <>
             <div className='cx-card-menu-subhead'>
               <button
@@ -804,45 +854,49 @@ export function ConversationCardMenu({
                 {currentGroupId === group.id && <SelectedCheck />}
               </button>
             ))}
-            <div className='cx-card-menu-sep' role='separator' />
-            {creatingGroup
-              ? (
-                <div className='cx-menu-inline-form'>
-                  <input
-                    ref={newGroupInputRef}
-                    className='cx-inline-text-input'
-                    aria-label={t('group.name.placeholder')}
-                    placeholder={t('group.name.placeholder')}
-                    maxLength={48}
-                    value={newGroupName}
-                    onChange={e => setNewGroupName(e.currentTarget.value)}
-                    onKeyDown={e => {
-                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                        e.preventDefault()
-                        submitNewGroup()
-                      }
-                    }}
-                  />
-                  <Button variant='primary' disabled={!newGroupName.trim()} onClick={submitNewGroup}>
-                    {t('group.create.confirm')}
-                  </Button>
-                </div>
-              )
-              : (
-                <button
-                  type='button'
-                  role='menuitem'
-                  className='cx-card-menu-item'
-                  onClick={() => setCreatingGroup(true)}
-                >
-                  <Icon name='host:new' className='cx-menu-icon' aria-hidden='true' />
-                  <span>{t('group.new')}</span>
-                </button>
-              )}
+            {onCreateGroupAndMove && (
+              <>
+                <div className='cx-card-menu-sep' role='separator' />
+                {creatingGroup
+                  ? (
+                    <div className='cx-menu-inline-form'>
+                      <input
+                        ref={newGroupInputRef}
+                        className='cx-inline-text-input'
+                        aria-label={t('group.name.placeholder')}
+                        placeholder={t('group.name.placeholder')}
+                        maxLength={48}
+                        value={newGroupName}
+                        onChange={e => setNewGroupName(e.currentTarget.value)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                            e.preventDefault()
+                            submitNewGroup()
+                          }
+                        }}
+                      />
+                      <Button variant='primary' disabled={!newGroupName.trim()} onClick={submitNewGroup}>
+                        {t('group.create.confirm')}
+                      </Button>
+                    </div>
+                  )
+                  : (
+                    <button
+                      type='button'
+                      role='menuitem'
+                      className='cx-card-menu-item'
+                      onClick={() => setCreatingGroup(true)}
+                    >
+                      <Icon name='host:new' className='cx-menu-icon' aria-hidden='true' />
+                      <span>{t('group.new')}</span>
+                    </button>
+                  )}
+              </>
+            )}
           </>
         )}
 
-        {mode === 'tags' && (
+        {mode === 'tags' && onSetTags && (
           <div className='cx-tag-editor'>
             <div className='cx-card-menu-subhead'>
               {initialMode === 'menu' && (

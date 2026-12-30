@@ -15,6 +15,11 @@ import type { HostFileReferencePayload, WorkspaceFileReference } from './workspa
 const TIMESTAMP_PROXIMITY_MS = 10 * 60_000
 const CLOCK_SKEW_MS = 60_000
 const MAX_OPTIMISTIC_SENDS_PER_SESSION = 20
+const STORAGE_KEY = 'cordisx:conversations:optimistic-sends:v1'
+const MAX_PERSISTED_SESSIONS = 20
+const MAX_PERSISTED_ENTRIES_PER_SESSION = 10
+const PERSISTED_TTL_MS = 7 * 24 * 60 * 60 * 1000
+const MAX_PERSISTED_BYTES = 512 * 1024
 
 const DEFINITE_FAILURE_CODES = new Set<string>([
   'permission-undeclared',
@@ -104,6 +109,7 @@ export type OptimisticSendEntry = {
   readonly baselineUserItemIds: readonly string[]
   readonly status: OptimisticSendStatus
   readonly retrying?: boolean
+  readonly needsBookDraftCleanup?: boolean
   readonly errorMessage?: string
   readonly errorCode?: string
   readonly snapshot: OptimisticSendSnapshot
@@ -115,6 +121,215 @@ const entriesBySession = new Map<string, readonly OptimisticSendEntry[]>()
 const volatileFilesBySendId = new Map<string, readonly StagedTurnFile[]>()
 const dispatchQueueTailBySession = new Map<string, Promise<unknown>>()
 const listeners = new Set<() => void>()
+let hydratedFromStorage = false
+
+function getStorage(): Storage | undefined {
+  try {
+    return typeof globalThis !== 'undefined' && 'localStorage' in globalThis
+      ? globalThis.localStorage
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+}
+
+function isValidDraft(value: unknown): value is Draft {
+  if (!isRecord(value)) return false
+  return typeof value.text === 'string'
+    && typeof value.note === 'string'
+    && (value.noteLabel === undefined || typeof value.noteLabel === 'string')
+}
+
+function sanitizeEntryForPersistence(entry: OptimisticSendEntry): OptimisticSendEntry {
+  const imagePreviews = entry.imagePreviews
+    .filter(preview => preview.stagedId || !(preview.directSrc && preview.directSrc.startsWith('data:')))
+    .map(preview => {
+      if (preview.directSrc && preview.directSrc.startsWith('data:')) {
+        const { directSrc: _stripped, ...rest } = preview
+        return rest
+      }
+      return preview
+    })
+  const reviewComments = entry.snapshot.reviewComments.map(comment => {
+    if (
+      comment.screenshotDataUrl
+      && (comment.screenshotDataUrl.startsWith('data:') || comment.screenshotDataUrl.length > 2048)
+    ) {
+      const { screenshotDataUrl: _stripped, ...rest } = comment
+      return rest
+    }
+    return comment
+  })
+  const { retrying: _retrying, ...restEntry } = entry
+  return {
+    ...restEntry,
+    imagePreviews,
+    snapshot: {
+      ...entry.snapshot,
+      reviewComments,
+    },
+  }
+}
+
+function isValidPersistedEntry(raw: unknown, now: number): raw is OptimisticSendEntry {
+  if (!isRecord(raw)) return false
+  if (typeof raw.id !== 'string' || !raw.id.trim()) return false
+  if (typeof raw.sessionKey !== 'string' || !raw.sessionKey.trim()) return false
+  if (raw.mode !== 'send' && raw.mode !== 'steer') return false
+  if (typeof raw.composedText !== 'string') return false
+  if (!Array.isArray(raw.imagePreviews) || !Array.isArray(raw.fileNames)) return false
+  if (typeof raw.createdAt !== 'number' || !Number.isFinite(raw.createdAt)) return false
+  if (typeof raw.updatedAt !== 'number' || !Number.isFinite(raw.updatedAt)) return false
+  if (now - raw.updatedAt > PERSISTED_TTL_MS) return false
+  if (typeof raw.baselineTurnCount !== 'number' || !Number.isFinite(raw.baselineTurnCount)) return false
+  if (!Array.isArray(raw.baselineTurnIds) || !Array.isArray(raw.baselineUserItemIds)) return false
+  if (raw.status !== 'sending' && raw.status !== 'sent' && raw.status !== 'failed' && raw.status !== 'uncertain') {
+    return false
+  }
+  const snapshot = raw.snapshot
+  if (!isRecord(snapshot)) return false
+  if (!isValidDraft(snapshot.editorDraft) || !isValidDraft(snapshot.sourceDraft)) return false
+  if (
+    !Array.isArray(snapshot.quotes)
+    || !Array.isArray(snapshot.annotations)
+    || !Array.isArray(snapshot.reviewComments)
+    || !Array.isArray(snapshot.fileReferences)
+    || !Array.isArray(snapshot.stagedAttachments)
+  ) return false
+  return true
+}
+
+function persistStoreToStorage(): void {
+  const storage = getStorage()
+  if (!storage) return
+  try {
+    const candidates: Array<{
+      readonly sessionKey: string
+      readonly latestUpdatedAt: number
+      readonly entries: OptimisticSendEntry[]
+    }> = []
+    for (const [sessionKey, entries] of entriesBySession) {
+      const persistable = entries
+        .filter(entry => entry.status !== 'sent')
+        .slice(-MAX_PERSISTED_ENTRIES_PER_SESSION)
+        .map(sanitizeEntryForPersistence)
+      if (persistable.length === 0) continue
+      const latestUpdatedAt = persistable.reduce((max, item) => Math.max(max, item.updatedAt), 0)
+      candidates.push({ sessionKey, latestUpdatedAt, entries: persistable })
+    }
+    if (candidates.length === 0) {
+      storage.removeItem(STORAGE_KEY)
+      return
+    }
+    candidates.sort((a, b) => b.latestUpdatedAt - a.latestUpdatedAt)
+    const bounded = candidates.slice(0, MAX_PERSISTED_SESSIONS)
+    const encode = () => {
+      const sessions: Record<string, OptimisticSendEntry[]> = {}
+      for (const item of bounded) sessions[item.sessionKey] = item.entries
+      return JSON.stringify({ version: 1, sessions })
+    }
+    let payload = encode()
+    while (bounded.length > 0 && payload.length > MAX_PERSISTED_BYTES) {
+      const oldest = bounded[bounded.length - 1]!
+      if (oldest.entries.length > 1) oldest.entries.shift()
+      else bounded.pop()
+      payload = encode()
+    }
+    if (bounded.length === 0) {
+      storage.removeItem(STORAGE_KEY)
+      return
+    }
+    while (bounded.length > 0) {
+      try {
+        storage.setItem(STORAGE_KEY, payload)
+        return
+      } catch {
+        const oldest = bounded[bounded.length - 1]!
+        if (oldest.entries.length > 1) oldest.entries.shift()
+        else bounded.pop()
+        if (bounded.length === 0) return
+        payload = encode()
+      }
+    }
+  } catch {
+    // Best-effort client persistence.
+  }
+}
+
+function ensureHydratedFromStorage(): void {
+  if (hydratedFromStorage) return
+  hydratedFromStorage = true
+  const storage = getStorage()
+  if (!storage) return
+  let raw: string | null = null
+  try {
+    raw = storage.getItem(STORAGE_KEY)
+  } catch {
+    return
+  }
+  if (!raw) return
+  let needsRewrite = false
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (!isRecord(parsed) || parsed.version !== 1 || !isRecord(parsed.sessions)) {
+      storage.removeItem(STORAGE_KEY)
+      return
+    }
+    const now = Date.now()
+    for (const [sessionKey, rawList] of Object.entries(parsed.sessions)) {
+      if (!Array.isArray(rawList)) {
+        needsRewrite = true
+        continue
+      }
+      const restored: OptimisticSendEntry[] = []
+      for (const item of rawList) {
+        if (!isValidPersistedEntry(item, now)) {
+          needsRewrite = true
+          continue
+        }
+        if (item.status === 'sent') {
+          needsRewrite = true
+          continue
+        }
+        const normalizedText = normalizeTurnPromptText(item.composedText)
+        const base: OptimisticSendEntry = {
+          ...item,
+          sessionKey,
+          normalizedText,
+          retrying: undefined,
+        }
+        if (item.status === 'sending') {
+          needsRewrite = true
+          restored.push({
+            ...base,
+            status: 'uncertain',
+            errorMessage: undefined,
+            errorCode: item.errorCode ?? 'page.reloaded',
+          })
+        } else {
+          restored.push(base)
+        }
+      }
+      if (restored.length > 0) {
+        entriesBySession.set(sessionKey, restored.slice(-MAX_PERSISTED_ENTRIES_PER_SESSION))
+      } else if (rawList.length > 0) {
+        needsRewrite = true
+      }
+    }
+  } catch {
+    try {
+      storage.removeItem(STORAGE_KEY)
+    } catch {
+      // Ignore storage cleanup failures.
+    }
+    return
+  }
+  if (needsRewrite) persistStoreToStorage()
+}
 
 /** Whether an optimistic dispatch task is currently running or queued for `sessionKey`. */
 export function hasPendingOptimisticDispatch(sessionKey: string): boolean {
@@ -184,6 +399,7 @@ export function subscribeOptimisticSends(listener: () => void): () => void {
 }
 
 export function getOptimisticSends(sessionKey: string): readonly OptimisticSendEntry[] {
+  ensureHydratedFromStorage()
   return entriesBySession.get(sessionKey) ?? EMPTY_LIST
 }
 
@@ -230,6 +446,7 @@ export function createOptimisticSendEntry(input: {
   readonly baselineTurnCount: number
   readonly baselineTurnIds: readonly string[]
   readonly baselineUserItemIds?: readonly string[]
+  readonly needsBookDraftCleanup?: boolean
   readonly snapshot: OptimisticSendSnapshot
 }): OptimisticSendEntry {
   const now = input.createdAt ?? Date.now()
@@ -248,6 +465,7 @@ export function createOptimisticSendEntry(input: {
     baselineTurnIds: [...input.baselineTurnIds],
     baselineUserItemIds: input.baselineUserItemIds ? [...input.baselineUserItemIds] : [],
     status: 'sending',
+    ...(input.needsBookDraftCleanup ? { needsBookDraftCleanup: true } : {}),
     snapshot: input.snapshot,
   }
 }
@@ -256,6 +474,7 @@ export function addOptimisticSend(
   entry: OptimisticSendEntry,
   volatileFiles?: readonly StagedTurnFile[],
 ): OptimisticSendEntry {
+  ensureHydratedFromStorage()
   if (volatileFiles && volatileFiles.length > 0) {
     setOptimisticSendVolatileFiles(entry.id, volatileFiles)
   }
@@ -265,6 +484,7 @@ export function addOptimisticSend(
     ? current.map((item, idx) => (idx === existingIdx ? entry : item))
     : [...current, entry].slice(-MAX_OPTIMISTIC_SENDS_PER_SESSION)
   entriesBySession.set(entry.sessionKey, next)
+  persistStoreToStorage()
   emitChange()
   return entry
 }
@@ -274,6 +494,7 @@ export function updateOptimisticSend(
   id: string,
   updater: (entry: OptimisticSendEntry) => OptimisticSendEntry,
 ): OptimisticSendEntry | undefined {
+  ensureHydratedFromStorage()
   const current = entriesBySession.get(sessionKey)
   if (!current || current.length === 0) return undefined
   const idx = current.findIndex(item => item.id === id)
@@ -284,8 +505,80 @@ export function updateOptimisticSend(
   const next = [...current]
   next[idx] = updated
   entriesBySession.set(sessionKey, next)
+  persistStoreToStorage()
   emitChange()
   return updated
+}
+
+export function markOptimisticSendBookDraftCleaned(sessionKey: string, id: string): void {
+  updateOptimisticSend(sessionKey, id, entry => {
+    if (!entry.needsBookDraftCleanup) return entry
+    const { needsBookDraftCleanup: _cleared, ...rest } = entry
+    return rest
+  })
+}
+
+export function isStalePreSendDraft(bookDraft: Draft, sentDraft: Draft): boolean {
+  if (!bookDraft.text.trim() && !bookDraft.note.trim()) return false
+  const textTrimmed = bookDraft.text.trimEnd()
+  const noteTrimmed = bookDraft.note.trimEnd()
+  const textMatches = !textTrimmed
+    || sentDraft.text === bookDraft.text
+    || sentDraft.text.startsWith(textTrimmed)
+  const noteMatches = !noteTrimmed
+    || sentDraft.note === bookDraft.note
+    || sentDraft.note.startsWith(noteTrimmed)
+  return textMatches && noteMatches
+}
+
+export type OptimisticBookLike = {
+  readonly data: {
+    draft: Draft
+    quotes?: readonly { readonly id: string }[]
+    annotations?: readonly { readonly id: string }[]
+  }
+  readonly change: (
+    edit: (data: {
+      draft: Draft
+      quotes?: { readonly id: string }[]
+      annotations?: { readonly id: string }[]
+    }) => void,
+  ) => Promise<unknown>
+}
+
+export async function reconcileStaleBookDraftFromOptimisticSends(
+  book: OptimisticBookLike,
+  sessionKey: string,
+): Promise<void> {
+  const candidates = getOptimisticSends(sessionKey).filter(entry => entry.needsBookDraftCleanup === true)
+  if (candidates.length === 0) return
+  const draftIsStale = candidates.some(entry => isStalePreSendDraft(book.data.draft, entry.snapshot.editorDraft))
+  const staleQuoteIds = new Set<string>()
+  const staleAnnotationIds = new Set<string>()
+  for (const entry of candidates) {
+    for (const q of entry.snapshot.quotes) staleQuoteIds.add(q.id)
+    for (const a of entry.snapshot.annotations) staleAnnotationIds.add(a.id)
+  }
+  const hasStaleQuotes = Boolean(book.data.quotes?.some(item => staleQuoteIds.has(item.id)))
+  const hasStaleAnnotations = Boolean(book.data.annotations?.some(item => staleAnnotationIds.has(item.id)))
+  if (draftIsStale || hasStaleQuotes || hasStaleAnnotations) {
+    await book.change(d => {
+      if (draftIsStale) d.draft = { text: '', note: '' }
+      if (staleQuoteIds.size > 0 && d.quotes) {
+        const remaining = d.quotes.filter(item => !staleQuoteIds.has(item.id))
+        if (remaining.length > 0) d.quotes = remaining
+        else delete d.quotes
+      }
+      if (staleAnnotationIds.size > 0 && d.annotations) {
+        const remaining = d.annotations.filter(item => !staleAnnotationIds.has(item.id))
+        if (remaining.length > 0) d.annotations = remaining
+        else delete d.annotations
+      }
+    }).catch(() => {})
+  }
+  for (const entry of candidates) {
+    markOptimisticSendBookDraftCleaned(sessionKey, entry.id)
+  }
 }
 
 export function markOptimisticSendSent(
@@ -358,6 +651,7 @@ export function markOptimisticSendRetrying(
 }
 
 export function removeOptimisticSend(sessionKey: string, id: string): boolean {
+  ensureHydratedFromStorage()
   const current = entriesBySession.get(sessionKey)
   if (!current || current.length === 0) return false
   const next = current.filter(item => item.id !== id)
@@ -365,15 +659,18 @@ export function removeOptimisticSend(sessionKey: string, id: string): boolean {
   clearOptimisticSendVolatileFiles(id)
   if (next.length === 0) entriesBySession.delete(sessionKey)
   else entriesBySession.set(sessionKey, next)
+  persistStoreToStorage()
   emitChange()
   return true
 }
 
 export function clearOptimisticSendsForSession(sessionKey: string): void {
+  ensureHydratedFromStorage()
   const current = entriesBySession.get(sessionKey)
   if (!current || current.length === 0) return
   for (const item of current) clearOptimisticSendVolatileFiles(item.id)
   entriesBySession.delete(sessionKey)
+  persistStoreToStorage()
   emitChange()
 }
 
@@ -381,6 +678,25 @@ export function resetOptimisticSendsStore(): void {
   entriesBySession.clear()
   volatileFilesBySendId.clear()
   dispatchQueueTailBySession.clear()
+  hydratedFromStorage = false
+  const storage = getStorage()
+  if (storage) {
+    try {
+      storage.removeItem(STORAGE_KEY)
+    } catch {
+      // Ignore storage failures during reset.
+    }
+  }
+  emitChange()
+}
+
+/** Reload the in-memory store from `localStorage` (used for deterministic reload testing). */
+export function reloadOptimisticSendsStoreFromStorage(): void {
+  entriesBySession.clear()
+  volatileFilesBySendId.clear()
+  dispatchQueueTailBySession.clear()
+  hydratedFromStorage = false
+  ensureHydratedFromStorage()
   emitChange()
 }
 
@@ -598,6 +914,7 @@ export function reconcileOptimisticSendsForSession(
   sessionKey: string,
   turns: readonly CordisXTurnProjection[],
 ): readonly string[] {
+  ensureHydratedFromStorage()
   const current = entriesBySession.get(sessionKey)
   if (!current || current.length === 0 || turns.length === 0) return []
   const removedIds: string[] = []
@@ -618,6 +935,7 @@ export function reconcileOptimisticSendsForSession(
   if (removedIds.length === 0) return []
   if (remaining.length === 0) entriesBySession.delete(sessionKey)
   else entriesBySession.set(sessionKey, remaining)
+  persistStoreToStorage()
   emitChange()
   return removedIds
 }

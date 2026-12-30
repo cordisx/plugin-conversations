@@ -1,4 +1,5 @@
 import { type Copy, diagnostic } from './locales.js'
+import { pushToast } from './toast-notifications.js'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'cordisx/react'
 import { GuestReadOnlyOverviewPage } from './overview-lazy-panes.js'
 import type { Context } from '@deepseek-ai/cordis'
@@ -821,9 +822,14 @@ function OwnerOverviewPage({
         isOptimisticSessionRef(session.ref)
           ? Promise.resolve(optimistic.discardOptimisticByRef(session.ref))
           : lifecycle.deleteSessionFromList(session)}
-      onMenuError={err => {
-        if (live.current) setError(diagnostic(err, t))
-      }}
+      onCopySessionMarkdown={s =>
+        lifecycle.copySessionMarkdownFromList(
+          s,
+          activeSessionProjection,
+          chainIndex.org.sessions[key(s.ref)]?.customTitle,
+        )}
+      onMenuFeedback={message => void pushToast({ tone: 'info', message })}
+      onMenuError={err => void (live.current && setError(diagnostic(err, t)))}
       {...listOrgHandlers}
     />
   )

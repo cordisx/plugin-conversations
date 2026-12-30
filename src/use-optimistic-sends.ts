@@ -29,6 +29,7 @@ import {
   hasPendingOptimisticDispatch,
   isOptimisticSendCoveredByDisplayedChat,
   isOptimisticSendReconciled,
+  markOptimisticSendBookDraftCleaned,
   markOptimisticSendFailed,
   markOptimisticSendRetrying,
   markOptimisticSendSent,
@@ -540,6 +541,10 @@ export function useOptimisticSends(input: {
         .map(item => item.id) ?? [])
       : []
 
+    const hasDraftToClean = useDraft
+      && (Boolean(editorDraftSnapshot.text.trim() || editorDraftSnapshot.note.trim())
+        || quotesSnapshot.length > 0
+        || annotationsSnapshot.length > 0)
     const entry = createOptimisticSendEntry({
       sessionKey,
       mode,
@@ -550,6 +555,7 @@ export function useOptimisticSends(input: {
       baselineTurnCount: baseTurns.length,
       baselineTurnIds: baseTurns.map(turn => turn.id),
       baselineUserItemIds,
+      ...(hasDraftToClean ? { needsBookDraftCleanup: true } : {}),
       snapshot: {
         editorDraft: editorDraftSnapshot,
         sourceDraft: composed.source,
@@ -615,7 +621,15 @@ export function useOptimisticSends(input: {
       const saveEmptyDraftPromise = book.currentDraftEditVersion() === preSendEditVersion
         ? book.saveDraft({ text: '', note: '' }, 'system')
         : Promise.resolve()
-      clearDraftPromise = Promise.allSettled([clearRecordPromise, saveEmptyDraftPromise])
+      const settledDraftClear = Promise.allSettled([clearRecordPromise, saveEmptyDraftPromise])
+      clearDraftPromise = settledDraftClear
+      if (hasDraftToClean) {
+        void settledDraftClear.then(results => {
+          if (results.every(result => result.status === 'fulfilled')) {
+            markOptimisticSendBookDraftCleaned(sessionKey, entry.id)
+          }
+        })
+      }
     } else {
       refocusAfterSend({ allowNoteFocus: true })
     }

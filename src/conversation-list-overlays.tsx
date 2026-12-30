@@ -87,6 +87,8 @@ export type ConversationListOverlaysProps = {
   readonly onForkSession?: (session: CordisXSessionSummary) => void
   readonly onArchiveOrRestore: (session: CordisXSessionSummary) => void
   readonly onDeleteSession?: (session: CordisXSessionSummary) => Promise<void>
+  readonly onCopySessionMarkdown?: (session: CordisXSessionSummary) => Promise<void> | void
+  readonly onMenuFeedback?: (message: string) => void
   readonly onMenuError?: (error: unknown) => void
   readonly onRefreshList?: () => void
   readonly onBatchHideSessions?: (refs: readonly Ref[]) => void
@@ -150,6 +152,8 @@ export function ConversationListOverlays({
   onForkSession,
   onArchiveOrRestore,
   onDeleteSession,
+  onCopySessionMarkdown,
+  onMenuFeedback,
   onMenuError,
   onRefreshList,
   onBatchHideSessions,
@@ -194,6 +198,8 @@ export function ConversationListOverlays({
             onForkSession={onForkSession}
             onArchiveOrRestore={onArchiveOrRestore}
             onRequestDelete={onDeleteSession ? onRequestDeleteSession : undefined}
+            onCopySessionMarkdown={onCopySessionMarkdown}
+            onMenuFeedback={onMenuFeedback}
             onMenuError={onMenuError}
           />
         </Suspense>
