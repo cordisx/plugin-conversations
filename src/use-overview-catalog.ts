@@ -269,15 +269,23 @@ export function useOverviewCatalog({
     )
 
     const computeMergedSessions = (old: readonly CordisXSessionSummary[]): readonly CordisXSessionSummary[] => {
+      const prevByKey = new Map(old.map(row => [key(row.ref), row]))
+      const enrichedCatalog = freshCatalog.map(row => {
+        if (row.supportedControlActions?.length) return row
+        const prev = prevByKey.get(key(row.ref))
+        return prev?.supportedControlActions?.length
+          ? { ...row, supportedControlActions: prev.supportedControlActions }
+          : row
+      })
       const preservedRestored = old.filter(row =>
         !(archivedNow && Object.hasOwn(archivedNow, key(row.ref)))
         && archiveGuardRef.current.isStaleForSession(row.ref, catalogToken)
       )
       let base: readonly CordisXSessionSummary[]
       if (append) {
-        base = [...new Map([...old, ...freshCatalog].map(s => [key(s.ref), s])).values()]
+        base = [...new Map([...old, ...enrichedCatalog].map(s => [key(s.ref), s])).values()]
       } else if (hasPaginatedTail) {
-        const freshByKey = new Map(freshCatalog.map(s => [key(s.ref), s]))
+        const freshByKey = new Map(enrichedCatalog.map(s => [key(s.ref), s]))
         const retainedTail = old.filter(row => {
           const rowKey = key(row.ref)
           if (freshByKey.has(rowKey)) return false
@@ -285,9 +293,9 @@ export function useOverviewCatalog({
           if (archivedNow && Object.hasOwn(archivedNow, rowKey)) return false
           return true
         })
-        base = [...freshCatalog, ...retainedTail]
+        base = [...enrichedCatalog, ...retainedTail]
       } else {
-        base = freshCatalog
+        base = enrichedCatalog
       }
       return mergeSessionLists(preservedRestored, base)
     }

@@ -491,10 +491,11 @@ test('Source wiring contract: turn-end actions, context menus, promoted header s
     /data-header-action='open-new-tab'|cx-header-quick-link|t\('session\.open\.new\.tab'\)/u,
   )
   assert.match(headerSrc, /data-header-action='trace'/u)
-  assert.doesNotMatch(headerMenuSrc, /t\('session\.open\.new\.tab'\)/u)
+  assert.match(headerMenuSrc, /<ConversationCardMenu\b/u)
   const cardMenuSrc = await readFile(new URL('../src/conversation-card-menu.tsx', import.meta.url), 'utf8')
   assert.match(cardMenuSrc, /rel='noopener noreferrer'/u)
   assert.match(cardMenuSrc, /t\('session\.open\.new\.tab'\)/u)
+  assert.match(cardMenuSrc, /t\('session\.copy\.markdown'\)/u)
   assert.match(tracePanelSrc, /<TraceOverviewDashboard\b/u)
   const overviewDashSrc = await readFile(new URL('../src/trace-overview-dashboard.tsx', import.meta.url), 'utf8')
   assert.match(overviewDashSrc, /cx-tod-kpi-grid/u)

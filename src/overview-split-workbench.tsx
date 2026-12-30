@@ -87,6 +87,8 @@ export type OverviewSplitWorkbenchProps = {
   readonly resolveSessionLink?: (ref: Ref) => Promise<string | undefined>
   readonly chatOrgHandlers: {
     readonly onTogglePin: (ref: Ref) => void
+    readonly onHideSession: (ref: Ref) => void
+    readonly onUnhideSession: (ref: Ref) => void
     readonly onSetCustomTitle: (ref: Ref, title: string) => void
     readonly onSetSessionGroup: (ref: Ref, groupId: string | null) => void
     readonly onCreateGroupAndMove: (name: string, ref: Ref) => void

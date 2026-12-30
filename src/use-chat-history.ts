@@ -10,6 +10,7 @@ import {
 import { reconcilePendingContinuationOnMount } from './chat-composer-controls.js'
 import { type Copy, diagnostic } from './locales.js'
 import { type PaginatedSessionProjection, readTaskPaginated } from './native-session-metadata.js'
+import { reconcileStaleBookDraftFromOptimisticSends } from './optimistic-sends-store.js'
 import type { RuntimeTarget } from './runtime-targets.js'
 import {
   CHAT_TURNS_PAGE_LIMIT,
@@ -756,6 +757,8 @@ export function useChatPaneMount(input: {
           d.draft = cfg.initialDraft!
         })
       }
+      if (!current) return
+      await reconcileStaleBookDraftFromOptimisticSends(b, key(cfg.target))
       if (!current) return
       cfg.setBook(b)
       cfg.setDraft(b.data.draft)

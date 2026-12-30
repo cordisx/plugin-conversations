@@ -88,6 +88,8 @@ export type ChatPaneProps = {
   resolveSessionLink?: (ref: Ref) => Promise<string | undefined>
   org?: OrganizationState
   onTogglePin?: (ref: Ref) => void
+  onHideSession?: (ref: Ref) => void
+  onUnhideSession?: (ref: Ref) => void
   onSetCustomTitle?: (ref: Ref, title: string) => void
   onSetSessionGroup?: (ref: Ref, groupId: string | null) => void
   onCreateGroupAndMove?: (name: string, ref: Ref) => void

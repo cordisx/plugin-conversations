@@ -60,7 +60,9 @@ import {
   createActionCooldownGate,
   deleteNativeSession,
   forkNativeSession,
+  formatSessionAsMarkdown,
   renameNativeSession,
+  writeTextToClipboard,
 } from './session-menu-actions.js'
 import { buildLiveTurnHandoff, type InitialLiveTurnHandoff } from './chat-pane-types.js'
 import { extractLinkedEdgesFromSession, type LinkedContinuationEdge } from './continuation-chain.js'
@@ -337,6 +339,22 @@ export function useOverviewSessionLifecycle({
     )
   }
 
+  const copySessionMarkdownFromList = async (
+    session: CordisXSessionSummary,
+    activeProjection?: CordisXSessionProjection,
+    customTitle?: string,
+  ): Promise<void> => {
+    let projection: CordisXSessionProjection | undefined = activeProjection && same(activeProjection.ref, session.ref)
+      ? activeProjection
+      : undefined
+    if (!projection) {
+      const res = await platform.tasks.read({ session: session.ref })
+      if (!res.ok) throw Error(res.error.code)
+      projection = res.value
+    }
+    await writeTextToClipboard(formatSessionAsMarkdown(projection, customTitle))
+  }
+
   const handleObservedChatSummary = (chat: CordisXSessionProjection, token?: ReconcileSnapshotToken) => {
     const guardOpts = { guard: archiveGuardRef.current, token }
     if (!shouldAcceptObservedSession(chat.ref, guardOpts)) return
@@ -383,6 +401,7 @@ export function useOverviewSessionLifecycle({
     renameSessionFromList,
     forkSessionFromList,
     deleteSessionFromList,
+    copySessionMarkdownFromList,
     handleObservedChatSummary,
   }
 }
@@ -400,6 +419,8 @@ export function buildOverviewChatOrgHandlers(input: {
         || input.getInheritedPinnedHeadKeys().has(key(ref))
       input.mutateOrg(state => toggleSessionPin(state, ref, nativePinned))
     },
+    onHideSession: (ref: Ref) => input.mutateOrg(state => hideSession(state, ref)),
+    onUnhideSession: (ref: Ref) => input.mutateOrg(state => unhideSession(state, ref, false)),
     onSetCustomTitle: (ref: Ref, title: string) => input.mutateOrg(state => setSessionCustomTitle(state, ref, title)),
     onSetSessionGroup: (ref: Ref, groupId: string | null) => {
       const matched = input.findSessionSummary(ref)

@@ -23,7 +23,7 @@ test('session header and card menus restore trigger button focus and offer expli
   assert.match(headerMenuSrc, /triggerWrapRef\.current\?\.closest\('button'\)\?\.focus\(\)/u)
   assert.equal(headerMenuSrc.includes('as never'), false)
   assert.match(localesSrc, /'card\.remove\.group'/u)
-  assert.match(headerMenuSrc, /currentGroupId !== null \? t\('card\.remove\.group'\) : t\('group\.ungrouped'\)/u)
+  assert.match(headerMenuSrc, /<ConversationCardMenu\b/u)
   assert.match(cardMenuSrc, /currentGroupId !== null \? t\('card\.remove\.group'\) : t\('group\.ungrouped'\)/u)
 })
 
