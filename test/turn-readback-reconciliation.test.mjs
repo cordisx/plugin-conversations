@@ -540,3 +540,48 @@ test('useChatHistoryNotices suppresses stalled plain-send warning while live str
     globalThis.clearTimeout = prevClearTimeout
   }
 })
+
+test('useChatHistoryNotices hides uncertain dispatching banner when suppressDispatchingReceiptNotice is true and shows it for orphan receipts', async () => {
+  const harness = await createHookHarness()
+  const { noticesMod, runtime, cleanup } = harness
+  try {
+    const book = await Notebook.open(makeDocsMemory(), SESSION_REF)
+    await book.change(data => {
+      data.receipt = {
+        id: 'rcpt-dispatching-live',
+        state: 'dispatching',
+        action: 'send',
+        turn: '',
+        draft: { text: 'Hello', note: '' },
+      }
+    })
+    const baseChat = makeProjection([{ id: 'turn-0', state: 'completed', items: [] }])
+    const render = suppressDispatchingReceiptNotice =>
+      runtime.render(() =>
+        noticesMod.useChatHistoryNotices({
+          t: tZh,
+          book,
+          chat: baseChat,
+          displayedChat: baseChat,
+          streamActive: false,
+          error: '',
+          unsupportedQuestion: false,
+          hasMemoryFiles: false,
+          suppressDispatchingReceiptNotice,
+          busy: false,
+          work: async fn => await fn(),
+          read: async () => baseChat,
+          live: () => true,
+          onDismissError: () => {},
+        })
+      )
+
+    assert.equal(render(true).length, 0)
+    const orphanNotices = render(false)
+    assert.equal(orphanNotices.length, 1)
+    assert.equal(orphanNotices[0].id, 'receipt:rcpt-dispatching-live')
+    assert.equal(orphanNotices[0].message, tZh('uncertain'))
+  } finally {
+    cleanup()
+  }
+})

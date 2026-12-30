@@ -858,6 +858,7 @@ export function useOptimisticSends(input: {
     entries: visibleEntries,
     hasActiveOptimisticSend,
     hasUncertainOptimisticSend,
+    suppressDispatchingReceiptNotice: hasActiveOptimisticSend || hasUncertainOptimisticSend,
     hasBlockingReceipt,
     signature,
     send,

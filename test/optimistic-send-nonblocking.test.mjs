@@ -570,3 +570,49 @@ test('input.read rejection during releaseOwnedReceiptIfNeeded marks entry failed
     process.off('unhandledRejection', onUnhandled)
   }
 })
+
+test('useOptimisticSends suppresses dispatching receipt notice while an optimistic send is active, and keeps orphan receipts visible', async () => {
+  const h = await makeHarness()
+  // Orphaned dispatching receipt with no optimistic entries must NOT be suppressed.
+  await h.book.change(d => {
+    d.receipt = {
+      id: 'orphan-dispatch',
+      draft: { text: 'Old crash draft', note: '' },
+      state: 'dispatching',
+      action: 'send',
+      turn: '',
+    }
+  })
+  assert.equal(h.refresh().suppressDispatchingReceiptNotice, false)
+
+  // Active in-flight optimistic send owns the live dispatching receipt -> suppress uncertain banner.
+  let markSubmitStarted
+  const submitStarted = new Promise(resolve => {
+    markSubmitStarted = resolve
+  })
+  let releaseSubmit
+  h.setSubmitImpl(
+    () => {
+      markSubmitStarted()
+      return new Promise(resolve => {
+        releaseSubmit = resolve
+      })
+    },
+  )
+  await h.book.change(d => {
+    d.receipt = null
+  })
+  h.setDraft('In flight message')
+  const sendPromise = h.refresh().send('send')
+  await submitStarted
+  const during = h.refresh()
+  assert.equal(during.hasActiveOptimisticSend, true)
+  assert.equal(during.hasUncertainOptimisticSend, false)
+  assert.equal(during.suppressDispatchingReceiptNotice, true)
+
+  releaseSubmit({ ok: true, value: { session: SESSION, turnId: 'turn-live-1' } })
+  await sendPromise
+  await h.book.change(d => {
+    d.receipt = null
+  })
+})
