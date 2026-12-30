@@ -21,7 +21,20 @@ export type MeshPeerDescriptor = {
   readonly groups: readonly string[]
   readonly status: MeshPeerStatus
   readonly available: boolean
+  /** True only when live peer health or explicit metadata reported offline/disconnected/unreachable (never inferred). */
+  readonly explicitOffline?: boolean
   readonly lastSeenAt?: string
+}
+
+const fallbackMeshFilterContributions = new WeakSet<object>()
+
+export function markFallbackMeshDeviceContribution<T extends object>(contribution: T): T {
+  fallbackMeshFilterContributions.add(contribution)
+  return contribution
+}
+
+export function isFallbackMeshDeviceContribution(contribution: object | undefined): boolean {
+  return contribution !== undefined && fallbackMeshFilterContributions.has(contribution)
 }
 
 export type MeshNodeCatalog = {
@@ -206,6 +219,7 @@ function extractHintFromRecord(
   const rawStatus = normalizePeerStatus(
     meshObj?.status
       ?? meshObj?.health
+      ?? meshObj?.connectionState
       ?? record.providerStatus
       ?? record.meshStatus
       ?? record.health
@@ -343,9 +357,13 @@ export function buildMeshNodeCatalog(input: {
   const peers: MeshPeerDescriptor[] = []
   for (const acc of map.values()) {
     let status: MeshPeerStatus
+    let explicitOffline = false
     if (acc.hasOnlineEvidence) {
       status = acc.explicitStatus && acc.explicitStatus !== 'offline' ? acc.explicitStatus : 'online'
-    } else if (acc.hasOfflineEvidence || (hasCatalogEntries && !acc.hasCatalogTarget)) {
+    } else if (acc.hasOfflineEvidence) {
+      status = 'offline'
+      explicitOffline = true
+    } else if (hasCatalogEntries && !acc.hasCatalogTarget) {
       status = 'offline'
     } else {
       status = acc.explicitStatus ?? 'online'
@@ -358,6 +376,7 @@ export function buildMeshNodeCatalog(input: {
       groups,
       status,
       available: isStatusAvailable(status),
+      ...(explicitOffline ? { explicitOffline: true } : {}),
       ...(acc.lastSeenAt ? { lastSeenAt: acc.lastSeenAt } : {}),
     })
   }
@@ -391,14 +410,28 @@ export function resolveSessionMeshPeer(
   const known = catalog.byNodeId.get(nodeId)
   if (known) return known
   const status = hint?.status ?? (hint?.available === false ? 'offline' : 'online')
+  const explicitOffline = status === 'offline' && (hint?.status === 'offline' || hint?.available === false)
   return {
     nodeId,
     displayName: hint?.displayName ?? defaultMeshNodeDisplayName(nodeId),
     groups: hint?.groups ?? [],
     status,
     available: isStatusAvailable(status),
+    ...(explicitOffline ? { explicitOffline: true } : {}),
     ...(hint?.lastSeenAt ? { lastSeenAt: hint.lastSeenAt } : {}),
   }
+}
+
+/**
+ * Returns true ONLY when the session belongs to a remote/Mesh peer whose health
+ * was explicitly reported as offline/disconnected/unreachable (anti-flicker guard).
+ */
+export function isSessionPeerExplicitlyOffline(
+  session: MeshSessionLike | undefined,
+  catalog: MeshNodeCatalog,
+): boolean {
+  const peer = resolveSessionMeshPeer(session, catalog)
+  return Boolean(peer && !peer.available && peer.explicitOffline === true)
 }
 
 /**
@@ -441,16 +474,23 @@ export function enrichMeshCatalogWithSidebarFilters(input: {
       readonly statusTone?: 'online' | 'offline' | 'degraded'
     }[]
   }[]
+  readonly extraExternalPeers?: readonly ExternalMeshPeerHint[]
 }): MeshNodeCatalog {
-  const meshItem = input.filterItems.find(item => item.contribution.id === 'mesh:device')
-  if (!meshItem) return input.baseCatalog
-  const externalPeers = extractExternalMeshPeersFromFilterOptions(meshItem.options)
-  if (externalPeers.length === 0) return input.baseCatalog
+  const meshItem = input.filterItems.find(
+    item => item.contribution.id === 'mesh:device' && !isFallbackMeshDeviceContribution(item.contribution),
+  )
+  const filterPeers = meshItem ? extractExternalMeshPeersFromFilterOptions(meshItem.options) : []
+  const extraPeers = input.extraExternalPeers ?? []
+  if (filterPeers.length === 0 && extraPeers.length === 0) return input.baseCatalog
+  const seen = new Set(filterPeers.map(p => p.nodeId))
+  const mergedExternalPeers = extraPeers.length === 0
+    ? filterPeers
+    : [...filterPeers, ...extraPeers.filter(p => !seen.has(p.nodeId))]
   return buildMeshNodeCatalog({
     targets: input.targets,
     models: input.models,
     sessions: input.sessions,
-    externalPeers,
+    externalPeers: mergedExternalPeers,
   })
 }
 

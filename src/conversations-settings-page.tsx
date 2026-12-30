@@ -41,6 +41,7 @@ import {
 } from './conversations-settings-legacy.js'
 import { buildConversationsSettingsFields, buildConversationsSettingsValue } from './conversations-settings-schema.js'
 import {
+  setAutoCollapseOffline,
   setDefaultCloneDir,
   setQueueShortcut,
   setRunningSubmitDefault,
@@ -373,6 +374,7 @@ export function ConversationsSettingsPage({
         uiPrefs.runningSubmitDefault,
         uiPrefs.steerShortcut,
         uiPrefs.queueShortcut,
+        uiPrefs.autoCollapseOffline,
       ),
     [
       layout,
@@ -383,6 +385,7 @@ export function ConversationsSettingsPage({
       uiPrefs.runningSubmitDefault,
       uiPrefs.steerShortcut,
       uiPrefs.queueShortcut,
+      uiPrefs.autoCollapseOffline,
     ],
   )
 
@@ -489,6 +492,9 @@ export function ConversationsSettingsPage({
       }
     }
 
+    const nextAutoCollapseOffline = typeof next.autoCollapseOffline === 'boolean' && !locked?.autoCollapseOffline
+      ? next.autoCollapseOffline
+      : uiPrefsRef.current.autoCollapseOffline
     const nextShowTimeline = typeof next.showSessionTimeline === 'boolean' && !locked?.showSessionTimeline
       ? next.showSessionTimeline
       : uiPrefsRef.current.showSessionTimeline
@@ -514,12 +520,16 @@ export function ConversationsSettingsPage({
     const nextQueueShortcut = shortcutConflict ? uiPrefsRef.current.queueShortcut : candidateQueueShortcut
 
     let updatedUi = uiPrefsRef.current
+    const autoCollapseOfflineChanged = nextAutoCollapseOffline !== updatedUi.autoCollapseOffline
     const timelineChanged = nextShowTimeline !== updatedUi.showSessionTimeline
     const hideBtnChanged = nextShowHideBtn !== updatedUi.showRightDockHideButton
     const cloneDirChanged = nextCloneDir !== updatedUi.defaultCloneDir
     const runningSubmitChanged = nextRunningSubmitDefault !== updatedUi.runningSubmitDefault
     const steerShortcutChanged = nextSteerShortcut !== updatedUi.steerShortcut
     const queueShortcutChanged = nextQueueShortcut !== updatedUi.queueShortcut
+    if (autoCollapseOfflineChanged) {
+      updatedUi = setAutoCollapseOffline(updatedUi, nextAutoCollapseOffline)
+    }
     if (timelineChanged) {
       updatedUi = setShowSessionTimeline(updatedUi, nextShowTimeline)
     }
@@ -542,10 +552,11 @@ export function ConversationsSettingsPage({
       writeConversationsUiPreferences(updatedUi)
       if (
         layeredRef.current.synced
-        && (timelineChanged || hideBtnChanged || cloneDirChanged || runningSubmitChanged || steerShortcutChanged
-          || queueShortcutChanged)
+        && (autoCollapseOfflineChanged || timelineChanged || hideBtnChanged || cloneDirChanged || runningSubmitChanged
+          || steerShortcutChanged || queueShortcutChanged)
       ) {
         const layeredUiPatch: Partial<ConversationsLayeredValues> = {
+          ...(autoCollapseOfflineChanged ? { autoCollapseOffline: nextAutoCollapseOffline } : {}),
           ...(timelineChanged ? { showSessionTimeline: nextShowTimeline } : {}),
           ...(hideBtnChanged ? { showRightDockHideButton: nextShowHideBtn } : {}),
           ...(cloneDirChanged ? { defaultCloneDir: nextCloneDir } : {}),
@@ -675,6 +686,7 @@ export function ConversationsSettingsPage({
             locked={activeLocked}
             showSessionTimeline={uiPrefs.showSessionTimeline}
             showRightDockHideButton={uiPrefs.showRightDockHideButton}
+            autoCollapseOffline={uiPrefs.autoCollapseOffline}
             defaultCloneDir={uiPrefs.defaultCloneDir}
             runningSubmitDefault={uiPrefs.runningSubmitDefault}
             steerShortcut={uiPrefs.steerShortcut}
@@ -699,6 +711,13 @@ export function ConversationsSettingsPage({
             onToggleListCollapsed={next => {
               if (activeLocked?.listCollapsed) return
               mutateOrg(cur => setListCollapsed(cur, next), { listCollapsed: next })
+            }}
+            onToggleAutoCollapseOffline={next => {
+              if (activeLocked?.autoCollapseOffline) return
+              writeConversationsUiPreferences(setAutoCollapseOffline(uiPrefsRef.current, next))
+              if (layeredRef.current.synced) {
+                void saveLayeredConversationsPrefs({ autoCollapseOffline: next })
+              }
             }}
             onToggleTimeline={next => {
               if (activeLocked?.showSessionTimeline) return

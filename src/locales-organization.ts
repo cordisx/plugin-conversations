@@ -38,6 +38,7 @@ export const organizationStrings = {
   'group.collapse.one': ['折叠此分组', 'Collapse this group'],
   'group.expand.more': ['展开更多', 'Show more'],
   'group.hidden.subgroup': ['已隐藏', 'Hidden'],
+  'group.offline.subgroup': ['已离线', 'Offline'],
   'group.hidden.unhide.all': ['全部取消隐藏', 'Unhide all'],
   'group.hide.rules': ['隐藏规则…', 'Hide rules…'],
   'group.hide.rules.title': ['分组隐藏规则', 'Group hide rules'],

@@ -49,6 +49,11 @@ export const settingsStrings = {
     '开启后，会话列表中的分组默认以折叠态展示。',
     'Keep conversation sidebar groups collapsed by default.',
   ],
+  'settings.layout.offline.collapse': ['自动折叠离线节点会话', 'Auto-collapse offline node chats'],
+  'settings.layout.offline.collapse.desc': [
+    '将已离线远端/Mesh 节点的会话自动归入各分组底部的「已离线」子分组；节点恢复在线后自动还原原位置。',
+    'Group chats from offline remote/Mesh nodes into a collapsible Offline subgroup at the bottom of each section; restores original order when back online.',
+  ],
   'settings.layout.list.collapsed': ['默认收起左侧会话列表', 'Collapse conversation list sidebar'],
   'settings.layout.list.collapsed.desc': [
     '在桌面端收起中间会话列表，为对话内容留出更宽空间。',

@@ -40,6 +40,7 @@ export type ConversationListProps = {
   readonly onMeshNodeFilterChange?: (next: MeshNodeFilter) => void
   readonly sidebarFilterRegistry?: ConversationsSidebarFilterRegistryService
   readonly defaultFilterTrayOpen?: boolean
+  readonly autoCollapseOffline?: boolean
   readonly busy: boolean
   readonly catalogLoaded?: boolean
   readonly loadingMore?: boolean

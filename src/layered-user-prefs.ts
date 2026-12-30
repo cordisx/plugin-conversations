@@ -17,6 +17,7 @@ import {
 } from './composer-submit-preferences.js'
 import {
   readConversationsUiPreferences,
+  setAutoCollapseOffline,
   setDefaultCloneDir,
   setQueueShortcut,
   setRunningSubmitDefault,
@@ -36,6 +37,7 @@ export const CONVERSATIONS_UI_PREF_KEYS = [
   'groupMode',
   'defaultCollapsed',
   'listCollapsed',
+  'autoCollapseOffline',
   'showSessionTimeline',
   'showRightDockHideButton',
   'defaultCloneDir',
@@ -63,6 +65,7 @@ export type ConversationsLayeredValues = {
   readonly groupMode: GroupMode
   readonly defaultCollapsed: boolean
   readonly listCollapsed: boolean
+  readonly autoCollapseOffline: boolean
   readonly showSessionTimeline: boolean
   readonly showRightDockHideButton: boolean
   readonly defaultCloneDir: string
@@ -115,6 +118,7 @@ export const DEFAULT_CONVERSATIONS_LAYERED_VALUES: ConversationsLayeredValues = 
   groupMode: 'custom',
   defaultCollapsed: false,
   listCollapsed: false,
+  autoCollapseOffline: true,
   showSessionTimeline: true,
   showRightDockHideButton: true,
   defaultCloneDir: DEFAULT_CLONE_DIR,
@@ -130,6 +134,7 @@ const DEFAULT_PROVENANCE: Readonly<Record<ConversationsLayeredPrefKey, LayeredCo
   groupMode: 'default',
   defaultCollapsed: 'default',
   listCollapsed: 'default',
+  autoCollapseOffline: 'default',
   showSessionTimeline: 'default',
   showRightDockHideButton: 'default',
   defaultCloneDir: 'default',
@@ -145,6 +150,7 @@ const DEFAULT_LOCKED: Readonly<Record<ConversationsLayeredPrefKey, boolean>> = O
   groupMode: false,
   defaultCollapsed: false,
   listCollapsed: false,
+  autoCollapseOffline: false,
   showSessionTimeline: false,
   showRightDockHideButton: false,
   defaultCloneDir: false,
@@ -260,6 +266,7 @@ export function parseConversationsLayeredValues(raw: unknown): ConversationsLaye
     groupMode,
     defaultCollapsed: record.defaultCollapsed === true,
     listCollapsed: record.listCollapsed === true,
+    autoCollapseOffline: typeof record.autoCollapseOffline === 'boolean' ? record.autoCollapseOffline : true,
     showSessionTimeline: typeof record.showSessionTimeline === 'boolean' ? record.showSessionTimeline : true,
     showRightDockHideButton: typeof record.showRightDockHideButton === 'boolean'
       ? record.showRightDockHideButton
@@ -280,6 +287,7 @@ function parseLayeredResponse(payload: LayeredApiResponse): ConversationsLayered
     groupMode: normalizeLayerName(payload.provenance?.groupMode),
     defaultCollapsed: normalizeLayerName(payload.provenance?.defaultCollapsed),
     listCollapsed: normalizeLayerName(payload.provenance?.listCollapsed),
+    autoCollapseOffline: normalizeLayerName(payload.provenance?.autoCollapseOffline),
     showSessionTimeline: normalizeLayerName(payload.provenance?.showSessionTimeline),
     showRightDockHideButton: normalizeLayerName(payload.provenance?.showRightDockHideButton),
     defaultCloneDir: normalizeLayerName(payload.provenance?.defaultCloneDir),
@@ -294,6 +302,7 @@ function parseLayeredResponse(payload: LayeredApiResponse): ConversationsLayered
     groupMode: payload.locked?.groupMode === true,
     defaultCollapsed: payload.locked?.defaultCollapsed === true,
     listCollapsed: payload.locked?.listCollapsed === true,
+    autoCollapseOffline: payload.locked?.autoCollapseOffline === true,
     showSessionTimeline: payload.locked?.showSessionTimeline === true,
     showRightDockHideButton: payload.locked?.showRightDockHideButton === true,
     defaultCloneDir: payload.locked?.defaultCloneDir === true,
@@ -346,6 +355,9 @@ function syncEffectiveToLocalStores(effective: ConversationsLayeredValues): void
   }
   if (nextUi.showRightDockHideButton !== effective.showRightDockHideButton) {
     nextUi = setShowRightDockHideButton(nextUi, effective.showRightDockHideButton)
+  }
+  if (nextUi.autoCollapseOffline !== effective.autoCollapseOffline) {
+    nextUi = setAutoCollapseOffline(nextUi, effective.autoCollapseOffline)
   }
   if (nextUi.defaultCloneDir !== effective.defaultCloneDir) {
     nextUi = setDefaultCloneDir(nextUi, effective.defaultCloneDir)

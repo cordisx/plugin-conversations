@@ -67,6 +67,7 @@ export function LegacyConversationsSettingsForm({
   locked,
   showSessionTimeline,
   showRightDockHideButton = true,
+  autoCollapseOffline = true,
   defaultCloneDir = DEFAULT_CLONE_DIR,
   runningSubmitDefault = DEFAULT_RUNNING_SUBMIT_BEHAVIOR,
   steerShortcut = DEFAULT_STEER_SHORTCUT,
@@ -77,6 +78,7 @@ export function LegacyConversationsSettingsForm({
   onSelectGroupMode,
   onToggleDefaultGroupsCollapsed,
   onToggleListCollapsed,
+  onToggleAutoCollapseOffline,
   onToggleTimeline,
   onToggleRightDockHideButton,
   onChangeDefaultCloneDir,
@@ -91,6 +93,7 @@ export function LegacyConversationsSettingsForm({
   readonly locked?: ConversationsSettingsLockedMap
   readonly showSessionTimeline: boolean
   readonly showRightDockHideButton?: boolean
+  readonly autoCollapseOffline?: boolean
   readonly defaultCloneDir?: string
   readonly runningSubmitDefault?: RunningSubmitBehavior
   readonly steerShortcut?: string
@@ -101,6 +104,7 @@ export function LegacyConversationsSettingsForm({
   readonly onSelectGroupMode: (mode: GroupMode) => void
   readonly onToggleDefaultGroupsCollapsed: (next: boolean) => void
   readonly onToggleListCollapsed: (next: boolean) => void
+  readonly onToggleAutoCollapseOffline?: (next: boolean) => void
   readonly onToggleTimeline: (next: boolean) => void
   readonly onToggleRightDockHideButton?: (next: boolean) => void
   readonly onChangeDefaultCloneDir?: (next: string) => void
@@ -125,6 +129,7 @@ export function LegacyConversationsSettingsForm({
   const groupLocked = locked?.groupMode === true
   const groupsCollapsedLocked = locked?.defaultCollapsed === true
   const listLocked = locked?.listCollapsed === true
+  const autoCollapseOfflineLocked = locked?.autoCollapseOffline === true
   const timelineLocked = locked?.showSessionTimeline === true
   const hideBtnLocked = locked?.showRightDockHideButton === true
   const cloneDirLocked = locked?.defaultCloneDir === true
@@ -245,6 +250,23 @@ export function LegacyConversationsSettingsForm({
               label={t('settings.layout.groups.collapsed')}
               testId='toggle-default-groups-collapsed'
               onChange={onToggleDefaultGroupsCollapsed}
+            />
+          </div>
+
+          <div className='cx-settings-row' data-disabled={autoCollapseOfflineLocked ? 'true' : undefined}>
+            <div className='cx-settings-row-info'>
+              <div className='cx-settings-row-title-line'>
+                <span className='cx-settings-row-title'>{t('settings.layout.offline.collapse')}</span>
+                {lockedBadge(autoCollapseOfflineLocked)}
+              </div>
+              <span className='cx-settings-row-desc'>{t('settings.layout.offline.collapse.desc')}</span>
+            </div>
+            <ToggleSwitch
+              checked={autoCollapseOffline}
+              disabled={autoCollapseOfflineLocked}
+              label={t('settings.layout.offline.collapse')}
+              testId='toggle-auto-collapse-offline'
+              onChange={next => onToggleAutoCollapseOffline?.(next)}
             />
           </div>
 

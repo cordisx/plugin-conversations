@@ -17,6 +17,8 @@ export type ConversationsUiPreferences = {
   readonly showSessionTimeline: boolean
   /** Whether detachable right-dock tabs (e.g. remote browser) show the inline Hide icon button on the far right. */
   readonly showRightDockHideButton: boolean
+  /** Whether sessions on explicitly offline remote/Mesh peers auto-fold into a per-section Offline subgroup. */
+  readonly autoCollapseOffline: boolean
   /** Default local base directory used when auto-cloning remote-only Git repositories. */
   readonly defaultCloneDir: string
   /** Default submit action when a turn is running (primary button and standard Mod+Enter). */
@@ -31,6 +33,7 @@ export const DEFAULT_CONVERSATIONS_UI_PREFERENCES: ConversationsUiPreferences = 
   version: 1,
   showSessionTimeline: true,
   showRightDockHideButton: true,
+  autoCollapseOffline: true,
   defaultCloneDir: DEFAULT_CLONE_DIR,
   runningSubmitDefault: DEFAULT_RUNNING_SUBMIT_BEHAVIOR,
   steerShortcut: DEFAULT_STEER_SHORTCUT,
@@ -54,6 +57,7 @@ export function normalizeConversationsUiPreferences(raw: unknown): Conversations
   }
   const showRaw = Reflect.get(raw, 'showSessionTimeline')
   const hideBtnRaw = Reflect.get(raw, 'showRightDockHideButton')
+  const autoCollapseOfflineRaw = Reflect.get(raw, 'autoCollapseOffline')
   const cloneDirRaw = Reflect.get(raw, 'defaultCloneDir')
   const runningSubmitRaw = Reflect.get(raw, 'runningSubmitDefault')
   const steerShortcutRaw = Reflect.get(raw, 'steerShortcut')
@@ -62,6 +66,7 @@ export function normalizeConversationsUiPreferences(raw: unknown): Conversations
     version: 1,
     showSessionTimeline: typeof showRaw === 'boolean' ? showRaw : true,
     showRightDockHideButton: typeof hideBtnRaw === 'boolean' ? hideBtnRaw : true,
+    autoCollapseOffline: typeof autoCollapseOfflineRaw === 'boolean' ? autoCollapseOfflineRaw : true,
     defaultCloneDir: normalizeDefaultCloneDir(cloneDirRaw),
     runningSubmitDefault: normalizeRunningSubmitBehavior(runningSubmitRaw),
     steerShortcut: normalizeShortcutBinding(steerShortcutRaw, DEFAULT_STEER_SHORTCUT),
@@ -129,6 +134,14 @@ export function setShowRightDockHideButton(
 ): ConversationsUiPreferences {
   if (prefs.showRightDockHideButton === showRightDockHideButton) return prefs
   return { ...prefs, version: 1, showRightDockHideButton }
+}
+
+export function setAutoCollapseOffline(
+  prefs: ConversationsUiPreferences,
+  autoCollapseOffline: boolean,
+): ConversationsUiPreferences {
+  if (prefs.autoCollapseOffline === autoCollapseOffline) return prefs
+  return { ...prefs, version: 1, autoCollapseOffline }
 }
 
 export function setDefaultCloneDir(

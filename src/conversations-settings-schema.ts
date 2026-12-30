@@ -46,6 +46,7 @@ export function buildConversationsSettingsFields(
   const groupLocked = locked?.groupMode === true
   const collapsedLocked = locked?.defaultCollapsed === true
   const listLocked = locked?.listCollapsed === true
+  const autoCollapseOfflineLocked = locked?.autoCollapseOffline === true
   const timelineLocked = locked?.showSessionTimeline === true
   const hideBtnLocked = locked?.showRightDockHideButton === true
   const cloneDirLocked = locked?.defaultCloneDir === true
@@ -92,6 +93,15 @@ export function buildConversationsSettingsFields(
       description: withLockedCue(t('settings.layout.groups.collapsed.desc'), collapsedLocked, t),
       defaultValue: false,
       disabled: orgDisabled || collapsedLocked,
+      group: layoutGroup,
+    },
+    {
+      key: 'autoCollapseOffline',
+      type: 'boolean',
+      label: t('settings.layout.offline.collapse'),
+      description: withLockedCue(t('settings.layout.offline.collapse.desc'), autoCollapseOfflineLocked, t),
+      defaultValue: true,
+      ...(autoCollapseOfflineLocked ? { disabled: true } : {}),
       group: layoutGroup,
     },
     {
@@ -174,6 +184,7 @@ export function buildConversationsSettingsValue(
   runningSubmitDefault: RunningSubmitBehavior = DEFAULT_RUNNING_SUBMIT_BEHAVIOR,
   steerShortcut = DEFAULT_STEER_SHORTCUT,
   queueShortcut = DEFAULT_QUEUE_SHORTCUT,
+  autoCollapseOffline = true,
 ): Readonly<Record<string, unknown>> {
   return {
     defaultTopCollapsed: Boolean(layout.defaultTopCollapsed),
@@ -181,6 +192,7 @@ export function buildConversationsSettingsValue(
     groupMode: orgState.groupMode,
     defaultCollapsed: orgState.defaultCollapsed === true,
     listCollapsed: orgState.listCollapsed,
+    autoCollapseOffline,
     showSessionTimeline,
     showRightDockHideButton,
     defaultCloneDir,
