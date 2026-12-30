@@ -17,6 +17,7 @@ import {
   type CordisXTaskStreamSubscribeRequest,
   getPlatformTasksSubscribe,
   isTerminalTurnStatus,
+  rebaseStreamOverlayOntoChat,
 } from './live-session-stream-reducer.js'
 import { type PaginatedSessionProjection, readTaskPaginated } from './native-session-metadata.js'
 import type { SessionActions } from './session-actions.js'
@@ -221,10 +222,18 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
   chatRef.current = chat
   const bookRef = useRef<Notebook | undefined>(book)
   bookRef.current = book
-  const overlayRef = useRef<StreamOverlayState<T> | undefined>(overlay)
-  if (overlayRef.current && !Object.is(overlayRef.current.baseChat, chat)) {
-    overlayRef.current = undefined
+  const resolveEffectiveOverlay = (
+    currentOverlay: StreamOverlayState<T> | undefined,
+    baseChat: T | undefined,
+  ): StreamOverlayState<T> | undefined => {
+    if (!currentOverlay?.projection) return undefined
+    if (Object.is(currentOverlay.baseChat, baseChat)) return currentOverlay
+    if (!baseChat) return undefined
+    const rebased = rebaseStreamOverlayOntoChat(currentOverlay.projection, baseChat)
+    return rebased ? { baseChat, projection: rebased } : undefined
   }
+  const overlayRef = useRef<StreamOverlayState<T> | undefined>(overlay)
+  overlayRef.current = resolveEffectiveOverlay(overlay, chat)
   const callbacksRef = useRef({
     beginReadTicket,
     acceptRead,
@@ -420,9 +429,7 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
 
       recordStreamActivity()
 
-      const current = overlayRef.current && Object.is(overlayRef.current.baseChat, chatRef.current)
-        ? overlayRef.current.projection
-        : chatRef.current
+      const current = resolveEffectiveOverlay(overlayRef.current, chatRef.current)?.projection ?? chatRef.current
       const updated = applyStreamEventToProjection(current, event)
       if (updated !== current) {
         const nextOverlay: StreamOverlayState<T> = {
@@ -516,7 +523,8 @@ export function useLiveSessionStream<T extends CordisXSessionProjection = Cordis
     }
   }, [enabled, platform, target.providerId, target.remoteSessionId])
 
-  const liveChat = overlay && Object.is(overlay.baseChat, chat) ? overlay.projection : chat
+  const effectiveOverlay = resolveEffectiveOverlay(overlay, chat)
+  const liveChat = effectiveOverlay ? effectiveOverlay.projection : chat
   return { liveChat, streamConnected, streamActive, lastStreamEventAtRef }
 }
 

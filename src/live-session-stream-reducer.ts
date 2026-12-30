@@ -548,6 +548,152 @@ export function applyStreamEventToProjection<T extends CordisXSessionProjection>
   return finalizeProjectionTurns(base, turns)
 }
 
+function readItemInputAssociationId(item: CordisXTaskContentItem): string | undefined {
+  if (item.kind !== 'user-message') return undefined
+  const raw = Reflect.get(item, 'inputAssociation')
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const rec = raw as Record<string, unknown>
+  if (rec.contract !== 'cordisx.platform-history-input-association/v1' || rec.schemaVersion !== 1) return undefined
+  return typeof rec.inputId === 'string' && rec.inputId.trim() ? rec.inputId : undefined
+}
+
+function findMatchingIncomingItemIndex(
+  nextItems: readonly StreamingTaskContentItem[],
+  prevItem: StreamingTaskContentItem,
+  claimed: ReadonlySet<number>,
+): number {
+  for (let i = 0; i < nextItems.length; i += 1) {
+    if (!claimed.has(i) && nextItems[i]!.id === prevItem.id) return i
+  }
+  for (let i = 0; i < nextItems.length; i += 1) {
+    if (claimed.has(i)) continue
+    const nextItem = nextItems[i]!
+    if (nextItem.kind === prevItem.kind && isResponseItemIdSwap(nextItem.id, prevItem.id)) return i
+  }
+  if (prevItem.kind === 'user-message') {
+    const prevInputId = readItemInputAssociationId(prevItem)
+    if (prevInputId) {
+      for (let i = 0; i < nextItems.length; i += 1) {
+        if (claimed.has(i)) continue
+        const nextInputId = readItemInputAssociationId(nextItems[i]!)
+        if (nextInputId && nextInputId === prevInputId) return i
+      }
+    }
+    const prevNorm = normalizeMessageText('user-message', prevItem.text)
+    if (prevNorm) {
+      for (let i = 0; i < nextItems.length; i += 1) {
+        if (claimed.has(i)) continue
+        const nextItem = nextItems[i]!
+        if (nextItem.kind !== 'user-message') continue
+        if (normalizeMessageText('user-message', nextItem.text) === prevNorm) return i
+      }
+    }
+    return -1
+  }
+  if (prevItem.kind === 'assistant-message') {
+    const prevNorm = normalizeMessageText('assistant-message', prevItem.text)
+    if (!prevNorm) return -1
+    for (let i = 0; i < nextItems.length; i += 1) {
+      if (claimed.has(i)) continue
+      const nextItem = nextItems[i]!
+      if (nextItem.kind !== 'assistant-message') continue
+      if (normalizeMessageText('assistant-message', nextItem.text) === prevNorm) return i
+    }
+    for (let i = 0; i < nextItems.length; i += 1) {
+      if (claimed.has(i)) continue
+      const nextItem = nextItems[i]!
+      if (nextItem.kind !== 'assistant-message') continue
+      const nextNorm = normalizeMessageText('assistant-message', nextItem.text)
+      if (nextNorm && (nextNorm.startsWith(prevNorm) || nextNorm.includes(prevNorm) || prevNorm.startsWith(nextNorm))) {
+        return i
+      }
+    }
+  }
+  return -1
+}
+
+/**
+ * Preserve ahead-of-read SSE overlay items (such as a newly steered `user-message`,
+ * live tool calls, or longer streaming text) when a lagging authoritative `tasks.read`
+ * arrives for an `in-progress` turn. Returns `undefined` once `nextChat` has caught up
+ * or when turns are terminal so authoritative state wins cleanly.
+ */
+export function rebaseStreamOverlayOntoChat<T extends CordisXSessionProjection>(
+  overlayProjection: T,
+  nextChat: T,
+): T | undefined {
+  if (
+    overlayProjection.ref.providerId !== nextChat.ref.providerId
+    || overlayProjection.ref.remoteSessionId !== nextChat.ref.remoteSessionId
+  ) {
+    return undefined
+  }
+  if (nextChat.turns.length === 0 || overlayProjection.turns.length === 0) return undefined
+
+  let anyTurnChanged = false
+  const mergedTurns = nextChat.turns.map((nextTurn, turnIdx) => {
+    if (nextTurn.state !== 'in-progress') return nextTurn
+    let prevTurn = overlayProjection.turns.find(turn => turn.id === nextTurn.id)
+    if (!prevTurn && turnIdx === nextChat.turns.length - 1) {
+      const prevLast = overlayProjection.turns.at(-1)
+      if (prevLast && prevLast.state === 'in-progress' && isSyntheticTurnId(prevLast.id)) {
+        prevTurn = prevLast
+      }
+    }
+    if (!prevTurn || prevTurn.items.length === 0) return nextTurn
+
+    const nextItems = nextTurn.items as readonly StreamingTaskContentItem[]
+    const prevItems = prevTurn.items as readonly StreamingTaskContentItem[]
+    const claimed = new Set<number>()
+    const mergedNextItems = [...nextItems]
+    const unmatchedByAnchor = new Map<number | null, StreamingTaskContentItem[]>()
+    let lastMatchedNextIdx: number | null = null
+    let turnChanged = false
+
+    for (const prevItem of prevItems) {
+      const matchIdx = findMatchingIncomingItemIndex(nextItems, prevItem, claimed)
+      if (matchIdx !== -1) {
+        claimed.add(matchIdx)
+        lastMatchedNextIdx = matchIdx
+        const nextItem = mergedNextItems[matchIdx]!
+        if (
+          (prevItem.kind === 'assistant-message' || prevItem.kind === 'reasoning')
+          && typeof prevItem.text === 'string'
+          && prevItem.text.length > (nextItem.text?.length ?? 0)
+        ) {
+          mergedNextItems[matchIdx] = {
+            ...nextItem,
+            text: prevItem.text,
+            ...(prevItem.streaming !== undefined ? { streaming: prevItem.streaming } : {}),
+          }
+          turnChanged = true
+        }
+        continue
+      }
+      const bucket = unmatchedByAnchor.get(lastMatchedNextIdx)
+      if (bucket) bucket.push(prevItem)
+      else unmatchedByAnchor.set(lastMatchedNextIdx, [prevItem])
+      turnChanged = true
+    }
+
+    if (!turnChanged) return nextTurn
+    const combinedItems: StreamingTaskContentItem[] = []
+    for (let i = 0; i < mergedNextItems.length; i += 1) {
+      combinedItems.push(mergedNextItems[i]!)
+      const trailing = unmatchedByAnchor.get(i)
+      if (trailing) combinedItems.push(...trailing)
+    }
+    const unanchored = unmatchedByAnchor.get(null)
+    if (unanchored) combinedItems.push(...unanchored)
+
+    anyTurnChanged = true
+    return { ...nextTurn, items: combinedItems }
+  })
+
+  if (!anyTurnChanged) return undefined
+  return finalizeProjectionTurns(nextChat, mergedTurns)
+}
+
 /**
  * Pure helper to apply a live `session-status` WebSocket event onto the sidebar session list
  * without requiring full-list polling.
