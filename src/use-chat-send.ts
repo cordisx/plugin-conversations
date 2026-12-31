@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { CordisXModelDescriptor, CordisXPlatform, CordisXSessionProjection } from 'cordisx/contracts'
-import { sendSessionTextTurn, sendSessionWithFiles } from './chat-send.js'
+import { type AdaptedSendMode, sendSessionTextTurn, sendSessionWithFiles } from './chat-send.js'
 import type { StagedTurnFile } from './composer-attachments.js'
 import * as fileHandoffStore from './file-handoff-store.js'
 import type { PendingFileHandoffCallbacks } from './file-handoff-store.js'
@@ -61,6 +61,9 @@ export async function dispatchComposedChatSend(input: {
   readonly suppressAutoRestoreDraft?: boolean
   readonly clearBookDraftOnFailure?: boolean
   readonly persistDraftBeforeSend?: boolean
+  readonly canSteerTurn?: boolean
+  readonly runningSubmitDefault?: 'steer' | 'queue'
+  readonly onModeAdapted?: (adapted: AdaptedSendMode) => void
   readonly onDispatchStart?: () => void
   readonly onAccepted?: (receipt: {
     readonly turnId?: string
@@ -116,6 +119,9 @@ export async function dispatchComposedChatSend(input: {
     suppressAutoRestoreDraft = false,
     clearBookDraftOnFailure = false,
     persistDraftBeforeSend = true,
+    canSteerTurn,
+    runningSubmitDefault,
+    onModeAdapted,
     onDispatchStart,
     onAccepted,
     onOutcomeError,
@@ -129,6 +135,13 @@ export async function dispatchComposedChatSend(input: {
   } = input
 
   const editorDraftSnapshot: Draft = { ...draft }
+  let activeMode: 'send' | 'steer' | 'queue' = mode
+  let activeExpectedTurnId = expectedTurnId
+  const handleModeAdapted = (adapted: AdaptedSendMode) => {
+    activeMode = adapted.mode
+    activeExpectedTurnId = adapted.mode === 'steer' ? adapted.turnId : undefined
+    onModeAdapted?.(adapted)
+  }
   const capturedDraftEditVersion = book.currentDraftEditVersion()
   const reviewSnapshot = overrideText === undefined ? (reviewCommentsSnapshot ?? []) : []
   const sentReviewIds = reviewSnapshot.map(item => item.id)
@@ -210,6 +223,9 @@ export async function dispatchComposedChatSend(input: {
       mode,
       ...(expectedTurnId ? { expectedTurnId } : {}),
       persistDraftBeforeSend,
+      ...(canSteerTurn !== undefined ? { canSteerTurn } : {}),
+      ...(runningSubmitDefault !== undefined ? { runningSubmitDefault } : {}),
+      ...(onModeAdapted !== undefined ? { onModeAdapted: handleModeAdapted } : {}),
       models,
       runtimeTargets,
       resolveLatestForSend: targetState.resolveLatestForSend,
@@ -266,7 +282,7 @@ export async function dispatchComposedChatSend(input: {
         batchId: preSendBatch.id,
         alive: isMounted(),
         outcome,
-        mode,
+        mode: activeMode,
         target,
         sourceDraft: effectiveSource,
         editorDraft: editorDraftSnapshot,
@@ -284,7 +300,7 @@ export async function dispatchComposedChatSend(input: {
         if (isMounted()) {
           onClearSentFileReferences?.()
           liveTurn.markSubmittedTurn({
-            mode,
+            mode: activeMode,
             turnId: outcome.turnId,
             ...(outcome.inputId ? { inputId: outcome.inputId } : {}),
             draft: effectiveSource,
@@ -329,6 +345,8 @@ export async function dispatchComposedChatSend(input: {
       ...(fileReferences?.length ? { fileReferences } : {}),
       mode,
       persistDraftBeforeSend,
+      ...(canSteerTurn !== undefined ? { canSteerTurn } : {}),
+      ...(runningSubmitDefault !== undefined ? { runningSubmitDefault } : {}),
       models,
       runtimeTargets,
       resolveLatestForSend: targetState.resolveLatestForSend,
@@ -349,6 +367,7 @@ export async function dispatchComposedChatSend(input: {
             : current
         )
       },
+      onModeAdapted: handleModeAdapted,
       onDispatchStart: () => {
         onDispatchStart?.()
         if (!suppressAutoRestoreDraft && annotationsSnapshot.length > 0) {
@@ -363,9 +382,9 @@ export async function dispatchComposedChatSend(input: {
         }
         if (sentReviewIds.length > 0 && !suppressAutoRestoreDraft) onClearSentReviewComments?.(sentReviewIds)
         if (!suppressAutoRestoreDraft) onClearSentMeta()
-        const latestSteer = mode === 'steer' ? book.data.acceptedSteers?.at(-1) : undefined
+        const latestSteer = activeMode === 'steer' ? book.data.acceptedSteers?.at(-1) : undefined
         const resolvedTurnId = book.data.receipt?.turn || latestSteer?.turn
-          || (mode === 'steer' ? expectedTurnId : undefined)
+          || (activeMode === 'steer' ? activeExpectedTurnId : undefined)
         const resolvedInputId = book.data.receipt?.inputId || latestSteer?.id
         onAccepted?.({
           ...(resolvedTurnId ? { turnId: resolvedTurnId } : {}),
@@ -373,7 +392,7 @@ export async function dispatchComposedChatSend(input: {
         })
         if (isMounted()) {
           liveTurn.markSubmittedTurn({
-            mode,
+            mode: activeMode,
             ...(resolvedTurnId ? { turnId: resolvedTurnId } : {}),
             ...(resolvedInputId ? { inputId: resolvedInputId } : {}),
             draft: effectiveSource,

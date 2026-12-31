@@ -248,7 +248,8 @@ export function useOptimisticSends(input: {
     readonly chatSnapshot?: CordisXSessionProjection
   }) => {
     const { entry, mode, expectedTurnId, legacyFiles, book, chatSnapshot } = args
-    const queueIdsBefore = mode === 'queue' ? new Set(book.data.queue.map(q => q.id)) : undefined
+    let currentMode: 'send' | 'steer' | 'queue' = mode
+    let queueIdsBefore = currentMode === 'queue' ? new Set(book.data.queue.map(q => q.id)) : undefined
     let reachedDispatch = false
     let settled = false
     try {
@@ -289,12 +290,43 @@ export function useOptimisticSends(input: {
         suppressAutoRestoreDraft: true,
         clearBookDraftOnFailure: true,
         persistDraftBeforeSend: false,
+        canSteerTurn: input.canSteerTurn,
+        runningSubmitDefault: input.runningSubmitDefault,
+        onModeAdapted: adapted => {
+          currentMode = adapted.mode
+          if (adapted.mode === 'queue') {
+            queueIdsBefore ??= new Set(book.data.queue.map(q => q.id))
+            return
+          }
+          updateOptimisticSend(sessionKey, entry.id, cur => {
+            if (adapted.mode === 'steer') {
+              return {
+                ...cur,
+                mode: 'steer',
+                ...(adapted.turnId ? { turnId: adapted.turnId } : {}),
+                ...(adapted.baselineUserItemIds ? { baselineUserItemIds: adapted.baselineUserItemIds } : {}),
+                snapshot: {
+                  ...cur.snapshot,
+                  ...(adapted.turnId ? { expectedTurnId: adapted.turnId } : {}),
+                },
+              }
+            }
+            const { turnId: _ignoredTurnId, ...restEntry } = cur
+            const { expectedTurnId: _ignoredExpected, ...restSnapshot } = cur.snapshot
+            return {
+              ...restEntry,
+              mode: 'send',
+              baselineUserItemIds: [],
+              snapshot: restSnapshot,
+            }
+          })
+        },
         onDispatchStart: () => {
           reachedDispatch = true
         },
         onAccepted: receipt => {
           settled = true
-          if (receipt.continued || mode === 'queue') {
+          if (receipt.continued || currentMode === 'queue') {
             removeOptimisticSend(sessionKey, entry.id)
             if (input.aliveRef.current) input.sync()
             return
@@ -325,7 +357,9 @@ export function useOptimisticSends(input: {
         },
         onContinuedSession: input.onContinuedSession,
       })
-      if (!settled && mode === 'queue' && queueIdsBefore && book.data.queue.some(q => !queueIdsBefore.has(q.id))) {
+      if (
+        !settled && currentMode === 'queue' && queueIdsBefore && book.data.queue.some(q => !queueIdsBefore!.has(q.id))
+      ) {
         settled = true
         removeOptimisticSend(sessionKey, entry.id)
         if (input.aliveRef.current) input.sync()
@@ -765,13 +799,44 @@ export function useOptimisticSends(input: {
         }
         return
       }
+      const freshChat = receiptRelease.freshChat ?? await input.read().catch(() => undefined)
+      let effectiveRetryMode: 'send' | 'steer' = retryMode
+      let effectiveRetryTurnId: string | undefined = retryTurnId
+      let activeEntry = updated
+      if (freshChat) {
+        const freshTurn = active(freshChat)
+        const freshTurns = freshChat.turns
+        const canSteer = Boolean(input.canSteerTurn && input.runningSubmitDefault !== 'queue')
+        effectiveRetryMode = freshTurn && canSteer ? 'steer' : 'send'
+        effectiveRetryTurnId = effectiveRetryMode === 'steer' ? freshTurn?.id : undefined
+        const nextBaselineUserIds = effectiveRetryMode === 'steer' && effectiveRetryTurnId
+          ? (freshTurn?.items.filter(item => item.kind === 'user-message').map(item => item.id) ?? [])
+          : []
+        const adapted = updateOptimisticSend(sessionKey, entry.id, cur => {
+          const { turnId: _ignoredTurnId, ...restEntry } = cur
+          const { expectedTurnId: _ignoredExpected, ...restSnapshot } = cur.snapshot
+          return {
+            ...restEntry,
+            mode: effectiveRetryMode,
+            ...(effectiveRetryTurnId ? { turnId: effectiveRetryTurnId } : {}),
+            baselineTurnCount: freshTurns.length,
+            baselineTurnIds: freshTurns.map(turn => turn.id),
+            baselineUserItemIds: nextBaselineUserIds,
+            snapshot: {
+              ...restSnapshot,
+              ...(effectiveRetryTurnId ? { expectedTurnId: effectiveRetryTurnId } : {}),
+            },
+          }
+        })
+        if (adapted) activeEntry = adapted
+      }
       await executeOptimisticEntry({
-        entry: updated,
-        mode: retryMode,
-        expectedTurnId: retryTurnId,
+        entry: activeEntry,
+        mode: effectiveRetryMode,
+        expectedTurnId: effectiveRetryTurnId,
         legacyFiles: volatileFiles,
         book,
-        chatSnapshot: receiptRelease.freshChat,
+        chatSnapshot: freshChat,
       })
     })
   }
