@@ -309,5 +309,5 @@ test('queue tray CSS and ChatPane wiring satisfy UI/CSS guardrails and file-size
   assert.match(chatPaneSrc, /onEditQueued=\{queueHandlers\.onEditQueued\}/u)
 
   // Package version matches current release.
-  assert.equal(JSON.parse(pkgRaw).version, '1.2.7')
+  assert.equal(JSON.parse(pkgRaw).version, '1.2.8')
 })
