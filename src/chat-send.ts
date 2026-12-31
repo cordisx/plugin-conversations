@@ -24,6 +24,12 @@ import type { CordisXStagedAttachment } from './staged-attachments.js'
 import { planTarget, type TargetSelection } from './target-selection.js'
 import { composeOutgoingDraftWithFileReferences, type HostFileReferencePayload } from './workspace-mentions.js'
 
+export type AdaptedSendMode = {
+  readonly mode: 'send' | 'steer' | 'queue'
+  readonly turnId?: string
+  readonly baselineUserItemIds?: readonly string[]
+}
+
 export type SendSessionWithFilesOutcome =
   | {
     readonly status: 'accepted'
@@ -247,6 +253,9 @@ export async function sendSessionWithFiles(input: {
   readonly mode: 'send' | 'steer' | 'queue'
   readonly expectedTurnId?: string
   readonly persistDraftBeforeSend?: boolean
+  readonly canSteerTurn?: boolean
+  readonly runningSubmitDefault?: 'steer' | 'queue'
+  readonly onModeAdapted?: (adapted: AdaptedSendMode) => void
   readonly models: readonly CordisXModelDescriptor[]
   readonly runtimeTargets?: readonly RuntimeTarget[]
   readonly resolveLatestForSend: (chat: CordisXSessionProjection) => {
@@ -271,6 +280,9 @@ export async function sendSessionWithFiles(input: {
     mode,
     expectedTurnId,
     persistDraftBeforeSend = true,
+    canSteerTurn,
+    runningSubmitDefault,
+    onModeAdapted,
     models,
     runtimeTargets,
     resolveLatestForSend,
@@ -294,8 +306,46 @@ export async function sendSessionWithFiles(input: {
   if (plan.kind === 'unavailable') {
     return { status: 'rejected', code: 'target.unavailable' }
   }
+  let effectiveMode: 'send' | 'steer' | 'queue' = mode
+  let effectiveExpectedTurnId = expectedTurnId
+  const initialRunningTurn = active(c)
+  if (effectiveMode === 'steer' && !initialRunningTurn && onModeAdapted !== undefined) {
+    effectiveMode = 'send'
+    effectiveExpectedTurnId = undefined
+    onModeAdapted({ mode: 'send' })
+  } else if (
+    effectiveMode === 'send'
+    && initialRunningTurn
+    && plan.kind !== 'continuation'
+    && !(plan.kind === 'configure' && !isSameSessionModel(plan.model, c))
+    && canSteerTurn
+    && runningSubmitDefault !== 'queue'
+  ) {
+    const currentModel = models.find(
+      m => m.ref.providerId === c.model.providerId && m.ref.modelId === c.model.modelId && m.hostId === c.hostId,
+    )
+    const steerCheck = evaluateStagedFilesForSteer({
+      platform,
+      supportedCapabilities: caps,
+      platformMode: status.mode,
+      model: currentModel,
+      files,
+      activeTurnId: initialRunningTurn.id,
+      continuationPending: false,
+      targetChangePending: false,
+    })
+    if (steerCheck.allowed) {
+      effectiveMode = 'steer'
+      effectiveExpectedTurnId = initialRunningTurn.id
+      onModeAdapted?.({
+        mode: 'steer',
+        turnId: initialRunningTurn.id,
+        baselineUserItemIds: initialRunningTurn.items.filter(i => i.kind === 'user-message').map(i => i.id),
+      })
+    }
+  }
   if (plan.kind === 'continuation') {
-    if (mode !== 'send' || !documents || !runtimeTargets?.length || !resolveContinuationService(platform)) {
+    if (effectiveMode !== 'send' || !documents || !runtimeTargets?.length || !resolveContinuationService(platform)) {
       return { status: 'rejected', code: 'attach.block.continuation' }
     }
     const cont = await runConversationContinuationWithFiles({
@@ -337,10 +387,10 @@ export async function sendSessionWithFiles(input: {
     return cont
   }
 
-  if (mode === 'steer') {
+  if (effectiveMode === 'steer') {
     const runningTurn = active(c)
     if (!runningTurn) return { status: 'rejected', code: 'turn.ended' }
-    if (expectedTurnId && runningTurn.id !== expectedTurnId) {
+    if (effectiveExpectedTurnId && runningTurn.id !== effectiveExpectedTurnId) {
       return { status: 'rejected', code: 'chat.changed' }
     }
     if (plan.kind === 'configure' && !isSameSessionModel(plan.model, c)) {
@@ -418,7 +468,7 @@ export async function sendSessionWithFiles(input: {
         book,
         target,
         source,
-        mode,
+        mode: 'send',
         chat: c,
         model,
         effort,
@@ -475,6 +525,8 @@ export async function sendSessionTextTurn(input: {
   readonly fileReferences?: readonly HostFileReferencePayload[]
   readonly mode: 'send' | 'steer' | 'queue'
   readonly persistDraftBeforeSend?: boolean
+  readonly canSteerTurn?: boolean
+  readonly runningSubmitDefault?: 'steer' | 'queue'
   readonly models: readonly CordisXModelDescriptor[]
   readonly runtimeTargets: readonly RuntimeTarget[]
   readonly resolveLatestForSend: (chat: CordisXSessionProjection) => {
@@ -490,6 +542,7 @@ export async function sendSessionTextTurn(input: {
   readonly read: () => Promise<CordisXSessionProjection>
   readonly live: () => boolean
   readonly onDraftSync: (draft: Draft) => void
+  readonly onModeAdapted?: (adapted: AdaptedSendMode) => void
   readonly onDispatchStart?: () => void
   readonly onSubmitted?: () => void
   readonly onError: (message: string) => void
@@ -506,6 +559,8 @@ export async function sendSessionTextTurn(input: {
     fileReferences,
     mode,
     persistDraftBeforeSend = true,
+    canSteerTurn,
+    runningSubmitDefault,
     models,
     runtimeTargets,
     resolveLatestForSend,
@@ -514,6 +569,7 @@ export async function sendSessionTextTurn(input: {
     read,
     live,
     onDraftSync,
+    onModeAdapted,
     onDispatchStart,
     onSubmitted,
     onError,
@@ -536,8 +592,33 @@ export async function sendSessionTextTurn(input: {
   const caps = platform.status().supportedCapabilities
   const { latestAppliedEffort, activeChoice } = resolveLatestForSend(c)
   const plan = planTarget(c, activeChoice, models, caps.includes('tasks.control'), latestAppliedEffort)
+  let effectiveMode: 'send' | 'steer' | 'queue' = mode
+  const initialRunningTurn = active(c)
+  const hasModelMismatch = plan.kind === 'configure' && !isSameSessionModel(plan.model, c)
+  if (effectiveMode === 'steer' && !initialRunningTurn) {
+    effectiveMode = 'send'
+    onModeAdapted?.({ mode: 'send' })
+  } else if (
+    effectiveMode === 'send'
+    && initialRunningTurn
+    && plan.kind !== 'continuation'
+    && plan.kind !== 'unavailable'
+    && !hasModelMismatch
+  ) {
+    if (canSteerTurn && runningSubmitDefault !== 'queue' && caps.includes('turns.control')) {
+      effectiveMode = 'steer'
+      onModeAdapted?.({
+        mode: 'steer',
+        turnId: initialRunningTurn.id,
+        baselineUserItemIds: initialRunningTurn.items.filter(i => i.kind === 'user-message').map(i => i.id),
+      })
+    } else if (!hasStaged && caps.includes('turns.submit') && runningSubmitDefault === 'queue') {
+      effectiveMode = 'queue'
+      onModeAdapted?.({ mode: 'queue' })
+    }
+  }
   if (plan.kind === 'continuation') {
-    if (mode !== 'send') throw Error('target.busy')
+    if (effectiveMode !== 'send') throw Error('target.busy')
     const contDraft = hasFileRefs
       ? (() => {
         const folded = composeOutgoingDraftWithFileReferences({
@@ -604,7 +685,7 @@ export async function sendSessionTextTurn(input: {
     return
   }
 
-  if (mode === 'send') {
+  if (effectiveMode === 'send') {
     c = await prepareSendTarget({
       chat: c,
       selection: activeChoice,
@@ -617,7 +698,7 @@ export async function sendSessionTextTurn(input: {
           book,
           target,
           source,
-          mode,
+          mode: 'send',
           chat: c,
           model,
           effort,
@@ -628,14 +709,30 @@ export async function sendSessionTextTurn(input: {
         }),
     })
     c = await resumeIfRequired({ platform, target, chat: c, caps, read })
+    if (!live()) return
+    const postResumeTurn = active(c)
+    if (
+      postResumeTurn
+      && canSteerTurn
+      && runningSubmitDefault !== 'queue'
+      && caps.includes('turns.control')
+      && !(plan.kind === 'configure' && !isSameSessionModel(plan.model, c))
+    ) {
+      effectiveMode = 'steer'
+      onModeAdapted?.({
+        mode: 'steer',
+        turnId: postResumeTurn.id,
+        baselineUserItemIds: postResumeTurn.items.filter(i => i.kind === 'user-message').map(i => i.id),
+      })
+    }
   } else {
     if (plan.kind === 'unavailable') throw Error('target.unavailable')
-    if (mode === 'steer' && plan.kind === 'configure' && !isSameSessionModel(plan.model, c)) {
+    if (effectiveMode === 'steer' && plan.kind === 'configure' && !isSameSessionModel(plan.model, c)) {
       throw Error('target.busy')
     }
   }
   if (!live()) return
-  if (mode === 'queue') {
+  if (effectiveMode === 'queue') {
     const turn = active(c)
     if (!turn) throw Error('turn.ended')
     const queuedDraft = hasFileRefs
@@ -664,7 +761,7 @@ export async function sendSessionTextTurn(input: {
       book,
       c,
       source,
-      mode,
+      effectiveMode,
       undefined,
       live,
       draftEditVersion,
